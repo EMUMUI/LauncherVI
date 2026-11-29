@@ -28,6 +28,7 @@
     <ApplicationDefinition Remove="InfoHost/App.xaml" />
     <Page Remove="InfoHost/**/*.xaml" />
     <None Update="assets/launcher-vi.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="assets/theme-player/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="launcher-defaults.json" LogicalName="LauncherVI.DefaultConfig" />
     <EmbeddedResource Include="launcher-strings.json" LogicalName="LauncherVI.Strings" />
     <None Update="Register-LauncherProtocol.ps1;Unregister-LauncherProtocol.ps1"

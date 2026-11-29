@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-0yE/swDiLKu3zYwuiCYHr5nNmUxNgTVwiL/EULDVlf4='; script-src-attr 'none'; connect-src https://theme-assets.local; img-src https://theme-assets.local; style-src 'sha256-20pyn1sKSku/70hQK6jzB4IG7iHwRrlSfj/QPe7k+pA='; style-src-attr 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; manifest-src 'none'">
+  <title>Launcher theme playback</title>
+  <style>
+    :root { color-scheme: dark; background: #000; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; }
+    body { position: relative; }
+    #scene { display: block; width: 100%; height: 100%; background: #000; }
+    #status { position: fixed; left: 16px; bottom: 16px; max-width: min(560px, calc(100vw - 32px)); padding: 8px 12px; border: 1px solid #66777780; border-radius: 6px; background: #e51b1d22; color: #f8f7fa; font: 14px/1.4 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+    #status[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="Theme animation"></canvas>
+  <div id="status" role="status" aria-live="polite" hidden></div>
+  <script type="module">
+    import { startViThemePlayback } from "./vi-renderer.js";
+
+    const params = new URLSearchParams(window.location.search);
+    const canvas = document.getElementById("scene");
+    const themeBase = params.get("themeBase") || "";
+    const mode = params.get("mode") || "";
+    const variant = (params.get("variant") || "vi").trim().toLowerCase();
+
+    let stopThemePlayback = () => {};
+    if (variant === "vi") {
+      stopThemePlayback = startViThemePlayback(canvas, themeBase, mode) || (() => {});
+      window.stopThemePlayback = stopThemePlayback;
+    } else {
+      import("./other-renderers.js")
+        .then(({ startOtherThemePlayback }) => {
+          if (typeof startOtherThemePlayback !== "function") {
+            throw new Error("other-renderers.js 未导出 startOtherThemePlayback。");
+          }
+          stopThemePlayback = startOtherThemePlayback(canvas, themeBase, mode, variant) || (() => {});
+          window.stopThemePlayback = stopThemePlayback;
+          return stopThemePlayback;
+        })
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          const bridge = window.chrome && window.chrome.webview;
+          if (bridge && typeof bridge.postMessage === "function") {
+            bridge.postMessage({ source: "launcher-theme-player", schemaVersion: 1, type: "error", mode, message });
+          }
+        });
+    }
+  </script>
+</body>
+</html>

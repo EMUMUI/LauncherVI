@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -124,8 +125,12 @@ public sealed partial class MainWindow
         var systemForeground = _systemColors.GetColorValue(UIColorType.Foreground);
         bool dark = _appearance.Theme == AppearanceTheme.Dark || (_appearance.Theme == AppearanceTheme.System &&
             2 * systemForeground.R + 5 * systemForeground.G + systemForeground.B > 8 * 128);
+        _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
         var accountStyle = _account?.DanmakuStyle;
-        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle);
+        string? themeAccent = _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null;
+        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent);
+        ThemePlayback.SetPalette(_palette, _highContrast, themeAccent);
+        ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
 
         var requestedTheme = _highContrast ? ElementTheme.Default
             : dark ? ElementTheme.Dark : ElementTheme.Light;

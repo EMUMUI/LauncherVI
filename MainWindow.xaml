@@ -217,6 +217,10 @@
                         <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <ProgressBar x:Name="LaunchProgressBar" Height="3" MinHeight="2" MaxHeight="3" MinWidth="160"
+                                         Foreground="{StaticResource AccentLabelBrush}"
+                                         Visibility="Collapsed" IsIndeterminate="True"
+                                         AutomationProperties.AutomationId="LaunchProgress" />
                         </StackPanel>
                     </Button>
 
@@ -237,6 +241,7 @@
             </Grid>
               </Grid>
               <local:SettingsPane x:Name="PreferencesPane" />
+              <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.RowSpan="2" Panel.ZIndex="20" />
             </Grid>
           </Viewbox>
         </Grid>

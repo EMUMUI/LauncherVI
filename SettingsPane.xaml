@@ -419,7 +419,50 @@
                                         </Grid>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="MaterialCard" Style="{StaticResource AppearanceCardStyle}">
+                                <Border x:Name="ThemePacksCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <StackPanel x:Name="ThemePacksContent" Spacing="10">
+                                        <StackPanel Spacing="3">
+                                            <TextBlock x:Name="ThemePacksHeading" Style="{StaticResource AppearanceLabelStyle}" />
+                                            <TextBlock x:Name="ThemePacksDescription" FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="ThemePackLabel" FontSize="12" Foreground="{StaticResource MutedBrush}" />
+                                        <ComboBox x:Name="ActiveThemePackComboBox" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                  DisplayMemberPath="Label" SelectedValuePath="Id"
+                                                  SelectionChanged="ActiveThemePackComboBox_SelectionChanged" />
+                                        <TextBlock x:Name="ThemeGroupsLabel" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
+                                        <ToggleSwitch x:Name="ThemeIntroToggle" IsEnabled="False" Toggled="ThemeIntroToggle_Toggled" />
+                                        <ToggleSwitch x:Name="ThemeColorOverrideToggle" IsEnabled="False" Toggled="ThemeColorOverrideToggle_Toggled" />
+                                        <ToggleSwitch x:Name="ThemeLoadingToggle" IsEnabled="False" Toggled="ThemeLoadingToggle_Toggled" />
+                                        <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Ellipse x:Name="ThemePackColorSwatch" Width="16" Height="16" Stroke="{StaticResource LineBrush}"
+                                                     StrokeThickness="1" VerticalAlignment="Center" Visibility="Collapsed"
+                                                     AutomationProperties.AccessibilityView="Raw" />
+                                            <TextBlock x:Name="ThemePackColorValue" Grid.Column="1" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                                       TextWrapping="Wrap" Visibility="Collapsed" />
+                                        </Grid>
+                                        <Button x:Name="ThemePackInstallButton" MinHeight="40" Click="ThemePackInstallButton_Click" />
+                                        <Button x:Name="ThemePackPreviewIntroButton" MinHeight="40" IsEnabled="False" Click="ThemePackPreviewIntroButton_Click" />
+                                        <Button x:Name="ThemePackPreviewLoadingButton" MinHeight="40" IsEnabled="False" Click="ThemePackPreviewLoadingButton_Click" />
+                                        <Button x:Name="ThemePackRemoveButton" MinHeight="40" IsEnabled="False" Click="ThemePackRemoveButton_Click" />
+                                        <TextBlock x:Name="ThemeKeySoundLabel" FontSize="12" Foreground="{StaticResource MutedBrush}" />
+                                        <ComboBox x:Name="ThemeKeySoundComboBox" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                  DisplayMemberPath="Label" SelectedValuePath="Id" IsEnabled="False"
+                                                  SelectionChanged="ThemeKeySoundComboBox_SelectionChanged" />
+                                        <Grid ColumnSpacing="8" RowSpacing="4">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="ThemeStatusBarScaleLabel" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="ThemeStatusBarScaleValue" Grid.Column="1" FontSize="12" Foreground="{StaticResource TextBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <Slider x:Name="ThemeStatusBarScaleSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="75" Maximum="140"
+                                                    StepFrequency="5" Value="100" ValueChanged="ThemeStatusBarScaleSlider_ValueChanged"
+                                                    AutomationProperties.AutomationId="ThemeStatusBarScaleSlider" />
+                                        </Grid>
+                                        <TextBlock x:Name="ThemePackStatus" Visibility="Collapsed" Opacity="0" FontSize="12"
+                                                   Foreground="{StaticResource AccentStrongBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>                                <Border x:Name="MaterialCard" Style="{StaticResource AppearanceCardStyle}">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
