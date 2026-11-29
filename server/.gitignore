@@ -1,0 +1,6 @@
+data/
+.test-tmp/
+node_modules/
+*.log
+.env
+.env.*

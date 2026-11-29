@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/.build-state/**;**/UpdateHelper/**;**/test/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="UpdateChecks" />
+    <InternalsVisibleTo Include="LauncherVI.UpdateHelper" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UpdateTrustConfigurationFile)' != ''">
+    <EmbeddedResource Include="$(UpdateTrustConfigurationFile)" LogicalName="LauncherVI.Updates.Trust.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UpdateTrustConfigurationFile)' == ''">
+    <EmbeddedResource Include="UpdateTrustConfiguration.json" LogicalName="LauncherVI.Updates.Trust.json" />
+  </ItemGroup>
+  <Target Name="RequireUpdateTrustConfiguration" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(UpdateTrustConfigurationFile)' != '' and !Exists('$(UpdateTrustConfigurationFile)')" Text="UpdateTrustConfigurationFile does not exist." />
+    <Error Condition="'$(Configuration)' == 'Release' and '$(UpdateTrustConfigurationFile)' == ''" Text="Release requires approved production trust material. Set UpdateTrustConfigurationFile; the repository default is intentionally unconfigured." />
+  </Target>
+</Project>

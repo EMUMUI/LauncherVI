@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "repositories": [
+    { "id": "rockstar", "name": "Rockstar Games", "url": "", "enabled": true },
+    { "id": "steam", "name": "Steam", "url": "", "enabled": true },
+    { "id": "epic", "name": "Epic Games", "url": "", "enabled": true }
+  ],
+  "greetings": [
+    { "id": "sunday-night-work", "text": "明天上班？", "translations": { "en": "Work tomorrow?", "ja": "明日は仕事？" }, "days": [0], "start": "18:00", "end": "23:59", "enabled": true },
+    { "id": "late-night", "text": "夜深了", "translations": { "en": "Getting late.", "ja": "夜も更けた" }, "days": [], "start": "23:00", "end": "05:00", "enabled": true },
+    { "id": "morning-question", "text": "早安吗？", "translations": { "en": "Morning-ish?", "ja": "おはよう？" }, "days": [], "start": "05:00", "end": "10:00", "enabled": true },
+    { "id": "saturday", "text": "今天是周六", "translations": { "en": "It's Saturday.", "ja": "今日は土曜日" }, "days": [6], "start": "10:00", "end": "12:00", "enabled": true },
+    { "id": "weekday-nap", "text": "该睡午觉了", "translations": { "en": "Nap time.", "ja": "お昼寝の時間" }, "days": [1, 2, 3, 4, 5], "start": "12:00", "end": "14:00", "enabled": true },
+    { "id": "lunch", "text": "吃饭了没？", "translations": { "en": "Had lunch yet?", "ja": "お昼食べた？" }, "days": [], "start": "11:00", "end": "14:00", "enabled": true },
+    { "id": "dinner", "text": "晚饭吃什么？", "translations": { "en": "What's for dinner?", "ja": "夕飯は何？" }, "days": [], "start": "17:00", "end": "20:00", "enabled": true },
+    { "id": "evening", "text": "晚上好", "translations": { "en": "Good evening.", "ja": "こんばんは" }, "days": [], "start": "20:00", "end": "23:00", "enabled": true },
+    { "id": "all-day-fallback", "text": "今天也开心", "translations": { "en": "Have a good day.", "ja": "今日も楽しく" }, "days": [], "start": "", "end": "", "enabled": true }
+  ],
+  "background": { "color": "#FFF7FA", "imageUrl": "" }
+}

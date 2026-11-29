@@ -1,0 +1,130 @@
+<UserControl x:Class="LauncherVI.ConnectionPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="ConnectionCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ConnectionLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ConnectionMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ConnectionTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ConnectionFocusBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ConnectionFocusHaloBrush" Color="Transparent" />
+        <Style x:Key="ConnectionCardStyle" TargetType="Border">
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource ConnectionLineBrush}" />
+            <Setter Property="Background" Value="{StaticResource ConnectionCardBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style x:Key="ConnectionLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource ConnectionTextBrush}" />
+        </Style>
+        <Style x:Key="ConnectionHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource ConnectionMutedBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer x:Name="Scroller" AutomationProperties.AutomationId="ConnectionScrollViewer"
+                  VerticalScrollBarVisibility="Auto" VerticalScrollMode="Enabled" HorizontalScrollBarVisibility="Disabled"
+                  IsTabStop="False" Padding="0,0,8,3">
+        <StackPanel x:Name="PaneBody" Spacing="10" Margin="2,2,2,8">
+            <StackPanel.RenderTransform><TranslateTransform x:Name="PaneMotion" /></StackPanel.RenderTransform>
+            <Border x:Name="SourceCard" Style="{StaticResource ConnectionCardStyle}">
+                <StackPanel Spacing="9">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="RouteTitle" Style="{StaticResource ConnectionLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="RouteHint" Style="{StaticResource ConnectionHintStyle}" />
+                    </StackPanel>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <ComboBox x:Name="SourceSelector" AutomationProperties.AutomationId="ConnectionSourceSelector"
+                                  HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectionChanged="Source_Changed"
+                                  FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                        <Button x:Name="LatencyButton" Grid.Column="1" MinWidth="36" MinHeight="34" Padding="8,6"
+                                VerticalAlignment="Center" Click="Latency_Click" AutomationProperties.AutomationId="ConnectionLatencyButton"
+                                FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}">
+                            <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE945;" FontSize="16" Foreground="{StaticResource ConnectionFocusBrush}" />
+                        </Button>
+                    </Grid>
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="AutoTitle" Style="{StaticResource ConnectionLabelStyle}" />
+                        <ToggleSwitch x:Name="AutomaticToggle" AutomationProperties.AutomationId="ConnectionAutomaticRoute" Toggled="Automatic_Toggled"
+                                      FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                        <TextBlock x:Name="EffectiveRoute" Style="{StaticResource ConnectionHintStyle}" />
+                        <TextBlock x:Name="TestStatus" Style="{StaticResource ConnectionHintStyle}" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border x:Name="ProxyCard" Style="{StaticResource ConnectionCardStyle}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="ProxyTitle" Style="{StaticResource ConnectionLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="ProxyHint" Style="{StaticResource ConnectionHintStyle}" />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                        <RadioButton x:Name="DirectRadio" GroupName="LauncherProxyMode" AutomationProperties.AutomationId="ConnectionProxyDirect" Checked="ProxyMode_Checked"
+                                     FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                        <RadioButton x:Name="SystemRadio" GroupName="LauncherProxyMode" AutomationProperties.AutomationId="ConnectionProxySystem" Checked="ProxyMode_Checked"
+                                     FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                        <RadioButton x:Name="CustomRadio" GroupName="LauncherProxyMode" AutomationProperties.AutomationId="ConnectionProxyCustom" Checked="ProxyMode_Checked"
+                                     FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                    </StackPanel>
+                    <StackPanel x:Name="CustomPanel" Visibility="Collapsed" Spacing="7">
+                        <StackPanel.RenderTransform><TranslateTransform x:Name="CustomMotion" /></StackPanel.RenderTransform>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="ProtocolLabel" Style="{StaticResource ConnectionLabelStyle}" />
+                            <ComboBox x:Name="ProtocolSelector" HorizontalAlignment="Stretch" SelectionChanged="Protocol_Changed"
+                                      AutomationProperties.AutomationId="ConnectionProxyProtocol" AutomationProperties.LabeledBy="{Binding ElementName=ProtocolLabel}"
+                                      FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}">
+                                <ComboBoxItem Content="HTTP" /><ComboBoxItem Content="HTTPS" /><ComboBoxItem Content="SOCKS5" />
+                            </ComboBox>
+                        </StackPanel>
+                        <Grid x:Name="AddressGrid" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition x:Name="PortColumn" Width="116" /></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <StackPanel x:Name="HostField" Spacing="4">
+                                <TextBlock x:Name="HostLabel" Style="{StaticResource ConnectionLabelStyle}" />
+                                <TextBox x:Name="HostBox" AutomationProperties.AutomationId="ConnectionProxyHost" AutomationProperties.LabeledBy="{Binding ElementName=HostLabel}"
+                                         MaxLength="253" XYFocusKeyboardNavigation="Disabled" LostFocus="Address_LostFocus" TextChanged="Address_TextChanged"
+                                         FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                            </StackPanel>
+                            <StackPanel x:Name="PortField" Grid.Column="1" Spacing="4">
+                                <TextBlock x:Name="PortLabel" Style="{StaticResource ConnectionLabelStyle}" />
+                                <TextBox x:Name="PortBox" AutomationProperties.AutomationId="ConnectionProxyPort" AutomationProperties.LabeledBy="{Binding ElementName=PortLabel}"
+                                         MaxLength="5" XYFocusKeyboardNavigation="Disabled" LostFocus="Address_LostFocus" TextChanged="Address_TextChanged"
+                                         FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}">
+                                    <TextBox.InputScope>
+                                        <InputScope>
+                                            <InputScope.Names><InputScopeName NameValue="Number" /></InputScope.Names>
+                                        </InputScope>
+                                    </TextBox.InputScope>
+                                </TextBox>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="InvalidAddress" Style="{StaticResource ConnectionHintStyle}" Foreground="{StaticResource ConnectionFocusBrush}"
+                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <Border Height="1" Background="{StaticResource ConnectionLineBrush}" />
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="DownloadTitle" Style="{StaticResource ConnectionLabelStyle}" />
+                        <TextBlock x:Name="DownloadHint" Style="{StaticResource ConnectionHintStyle}" />
+                        <ToggleSwitch x:Name="DownloadToggle" AutomationProperties.AutomationId="ConnectionProxyDownloadToggle" Toggled="Download_Toggled"
+                                      FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="WebsiteTitle" Style="{StaticResource ConnectionLabelStyle}" />
+                        <TextBlock x:Name="WebsiteHint" Style="{StaticResource ConnectionHintStyle}" />
+                        <ToggleSwitch x:Name="WebsiteToggle" AutomationProperties.AutomationId="ConnectionProxyWebsiteToggle" Toggled="Website_Toggled"
+                                      FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
+                    </StackPanel>
+                    <TextBlock x:Name="SaveStatus" Style="{StaticResource ConnectionHintStyle}" Foreground="{StaticResource ConnectionFocusBrush}"
+                               Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

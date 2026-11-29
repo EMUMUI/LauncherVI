@@ -1,0 +1,13 @@
+{
+  "name": "launcher-vi-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone Node.js management console and configuration API for Launcher VI.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

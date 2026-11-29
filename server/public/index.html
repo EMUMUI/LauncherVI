@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fff7fa">
+  <title>LAUNCHER VI · 控制台</title>
+  <link rel="stylesheet" href="/console/app.css">
+  <script defer src="/console/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主内容</a>
+  <header class="topbar">
+    <a class="brand" href="/console" aria-label="Launcher VI 管理控制台">
+      <span class="brand-mark" aria-hidden="true">VI</span>
+      <span class="brand-copy"><strong>LAUNCHER</strong><small>MANAGEMENT CONSOLE</small></span>
+    </a>
+    <div class="topbar-meta">
+      <span class="connection-dot" aria-hidden="true"></span>
+      <span>管理控制台</span>
+      <button class="text-button" id="logoutButton" type="button" hidden>退出登录</button>
+    </div>
+  </header>
+
+  <main id="main" class="page-shell">
+    <section id="bootState" class="state-card" aria-live="polite">
+      <span class="eyebrow">LAUNCHER VI / CONSOLE</span>
+      <h1>正在连接配置空间</h1>
+      <p>正在确认当前管理会话。</p>
+      <span class="loader" aria-hidden="true"></span>
+    </section>
+
+    <section id="loginView" class="auth-view" hidden aria-labelledby="loginTitle">
+      <form class="auth-card" id="loginForm" method="post" action="/api/launcher/admin/session">
+        <div class="auth-card-heading">
+          <span class="mini-mark" aria-hidden="true">VI</span>
+          <div><span class="eyebrow">LAUNCHER VI</span><h1 id="loginTitle">管理登录</h1></div>
+        </div>
+        <label class="field field-label" for="adminKey">管理密钥<input id="adminKey" type="password" autocomplete="current-password" required maxlength="512"></label>
+        <button class="button primary full-width" id="loginSubmit" type="submit">登录</button>
+        <p class="inline-message" id="loginMessage" role="status" hidden></p>
+      </form>
+    </section>
+
+    <section id="disabledView" class="state-card disabled-card" hidden aria-labelledby="disabledTitle">
+      <span class="eyebrow">MANAGEMENT LOCKED</span>
+      <h1 id="disabledTitle">管理入口尚未启用</h1>
+      <p>服务没有配置管理密钥，因此当前仅开放访客配置读取。为安全起见，管理数据和写入功能均不可访问。</p>
+      <div class="setup-hint"><span class="setup-icon" aria-hidden="true">i</span><span>在服务环境中配置 <code>LAUNCHER_ADMIN_KEY</code>（至少 32 字节）并重启服务。</span></div>
+    </section>
+
+    <div id="editorView" hidden>
+      <section class="page-heading" aria-labelledby="pageTitle">
+        <div>
+          <span class="eyebrow">LAUNCHER VI</span>
+          <h1 id="pageTitle" tabindex="-1">启动器配置</h1>
+        </div>
+      </section>
+
+      <div class="savebar" role="region" aria-label="保存操作">
+        <div class="save-state" id="saveState" data-state="saved" role="status">
+          <span class="save-indicator" aria-hidden="true"></span>
+          <span id="saveStateText">配置已同步</span>
+        </div>
+        <div class="save-actions">
+          <button class="button quiet" id="reloadButton" type="button">重新载入</button>
+          <button class="button primary" id="saveButton" type="button" disabled>保存更改</button>
+        </div>
+      </div>
+
+      <div id="conflictNotice" class="notice conflict-notice" role="alert" hidden>
+        <div><strong>服务器上有新版本</strong><p>你的草稿未被覆盖。重新载入会丢弃草稿。</p></div>
+        <button class="button quiet" id="conflictReloadButton" type="button">载入服务器版本</button>
+      </div>
+      <div id="saveError" class="notice error-notice" role="alert" hidden></div>
+
+      <section class="panel" id="repositoriesPanel" aria-labelledby="repositoriesTitle">
+        <div class="panel-heading">
+          <div class="section-title-wrap"><span class="section-index" aria-hidden="true">01</span><h2 id="repositoriesTitle">仓库</h2></div>
+          <button class="button add-button" id="addRepositoryButton" type="button"><span aria-hidden="true">＋</span> 添加仓库</button>
+        </div>
+        <div class="entry-list" id="repositoryList"></div>
+        <p class="empty-hint" id="repositoryEmpty" hidden>暂无仓库</p>
+      </section>
+
+      <section class="panel" id="greetingsPanel" aria-labelledby="greetingsTitle">
+        <div class="panel-heading">
+          <div class="section-title-wrap"><span class="section-index" aria-hidden="true">02</span><h2 id="greetingsTitle">问候语</h2></div>
+          <button class="button add-button" id="addGreetingButton" type="button"><span aria-hidden="true">＋</span> 添加问候语</button>
+        </div>
+        <div class="entry-list" id="greetingList"></div>
+        <p class="empty-hint" id="greetingEmpty" hidden>暂无问候语</p>
+      </section>
+
+      <section class="panel background-panel" id="backgroundPanel" aria-labelledby="backgroundTitle">
+        <div class="panel-heading">
+          <div class="section-title-wrap"><span class="section-index" aria-hidden="true">03</span><h2 id="backgroundTitle">背景</h2></div>
+        </div>
+        <div class="background-layout">
+          <div class="background-fields">
+            <div class="field color-field">
+              <label class="field-label" for="backgroundColor">底色</label>
+              <div class="color-control"><input id="backgroundColorPicker" type="color" value="#fff7fa" aria-label="选择背景底色"><input id="backgroundColor" type="text" value="#FFF7FA" maxlength="7" spellcheck="false" autocomplete="off" aria-describedby="colorHelp"><span class="color-swatch" id="colorSwatch" aria-hidden="true"></span></div>
+              <span class="field-help" id="colorHelp">HEX 色值，例如 #FFF7FA</span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="backgroundImageUrl">背景图片 <span class="optional-label">可选</span></label>
+              <div class="image-input"><input id="backgroundImageUrl" type="url" inputmode="url" maxlength="2048" placeholder="https://…" autocomplete="off" spellcheck="false"><button id="previewImageButton" class="button quiet" type="button" disabled>预览图片</button></div>
+              <span id="previewStatus" class="field-help" role="status"></span>
+            </div>
+          </div>
+          <div class="preview-wrap">
+            <span class="preview-label">背景预览</span>
+            <div class="background-preview" id="backgroundPreview">
+              <img id="backgroundPreviewImage" alt="" referrerpolicy="no-referrer" hidden>
+              <div class="preview-content"><span class="preview-brand"><span>VI</span> LAUNCHER</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

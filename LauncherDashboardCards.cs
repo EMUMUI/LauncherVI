@@ -1,0 +1,226 @@
+using System.Globalization;
+using System.IO;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Microsoft.VisualBasic;
+
+namespace LauncherVI;
+
+public sealed record LauncherDashboardCardOptions(
+    bool ShowProjectProgress,
+    bool ShowNewsTimeline,
+    bool ShowEngineeringArchive)
+{
+    public static LauncherDashboardCardOptions Defaults { get; } = new(false, false, false);
+    public bool AnyEnabled => ShowProjectProgress || ShowNewsTimeline || ShowEngineeringArchive;
+}
+
+public sealed class LauncherDashboardCardsChangedEventArgs : EventArgs
+{
+    public LauncherDashboardCardOptions Options { get; }
+    public bool Saved { get; }
+
+    public LauncherDashboardCardsChangedEventArgs(LauncherDashboardCardOptions options, bool saved)
+    {
+        Options = options;
+        Saved = saved;
+    }
+}
+
+internal sealed record LauncherDashboardEvent(string Title, string? Date);
+
+internal sealed record LauncherDashboardCardsSnapshot(
+    bool IsStale,
+    decimal? ProgressScore,
+    string? FurthestMilestone,
+    int? RankedCount,
+    LauncherDashboardEvent? LatestNews,
+    int? ProjectCount,
+    int? ActiveThisWeek);
+
+internal static class LauncherDashboardCardsPreferences
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private sealed record StoredOptions(bool? ShowProjectProgress, bool? ShowNewsTimeline, bool? ShowEngineeringArchive);
+
+    internal static LauncherDashboardCardOptions Load(string? path = null)
+    {
+        try
+        {
+            using var file = File.OpenRead(path ?? FilePath());
+            if (file.Length > 2048 || JsonSerializer.Deserialize<StoredOptions>(file, Json) is not { } stored)
+                return LauncherDashboardCardOptions.Defaults;
+            return new LauncherDashboardCardOptions(stored.ShowProjectProgress ?? false,
+                stored.ShowNewsTimeline ?? false, stored.ShowEngineeringArchive ?? false);
+        }
+        catch (Exception error) when (IsPathError(error) || error is JsonException)
+        {
+            return LauncherDashboardCardOptions.Defaults;
+        }
+    }
+
+    internal static bool Save(LauncherDashboardCardOptions options, string? path = null)
+    {
+        string? temporaryPath = null;
+        try
+        {
+            var targetPath = path ?? FilePath();
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+            temporaryPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+            using (var file = new FileStream(temporaryPath, FileMode.CreateNew))
+                JsonSerializer.Serialize(file, options, Json);
+            File.Move(temporaryPath, targetPath, overwrite: true);
+            temporaryPath = null;
+            return true;
+        }
+        catch (Exception error) when (IsPathError(error))
+        {
+            return false;
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception error) when (IsPathError(error)) { }
+            }
+        }
+    }
+
+    private static string FilePath()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = string.IsNullOrWhiteSpace(local) ? AppContext.BaseDirectory : local;
+        return Path.Combine(root, "Ramirinko", "LauncherVI", "dashboard-cards.json");
+    }
+
+    private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException
+        or ArgumentException or NotSupportedException or System.Security.SecurityException;
+}
+
+internal static class LauncherDashboardCardsClient
+{
+    private const int MaximumPayloadBytes = 1_048_576;
+
+    internal static async Task<LauncherDashboardCardsSnapshot> FetchAsync(string language, CancellationToken cancellation)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        attempt.CancelAfter(TimeSpan.FromSeconds(8));
+        var origin = LauncherData.ServiceOrigin("LAUNCHER_SITE_ORIGIN", "https://vi.ramirinko.top");
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/dashboard"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        var data = await LauncherData.RequestAsync(request, MaximumPayloadBytes, attempt.Token).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 32 });
+        return Parse(document.RootElement, language);
+    }
+
+    internal static LauncherDashboardCardsSnapshot Parse(JsonElement root, string language)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            return Empty;
+
+        var progress = TryProperty(root, "progress", out var progressValue) && progressValue.ValueKind == JsonValueKind.Object
+            ? progressValue : default;
+        decimal? score = TryNumber(progress, "score", out var parsedScore) && parsedScore is >= 0 and <= 100
+            ? parsedScore : null;
+        var stage = ReadString(progress, "furthestMilestoneLabel", language);
+        if (string.IsNullOrWhiteSpace(stage))
+            stage = ReadString(progress, "leaderReachedLabel", language);
+        int? rankedCount = TryInt(progress, "rankedCount", out var parsedRankedCount) && parsedRankedCount <= 100_000
+            ? parsedRankedCount : null;
+
+        var stats = TryProperty(root, "stats", out var statsValue) && statsValue.ValueKind == JsonValueKind.Object
+            ? statsValue : default;
+        int? projectCount = TryInt(stats, "total", out var parsedProjectCount) && parsedProjectCount <= 100_000
+            ? parsedProjectCount : null;
+        if (projectCount is null && TryProperty(root, "projects", out var projects) && projects.ValueKind == JsonValueKind.Array)
+            projectCount = Math.Min(projects.GetArrayLength(), 100_000);
+        int? activeThisWeek = TryInt(stats, "activeWeek", out var parsedActive) && parsedActive <= 100_000 &&
+            (projectCount is null || parsedActive <= projectCount.Value) ? parsedActive : null;
+
+        bool isStale = TryProperty(root, "stale", out var staleValue) && staleValue.ValueKind == JsonValueKind.True;
+        var latestNews = ReadLatestNews(root, language);
+        return new LauncherDashboardCardsSnapshot(isStale, score, EmptyToNull(stage), rankedCount,
+            latestNews, projectCount, activeThisWeek);
+    }
+
+    private static LauncherDashboardEvent? ReadLatestNews(JsonElement root, string language)
+    {
+        if (!TryProperty(root, "timeline", out var timeline) || timeline.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var entries = new List<(bool Editorial, DateTimeOffset Date, LauncherDashboardEvent Event)>();
+        foreach (var entry in timeline.EnumerateArray().Take(400))
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+                continue;
+            var title = ReadString(entry, "title", language);
+            if (string.IsNullOrWhiteSpace(title))
+                continue;
+            var rawDate = ReadString(entry, "date", language);
+            var parsedDate = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date)
+                ? date : DateTimeOffset.MinValue;
+            var kind = ReadString(entry, "kind", language);
+            entries.Add((string.Equals(kind, "milestone", StringComparison.OrdinalIgnoreCase), parsedDate,
+                new LauncherDashboardEvent(title, EmptyToNull(rawDate))));
+        }
+
+        var editorial = entries.Where(item => item.Editorial).ToArray();
+        IEnumerable<(bool Editorial, DateTimeOffset Date, LauncherDashboardEvent Event)> selected =
+            editorial.Length > 0 ? editorial : entries;
+        return selected.OrderByDescending(item => item.Date).Select(item => item.Event).FirstOrDefault();
+    }
+
+    private static string? ReadString(JsonElement element, string property, string language)
+    {
+        if (TryProperty(element, "translations", out var translations) && translations.ValueKind == JsonValueKind.Object)
+        {
+            var languageKeys = language switch
+            {
+                "zh-Hant" => new[] { "zh-Hant", "zh-TW", "zh-CN" },
+                "en" => new[] { "en", "zh-CN" },
+                "ja" => new[] { "ja", "zh-CN" },
+                _ => new[] { "zh-CN" }
+            };
+            foreach (var key in languageKeys)
+            {
+                if (TryProperty(translations, key, out var localized) && localized.ValueKind == JsonValueKind.Object &&
+                    TryProperty(localized, property, out var translated) && translated.ValueKind == JsonValueKind.String)
+                    return TranslateChinese(translated.GetString() ?? string.Empty, language);
+            }
+        }
+        return TryProperty(element, property, out var value) && value.ValueKind == JsonValueKind.String
+            ? TranslateChinese(value.GetString() ?? string.Empty, language) : null;
+    }
+
+    private static bool TryNumber(JsonElement element, string property, out decimal number)
+    {
+        number = 0;
+        return TryProperty(element, property, out var value) && value.ValueKind == JsonValueKind.Number &&
+               value.TryGetDecimal(out number);
+    }
+
+    private static bool TryInt(JsonElement element, string property, out int number)
+    {
+        number = 0;
+        return TryProperty(element, property, out var value) && value.ValueKind == JsonValueKind.Number &&
+               value.TryGetInt32(out number) && number >= 0;
+    }
+
+    private static bool TryProperty(JsonElement element, string property, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+            return element.TryGetProperty(property, out value);
+        value = default;
+        return false;
+    }
+
+    private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string TranslateChinese(string value, string language) => language == "zh-Hant"
+        ? Strings.StrConv(value, VbStrConv.TraditionalChinese, 0x0404) ?? value
+        : value;
+
+    private static LauncherDashboardCardsSnapshot Empty { get; } = new(false, null, null, null, null, null, null);
+}

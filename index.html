@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0e151d"><title>Launcher VI · v0.1.0-alpha.1</title><link rel="stylesheet" href="styles.css"><script src="app.js" defer></script></head>
+<body><main class="launcher" id="launcher">
+<header class="titlebar"><div class="titlebar-inner"><div class="title"><strong>Launcher VI</strong><span>v0.1.0-alpha.1</span></div></div></header>
+<section class="stage" aria-label="Launcher VI 主界面"><div class="watermark" aria-hidden="true">VI</div>
+<section class="account-panel" aria-label="账户与在线人数"><div class="account-name">ramirinko账号</div><div class="account-status"><span class="avatar-ring" aria-hidden="true">R</span><span class="online"><i></i>在线人数 <b>—</b></span></div></section>
+<section class="control-panel" id="launcher-controls" aria-label="游戏启动控件"><label class="repo-select-wrap" for="repo-choice"><span class="repo-label">游戏仓库</span><select id="repo-choice" data-focus-control aria-label="选择游戏仓库"><option value="">选择游戏仓库</option><option value="rockstar">Rockstar Games</option><option value="steam">Steam</option><option value="epic">Epic Games</option></select><span class="select-caret" aria-hidden="true">&#xE70D;</span></label>
+<div class="settings-control"><span>设置</span><button class="settings-button focusable" data-focus-control aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><span class="gear-glyph" aria-hidden="true">&#xE713;</span></button></div>
+<button class="action-button launch-button focusable" id="launch-button" data-focus-control><span>启动游戏</span><small id="launch-hint">选择仓库后继续</small></button><button class="action-button directory-button focusable" data-focus-control aria-label="选择游戏目录"><span>目</span><span>录</span></button>
+</section>
+<div class="concept-label"><i></i>界面概念 · 未连接游戏或在线服务</div>
+</section>
+</main>
+<input type="file" id="directory-picker" webkitdirectory multiple hidden><div class="settings-popover" id="settings-popover" role="dialog" aria-label="设置" hidden><div class="popover-head"><b>设置</b><button class="popover-close" aria-label="关闭设置">&#xE8BB;</button></div><label class="preference-row"><span><b>减少动态效果</b><small>保留方向键焦点反馈</small></span><button class="switch" role="switch" aria-checked="false" aria-label="减少动态效果"></button></label><div class="popover-foot">Launcher VI · 纯前端概念预览</div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body></html>

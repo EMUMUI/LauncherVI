@@ -1,0 +1,213 @@
+using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+
+namespace LauncherVI;
+
+public sealed partial class MainWindow
+{
+    private Uri? _authorizationPage;
+    private Uri? _openingAuthorizationPage;
+    private bool _personalCenterOpening;
+
+    private static readonly string[] RankIds = ["owner", "admin", "moderator", "sponsor", "star-scout", "vice-city"];
+
+    private async void AccountActionRequested(object? sender, EventArgs args)
+    {
+        if (_closed)
+            return;
+        if (_signIn is not null)
+        {
+            _signIn.Cancel();
+            return;
+        }
+        if (_account is not null)
+        {
+            _account = null;
+            _accountAvatar = null;
+            _accountStatus = null;
+            ApplyAppearance();
+            UpdateAccountDisplay();
+            if (!_closed)
+                ShowLauncherNotice(_text.Get("accountSignOut"), _text.Get("guest"));
+            return;
+        }
+
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token, timeout.Token);
+        var signInToken = cancellation.Token;
+        var dispatcher = DispatcherQueue;
+        _signIn = attempt;
+        _accountStatus = "accountConnecting";
+        UpdateAccountDisplay();
+        try
+        {
+            var account = await LauncherAccountClient.SignInAsync(_text.Language, _text.Get("accountReturn"),
+                _text.Get("accountReturnOpen"), signInToken, uri =>
+            {
+                // The network continuation can run off-thread; the page and WinRT launcher cannot.
+                if (!dispatcher.TryEnqueue(() =>
+                {
+                    if (_closed || signInToken.IsCancellationRequested || !ReferenceEquals(_signIn, attempt))
+                        return;
+                    _authorizationPage = uri;
+                    _accountStatus = "accountWaiting";
+                    UpdateAccountDisplay();
+                    PreferencesPane.SetAuthorizationPageReady(true);
+                    _ = OpenPendingAuthorizationPageAsync(uri);
+                }))
+                    throw new InvalidOperationException("The launcher dispatcher is shutting down.");
+            });
+            signInToken.ThrowIfCancellationRequested();
+
+            var avatar = await ReadAccountAvatarAsync(account.Avatar);
+            signInToken.ThrowIfCancellationRequested();
+            _accountAvatar = avatar;
+            _account = account;
+            _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
+            ApplyAppearance();
+            var nickname = string.IsNullOrWhiteSpace(account.Nickname) ? _text.Get("accountNoNickname") : account.Nickname;
+            if (!_closed)
+                ShowLauncherNotice(_text.Get("account"), $"{_text.Get("accountNickname")}: {nickname}");
+        }
+        catch (LauncherAuthorizationDeniedException)
+        {
+            _accountStatus = "accountDenied";
+            if (!_closed)
+                ShowLauncherNotice(_text.Get("account"), _text.Get("accountDenied"));
+        }
+        catch (OperationCanceledException)
+        {
+            _ = LauncherAccountClient.RevokeAsync();
+            _accountStatus = timeout.IsCancellationRequested && !attempt.IsCancellationRequested ? "accountTimedOut" : null;
+            if (timeout.IsCancellationRequested && !attempt.IsCancellationRequested)
+                if (!_closed)
+                    ShowLauncherNotice(_text.Get("account"), _text.Get("accountTimedOut"));
+        }
+        catch (Exception error) when (error is LauncherAuthorizationFailedException or LauncherAuthorizationUnavailableException
+            or HttpRequestException or IOException or SocketException or JsonException or InvalidDataException
+            or Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            _accountStatus = error is TimeoutException ? "accountTimedOut" : "accountUnavailable";
+            if (!_closed)
+                ShowLauncherNotice(_text.Get("account"), _text.Get(_accountStatus));
+        }
+        finally
+        {
+            _signIn = null;
+            _authorizationPage = null;
+            if (!_closed)
+            {
+                PreferencesPane.SetAuthorizationPageReady(false);
+                UpdateAccountDisplay();
+            }
+        }
+    }
+
+    private async void AuthorizationPageRequested(object? sender, EventArgs args)
+    {
+        if (_authorizationPage is { } uri)
+            await OpenPendingAuthorizationPageAsync(uri);
+    }
+
+    private async Task OpenPendingAuthorizationPageAsync(Uri uri)
+    {
+        if (_closed || _signIn is not { IsCancellationRequested: false } || ReferenceEquals(_openingAuthorizationPage, uri))
+            return;
+
+        _openingAuthorizationPage = uri;
+        bool opened;
+        try
+        {
+            opened = await LauncherAccountClient.OpenAuthorizationPageAsync(uri);
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or UnauthorizedAccessException or COMException or OperationCanceledException)
+        {
+            opened = false;
+        }
+        finally
+        {
+            if (ReferenceEquals(_openingAuthorizationPage, uri))
+                _openingAuthorizationPage = null;
+        }
+
+        if (_closed || !ReferenceEquals(_authorizationPage, uri) || _signIn is not { IsCancellationRequested: false })
+            return;
+        string status = opened ? "accountWaiting" : "accountOpenFailed";
+        if (_accountStatus != status)
+        {
+            _accountStatus = status;
+            UpdateAccountDisplay();
+        }
+    }
+
+    private async Task OpenPersonalCenterAsync()
+    {
+        if (_closed || _account is not { } account || _personalCenterOpening)
+            return;
+
+        _personalCenterOpening = true;
+        try
+        {
+            Uri uri = await LauncherAccountClient.GetPersonalCenterUriAsync(_text.Language, _lifetime.Token);
+            if (!_closed && _account?.Uid == account.Uid && !await LauncherAccountClient.OpenAuthorizationPageAsync(uri) && !_closed)
+                ShowLauncherNotice(_text.Get("accountMenuPersonalCenter"), _text.Get("accountOpenFailed"));
+        }
+        catch (OperationCanceledException) when (_closed) { }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or UnauthorizedAccessException or COMException or OperationCanceledException)
+        {
+            if (!_closed)
+                ShowLauncherNotice(_text.Get("accountMenuPersonalCenter"), _text.Get("accountOpenFailed"));
+        }
+        finally
+        {
+            _personalCenterOpening = false;
+        }
+    }
+
+
+    private void UpdateAccountDisplay()
+    {
+        string? nickname = _account is null ? null : string.IsNullOrWhiteSpace(_account.Nickname)
+            ? _text.Get("accountNoNickname") : _account.Nickname;
+
+        var nextName = nickname ?? string.Empty;
+        GreetingIdentity.Visibility = nickname is null ? Visibility.Collapsed : Visibility.Visible;
+        bool badgesChanged = RefreshNicknameRankBadges();
+        UpdateGreetingProfile(nickname, _account?.Uid);
+        bool changed = NicknameText.Text != nextName || badgesChanged;
+        NicknameText.Text = nextName;
+        if (nickname is not null && changed && NicknameText.IsLoaded && !_reduceMotion)
+            AnimateEntrance(GreetingIdentity, TimeSpan.Zero);
+
+        PreferencesPane.SetAccountDanmakuStyle(_account?.DanmakuStyle);
+        PreferencesPane.SetAccountDetails(nickname, _account?.Username, _account?.Uid.ToString(CultureInfo.InvariantCulture),
+            _accountAvatar, _signIn is not null, LauncherAccountClient.CanEditPreferences, _accountStatus);
+    }
+
+    private static async Task<ImageSource?> ReadAccountAvatarAsync(string? data)
+    {
+        const string prefix = "data:image/png;base64,";
+        const int maxBytes = 72 * 1024;
+        if (data is null || data.Length > prefix.Length + ((maxBytes + 2) / 3 * 4) ||
+            !data.StartsWith(prefix, StringComparison.Ordinal))
+            return null;
+
+        byte[] png = new byte[maxBytes];
+        if (!Convert.TryFromBase64Chars(data.AsSpan(prefix.Length), png, out int count) || count < 24 ||
+            BinaryPrimitives.ReadUInt64BigEndian(png) != 0x89504E470D0A1A0A ||
+            !png.AsSpan(12, 4).SequenceEqual("IHDR"u8) ||
+            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != 128 ||
+            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != 128)
+            return null;
+        return await DecodeImageAsync(png[..count], 128);
+    }
+}

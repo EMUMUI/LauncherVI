@@ -1,0 +1,212 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Launcher VI Agent API",
+    "version": "1.0.0",
+    "description": "Local candidate; not deployed. Machine tokens never share browser sessions. No activation or signing endpoint."
+  },
+  "servers": [
+    {
+      "url": "https://launcher.ramirinko.top"
+    }
+  ],
+  "security": [
+    {
+      "AgentToken": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "AgentToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Scoped, expiring lvi_ token. Authorization header only; no Origin/Cookie."
+      }
+    }
+  },
+  "paths": {
+    "/api/launcher/agent/v1/repositories": {
+      "get": {
+        "summary": "Read ordered repositories",
+        "responses": {
+          "200": {
+            "description": "Repository list with ETag"
+          },
+          "401": {
+            "description": "Missing or expired token"
+          },
+          "403": {
+            "description": "Missing scope"
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace ordered repositories (repositories:write)",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repositories"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "repositories": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name",
+                        "url",
+                        "enabled"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved with new ETag"
+          },
+          "412": {
+            "description": "Version conflict"
+          },
+          "428": {
+            "description": "If-Match required"
+          }
+        }
+      }
+    },
+    "/api/launcher/agent/v1/updates": {
+      "get": {
+        "summary": "Read-only publisher status; not live node health",
+        "responses": {
+          "200": {
+            "description": "External signed publisher status; activation is not exposed"
+          }
+        }
+      }
+    },
+    "/api/launcher/agent/v1/notes": {
+      "get": {
+        "summary": "Read drafts and published notes (notes:read)",
+        "responses": {
+          "200": {
+            "description": "Versioned note list with ETag"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save a draft only (notes:draft); cannot publish",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "version",
+                  "text"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "object",
+                    "required": [
+                      "zh-CN",
+                      "zh-Hant",
+                      "en",
+                      "ja"
+                    ],
+                    "properties": {
+                      "zh-CN": {
+                        "type": "string"
+                      },
+                      "zh-Hant": {
+                        "type": "string"
+                      },
+                      "en": {
+                        "type": "string"
+                      },
+                      "ja": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved draft with ETag"
+          },
+          "412": {
+            "description": "Version conflict"
+          }
+        }
+      }
+    },
+    "/api/launcher/notes": {
+      "get": {
+        "security": [],
+        "summary": "Public published-only multilingual feed; desktop subscription is not wired",
+        "responses": {
+          "200": {
+            "description": "Published notes and ETag"
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "nodes": {
+    "hong-kong": {
+      "sshAlias": "<operator-configured-ssh-alias>",
+      "feedRoot": "<dedicated-absolute-feed-root>",
+      "healthLatestUrl": "https://<approved-host>/api/launcher/updates/stable/latest",
+      "baselineManifestSha256": "<sha256-of-live-stable-latest-json>"
+    },
+    "mainland": {
+      "sshAlias": "<operator-configured-ssh-alias>",
+      "feedRoot": "<dedicated-absolute-feed-root>",
+      "healthLatestUrl": "https://<approved-host>/api/launcher/updates/stable/latest",
+      "baselineManifestSha256": "<sha256-of-live-stable-latest-json>"
+    }
+  }
+}

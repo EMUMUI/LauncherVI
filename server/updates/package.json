@@ -1,0 +1,7 @@
+{
+  "name": "launchervi-update-feed",
+  "private": true,
+  "version": "1.0.0",
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test test/*.test.js", "start": "node server.js" }
+}

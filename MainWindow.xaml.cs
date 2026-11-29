@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
+using Windows.UI.ViewManagement;
+using VirtualKey = Windows.System.VirtualKey;
+
+namespace LauncherVI;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly List<Control> _spatialControls = new();
+    private readonly LauncherText _text = new(CultureInfo.CurrentUICulture);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly DispatcherQueueTimer _greetingTimer;
+    private LauncherConfiguration _configuration = LauncherConfiguration.BuiltIn();
+    private LauncherAccount? _account;
+    private ImageSource? _accountAvatar;
+    private CancellationTokenSource? _signIn;
+    private string? _accountStatus;
+    private readonly bool _reduceMotion = !new UISettings().AnimationsEnabled;
+    private bool _compactLayout;
+    private bool _closed;
+    private bool _usesFallbackCaption;
+    private int _captionDragWidth;
+    private int _captionDragHeight;
+    private int _captionTopResizeInset;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Title = $"Launcher VI · v{LauncherBuildInfo.DisplayVersion}";
+        VersionBadgeText.Text = "v" + LauncherBuildInfo.DisplayVersion;
+        ConfigureNativeTitleBar();
+        ConfigureSpatialNavigation();
+        InitializeLabels();
+        InitializeAvatarMenu();
+        ShowGreetingPresence(null, loading: true);
+        InitializeAppearance();
+        ApplyConfiguration(_configuration);
+        UpdateAccountDisplay();
+        PreferencesPane.AccountActionRequested += AccountActionRequested;
+        PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
+        PreferencesPane.AccountPreferencesSignOutRequested += (_, _) => AccountPreferencesSignedOut();
+        PreferencesPane.AccountPreferencesSaveRequested += AccountPreferencesSaveRequested;
+        PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
+        PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
+        PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
+        PreferencesPane.Dismissed += (_, _) => SetMainInteractive(true);
+        InitializeUpdateSupport();
+        _greetingTimer = DispatcherQueue.CreateTimer();
+        _greetingTimer.Interval = TimeSpan.FromSeconds(30);
+        _greetingTimer.Tick += (_, _) =>
+        {
+            UpdateGreeting();
+            _ = RefreshGreetingPresenceAsync();
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            PreferencesPane.CancelPendingConnectionProbe();
+            _ = LauncherAccountClient.RevokeAsync();
+            if (Root.XamlRoot is { } root)
+                root.Changed -= ContentRoot_Changed;
+            DisposeAppearance();
+            DisposeUpdateSupport();
+            _infoWindowClient.Dispose();
+            _greetingTimer.Stop();
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+        };
+        ApplyWindowRatio();
+        Root.Loaded += Root_Loaded;
+        Root.SizeChanged += (_, args) => VersionBadge.Visibility = args.NewSize.Width >= 380 ? Visibility.Visible : Visibility.Collapsed;
+        ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
+        ControlPanel.Loaded += (_, _) => UpdateFocusTargets();
+        ControlPanel.SizeChanged += (_, _) => UpdateFocusTargets();
+    }
+
+    private void ConfigureNativeTitleBar()
+    {
+        TitleBar.Loaded += (_, _) => UpdateCaptionInset();
+        TitleBar.SizeChanged += (_, _) => UpdateCaptionInset();
+        FallbackCaptionButtons.SizeChanged += (_, _) => UpdateCaptionInset();
+        AutomationProperties.SetName(FallbackMinimizeButton, _text.Get("captionMinimize"));
+        AutomationProperties.SetName(FallbackCloseButton, _text.Get("close"));
+        ToolTipService.SetToolTip(FallbackMinimizeButton, _text.Get("captionMinimize"));
+        ToolTipService.SetToolTip(FallbackCloseButton, _text.Get("close"));
+    }
+
+    partial void OnMaximizeAllowedChanged(bool allowed)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter)
+            return;
+
+        // IsMaximizable disables the system control but can leave its slot drawn.
+        // Remove the system caption entirely on incompatible monitors.
+        _usesFallbackCaption = !allowed;
+        if (!allowed)
+        {
+            if (ExtendsContentIntoTitleBar)
+            {
+                SetTitleBar(null);
+                ExtendsContentIntoTitleBar = false;
+            }
+            presenter.SetBorderAndTitleBar(true, false);
+            TitleBarContainer.Visibility = Visibility.Visible;
+            FallbackCaptionButtons.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FallbackCaptionButtons.Visibility = Visibility.Collapsed;
+            presenter.SetBorderAndTitleBar(true, true);
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                TitleBarContainer.Visibility = Visibility.Visible;
+                ExtendsContentIntoTitleBar = true;
+                SetTitleBar(TitleBar);
+                AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+                SetCaptionColors();
+            }
+            else
+            {
+                TitleBarContainer.Visibility = Visibility.Collapsed;
+            }
+        }
+        UpdateCaptionInset();
+    }
+
+    private void UpdateCaptionInset()
+    {
+        if (TitleBar.XamlRoot is not { } root || root.RasterizationScale <= 0)
+            return;
+
+        double scale = root.RasterizationScale;
+        CaptionInset.Width = new GridLength(ExtendsContentIntoTitleBar ? AppWindow.TitleBar.RightInset / scale : 0);
+        _captionDragWidth = (int)((TitleBar.ActualWidth - FallbackCaptionButtons.ActualWidth) * scale);
+        _captionDragHeight = (int)(TitleBar.ActualHeight * scale);
+        _captionTopResizeInset = (int)Math.Ceiling(5 * scale);
+    }
+
+    private void FallbackMinimize_Click(object sender, RoutedEventArgs args)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+            presenter.Minimize();
+    }
+
+    private void FallbackClose_Click(object sender, RoutedEventArgs args) => Close();
+
+    private nint HitTestFallbackCaption(uint message, nint coordinates, nint hit)
+    {
+        const uint nonClientHitTest = 0x0084;
+        const int client = 1, topResize = 12, caption = 2;
+        if (!_usesFallbackCaption || message != nonClientHitTest || hit != client || _captionDragWidth <= 0)
+            return hit;
+
+        var point = new CaptionPoint { X = unchecked((short)(long)coordinates), Y = unchecked((short)((long)coordinates >> 16)) };
+        if (!ScreenToClient(_appearanceHwnd, ref point) || point.X < 0 || point.X >= _captionDragWidth || point.Y < 0)
+            return hit;
+
+        if (point.Y < _captionTopResizeInset)
+            return topResize;
+        return point.Y < _captionDragHeight ? caption : hit;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CaptionPoint { public int X, Y; }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(nint hwnd, ref CaptionPoint point);
+
+    private void ResizeScaledContent(double width, double height)
+    {
+        if (width <= 0 || height <= 0)
+            return;
+
+        // The native viewport is fixed by the window. Change the layout space
+        // before WinUI scales it, so scrolling and directional focus still fit.
+        // WinUI already follows the monitor DPI. An explicit percentage replaces
+        // that factor rather than multiplying it (125% on a 150% monitor is 125%).
+        double scale = _appearance.UiScale is int percent ? percent / 100d : 1d;
+        ScaledContent.Width = width / scale;
+        ScaledContent.Height = height / scale;
+        UpdateLayoutWidth(ScaledContent.Width);
+    }
+
+    private void UpdateLayoutWidth(double width)
+    {
+        const double compactBreakpoint = 600;
+        bool compact = width < compactBreakpoint;
+        if (_compactLayout == compact)
+            return;
+
+        _compactLayout = compact;
+        BottomDock.Margin = compact ? new Thickness(18, 0, 18, 18) : new Thickness(31, 0, 33, 28);
+        BottomDock.ColumnSpacing = compact ? 0 : 14;
+        Grid.SetRow(ControlPanel, compact ? 0 : 1);
+        Grid.SetColumn(ControlPanel, compact ? 0 : 1);
+        Grid.SetColumnSpan(ControlPanel, compact ? 2 : 1);
+        Grid.SetColumnSpan(GreetingPanel, compact ? 2 : 1);
+        ControlPanel.Width = compact ? double.NaN : ControlPanel.MaxWidth;
+        ControlPanel.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs args)
+    {
+        Root.Loaded -= Root_Loaded;
+        if (Root.XamlRoot is { } xamlRoot)
+            xamlRoot.Changed += ContentRoot_Changed;
+        ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
+        LaunchButton.Focus(FocusState.Keyboard);
+        _greetingTimer.Start();
+        _ = RefreshGreetingPresenceAsync();
+        _ = RefreshConfigurationAsync(_lifetime.Token);
+        _ = ReportUpdateHealthIfRequestedAsync();
+        _ = RefreshDashboardCardsAsync();
+
+        if (_reduceMotion)
+        {
+            TitleBarContent.Opacity = 1;
+            GreetingPanel.Opacity = 1;
+            ControlPanel.Opacity = 1;
+        }
+        else
+        {
+            AnimateEntrance(TitleBarContent, TimeSpan.Zero);
+            AnimateEntrance(GreetingPanel, TimeSpan.FromMilliseconds(80));
+            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(140));
+        }
+        UpdateFocusTargets();
+        UpdateCaptionInset();
+    }
+
+    private void ContentRoot_Changed(XamlRoot root, XamlRootChangedEventArgs args)
+    {
+        if (_closed)
+            return;
+
+        ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
+        UpdateCaptionInset();
+    }
+
+    private static void AnimateEntrance(FrameworkElement element, TimeSpan delay)
+    {
+        var translation = new TranslateTransform { Y = 9 };
+        element.RenderTransform = translation;
+        var storyboard = new Storyboard();
+        var opacity = new DoubleAnimation { From = 0, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(380), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        Storyboard.SetTarget(opacity, element);
+        Storyboard.SetTargetProperty(opacity, "Opacity");
+        storyboard.Children.Add(opacity);
+        var movement = new DoubleAnimation { From = 9, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(460), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        Storyboard.SetTarget(movement, translation);
+        Storyboard.SetTargetProperty(movement, "Y");
+        storyboard.Children.Add(movement);
+        storyboard.Begin();
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (PreferencesPane.IsOpen)
+            return;
+        SetMainInteractive(false);
+        PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get);
+    }
+
+    private void SetMainInteractive(bool enabled)
+    {
+        Stage.IsHitTestVisible = enabled;
+        foreach (Control control in _spatialControls)
+            control.IsTabStop = enabled;
+    }
+
+    private void ConfigureSpatialNavigation()
+    {
+        _spatialControls.AddRange(new Control[]
+        {
+            GreetingAvatarButton, RepositoryComboBox, SettingsButton, LaunchButton, MoreButton
+        });
+        Stage.PreviewKeyDown += SpatialControl_PreviewKeyDown;
+        foreach (Control control in _spatialControls)
+        {
+            control.GotFocus += FocusControl_GotFocus;
+            control.LostFocus += FocusControl_LostFocus;
+        }
+    }
+
+    private void UpdateFocusTargets()
+    {
+        if (!ControlPanel.IsLoaded || !GreetingAvatarButton.IsLoaded)
+            return;
+
+        foreach (Control source in _spatialControls)
+        {
+            SetDirectionalTarget(source, FocusNavigationDirection.Left);
+            SetDirectionalTarget(source, FocusNavigationDirection.Right);
+            SetDirectionalTarget(source, FocusNavigationDirection.Up);
+            SetDirectionalTarget(source, FocusNavigationDirection.Down);
+        }
+    }
+
+    private void SetDirectionalTarget(Control source, FocusNavigationDirection direction)
+    {
+        Control? candidate = FindSpatialNeighbor(source, direction);
+        switch (direction)
+        {
+            case FocusNavigationDirection.Left: source.XYFocusLeft = candidate; break;
+            case FocusNavigationDirection.Right: source.XYFocusRight = candidate; break;
+            case FocusNavigationDirection.Up: source.XYFocusUp = candidate; break;
+            case FocusNavigationDirection.Down: source.XYFocusDown = candidate; break;
+        }
+    }
+
+    private Control? FindSpatialNeighbor(Control source, FocusNavigationDirection direction)
+    {
+        // The avatar is linked to the left edge of the launch controls without changing their vertical routes.
+        if (ReferenceEquals(source, GreetingAvatarButton))
+            return direction == FocusNavigationDirection.Right ? SettingsButton : null;
+        if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
+            return GreetingAvatarButton;
+
+        // Moving down from the wide repository selector should land on the primary action.
+        if (ReferenceEquals(source, RepositoryComboBox) && direction == FocusNavigationDirection.Down)
+            return LaunchButton;
+
+        Point sourceCenter = GetCenter(source);
+        Vector2 forward = direction switch
+        {
+            FocusNavigationDirection.Left => new Vector2(-1, 0),
+            FocusNavigationDirection.Right => new Vector2(1, 0),
+            FocusNavigationDirection.Up => new Vector2(0, -1),
+            _ => new Vector2(0, 1)
+        };
+
+        Control? nearest = null;
+        double bestScore = double.MaxValue;
+        foreach (Control candidate in _spatialControls)
+        {
+            if (ReferenceEquals(candidate, source) || ReferenceEquals(candidate, GreetingAvatarButton) || !candidate.IsEnabled || !candidate.IsLoaded)
+                continue;
+
+            Point center = GetCenter(candidate);
+            double dx = center.X - sourceCenter.X;
+            double dy = center.Y - sourceCenter.Y;
+            double forwardDistance = dx * forward.X + dy * forward.Y;
+            if (forwardDistance <= 2)
+                continue;
+
+            double lateralDistance = Math.Abs(dx * forward.Y - dy * forward.X);
+            double score = forwardDistance + (1.65 * lateralDistance) + (lateralDistance * lateralDistance / (forwardDistance + 1));
+            if (score >= bestScore)
+                continue;
+            bestScore = score;
+            nearest = candidate;
+        }
+        return nearest;
+    }
+
+    private Point GetCenter(FrameworkElement element)
+    {
+        GeneralTransform transform = element.TransformToVisual(ControlPanel);
+        return transform.TransformPoint(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+    }
+
+    private void SpatialControl_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || PreferencesPane.IsOpen || RepositoryComboBox.IsDropDownOpen || args.KeyStatus.IsMenuKeyDown)
+            return;
+
+        FocusNavigationDirection? direction = args.Key switch
+        {
+            VirtualKey.Left => FocusNavigationDirection.Left,
+            VirtualKey.Right => FocusNavigationDirection.Right,
+            VirtualKey.Up => FocusNavigationDirection.Up,
+            VirtualKey.Down => FocusNavigationDirection.Down,
+            _ => null
+        };
+        if (direction is null || FocusManager.GetFocusedElement(Root.XamlRoot) is not Control focused
+            || !_spatialControls.Contains(focused))
+            return;
+
+        // Consume arrows even at the edge so a closed ComboBox cannot change its selection.
+        args.Handled = true;
+        FindSpatialNeighbor(focused, direction.Value)?.Focus(FocusState.Keyboard);
+    }
+
+    private void FocusControl_GotFocus(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement element)
+            return;
+
+        if (!_reduceMotion)
+            AnimateFocus(element, 1.035, TimeSpan.FromMilliseconds(230));
+    }
+
+    private void FocusControl_LostFocus(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement element && !_reduceMotion)
+            AnimateFocus(element, 1.0, TimeSpan.FromMilliseconds(190));
+    }
+
+    private static void AnimateFocus(FrameworkElement element, double targetScale, TimeSpan duration)
+    {
+        if (element.RenderTransform is not ScaleTransform scale)
+            return;
+
+        static SplineDoubleKeyFrame CreateFrame(double value, KeyTime time) => new()
+        {
+            Value = value,
+            KeyTime = time,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0.22, 1), ControlPoint2 = new Point(0.36, 1) }
+        };
+
+        var xAnimation = new DoubleAnimationUsingKeyFrames();
+        xAnimation.KeyFrames.Add(CreateFrame(targetScale, KeyTime.FromTimeSpan(duration)));
+        Storyboard.SetTarget(xAnimation, scale);
+        Storyboard.SetTargetProperty(xAnimation, "ScaleX");
+
+        var yAnimation = new DoubleAnimationUsingKeyFrames();
+        yAnimation.KeyFrames.Add(CreateFrame(targetScale, KeyTime.FromTimeSpan(duration)));
+        Storyboard.SetTarget(yAnimation, scale);
+        Storyboard.SetTargetProperty(yAnimation, "ScaleY");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(xAnimation);
+        storyboard.Children.Add(yAnimation);
+        storyboard.Begin();
+    }
+
+    private void RepositoryComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) => UpdateLaunchHint();
+
+    private async void LaunchButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (PreferencesPane.IsOpen)
+            return;
+        if (RepositoryComboBox.SelectedItem is null)
+        {
+            RepositoryComboBox.Focus(FocusState.Keyboard);
+            RepositoryComboBox.IsDropDownOpen = true;
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            RequestedTheme = Root.RequestedTheme,
+            CornerRadius = new CornerRadius(_appearance.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0),
+            Title = _text.Get("launch"),
+            Content = _text.Get("launchPreview"),
+            CloseButtonText = _text.Get("close"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        await dialog.ShowAsync();
+    }
+}

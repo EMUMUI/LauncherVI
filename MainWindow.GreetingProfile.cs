@@ -1,0 +1,110 @@
+using System.Globalization;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+
+namespace LauncherVI;
+
+public sealed partial class MainWindow
+{
+    // One random ID per launcher run; neither the account nor the machine identifies this session.
+    private readonly Guid _greetingTrafficPageId = Guid.NewGuid();
+    private bool _greetingProfileHasIdentity;
+    private bool _greetingPresenceInFlight;
+    private Storyboard? _greetingProfileTransition;
+
+    private void UpdateGreetingProfile(string? nickname, long? uid)
+    {
+        bool hasIdentity = nickname is not null && uid is > 0;
+        GreetingAvatar.ProfilePicture = hasIdentity ? _accountAvatar : null;
+        GreetingAvatar.DisplayName = hasIdentity ? nickname! : string.Empty;
+        GreetingAvatar.Initials = hasIdentity ? StringInfo.GetNextTextElement(nickname!) : string.Empty;
+        GreetingUidText.Text = hasIdentity
+            ? string.Format(CultureInfo.CurrentCulture, _text.Get("greetingUid"), uid!.Value.ToString(CultureInfo.InvariantCulture))
+            : _text.Get("greetingSignedOut");
+
+        if (_greetingProfileHasIdentity == hasIdentity)
+            return;
+
+        _greetingProfileHasIdentity = hasIdentity;
+        if (_reduceMotion || !GreetingProfileRow.IsLoaded)
+            return;
+
+        // Fade in the replacement content without retaining the old account details or moving the online count.
+        _greetingProfileTransition?.Stop();
+        var storyboard = new Storyboard { FillBehavior = FillBehavior.Stop };
+        foreach (var target in new FrameworkElement[] { GreetingAvatar, GreetingUidText })
+        {
+            var fade = new DoubleAnimation
+            {
+                From = 0.45, To = 1,
+                Duration = TimeSpan.FromMilliseconds(220),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Storyboard.SetTarget(fade, target);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            storyboard.Children.Add(fade);
+        }
+        _greetingProfileTransition = storyboard;
+        storyboard.Begin();
+    }
+
+    private async Task RefreshGreetingPresenceAsync()
+    {
+        if (_closed || _greetingPresenceInFlight) return;
+        _greetingPresenceInFlight = true;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            var origin = LauncherData.ServiceOrigin("LAUNCHER_TRAFFIC_ORIGIN", "https://vi.ramirinko.top");
+            using var heartbeat = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/traffic"))
+            {
+                // Reuse the site's existing heartbeat-only contract. The server's
+                // page-ID retry window deduplicates this process without a cookie.
+                Content = JsonContent.Create(new { pageId = _greetingTrafficPageId, visit = false }, options: LauncherData.Json),
+            };
+            heartbeat.Headers.Add("Origin", origin.GetLeftPart(UriPartial.Authority));
+            byte[] payload;
+            try
+            {
+                payload = await LauncherData.RequestPublicAsync(heartbeat, 2048, timeout.Token);
+            }
+            catch (HttpRequestException error) when (error.StatusCode is not null && !timeout.IsCancellationRequested)
+            {
+                // The public count can still be available if this network rejects POST.
+                payload = await LauncherData.GetPublicAsync(new Uri(origin, "/api/traffic?scope=combined"), 2048, timeout.Token);
+            }
+            var sample = JsonSerializer.Deserialize<LauncherTraffic>(payload, LauncherData.Json);
+            if (!_closed) ShowGreetingPresence(sample?.Online is >= 0 ? sample.Online : null);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
+        {
+            if (!_closed) ShowGreetingPresence(null);
+        }
+        finally { _greetingPresenceInFlight = false; }
+    }
+
+    private void ShowGreetingPresence(int? online, bool loading = false)
+    {
+        string? formatted = online?.ToString("N0", CultureInfo.CurrentCulture);
+        var label = formatted is null ? "—" : string.Format(CultureInfo.CurrentCulture, _text.Get("greetingOnlineCount"), formatted);
+        var description = formatted is null ? _text.Get(loading ? "greetingOnlineLoading" : "greetingOnlineUnavailable")
+            : string.Format(CultureInfo.CurrentCulture, _text.Get("greetingOnlineDescription"), formatted);
+        var brush = (Brush)Root.Resources[online.HasValue ? "GreetingOnlineBrush" : "MutedBrush"];
+        bool changed = GreetingPresenceText.Text != label || !ReferenceEquals(GreetingPresenceDot.Fill, brush);
+        GreetingPresenceText.Text = label;
+        GreetingPresenceDot.Fill = brush;
+        AutomationProperties.SetName(GreetingPresenceText, description);
+        ToolTipService.SetToolTip(GreetingPresenceRow, description);
+        if (changed && GreetingPresenceRow.IsLoaded && !_reduceMotion)
+            AnimateEntrance(GreetingPresenceRow, TimeSpan.Zero);
+    }
+
+    private sealed record LauncherTraffic(int? Online);
+}

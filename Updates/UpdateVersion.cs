@@ -1,0 +1,34 @@
+using System.Text.RegularExpressions;
+
+namespace LauncherVI.Updates;
+
+internal static class UpdateVersion
+{
+    private static readonly Regex Pattern = new(@"\A(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\z", RegexOptions.CultureInvariant);
+
+    internal static bool IsValid(string value) => value is { Length: <= 43 } && Pattern.IsMatch(value)
+        && value.Split('.').All(part => int.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _));
+
+    internal static int Compare(string first, string second)
+    {
+        if (!IsValid(first) || !IsValid(second)) throw new ArgumentException("Versions must contain exactly four Int32 components.");
+        int[] left = first.Split('.').Select(int.Parse).ToArray();
+        int[] right = second.Split('.').Select(int.Parse).ToArray();
+        for (int i = 0; i < 4; i++)
+        {
+            int result = left[i].CompareTo(right[i]);
+            if (result != 0) return result;
+        }
+        return 0;
+    }
+
+    internal static string MapReleaseLabel(string value)
+    {
+        Match match = Regex.Match(value, @"\A(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})-(alpha|rc)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
+        if (!match.Success) throw new ArgumentException("Expected a release label such as 0.1.0-alpha.1 or 0.1.2-rc.", nameof(value));
+        int major = int.Parse(match.Groups[1].Value), minor = int.Parse(match.Groups[2].Value), patch = int.Parse(match.Groups[3].Value);
+        int build = patch == 0 ? 1 : patch;
+        int revision = match.Groups[4].Value == "alpha" ? 0 : 1;
+        return $"{major}.{minor}.{build}.{revision}";
+    }
+}

@@ -1,0 +1,37 @@
+# .NET / WinUI build output
+**/bin/
+**/obj/
+**/TestResults/
+.vs/
+
+# Local build, restore and publish state (keep off C: and out of Git)
+.build-state/
+**/.build-state/
+.publish-output/
+**/.publish-output/
+dist/
+
+# Browser and server test artifacts
+server/.test-tmp/
+server/.runtime/
+.preview/
+**/.preview/
+
+# Local deployment settings, credentials and signed update output
+**/.env
+**/.env.*
+**/*.pfx
+**/*.p12
+**/*.private.pem
+**/*.key
+**/deployment.local.json
+**/config.local.json
+server/updates/deployment.local.json
+server/updates/*.pem
+server/updates/*.key
+server/updates/releases/
+server/updates/incoming/
+
+# Media without a verified redistribution license / not required to build
+素材/
+assets/vice-city-keyart.webp

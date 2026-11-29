@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "repositories": [
+    {
+      "id": "rockstar",
+      "name": "Rockstar Games",
+      "url": "https://www.rockstargames.com/",
+      "enabled": true
+    },
+    {
+      "id": "private-draft",
+      "name": "未上架仓库",
+      "url": "",
+      "enabled": false
+    }
+  ],
+  "greetings": [
+    {
+      "id": "weekend-morning",
+      "text": "早安吗？今天是周六。",
+      "translations": {
+        "en": "Good morning. It's Saturday.",
+        "ja": "おはよう。今日は土曜日だよ。"
+      },
+      "days": [6],
+      "start": "07:00",
+      "end": "12:00",
+      "enabled": true
+    },
+    {
+      "id": "hidden-greeting",
+      "text": "内部草稿",
+      "translations": {
+        "en": "",
+        "ja": ""
+      },
+      "days": [],
+      "start": "",
+      "end": "",
+      "enabled": false
+    }
+  ],
+  "background": {
+    "color": "#FFF7FA",
+    "imageUrl": ""
+  }
+}

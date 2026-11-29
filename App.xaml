@@ -1,0 +1,23 @@
+<Application
+    x:Class="LauncherVI.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LauncherVI">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <ItemsPanelTemplate x:Key="LauncherRankBadgePanelTemplate">
+                <local:LauncherRankBadgeWrapPanel>
+                    <local:LauncherRankBadgeWrapPanel.ChildrenTransitions>
+                        <TransitionCollection><AddDeleteThemeTransition /><RepositionThemeTransition /></TransitionCollection>
+                    </local:LauncherRankBadgeWrapPanel.ChildrenTransitions>
+                </local:LauncherRankBadgeWrapPanel>
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="LauncherRankBadgeTemplate">
+                <local:LauncherRankBadge />
+            </DataTemplate>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

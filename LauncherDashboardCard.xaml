@@ -1,0 +1,39 @@
+<UserControl
+    x:Class="LauncherVI.LauncherDashboardCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False"
+    AutomationProperties.AccessibilityView="Content">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="DashboardSurfaceBrush" Color="#FFFFFBFD" />
+        <SolidColorBrush x:Key="DashboardLineBrush" Color="#FFE9D8E0" />
+        <SolidColorBrush x:Key="DashboardTextBrush" Color="#FF30212D" />
+        <SolidColorBrush x:Key="DashboardMutedBrush" Color="#FF735869" />
+        <SolidColorBrush x:Key="DashboardAccentBrush" Color="#FFA53D6B" />
+        <SolidColorBrush x:Key="DashboardAccentSoftBrush" Color="#FFF9E6EE" />
+    </UserControl.Resources>
+    <Border x:Name="CardSurface" Height="112" Padding="13,10"
+            Background="{StaticResource DashboardSurfaceBrush}"
+            BorderBrush="{StaticResource DashboardLineBrush}" BorderThickness="1" CornerRadius="8">
+        <Grid ColumnSpacing="11" RowSpacing="4">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <FontIcon x:Name="CardIcon" Grid.RowSpan="3" Grid.Column="0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                      FontSize="16" VerticalAlignment="Top" Margin="0,2,0,0"
+                      Foreground="{StaticResource DashboardAccentBrush}" AutomationProperties.AccessibilityView="Raw" />
+            <Grid Grid.Column="1" ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock x:Name="CardTitle" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource DashboardMutedBrush}"
+                           TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                <Border x:Name="StaleBadge" Grid.Column="1" Padding="5,1" CornerRadius="4"
+                        Background="{StaticResource DashboardAccentSoftBrush}" Visibility="Collapsed">
+                    <TextBlock x:Name="StaleBadgeText" FontSize="9" Foreground="{StaticResource DashboardAccentBrush}" />
+                </Border>
+            </Grid>
+            <TextBlock x:Name="CardPrimary" Grid.Row="1" Grid.Column="1" FontSize="20" FontWeight="SemiBold"
+                       Foreground="{StaticResource DashboardTextBrush}" TextWrapping="Wrap" MaxLines="2"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock x:Name="CardDetail" Grid.Row="2" Grid.Column="1" FontSize="11" Foreground="{StaticResource DashboardMutedBrush}"
+                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </Grid>
+    </Border>
+</UserControl>

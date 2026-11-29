@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\launcher-vi.ico</ApplicationIcon>
+    <AssemblyName>LauncherVI</AssemblyName>
+    <RootNamespace>LauncherVI</RootNamespace>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <Version>0.1.0-alpha.1</Version>
+    <AssemblyVersion>0.1.1.0</AssemblyVersion>
+    <FileVersion>0.1.1.0</FileVersion>
+    <InformationalVersion>0.1.0-alpha.1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Program.cs" />
+    <Compile Remove="tests/**/*.cs" />
+    <Compile Remove="InfoHost/**/*.cs" />
+    <Compile Remove="Updates/**/*.cs" />
+    <ApplicationDefinition Remove="InfoHost/App.xaml" />
+    <Page Remove="InfoHost/**/*.xaml" />
+    <None Update="assets/launcher-vi.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="launcher-defaults.json" LogicalName="LauncherVI.DefaultConfig" />
+    <EmbeddedResource Include="launcher-strings.json" LogicalName="LauncherVI.Strings" />
+    <None Update="Register-LauncherProtocol.ps1;Unregister-LauncherProtocol.ps1"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
+    <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
+    <ProjectReference Include="Updates/UpdateHelper/UpdateHelper.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyLauncherInfoHostToBuild" AfterTargets="Build">
+    <ItemGroup>
+      <LauncherInfoHostFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherInfoHostFile)"
+          DestinationFiles="@(LauncherInfoHostFile->'$(OutDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <LauncherInfoHostPublishFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherInfoHostPublishFile)"
+          DestinationFiles="@(LauncherInfoHostPublishFile->'$(PublishDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishLauncherUpdateHelper" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)Updates/UpdateHelper/UpdateHelper.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;UpdateTrustConfigurationFile=$(UpdateTrustConfigurationFile);PublishDir=$(MSBuildThisFileDirectory)Updates/UpdateHelper/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)Updates/UpdateHelper/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/LauncherVI.UpdateHelper.exe"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

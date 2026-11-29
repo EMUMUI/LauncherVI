@@ -1,0 +1,43 @@
+using System.Text.Json;
+using LauncherVI;
+
+if (LauncherBuildInfo.DisplayVersion != "0.1.0-alpha.1")
+    throw new InvalidOperationException($"Expected informational display version, got {LauncherBuildInfo.DisplayVersion}.");
+if (LauncherBuildInfo.Version != "0.1.1.0")
+    throw new InvalidOperationException($"Expected four-part update version, got {LauncherBuildInfo.Version}.");
+
+using JsonDocument strings = JsonDocument.Parse(await File.ReadAllTextAsync(args.Single()));
+foreach (string language in new[] { "zh-CN", "en", "ja" })
+{
+    if (!strings.RootElement.GetProperty(language).TryGetProperty("aboutVersion", out JsonElement label)
+        || string.IsNullOrWhiteSpace(label.GetString()))
+        throw new InvalidOperationException($"Missing localized aboutVersion text for {language}.");
+}
+
+CheckActivation("ramirinkovi://", LauncherProtocolActivation.Open);
+CheckActivation("ramirinkovi://open", LauncherProtocolActivation.Open);
+CheckActivation("ramirinkovi://launcher", LauncherProtocolActivation.Open);
+CheckActivation("ramirinkovi://account", LauncherProtocolActivation.Account);
+foreach (string invalid in new[]
+{
+    "https://vi.ramirinko.top/launcher/",
+    "ramirinkovi://unknown",
+    "ramirinkovi://open/extra",
+    "ramirinkovi://account?code=secret",
+    "ramirinkovi://open#fragment",
+    "ramirinkovi://open@attacker"
+})
+    CheckActivation(invalid, null);
+
+if (!LauncherProtocol.TryGetActivation(null, new[] { "LauncherVI.exe", "ramirinkovi://account" }, out var commandLineActivation)
+    || commandLineActivation != LauncherProtocolActivation.Account)
+    throw new InvalidOperationException("Protocol command-line activation was not recognized.");
+
+Console.WriteLine("PASS: display/update versions stay independent, About labels exist, and protocol routes enforce the allow-list.");
+
+static void CheckActivation(string value, LauncherProtocolActivation? expected)
+{
+    bool accepted = LauncherProtocol.TryGetActivation(value, Array.Empty<string>(), out var actual);
+    if (accepted != expected.HasValue || (accepted && actual != expected))
+        throw new InvalidOperationException($"Unexpected protocol activation result for {value}.");
+}
