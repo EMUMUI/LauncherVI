@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
         InitializeAvatarMenu();
         ShowGreetingPresence(null, loading: true);
         InitializeAppearance();
+        InitializeThemeSystem();
         ApplyConfiguration(_configuration);
         UpdateAccountDisplay();
         PreferencesPane.AccountActionRequested += AccountActionRequested;
@@ -74,6 +75,11 @@ public sealed partial class MainWindow : Window
             if (Root.XamlRoot is { } root)
                 root.Changed -= ContentRoot_Changed;
             DisposeAppearance();
+            StopShellStoryboard();
+            _themePreviewCancellation?.Cancel();
+            _themePreviewCancellation?.Dispose();
+            _themeSoundPlayer.Dispose();
+            ThemePlayback.DisposePlayback();
             DisposeUpdateSupport();
             _infoWindowClient.Dispose();
             _greetingTimer.Stop();
@@ -241,6 +247,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
+        _ = PlayStartupThemeIntroAsync();
     }
 
     private void ContentRoot_Changed(XamlRoot root, XamlRootChangedEventArgs args)
@@ -452,16 +459,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Root.XamlRoot,
-            RequestedTheme = Root.RequestedTheme,
-            CornerRadius = new CornerRadius(_appearance.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0),
-            Title = _text.Get("launch"),
-            Content = _text.Get("launchPreview"),
-            CloseButtonText = _text.Get("close"),
-            DefaultButton = ContentDialogButton.Close
-        };
-        await dialog.ShowAsync();
+        await BeginGameLaunchLoadingAsync();
     }
 }

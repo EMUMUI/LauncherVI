@@ -7,6 +7,7 @@ public sealed partial class MainWindow
 {
     internal void HandleProtocolActivation(LauncherProtocolActivation activation)
     {
+        _hasProtocolActivation = true;
         if (activation != LauncherProtocolActivation.Account)
             return;
 

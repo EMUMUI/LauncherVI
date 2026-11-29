@@ -66,8 +66,10 @@ public sealed partial class SettingsPane : UserControl
             PersonalizationButton, UpdatesButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, ConnectionMarker, RepositoriesMarker, SavesMarker,
             PersonalizationMarker, UpdatesMarker, AboutMarker];
-        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
-        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, MaterialCard, ScaleCard, WindowRatioCard];
+        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
+            ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeKeySoundComboBox,
+            ThemeStatusBarScaleSlider, MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
+        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, ThemePacksCard, MaterialCard, ScaleCard, WindowRatioCard];
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         SetCategoryText();
@@ -155,7 +157,8 @@ public sealed partial class SettingsPane : UserControl
         AccountStyleValue.Text = _text(styleKey);
         LimitedStyleLabel.Text = _text("styleLimited");
         LimitedStyleLabel.Visibility = style?.Limited == true ? Visibility.Visible : Visibility.Collapsed;
-        AccountStyleSwatch.Fill = Brush(palette.Accent);
+        AccountStyleSwatch.Fill = style is { } accountStyle && LauncherPalette.TryParseColor(accountStyle.Accent, out var accountAccent)
+            ? Brush(accountAccent) : Brush(palette.Accent);
         AccountStyleSwatch.Visibility = style is null ? Visibility.Collapsed : Visibility.Visible;
         _accountDanmakuStyle = style;
         UpdateAccountDanmakuStyle();
@@ -400,6 +403,7 @@ public sealed partial class SettingsPane : UserControl
         SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
+        ApplyThemePackLabels();
     }
 
     private void SetItemText(ComboBox comboBox, string[] keys, string[]? fallback = null)
@@ -425,6 +429,7 @@ public sealed partial class SettingsPane : UserControl
             UiScaleNumberBox.Value = scale;
         SetScaleFieldVisibility(_appearance.ScaleMode == AppearanceScaleMode.Custom);
         _appearanceReady = true;
+        UpdateThemePackControls();
     }
 
     private void SetPaletteResources(LauncherPalette palette)
