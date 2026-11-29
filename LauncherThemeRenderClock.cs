@@ -71,7 +71,7 @@ internal sealed class LauncherThemeRenderClock : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private void OnRendering(object sender, object args)
+    private void OnRendering(object? sender, object args)
     {
         if (!_isRunning)
             return;
