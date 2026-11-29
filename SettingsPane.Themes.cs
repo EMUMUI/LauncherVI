@@ -35,7 +35,10 @@ public sealed partial class SettingsPane
         _themePackStatusStoryboard?.Stop();
         _themePackStatusStoryboard = null;
         ThemePackStatus.Text = message;
-        ThemePackStatus.Foreground = error && !_highContrast ? Brush(LauncherPalette.Rgb(0xB42318)) : (Brush)Resources["AccentStrongBrush"];
+        if (error && !_highContrast && LauncherPalette.TryParseColor("#B42318", out var errorColor))
+            ThemePackStatus.Foreground = Brush(errorColor);
+        else
+            ThemePackStatus.Foreground = (Brush)Resources["AccentStrongBrush"];
         ThemePackStatus.Visibility = Visibility.Visible;
         if (_reduceMotion || !_isOpen)
         {

@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
+    private readonly HashSet<UIElement> _themePointerTargets = new();
 
     private void InitializeThemeSystem()
     {
@@ -53,11 +54,8 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
         ThemePlayback.ReturnRequested += (_, _) => _ = ReturnFromLaunchLoadingAsync();
         Root.KeyDown += Root_KeyDown;
-        Root.AddHandler(ButtonBase.ClickEvent, ThemeSound_Click, handledEventsToo: true);
-        Root.AddHandler(Selector.SelectionChangedEvent, ThemeSelection_Changed, handledEventsToo: true);
-        Root.AddHandler(UIElement.PointerReleasedEvent, ThemePointer_Released, handledEventsToo: true);
         Root.KeyUp += ThemeRoot_KeyUp;
-        Root.Loaded += (_, _) => AttachToggleSoundHandlers();
+        Root.Loaded += (_, _) => AttachThemeSoundHandlers();
         ThemePlayback.SetPalette(_palette, _highContrast,
             _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
@@ -133,104 +131,6 @@ public sealed partial class MainWindow
         await ShowGameLoadingPreviewAsync();
     }
 
-    private async Task ShowGameLoadingPreviewAsync()
-    {
-        if (_closed || _launchLoadingScreenOpen)
-            return;
-
-        _launchLoadingScreenOpen = true;
-        _themePreviewCancellation?.Cancel();
-        _themePreviewCancellation?.Dispose();
-        _themePreviewCancellation = new CancellationTokenSource();
-        CancellationToken cancellation = _themePreviewCancellation.Token;
-        SetMainInteractive(false);
-        await AnimateLauncherShellAsync(show: false);
-        if (_closed || cancellation.IsCancellationRequested)
-            return;
-
-        await ThemePlayback.ShowGameLaunchAsync(_activeThemePack, _text.Get, _reduceMotion,
-            _appearance.LoadingStatusBarScalePercent);
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(12), cancellation);
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        if (!cancellation.IsCancellationRequested && !_closed)
-            await ReturnFromLaunchLoadingAsync();
-    }
-
-    private async void ThemePackUninstallRequested(string id) => await UninstallThemePackAsync(id);
-
-    private async Task UninstallThemePackAsync(string id)
-    {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Root.XamlRoot,
-            RequestedTheme = Root.RequestedTheme,
-            CornerRadius = new CornerRadius(_appearance.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0),
-            Title = _text.Get("themePackConfirmRemoveTitle"),
-            Content = _text.Get("themePackConfirmRemoveBody"),
-            PrimaryButtonText = _text.Get("themePackRemove"),
-            CloseButtonText = _text.Get("close"),
-            DefaultButton = ContentDialogButton.Close
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || _closed)
-            return;
-
-        var store = _themePackStore;
-        if (store is null)
-            return;
-        try
-        {
-            bool wasActive = _appearance.ActiveThemePackId == id;
-            if (!store.Uninstall(id))
-                return;
-
-            if (wasActive)
-            {
-                _appearance = _appearance with { ActiveThemePackId = null, SelectedKeySoundProfileId = null };
-                _ = LauncherAppearanceFile.Save(_appearance);
-            }
-            RefreshInstalledThemePacks();
-            ApplyAppearance();
-            PreferencesPane.SetThemePackStatus(_text.Get("themePackRemoved"));
-        }
-        catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException)
-        {
-            if (!_closed)
-                PreferencesPane.SetThemePackStatus(_text.Get("themePackInstallFailed"), error: true);
-        }
-    }
-
-    private void RefreshInstalledThemePacks()
-    {
-        var store = _themePackStore;
-        if (store is null)
-        {
-            _installedThemePacks = Array.Empty<LauncherThemePack>();
-            _activeThemePack = null;
-            PreferencesPane.SetThemePacks(_installedThemePacks);
-            ThemePlayback.SetPalette(_palette, _highContrast,
-            _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
-            return;
-        }
-
-        try
-        {
-            _installedThemePacks = store.LoadInstalled();
-            _themeStoreUnavailable = false;
-        }
-        catch (Exception error) when (IsThemeStoreError(error))
-        {
-            _installedThemePacks = Array.Empty<LauncherThemePack>();
-            _themeStoreUnavailable = true;
-            PreferencesPane.SetThemePackStatus(_text.Get("themePackInvalidInstalled"), error: true);
-        }
-        _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
-        PreferencesPane.SetThemePacks(_installedThemePacks);
-        ThemePlayback.SetPalette(_palette, _highContrast,
-            _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
-    }
     internal void SetGameLaunchLoadingStatus(string? information, double? percentage = null)
     {
         var layout = _activeThemePack?.LoadingTextLayout ?? LauncherThemeLoadingTextLayout.Vi;
@@ -521,36 +421,70 @@ public sealed partial class MainWindow
             PlayThemeSound("progress");
     }
 
-    private void ThemeSound_Click(object sender, RoutedEventArgs args)
-    {
-        PlayThemeSound("click");
-    }
+    private void ThemeSound_Click(object sender, RoutedEventArgs args) => PlayThemeSound("click");
 
     private void ThemeSelection_Changed(object sender, SelectionChangedEventArgs args)
     {
-        if (args.OriginalSource is Selector selector &&
-            (selector.FocusState != FocusState.Unfocused || selector.IsPointerOver))
+        if (sender is Selector selector &&
+            (selector.FocusState != FocusState.Unfocused || _themePointerTargets.Contains(selector)))
             PlayThemeSound("selected");
     }
 
-    private void ThemePointer_Released(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    private void ThemePointer_Released(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args) =>
+        PlayThemeSound("progress");
+
+    private void ThemePointer_Entered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
     {
-        if (FindVisualAncestor<Slider>(args.OriginalSource as DependencyObject) is { } slider && slider.IsPointerOver)
-            PlayThemeSound("progress");
+        if (sender is UIElement element)
+            _themePointerTargets.Add(element);
     }
 
-    private void AttachToggleSoundHandlers()
+    private void ThemePointer_Exited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
     {
+        if (sender is UIElement element)
+            _themePointerTargets.Remove(element);
+    }
+
+    private void TrackThemePointer(UIElement element)
+    {
+        element.PointerEntered -= ThemePointer_Entered;
+        element.PointerEntered += ThemePointer_Entered;
+        element.PointerExited -= ThemePointer_Exited;
+        element.PointerExited += ThemePointer_Exited;
+    }
+
+    private void AttachThemeSoundHandlers()
+    {
+        foreach (var button in FindVisualChildren<ButtonBase>(Root))
+        {
+            button.Click -= ThemeSound_Click;
+            button.Click += ThemeSound_Click;
+            TrackThemePointer(button);
+        }
+        foreach (var selector in FindVisualChildren<Selector>(Root))
+        {
+            selector.SelectionChanged -= ThemeSelection_Changed;
+            selector.SelectionChanged += ThemeSelection_Changed;
+            TrackThemePointer(selector);
+        }
+        foreach (var slider in FindVisualChildren<Slider>(Root))
+        {
+            slider.PointerReleased -= ThemePointer_Released;
+            slider.PointerReleased += ThemePointer_Released;
+            TrackThemePointer(slider);
+        }
         foreach (var toggle in FindVisualChildren<ToggleSwitch>(Root))
         {
             toggle.Toggled -= ThemeToggle_Toggled;
             toggle.Toggled += ThemeToggle_Toggled;
+            TrackThemePointer(toggle);
         }
     }
 
     private void ThemeToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (sender is ToggleSwitch toggle && (toggle.FocusState != FocusState.Unfocused || toggle.IsPointerOver))
+        if (sender is ToggleSwitch toggle &&
+            (toggle.FocusState != FocusState.Unfocused || _themePointerTargets.Contains(toggle)))
             PlayThemeSound("toggle");
     }
 
