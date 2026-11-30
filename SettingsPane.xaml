@@ -13,6 +13,7 @@
         <SolidColorBrush x:Key="SelectedCategoryTextBrush" Color="#FF9E2858" />
         <SolidColorBrush x:Key="CategoryMarkerBrush" Color="#FF9E2858" />
         <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFDFE" />
+        <SolidColorBrush x:Key="SecondaryNavigationBrush" Color="#FFFDFE" />
         <SolidColorBrush x:Key="CardBrush" Color="#FFFFFBFD" />
         <SolidColorBrush x:Key="LineBrush" Color="#FFE9EF" />
         <SolidColorBrush x:Key="TitleBrush" Color="#FF302631" />
@@ -139,7 +140,7 @@
                     </Grid>
                     <Border x:Name="CategoryDivider" Grid.Row="1" Grid.Column="1" Width="1" HorizontalAlignment="Center" Background="{StaticResource LineBrush}" Visibility="Collapsed" />
                     <Grid x:Name="ContentArea" Grid.Row="1" Grid.Column="2" MinWidth="0"
-                          Visibility="Collapsed" Opacity="1">
+                          Background="{StaticResource SecondaryNavigationBrush}" Visibility="Collapsed" Opacity="1">
                         <Grid.RenderTransform><TranslateTransform x:Name="PageTranslation" X="0" /></Grid.RenderTransform>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"

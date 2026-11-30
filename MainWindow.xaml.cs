@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
     private bool _compactLayout;
     private bool _closed;
     private bool _usesFallbackCaption;
-    private bool _themeIntroIsImmersive;
+    private bool _themePlaybackHidesCaption;
     private bool _customTitleBarRegistered;
     private int _captionDragWidth;
     private int _captionDragHeight;
@@ -99,7 +99,7 @@ public sealed partial class MainWindow : Window
     private void ConfigureNativeTitleBar()
     {
         ThemePlayback.CaptionLanguage = _text.Language;
-        ThemePlayback.IntroPresentationChanged += SetThemeIntroPresentation;
+        ThemePlayback.PlaybackPresentationChanged += SetThemePlaybackPresentation;
         TitleBar.Loaded += (_, _) => UpdateCaptionInset();
         TitleBar.SizeChanged += (_, _) => UpdateCaptionInset();
         FallbackCaptionButtons.SizeChanged += (_, _) => UpdateCaptionInset();
@@ -109,40 +109,23 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(FallbackCloseButton, _text.Get("close"));
     }
 
-    private void SetThemeIntroPresentation(bool immersive)
+    private void SetThemePlaybackPresentation(bool hideCaption)
     {
-        if (_closed || _themeIntroIsImmersive == immersive)
+        if (_closed || _themePlaybackHidesCaption == hideCaption)
             return;
 
-        if (immersive)
+        _themePlaybackHidesCaption = hideCaption;
+        if (hideCaption)
         {
-            if (AppWindow.Presenter is not OverlappedPresenter)
-                return;
-
-            _themeIntroIsImmersive = true;
-            _usesFallbackCaption = false;
-            FallbackCaptionButtons.Visibility = Visibility.Collapsed;
-            TitleBarContainer.Visibility = Visibility.Collapsed;
-            if (ExtendsContentIntoTitleBar)
-            {
-                SetTitleBar(null);
-                ExtendsContentIntoTitleBar = false;
-                _customTitleBarRegistered = false;
-            }
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            OnMaximizeAllowedChanged(IsMaximizeAllowed);
             return;
         }
 
-        _themeIntroIsImmersive = false;
-
+        // Restore after the playback layer finishes tearing down its XAML tree.
         _ = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            if (_closed)
-                return;
-
-            // Restore after the playback layer finishes tearing down its XAML tree.
-            AppWindow.SetPresenter(AppWindowPresenterKind.Default);
-            OnMaximizeAllowedChanged(IsMaximizeAllowed);
+            if (!_closed && !_themePlaybackHidesCaption)
+                OnMaximizeAllowedChanged(IsMaximizeAllowed);
         });
     }
 
@@ -151,11 +134,20 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is not OverlappedPresenter presenter)
             return;
 
-        if (_themeIntroIsImmersive)
+        if (_themePlaybackHidesCaption)
         {
             _usesFallbackCaption = false;
             FallbackCaptionButtons.Visibility = Visibility.Collapsed;
             TitleBarContainer.Visibility = Visibility.Collapsed;
+            if (_customTitleBarRegistered)
+            {
+                SetTitleBar(null);
+                _customTitleBarRegistered = false;
+            }
+
+            // Keep the current presenter and resize border; only remove its caption.
+            if (presenter.HasTitleBar || !presenter.HasBorder)
+                presenter.SetBorderAndTitleBar(true, false);
             return;
         }
 
@@ -336,7 +328,7 @@ public sealed partial class MainWindow : Window
 
     private void SetMainInteractive(bool enabled)
     {
-        enabled &= !_themeIntroIsImmersive;
+        enabled &= !_themePlaybackHidesCaption;
         Stage.IsHitTestVisible = enabled;
         foreach (Control control in _spatialControls)
             control.IsTabStop = enabled;
@@ -504,9 +496,11 @@ public sealed partial class MainWindow : Window
     {
         if (PreferencesPane.IsOpen)
             return;
+        PlayThemeSound("selected");
         if (RepositoryComboBox.SelectedItem is null)
         {
             RepositoryComboBox.Focus(FocusState.Keyboard);
+            SuppressNextRepositoryPickerOpenSound();
             RepositoryComboBox.IsDropDownOpen = true;
             return;
         }

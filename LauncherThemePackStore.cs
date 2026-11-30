@@ -631,13 +631,26 @@ internal sealed class LauncherThemePackStore
         }
 
         return new LauncherThemePack(
-            validated.Id, validated.DisplayName, validated.GameVariant, validated.DanmakuColorId,
+            validated.Id, GetThemeDisplayName(validated), validated.GameVariant, validated.DanmakuColorId,
             validated.DanmakuAccent, validated.LoadingTextLayout, validated.FrameDurationMilliseconds,
             validated.LauncherIntroVideo, validated.LauncherIntroAudio, validated.GameLaunchAudioTracks,
             validated.LauncherIntroFrames, validated.OptionalFiles,
             validated.GameLaunchIntroFrames, validated.GameLaunchLoopFrames, validated.ButtonSounds,
             Path.GetFullPath(packageRoot));
     }
+
+    // Keep installed stock packs and their saved IDs usable without rewriting their manifests.
+    private static string GetThemeDisplayName(ValidatedManifest pack) =>
+        (pack.Id, pack.GameVariant, pack.DisplayName) switch
+        {
+            ("iv-classic", "iv", "GTA IV Classic") => "GTA IV",
+            ("ol-classic", "ol", "GTA Online Classic") => "GTA Online",
+            ("v-classic", "v", "GTA V Classic") => "GTA V",
+            ("v-new-classic", "v-new", "GTA V New Classic") => "GTA V Enhanced",
+            ("vi-classic", "vi", "GTA VI Classic") => "GTA VI",
+            ("v-legacy-classic", "v-legacy", "GTA V Legacy Classic") => "GTA V Legacy",
+            _ => pack.DisplayName
+        };
 
     private static ValidatedManifest ValidateManifest(
         LauncherThemeManifest manifest,

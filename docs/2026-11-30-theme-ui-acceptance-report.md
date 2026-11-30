@@ -6,7 +6,7 @@ Evidence root: `.build-state/live-acceptance-20261130/`
 
 ## Summary
 
-The final Debug build passed with zero errors. The video presenter teardown now clears the source and detaches the custom `MediaPlayer` before disposal. In the final acceptance run, the launcher intro played fullscreen, then returned to its original 1280x720 window with the title bar restored; the process remained alive and no new WER event was recorded for that build. Both V Legacy and V Classic layered loading reached a drawn first frame that the WinUI host accepted.
+The latest Debug build passed with zero errors and zero warnings. The video presenter teardown still clears the source and detaches the custom `MediaPlayer` before disposal. A later closeout removes the fullscreen presenter transition: launcher intro playback keeps its normal, unmaximized window geometry while hiding the title bar; restoration is implemented but the latest end-to-end reset path still needs a clean live run. The same playback presentation event now covers game-loading playback, and the visible return button has been removed while keyboard return remains. The settings detail page now retains a fixed-width navigation column, uses a separate palette-derived surface, and slides right on entry / left on exit on cubic Bézier splines; Enter toggles a focused ToggleSwitch. V Legacy and V Classic layered loading previously reached a drawn first frame; the V New / GTA Online first-frame regression was separately reproduced and fixed, with focused renderer tests added.
 
 The work is not a full release sign-off. Mouse-click skip and audible overlap of rapid UI WAVs were not independently verified. Signed-in account theme entitlement and live playback of IV, V New, Online, and VI were also outside this run.
 
@@ -14,7 +14,7 @@ The work is not a full release sign-off. Mouse-click skip and audible overlap of
 
 | Area | Result | Evidence |
 | --- | --- | --- |
-| Debug build with WinUI Analyzer 0.8.0 (`PrivateAssets=all`) | PASS, 0 errors; 8 `PRI249 Invalid qualifier: THEME-PLAYER` warnings | `.build-state/review-bin12/` |
+| Debug build with WinUI Analyzer 0.8.0 (`PrivateAssets=all`) | PASS, latest closeout build: 0 errors, 0 warnings | `.build-state/windowed-theme-playback/build.log` |
 | Localized launcher strings | PASS, 253 keys in each of `zh-CN`, `en`, `ja`, `zh-Hant` | Parsed `launcher-strings.json` |
 | Interactive XAML automation IDs | PASS, 68 controls scanned; none missing or duplicated | XML scan of project XAML |
 | Connection routing smoke | PASS, 17 checks | Temporary net8 harness linked `tests/connection-smoke/Program.cs` |
@@ -23,8 +23,16 @@ The work is not a full release sign-off. Mouse-click skip and audible overlap of
 | V Legacy live WebView | PASS: `ls14` selected, prepared, drawn, and first frame accepted; two-layer HUD rendered | `.build-state/live-acceptance-20261130/42-v10-game-loading-3s.png`; WinApp debug output |
 | V Classic live WebView | PASS: `loadingscreen1` selected, prepared, drawn, and first frame accepted | `.build-state/live-acceptance-20261130/49-vclassic-debug-loading.png`; WinApp debug output |
 | V Classic scene loop completeness | PASS by manifest check: all 12 non-opening scenes included; omitted `loadingscreen20` appended | Current `assets/theme-player/v-renderer.js` |
-| Launcher intro and title bar | PASS: fullscreen hides title bar; natural 15-second completion restored 1280x720/title bar and process survived | `.build-state/live-acceptance-20261130/51-final-intro-fullscreen.png`, `52-final-intro-restored.png` |
-| Space-key intro skip | PASS by window-scoped key injection; fullscreen returned to 1280x720 with process alive | `.build-state/live-acceptance-20261130/41-space-skip-restored.png` |
+| Launcher intro window behavior | PASS visually: latest patch preserves unmaximized window bounds and hides title-bar chrome without entering fullscreen; Space and click skip remain wired in code (latest skip paths not independently re-verified) | `.build-state/windowed-theme-playback/home-before.png`, `intro-playing.png`; same bounds were observed during playback |
+| Game-loading chrome | CODE PASS / LIVE VISUAL NOT RE-VERIFIED: game and intro share `PlaybackPresentationChanged`; the return button is removed, Esc/Backspace routes remain | `LauncherThemePlayback.xaml`, `LauncherThemePlayback.xaml.cs` |
+| V New / GTA Online renderer | PASS, 4 focused tests for first-frame drawing in game/launcher modes against installed packs | `tests/edition-renderer/edition-renderer.test.mjs` |
+| Official theme naming | PASS, six generated archive names and manifest display names match requested names, with stable IDs | `.build-state/theme-naming-check/` |
+| Named package install | PASS, all six `.vitheme` files with spaces in their names installed, reloaded and uninstalled through the real store implementation | `.build-state/theme-store-acceptance/ThemeStoreAcceptance.csproj` run against `.build-state/theme-naming-check/` |
+| Settings nav geometry / secondary surface | CODE PASS / live screenshot pending: 320-DIP navigation column remains fixed when detail opens; palette-derived detail surface is distinct, with high-contrast palette handling | `SettingsPane.xaml`, `SettingsPane.xaml.cs` |
+| Settings page motion / Enter toggles | CODE PASS / UIA keyboard pass pending: negative-X entrance (left→right), negative-X exit (right→left), cubic Bézier `KeySpline`; Enter toggles focused `ToggleSwitch` once per key-down | `SettingsPane.xaml.cs` |
+| Loading text punctuation | PASS in formatter: trim trailing ASCII / Chinese full-stop punctuation from custom information; V layout suffix remains authored ellipsis | `LauncherThemePlayback.xaml.cs`, `launcher-strings.json` |
+| Launch sound routing | CODE PASS / WAV MIX NOT VERIFIED: selected sound explicitly starts before launch and button cannot double-register | `MainWindow.xaml.cs`, `MainWindow.Themes.cs` |
+| Space-key intro skip | CODE PASS / latest windowed skip not independently re-verified; prior test was on the superseded fullscreen presenter | `.build-state/live-acceptance-20261130/41-space-skip-restored.png` (historical) |
 | Mouse-click intro skip | NOT VERIFIED: desktop automation declined to foreground the non-foreground target window | WinApp UI foreground guard |
 | Settings layout and UI sound selector | PASS visually at 1262x711; narrow category/detail layout and separate sound card fit and scroll | `.build-state/live-acceptance-20261130/44-v10-personalization.png`, `45-v10-theme-sound-card.png` |
 | Rapid overlapping UI WAV playback | CODE UPDATED, MIX NOT VERIFIED: each trigger owns a separate player; no final loopback capture was made | `LauncherThemeSoundPlayer.cs` |
@@ -32,7 +40,7 @@ The work is not a full release sign-off. Mouse-click skip and audible overlap of
 
 ## Corrections made during acceptance
 
-- Reset the custom title-bar registration and `ExtendsContentIntoTitleBar` before entering fullscreen; restore the default presenter on a queued dispatcher turn after playback cleanup.
+- The original fullscreen presenter test was superseded by a windowed playback implementation. The latest code keeps the overlapped presenter and resize border, hides only caption UI, and re-registers the custom title bar after playback cleanup.
 - Fixed video teardown order: pause when allowed, clear `MediaPlayerElement.Source`, detach via `SetMediaPlayer(null)`, then remove and dispose. If detach fails, retry once and do not dispose a player still attached to the presenter.
 - Sent the anonymous JSON heartbeat through the direct cookie-free client because the public proxy allowlist rejects requests with bodies; `InvalidOperationException` now degrades to unavailable presence instead of escaping the UI callback.
 - V game loading now skips the authored opening scene, preserves the first manifest order, and appends any declared game scenes omitted from that order.
@@ -41,7 +49,7 @@ The work is not a full release sign-off. Mouse-click skip and audible overlap of
 
 ## Code review notes
 
-The launcher is WinUI 3, not a WPF migration. The requested PowerToys `wpf-to-winui3-migration` skill was used only as a lifecycle/API reference. The build still reports eight `PRI249` resource-qualifier warnings for `THEME-PLAYER`; they were not suppressed. No Release publish, `dist` rebuild, narrow-window matrix, or High Contrast session was run.
+The launcher is WinUI 3, not a WPF migration. The requested PowerToys `wpf-to-winui3-migration` skill was used only as a lifecycle/API reference. The latest Debug build emitted no warnings; an earlier build emitted eight `PRI249` resource-qualifier warnings for `THEME-PLAYER`, which were not suppressed. No Release publish or `dist` rebuild, narrow-window matrix, High Contrast session, actual launch WAV loopback, or signed-in account entitlement test was run. Loading playback title-bar absence is covered by shared code and XAML inspection but still needs a fresh live screenshot.
 
 ## Evidence chain
 

@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
+    private bool _suppressNextRepositoryPickerOpenSound;
     private readonly HashSet<Control> _themePointerTargets = new();
     private readonly ConditionalWeakTable<UIElement, object> _themeSoundKeyScopes = new();
     private PointerEventHandler? _themeSliderReleaseHandler;
@@ -529,7 +530,12 @@ public sealed partial class MainWindow
 
     private void ThemeCombo_DropDownOpened(object? sender, object args)
     {
-        PlayThemeSound("selected");
+        bool suppressOpenSound = ReferenceEquals(sender, RepositoryComboBox) && _suppressNextRepositoryPickerOpenSound;
+        if (suppressOpenSound)
+            _suppressNextRepositoryPickerOpenSound = false;
+        else
+            PlayThemeSound("selected");
+
         // Native drop-downs route keys through the popup tree, not always through Root.
         if (sender is ComboBox { XamlRoot: { } xamlRoot })
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
@@ -539,10 +545,11 @@ public sealed partial class MainWindow
 
     private void ThemeSound_Click(object sender, RoutedEventArgs args)
     {
-        // Launch opens this drop-down itself when no repository is selected.
-        if (!ReferenceEquals(sender, LaunchButton) || !RepositoryComboBox.IsDropDownOpen)
-            PlayThemeSound("selected");
+        PlayThemeSound("selected");
     }
+
+    private void SuppressNextRepositoryPickerOpenSound() =>
+        _suppressNextRepositoryPickerOpenSound = !RepositoryComboBox.IsDropDownOpen;
 
     private void ThemeSlider_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
@@ -581,10 +588,13 @@ public sealed partial class MainWindow
             switch (control)
             {
                 case ButtonBase button:
-                    button.Click -= ThemeSound_Click;
                     string automationId = AutomationProperties.GetAutomationId(button);
-                    if (automationId is not ("SettingsBackButton" or "ThemePlaybackReturn") && button.Name != "BackButton")
+                    button.Click -= ThemeSound_Click;
+                    if (!ReferenceEquals(button, LaunchButton) &&
+                        automationId != "SettingsBackButton" && button.Name != "BackButton")
+                    {
                         button.Click += ThemeSound_Click;
+                    }
                     break;
                 case ComboBox combo:
                     combo.DropDownOpened -= ThemeCombo_DropDownOpened;

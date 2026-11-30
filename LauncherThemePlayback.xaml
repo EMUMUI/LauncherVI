@@ -14,13 +14,10 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <SolidColorBrush x:Key="AccentBrush" Color="#FFD98AA8" />
-            <SolidColorBrush x:Key="SurfaceBrush" Color="#FF25232A" />
-            <SolidColorBrush x:Key="LineBrush" Color="#66777780" />
             <SolidColorBrush x:Key="TextBrush" Color="#FFF8F7FA" />
         </ResourceDictionary>
     </UserControl.Resources>
-    <Grid x:Name="PlaybackRoot" Background="Black" Opacity="0" SizeChanged="PlaybackRoot_SizeChanged"
-          Tapped="PlaybackRoot_Tapped">
+    <Grid x:Name="PlaybackRoot" Background="Black" Opacity="0" Tapped="PlaybackRoot_Tapped">
         <Grid x:Name="SceneHost" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
             <Image x:Name="SceneFront" Stretch="UniformToFill" Visibility="Collapsed" />
             <Image x:Name="SceneBack" Stretch="UniformToFill" Visibility="Collapsed" Opacity="0" />
@@ -34,15 +31,5 @@
                            TextWrapping="Wrap" Foreground="{StaticResource TextBrush}" />
             </StackPanel>
         </Grid>
-        <Button x:Name="ReturnButton" Canvas.ZIndex="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="28"
-                MinWidth="150" MinHeight="42" Padding="16,8" AutomationProperties.AutomationId="ThemePlaybackReturn"
-                Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
-                BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="7"
-                Click="ReturnButton_Click">
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                <TextBlock x:Name="ReturnButtonText" VerticalAlignment="Center" />
-            </StackPanel>
-        </Button>
     </Grid>
 </UserControl>

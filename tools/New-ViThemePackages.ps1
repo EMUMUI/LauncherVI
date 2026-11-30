@@ -2,12 +2,12 @@ param([string]$SourceRoot = 'G:\DeepSeek DSH\DSH Works\Project\GTA Start Screen'
 $ErrorActionPreference='Stop'; $SourceRoot=[IO.Path]::GetFullPath($SourceRoot); $OutputRoot=[IO.Path]::GetFullPath($OutputRoot); New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $themes=@(
- @{Id='iv-classic';Name='GTA IV Classic';Source='IV';Variant='iv';ColorId='liberty-city-yellow';Accent='#F4CB7D';Layout='IV'},
- @{Id='v-classic';Name='GTA V Classic';Source='V';Variant='v';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
- @{Id='v-legacy-classic';Name='GTA V Legacy Classic';Source='V_Legacy';Variant='v-legacy';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
- @{Id='v-new-classic';Name='GTA V New Classic';Source='VNew';Variant='v-new';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
- @{Id='ol-classic';Name='GTA Online Classic';Source='OL';Variant='ol';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
- @{Id='vi-classic';Name='GTA VI Classic';Source='VI';Variant='vi';ColorId='vice-city-pink';Accent='#F4A1C0';Layout='VI'})
+ @{Id='iv-classic';Name='GTA IV';Source='IV';Variant='iv';ColorId='liberty-city-yellow';Accent='#F4CB7D';Layout='IV'},
+ @{Id='v-classic';Name='GTA V';Source='V';Variant='v';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
+ @{Id='v-legacy-classic';Name='GTA V Legacy';Source='V_Legacy';Variant='v-legacy';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
+ @{Id='v-new-classic';Name='GTA V Enhanced';Source='VNew';Variant='v-new';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
+ @{Id='ol-classic';Name='GTA Online';Source='OL';Variant='ol';ColorId='los-santos-green';Accent='#39C5BB';Layout='V'},
+ @{Id='vi-classic';Name='GTA VI';Source='VI';Variant='vi';ColorId='vice-city-pink';Accent='#F4A1C0';Layout='VI'})
 $profiles=@(@{Id='gta-iv';Label='GTA IV UI sounds';Prefix='GTAIV'},@{Id='gta-v';Label='GTA V UI sounds';Prefix='GTAV'},@{Id='gta-vi';Label='GTA VI UI sounds';Prefix='GTAVI'})
 $soundMap=@(
   @{Id='back';Suffix=([string][char]0x8FD4+[char]0x56DE)},
@@ -68,10 +68,20 @@ function Write-ViThemeArchive($root, $destination) {
     }
 }
 
+function Remove-ThemeWorkDirectory($work) {
+    $item = Get-Item -LiteralPath $work -Force
+    $outputDirectory = (Get-Item -LiteralPath $OutputRoot -Force).FullName
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ![string]::Equals($item.Parent.FullName, $outputDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unsafe theme work directory: $work"
+    }
+    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+}
+
 foreach ($theme in $themes) {
     $work = Join-Path $OutputRoot ('.work-' + $theme.Id)
-    $package = Join-Path $OutputRoot ($theme.Id + '.vitheme')
-    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    $package = Join-Path $OutputRoot ($theme.Name + '.vitheme')
+    if (Test-Path -LiteralPath $work) { Remove-ThemeWorkDirectory $work }
     if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Force }
     New-Item -ItemType Directory -Force -Path $work | Out-Null
 
@@ -153,5 +163,5 @@ foreach ($theme in $themes) {
     Write-ViThemeArchive $work $temporaryArchive
     Move-Item -LiteralPath $temporaryArchive -Destination $package
     Write-Output ("{0}`t{1} files`t{2:N0} bytes" -f $package, (Get-ChildItem -LiteralPath $work -Recurse -File).Count, (Get-Item -LiteralPath $package).Length)
-    Remove-Item -LiteralPath $work -Recurse -Force
+    Remove-ThemeWorkDirectory $work
 }

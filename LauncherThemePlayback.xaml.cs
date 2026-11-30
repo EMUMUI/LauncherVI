@@ -58,7 +58,7 @@ public sealed partial class LauncherThemePlayback : UserControl
     }
 
     internal event EventHandler? ReturnRequested;
-    internal event Action<bool>? IntroPresentationChanged;
+    internal event Action<bool>? PlaybackPresentationChanged;
     internal string CaptionLanguage { get; set; } = "zh-CN";
     internal bool IsOpen => Visibility == Visibility.Visible;
 
@@ -70,8 +70,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             accent = parsed;
 
         SetBrush("AccentBrush", accent);
-        SetBrush("SurfaceBrush", palette.Surface);
-        SetBrush("LineBrush", palette.Line);
         SetBrush("TextBrush", palette.Text);
         FallbackProgressRing.Foreground = new SolidColorBrush(accent);
         _fallbackBackground = palette.Background;
@@ -104,7 +102,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             return;
         try
         {
-            IntroPresentationChanged?.Invoke(true);
             PrepareSoundtrack(run, theme);
             await OpenSurfaceAsync(run);
             if (!IsActive(run))
@@ -209,8 +206,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         if (!IsActive(run) || !run.FirstFrame.Task.IsCompletedSuccessfully || run.WebFailed || run.Core is not { } core)
             return;
 
-        string information = string.IsNullOrWhiteSpace(run.LoadingInformation)
-            ? _text("themeLoadingProgressUnknown") : run.LoadingInformation.Trim();
+        string information = NormalizeLoadingInformation(run.LoadingInformation, _text);
         try
         {
             core.PostWebMessageAsJson(JsonSerializer.Serialize(new
@@ -235,11 +231,17 @@ public sealed partial class LauncherThemePlayback : UserControl
             throw new ArgumentOutOfRangeException(nameof(percentage), "Loading progress must be between 0 and 100.");
     }
 
+    private static string NormalizeLoadingInformation(string? information, Func<string, string> text)
+    {
+        string info = information?.Trim().TrimEnd('.', '。', '．').TrimEnd() ?? string.Empty;
+        return info.Length > 0 ? info : text("themeLoadingProgressUnknown");
+    }
+
     internal static string FormatLoadingStatus(LauncherThemeLoadingTextLayout layout, string? information,
         double? percentage, Func<string, string> text)
     {
         ValidateLoadingPercentage(percentage);
-        string info = string.IsNullOrWhiteSpace(information) ? text("themeLoadingProgressUnknown") : information.Trim();
+        string info = NormalizeLoadingInformation(information, text);
         string percent = percentage is { } value
             ? $"{Math.Clamp((int)Math.Round(value, MidpointRounding.AwayFromZero), 0, 100)}%"
             : string.Empty;
@@ -281,9 +283,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         _text = text;
         _reduceMotion = reduceMotion;
         run.LoadingTextLayout = theme?.LoadingTextLayout ?? LauncherThemeLoadingTextLayout.Vi;
-        ReturnButtonText.Text = _text("themeLoadingCancel");
-        ReturnButton.Visibility = isIntro ? Visibility.Collapsed : Visibility.Visible;
-        IsTabStop = isIntro;
+        IsTabStop = true;
         PlaybackRoot.Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
         Visibility = Visibility.Visible;
         return run;
@@ -319,18 +319,18 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private async Task OpenSurfaceAsync(PlaybackRun run)
     {
-        Control focusTarget = run.IsIntro ? this : ReturnButton;
-        if (!focusTarget.Focus(FocusState.Programmatic))
+        PlaybackPresentationChanged?.Invoke(true);
+        if (!Focus(FocusState.Programmatic))
         {
             _ = DispatcherQueue.TryEnqueue(() =>
             {
                 if (IsActive(run))
-                    focusTarget.Focus(FocusState.Programmatic);
+                    Focus(FocusState.Programmatic);
             });
         }
         await AnimateSurfaceAsync(opening: true, run.ReduceMotion);
-        if (IsActive(run) && focusTarget.FocusState == FocusState.Unfocused)
-            focusTarget.Focus(FocusState.Programmatic);
+        if (IsActive(run) && FocusState == FocusState.Unfocused)
+            Focus(FocusState.Programmatic);
     }
 
     private async Task ClosePlaybackAsync(PlaybackRun run)
@@ -413,8 +413,8 @@ public sealed partial class LauncherThemePlayback : UserControl
         {
             try
             {
-                if (run is { IsIntro: true })
-                    IntroPresentationChanged?.Invoke(false);
+                if (run is not null)
+                    PlaybackPresentationChanged?.Invoke(false);
             }
             finally
             {
@@ -1096,16 +1096,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             brush.Color = color;
     }
 
-    private void PlaybackRoot_SizeChanged(object sender, SizeChangedEventArgs args) => ApplyResponsiveSizing();
-
-    private void ApplyResponsiveSizing()
-    {
-        double width = PlaybackRoot.ActualWidth;
-        if (width <= 0)
-            return;
-        ReturnButton.Margin = new Thickness(Math.Min(width / 4, width < 520 ? 14 : 28));
-    }
-
     private void Playback_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (_run is not { } run || args.Handled)
@@ -1143,8 +1133,6 @@ public sealed partial class LauncherThemePlayback : UserControl
         args.Handled = true;
         RequestReturn();
     }
-
-    private void ReturnButton_Click(object sender, RoutedEventArgs args) => RequestReturn();
 
     private void RequestReturn()
     {
