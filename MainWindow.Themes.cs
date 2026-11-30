@@ -1,9 +1,13 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Windows.Storage.Pickers;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace LauncherVI;
 
@@ -20,7 +24,10 @@ public sealed partial class MainWindow
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
-    private readonly HashSet<UIElement> _themePointerTargets = new();
+    private readonly HashSet<Control> _themePointerTargets = new();
+    private readonly ConditionalWeakTable<UIElement, object> _themeSoundKeyScopes = new();
+    private PointerEventHandler? _themeSliderReleaseHandler;
+    private object? _pendingThemeKeySound;
 
     private void InitializeThemeSystem()
     {
@@ -52,10 +59,13 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePackInstallRequested += ThemePackInstallRequested;
         PreferencesPane.ThemePreviewRequested += ThemePreviewRequested;
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
-        ThemePlayback.ReturnRequested += (_, _) => _ = ReturnFromLaunchLoadingAsync();
+        ThemePlayback.ReturnRequested += (_, _) =>
+        {
+            PlayThemeSound("back");
+            _ = ReturnFromLaunchLoadingAsync();
+        };
         Root.KeyDown += Root_KeyDown;
-        Root.KeyUp += ThemeRoot_KeyUp;
-        Root.Loaded += (_, _) => AttachThemeSoundHandlers();
+        InitializeThemeSounds();
         ThemePlayback.SetPalette(_palette, _highContrast,
             _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
@@ -105,7 +115,12 @@ public sealed partial class MainWindow
     }
     private async void ThemePreviewRequested(LauncherThemePreviewKind kind)
     {
-        if (_closed || _activeThemePack is null || PreferencesPane.IsOpen)
+        if (_closed || _activeThemePack is null)
+            return;
+
+        if (PreferencesPane.IsOpen)
+            await PreferencesPane.DismissForThemePreviewAsync();
+        if (_closed || _activeThemePack is null)
             return;
 
         if (kind == LauncherThemePreviewKind.LauncherIntro)
@@ -402,95 +417,227 @@ public sealed partial class MainWindow
 
     private void Root_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
     {
-        if (args.Key != Windows.System.VirtualKey.Escape)
+        if (args.Key is not (VirtualKey.Escape or VirtualKey.Back))
             return;
         if (_launchLoadingScreenOpen || _inlineLaunchLoading)
         {
             args.Handled = true;
+            PlayThemeSound("back");
             _ = ReturnFromLaunchLoadingAsync();
         }
     }
 
-    private void ThemeRoot_KeyUp(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
+    private void InitializeThemeSounds()
     {
-        if (args.Key is not (Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right or
-            Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down or Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown))
-            return;
-        if (FindVisualAncestor<Slider>(args.OriginalSource as DependencyObject) is { } slider &&
-            slider.FocusState != FocusState.Unfocused)
-            PlayThemeSound("progress");
+        PreferencesPane.BackNavigationRequested += (_, _) => PlayThemeSound("back");
+        PreferencesPane.SliderProgressSoundRequested += (_, _) => PlayThemeSound("progress");
+        AttachThemeSoundKeyScope(Root);
+        Root.Loaded += (_, _) => AttachThemeSoundHandlers();
     }
 
-    private void ThemeSound_Click(object sender, RoutedEventArgs args) => PlayThemeSound("click");
-
-    private void ThemeSelection_Changed(object sender, SelectionChangedEventArgs args)
+    private void AttachThemeSoundKeyScope(UIElement scope)
     {
-        if (sender is Selector selector &&
-            (selector.FocusState != FocusState.Unfocused || _themePointerTargets.Contains(selector)))
+        if (_themeSoundKeyScopes.TryGetValue(scope, out _))
+            return;
+        _themeSoundKeyScopes.Add(scope, new object());
+        scope.PreviewKeyDown += ThemeNavigation_PreviewKeyDown;
+        scope.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, _) => _pendingThemeKeySound = null), handledEventsToo: true);
+    }
+
+    private void ThemeNavigation_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || _closed || Root.XamlRoot is not { } xamlRoot)
+            return;
+
+        _pendingThemeKeySound = null;
+        var previousFocus = FocusManager.GetFocusedElement(xamlRoot) as DependencyObject;
+        var source = args.OriginalSource as DependencyObject ?? previousFocus;
+        var selector = FindThemeSoundSelector(source) ?? FindThemeSoundSelector(previousFocus);
+        var combo = selector as ComboBox;
+        var key = args.Key;
+        bool isAlt = args.KeyStatus.IsMenuKeyDown;
+
+        // Let Alt+Down open the combo before the settings pane handles Down as focus navigation.
+        if (key == VirtualKey.Down && isAlt && combo is { IsEnabled: true, IsDropDownOpen: false })
+        {
+            args.Handled = true;
+            combo.IsDropDownOpen = true;
+            return;
+        }
+
+        if (combo is { IsDropDownOpen: true })
+        {
+            if (key == VirtualKey.Escape)
+            {
+                // Keep native Escape cancellation (including restoring any tentative selection).
+                QueueThemeKeySound("back", () => !combo.IsDropDownOpen);
+                return;
+            }
+            if (key == VirtualKey.Back && !combo.IsEditable)
+            {
+                args.Handled = true;
+                combo.IsDropDownOpen = false;
+                PlayThemeSound("back");
+                return;
+            }
+        }
+
+        if (isAlt || key is not (VirtualKey.Tab or VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down) ||
+            (key is VirtualKey.Left or VirtualKey.Right && FindVisualAncestor<Slider>(source) is not null))
+            return;
+
+        int? previousIndex = selector?.SelectedIndex;
+        bool dropdownWasOpen = combo?.IsDropDownOpen == true;
+        QueueThemeKeySound("select", () =>
+        {
+            var currentFocus = FocusManager.GetFocusedElement(xamlRoot) as DependencyObject;
+            if (combo is not null && combo.IsDropDownOpen != dropdownWasOpen)
+            {
+                // Opening has its own sound; closing with Tab counts only if focus leaves the combo.
+                return dropdownWasOpen && key == VirtualKey.Tab && currentFocus is not null &&
+                    !Equals(combo, FindThemeSoundSelector(currentFocus));
+            }
+            return (currentFocus is not null && !Equals(previousFocus, currentFocus)) ||
+                selector?.SelectedIndex != previousIndex;
+        });
+    }
+
+    private static Selector? FindThemeSoundSelector(DependencyObject? element) =>
+        (FindVisualAncestor<SelectorItem>(element) is { } item
+            ? ItemsControl.ItemsControlFromItemContainer(item) as Selector
+            : null) ?? FindVisualAncestor<Selector>(element);
+
+    private void QueueThemeKeySound(string actionId, Func<bool> didNavigate)
+    {
+        if (_appearance.SelectedKeySoundProfileId is not { } profileId || _activeThemePack is not { } theme)
+            return;
+
+        // Navigation may complete after PreviewKeyDown. Only the newest still-current input may speak.
+        var request = new object();
+        _pendingThemeKeySound = request;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closed || !ReferenceEquals(_pendingThemeKeySound, request))
+                return;
+            _pendingThemeKeySound = null;
+            if (ReferenceEquals(_activeThemePack, theme) && _appearance.SelectedKeySoundProfileId == profileId && didNavigate())
+                PlayThemeSound(actionId);
+        }))
+            _pendingThemeKeySound = null;
+    }
+
+    private void ThemeCombo_DropDownOpened(object? sender, object args)
+    {
+        PlayThemeSound("selected");
+        // Native drop-downs route keys through the popup tree, not always through Root.
+        if (sender is ComboBox { XamlRoot: { } xamlRoot })
+            foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
+                if (popup.Child is { } child)
+                    AttachThemeSoundKeyScope(child);
+    }
+
+    private void ThemeSound_Click(object sender, RoutedEventArgs args)
+    {
+        // Launch opens this drop-down itself when no repository is selected.
+        if (!ReferenceEquals(sender, LaunchButton) || !RepositoryComboBox.IsDropDownOpen)
             PlayThemeSound("selected");
     }
 
-    private void ThemePointer_Released(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args) =>
-        PlayThemeSound("progress");
-
-    private void ThemePointer_Entered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    private void ThemeSlider_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        if (sender is UIElement element)
-            _themePointerTargets.Add(element);
+        if (sender is not Slider { IsEnabled: true } slider)
+            return;
+        var point = args.GetCurrentPoint(slider);
+        if (point.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse ||
+            point.Properties.PointerUpdateKind == Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased)
+            PlayThemeSound("progress");
     }
 
-    private void ThemePointer_Exited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    private void ThemeSound_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
-        if (sender is UIElement element)
-            _themePointerTargets.Remove(element);
+        if (sender is Control control)
+            _themePointerTargets.Add(control);
     }
 
-    private void TrackThemePointer(UIElement element)
+    private void ThemeSound_PointerExited(object sender, PointerRoutedEventArgs args)
     {
-        element.PointerEntered -= ThemePointer_Entered;
-        element.PointerEntered += ThemePointer_Entered;
-        element.PointerExited -= ThemePointer_Exited;
-        element.PointerExited += ThemePointer_Exited;
+        if (sender is Control control)
+            _themePointerTargets.Remove(control);
+    }
+
+    private void TrackThemeSoundPointer(Control control)
+    {
+        control.PointerEntered -= ThemeSound_PointerEntered;
+        control.PointerEntered += ThemeSound_PointerEntered;
+        control.PointerExited -= ThemeSound_PointerExited;
+        control.PointerExited += ThemeSound_PointerExited;
     }
 
     private void AttachThemeSoundHandlers()
     {
-        foreach (var button in FindVisualChildren<ButtonBase>(Root))
+        foreach (var control in FindThemeSoundTargets(Root))
         {
-            button.Click -= ThemeSound_Click;
-            button.Click += ThemeSound_Click;
-            TrackThemePointer(button);
+            switch (control)
+            {
+                case ButtonBase button:
+                    button.Click -= ThemeSound_Click;
+                    string automationId = AutomationProperties.GetAutomationId(button);
+                    if (automationId is not ("SettingsBackButton" or "ThemePlaybackReturn") && button.Name != "BackButton")
+                        button.Click += ThemeSound_Click;
+                    break;
+                case ComboBox combo:
+                    combo.DropDownOpened -= ThemeCombo_DropDownOpened;
+                    combo.DropDownOpened += ThemeCombo_DropDownOpened;
+                    break;
+                case Slider slider:
+                    // The thumb/track can mark release handled before the slider sees it.
+                    var release = _themeSliderReleaseHandler ??= ThemeSlider_PointerReleased;
+                    slider.RemoveHandler(UIElement.PointerReleasedEvent, release);
+                    slider.AddHandler(UIElement.PointerReleasedEvent, release, handledEventsToo: true);
+                    break;
+                case ToggleSwitch toggle:
+                    toggle.Toggled -= ThemeToggle_Toggled;
+                    toggle.Toggled += ThemeToggle_Toggled;
+                    TrackThemeSoundPointer(toggle);
+                    break;
+            }
         }
-        foreach (var selector in FindVisualChildren<Selector>(Root))
+    }
+
+    private static IEnumerable<Control> FindThemeSoundTargets(DependencyObject root)
+    {
+        var visited = new HashSet<DependencyObject>();
+        return Visit(root);
+
+        IEnumerable<Control> Visit(DependencyObject element)
         {
-            selector.SelectionChanged -= ThemeSelection_Changed;
-            selector.SelectionChanged += ThemeSelection_Changed;
-            TrackThemePointer(selector);
-        }
-        foreach (var slider in FindVisualChildren<Slider>(Root))
-        {
-            slider.PointerReleased -= ThemePointer_Released;
-            slider.PointerReleased += ThemePointer_Released;
-            TrackThemePointer(slider);
-        }
-        foreach (var toggle in FindVisualChildren<ToggleSwitch>(Root))
-        {
-            toggle.Toggled -= ThemeToggle_Toggled;
-            toggle.Toggled += ThemeToggle_Toggled;
-            TrackThemePointer(toggle);
+            if (!visited.Add(element))
+                yield break;
+            if (element is Control control)
+                yield return control;
+
+            var content = element is UserControl pane ? pane.Content : (element as ContentControl)?.Content;
+            if (content is UIElement child)
+                foreach (var target in Visit(child))
+                    yield return target;
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+                foreach (var target in Visit(VisualTreeHelper.GetChild(element, index)))
+                    yield return target;
         }
     }
 
     private void ThemeToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (sender is ToggleSwitch toggle &&
+        if (sender is ToggleSwitch { IsEnabled: true } toggle &&
             (toggle.FocusState != FocusState.Unfocused || _themePointerTargets.Contains(toggle)))
             PlayThemeSound("toggle");
     }
 
     private void PlayThemeSound(string actionId)
     {
-        if (_appearance.SelectedKeySoundProfileId is { } profileId)
+        _pendingThemeKeySound = null;
+        if (!_closed && _appearance.SelectedKeySoundProfileId is { } profileId)
             _themeSoundPlayer.Play(_activeThemePack, profileId, actionId);
     }
 
@@ -500,19 +647,6 @@ public sealed partial class MainWindow
             if (current is T match)
                 return match;
         return null;
-    }
-
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int index = 0; index < count; index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is T match)
-                yield return match;
-            foreach (var nested in FindVisualChildren<T>(child))
-                yield return nested;
-        }
     }
 
     private async Task ReturnFromLaunchLoadingAsync()

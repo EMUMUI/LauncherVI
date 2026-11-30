@@ -129,6 +129,7 @@ public sealed partial class MainWindow
         var accountStyle = _account?.DanmakuStyle;
         string? themeAccent = _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null;
         _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent);
+        ApplySystemAccentResources();
         ThemePlayback.SetPalette(_palette, _highContrast, themeAccent);
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
 
@@ -173,6 +174,9 @@ public sealed partial class MainWindow
             _appearance = _appearance with { UiScale = _appearance.EffectiveScalePercent(ContentViewport.ActualWidth, ContentViewport.ActualHeight) };
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, translucent, _account is not null, accountStyle);
+        SetBrush(PreferencesPane.Resources, "SelectedCategoryBrush", _palette.AccentSoft);
+        SetBrush(PreferencesPane.Resources, "SelectedCategoryTextBrush", _palette.OnAccentSoft);
+        SetBrush(PreferencesPane.Resources, "CategoryMarkerBrush", _palette.AccentStrong);
         ApplyDashboardCardsPalette(_palette, _highContrast);
         RefreshNicknameRankBadges();
     }
@@ -181,6 +185,11 @@ public sealed partial class MainWindow
     {
         if (resources[key] is SolidColorBrush brush && brush.Color != color)
             brush.Color = color;
+    }
+
+    private void ApplySystemAccentResources()
+    {
+        Application.Current.Resources["SystemAccentColor"] = _palette.Accent;
     }
 
     private void SetCaptionColors()

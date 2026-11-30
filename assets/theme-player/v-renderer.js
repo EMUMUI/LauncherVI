@@ -13,9 +13,7 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const lerp = (from, to, amount) => from + (to - from) * amount;
 const easeInOut = (value) => value * value * (3 - 2 * value);
 
-export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, legacy = false) {
-  "use strict";
-
+export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, onFirstFrame, indicator) {
   const canvas = hostCanvas;
   const context = canvas?.getContext?.("2d", { alpha: false });
   const cache = new Map();
@@ -31,13 +29,14 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
   let lastTimestamp = null;
   let rafId = 0;
   let stopped = false;
-  let completionPosted = false;
+  let advancing = false;
+  let firstFrame = false;
   let resizeObserver = null;
 
   const post = (type, details = {}) => {
     const bridge = globalThis.chrome?.webview;
     if (bridge && typeof bridge.postMessage === "function") {
-      bridge.postMessage({ type, mode, ...details });
+      bridge.postMessage({ source: "launcher-theme-player", schemaVersion: 1, type, mode, ...details });
     }
   };
 
@@ -48,8 +47,7 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
 
   const fail = (error) => {
     if (stopped) return;
-    stopFrames();
-    stopped = true;
+    stop();
     post("error", { message: error instanceof Error ? error.message : String(error) });
   };
 
@@ -184,7 +182,8 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
       });
       sceneMap.set(scene.id, { id: scene.id, layers });
     }
-    if (!sceneMap.has("beach")) throw new Error("场景清单缺少 beach。");
+    const openingScene = value.openingScene ?? "beach";
+    if (!sceneMap.has(openingScene)) throw new Error("缺少开场备用场景。");
 
     const timing = value.timing ?? {};
     const dwellMs = Number(timing.dwellSeconds ?? DEFAULT_DWELL_MS / 1000) * 1000;
@@ -203,12 +202,23 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
         throw new Error("场景 order 引用了不存在的场景。");
       }
     }
-    return { sceneMap, orders, timing: { dwellMs, transitionMs, tweenMs } };
+    return { sceneMap, orders, openingScene, hud: value.hud, timing: { dwellMs, transitionMs, tweenMs } };
+  };
+
+  const loadAuthoredImage = async (file) => {
+    if (!file.startsWith("images/")) return loadImage(`media/${file}`);
+    const relative = file.slice("images/".length);
+    // Current source packages keep this tree under story-scenes. Older valid
+    // packages also used media/images or a root images folder.
+    try { return await loadImage(`media/story-scenes/${relative}`); }
+    catch { }
+    try { return await loadImage(`media/${file}`); }
+    catch { return loadImage(file); }
   };
 
   const prepareScene = async (scene) => {
     await Promise.all(scene.layers.map(async (layer) => {
-      layer.image = await loadImage(`media/${layer.file}`);
+      layer.image = await loadAuthoredImage(layer.file);
     }));
     return scene;
   };
@@ -300,47 +310,60 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
 
   const advanceGameScene = async () => {
     const nextId = order[(sceneIndex + 1) % order.length];
-    nextScene = await getScene(nextId);
+    const scene = await getScene(nextId);
+    if (stopped) return;
     sceneIndex = (sceneIndex + 1) % order.length;
-    currentScene = nextScene;
-    nextScene = await getScene(order[(sceneIndex + 1) % order.length]);
-    sceneElapsed = 0;
+    currentScene = scene;
+    nextScene = null;
+    sceneElapsed %= manifest.timing.dwellMs;
+    // Decode the upcoming scene while this one keeps moving.
+    prepareNextScene();
+  };
+
+  const prepareNextScene = () => {
+    const current = sceneIndex;
+    void getScene(order[(current + 1) % order.length]).then((scene) => {
+      if (!stopped && sceneIndex === current) nextScene = scene;
+    }).catch(fail);
   };
 
   const onFrame = async (timestamp) => {
     rafId = 0;
-    if (stopped) return;
-    if (lastTimestamp === null) lastTimestamp = timestamp;
-    const delta = clamp(timestamp - lastTimestamp, 0, MAX_DELTA_MS);
+    if (stopped || document.hidden || !currentScene) return;
+    const gap = lastTimestamp === null ? 0 : timestamp - lastTimestamp;
     lastTimestamp = timestamp;
-    sceneElapsed += delta;
+    sceneElapsed += gap > MAX_DELTA_MS ? 0 : Math.max(0, gap);
 
     try {
       if (mode === "launcher") {
         drawFrame();
         if (sceneElapsed >= manifest.timing.dwellMs) {
-          if (!completionPosted) {
-            completionPosted = true;
-            post("completed");
-          }
-          stopped = true;
+          stop();
+          post("completed");
           return;
         }
       } else {
         if (sceneElapsed >= manifest.timing.dwellMs) {
-          await advanceGameScene();
+          advancing = true;
+          try { await advanceGameScene(); }
+          finally { advancing = false; }
         }
-        drawFrame();
+        if (!stopped && !document.hidden) drawFrame();
       }
     } catch (error) {
       fail(error);
       return;
     }
-    rafId = requestAnimationFrame(onFrame);
+    if (!stopped && !document.hidden && !firstFrame) {
+      firstFrame = true;
+      if (mode === "game") post("frameDrawn", { sceneId: currentScene.id });
+      onFirstFrame();
+    }
+    schedule();
   };
 
   const schedule = () => {
-    if (!stopped && !rafId && !document.hidden) rafId = requestAnimationFrame(onFrame);
+    if (!stopped && !advancing && currentScene && !rafId && !document.hidden) rafId = requestAnimationFrame(onFrame);
   };
 
   const onVisibilityChange = () => {
@@ -388,16 +411,30 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, leg
     if (stopped) return;
 
     if (mode === "launcher") {
-      order = ["beach"];
+      // Fallback for older/custom layered packs without the native intro video.
+      order = [manifest.openingScene];
     } else {
-      order = manifest.orders[0].filter((id) => id !== "beach");
-      if (order.length === 0) throw new Error("首个 order 没有普通场景。");
+      order = manifest.orders[0].filter((sceneId) => sceneId !== manifest.openingScene);
+      for (const scene of manifest.sceneMap.values()) {
+        if (scene.id !== manifest.openingScene && !order.includes(scene.id)) order.push(scene.id);
+      }
+      if (order.length === 0) throw new Error("游戏启动场景缺少非开场场景。");
+      sceneIndex = 0;
+      post("sceneSelected", { sceneId: order[sceneIndex] });
+      const hud = manifest.hud;
+      if (indicator && Array.isArray(hud?.spinnerLayers) && hud.spinnerLayers.length === 2) {
+        void Promise.all(hud.spinnerLayers.map(loadAuthoredImage)).then((images) => {
+          indicator.setSavingsCue(images, hud.spinnerAnimation, hud.overlayOpacity);
+        }).catch((error) => console.warn("V loading cue could not be loaded:", error));
+      }
     }
 
-    currentScene = await getScene(order[0]);
-    if (mode === "game") nextScene = await getScene(order[1 % order.length]);
+    const initialScene = await getScene(order[0]);
+    if (stopped) return;
+    currentScene = initialScene;
+    if (mode === "game") post("sceneReady", { sceneId: initialScene.id });
+    if (mode === "game") prepareNextScene();
     resize();
-    drawFrame();
     schedule();
   })().catch(fail);
 

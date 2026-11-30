@@ -7,11 +7,11 @@ const MAX_DELTA_SECONDS = 0.25;
 const VNEW_IDS = Object.freeze([6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]);
 const OL_IDS = Object.freeze([3, 4, 5, 18, 19, 20]);
 
-export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMode, variant) {
+export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMode, variant, onFirstFrame, indicator) {
   'use strict';
 
   let stopped = false;
-  let started = false;
+  let firstFrame = false;
   let completed = false;
   let failed = false;
   let frameHandle = 0;
@@ -20,11 +20,9 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
   let sceneElapsed = 0;
   let sceneIndex = 0;
   let timeline = null;
-  let spinnerTimeline = null;
   let logoTimeline = null;
   let order = [];
   let sceneImages = [];
-  let spinnerImage = null;
   let logoImage = null;
   let themeBase = null;
   let context = null;
@@ -207,8 +205,13 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
   }
 
   function resizeCanvas() {
-    if (canvas.width !== STAGE_WIDTH) canvas.width = STAGE_WIDTH;
-    if (canvas.height !== STAGE_HEIGHT) canvas.height = STAGE_HEIGHT;
+    const { width, height } = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const pixelsWide = Math.max(1, Math.round(width * dpr));
+    const pixelsHigh = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
+    if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
+    context.setTransform(pixelsWide / STAGE_WIDTH, 0, 0, pixelsHigh / STAGE_HEIGHT, 0, 0);
     context.imageSmoothingEnabled = true;
   }
 
@@ -216,7 +219,7 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = '#000';
-    context.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+    context.fillRect(0, 0, canvas.width, canvas.height);
     context.restore();
   }
 
@@ -233,22 +236,6 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
     if (opacity <= 0) return;
     context.fillStyle = `rgba(0,0,0,${clamp(opacity, 0, 1)})`;
     context.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
-  }
-
-  function drawSpinner(time) {
-    if (!spinnerImage || !spinnerTimeline) return;
-    const matrix = spinnerTimeline.matrices[Math.floor(time * spinnerTimeline.fps) % spinnerTimeline.matrices.length];
-    const size = 24;
-    const right = STAGE_WIDTH * 0.03984375;
-    const bottom = STAGE_HEIGHT * 0.04027778;
-    const centerX = STAGE_WIDTH - right - size / 2;
-    const centerY = STAGE_HEIGHT - bottom - size / 2;
-    context.save();
-    context.translate(centerX, centerY);
-    context.transform(matrix[0], matrix[1], matrix[2], matrix[3], 0, 0);
-    context.scale(-1, 1);
-    context.drawImage(spinnerImage, -size / 2, -size / 2, size, size);
-    context.restore();
   }
 
   function logoFrameAt(time) {
@@ -290,7 +277,6 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
     clear();
     drawImage(sceneImages[sceneIndex]);
     drawCurtain(sceneElapsed);
-    drawSpinner(elapsed);
   }
 
   function render() {
@@ -336,15 +322,21 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
       }
       render();
     }
-    frameHandle = requestAnimationFrame(tick);
+    if (!firstFrame) {
+      firstFrame = true;
+      onFirstFrame();
+    }
+    requestFrame();
   }
 
   function requestFrame() {
-    if (!stopped && !failed && !completed && !frameHandle) frameHandle = requestAnimationFrame(tick);
+    if (!stopped && !failed && !completed && sceneImages.length && !document.hidden && !frameHandle)
+      frameHandle = requestAnimationFrame(tick);
   }
 
   function resetClock() {
     lastTimestamp = null;
+    if (!document.hidden) requestFrame();
   }
 
   async function start() {
@@ -357,19 +349,20 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
       if (!context) throw new Error('当前环境不支持 Canvas 2D。');
 
       timeline = validateCommonTimeline(await fetchJson('media/timeline.json'));
-      spinnerTimeline = validateSpinner(await fetchJson(timeline.hud.spinnerTimeline));
+      if (stopped) return;
+      if (mode === 'game' && indicator) {
+        void Promise.all([loadImage(timeline.hud.spinner), fetchJson(timeline.hud.spinnerTimeline)])
+          .then(([image, cue]) => indicator.setMatrixCue(image, validateSpinner(cue)))
+          .catch((error) => console.warn('Loading cue could not be loaded:', error));
+      }
       order = timeline.orders[0].slice();
       sceneImages = await Promise.all(order.map((id) => loadImage(framePath(id))));
-      spinnerImage = await loadImage(timeline.hud.spinner);
-      if (edition === 'ol') {
+      if (mode === 'launcher' && edition === 'ol') {
         logoTimeline = validateLogo(await fetchJson(timeline.logo.timeline));
         logoImage = await loadImage(timeline.logo.image);
       }
       timeline.sceneSeconds = timeline.timing.nextFadeAtSeconds + timeline.timing.darkenSeconds;
-      resizeCanvas();
-      render();
-      started = true;
-      requestFrame();
+      if (!stopped) requestFrame();
     } catch (error) {
       fail(error);
     }
