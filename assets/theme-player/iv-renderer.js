@@ -1,4 +1,4 @@
-export function startIvThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
+export function startIvThemePlayback(hostCanvas, rawThemeBase, requestedMode, onFirstFrame) {
   "use strict";
 
   const MAX_DELTA_MS = 250;
@@ -21,6 +21,7 @@ export function startIvThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
   let mode = requestedMode;
   let base = null;
   let completionPosted = false;
+  let firstFrame = false;
   let errorPosted = false;
 
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -334,6 +335,10 @@ export function startIvThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
       return;
     }
     drawFrame();
+    if (!firstFrame) {
+      firstFrame = true;
+      onFirstFrame();
+    }
     requestFrame();
   }
 

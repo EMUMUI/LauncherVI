@@ -1,18 +1,21 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 
 namespace LauncherVI;
 
 internal sealed class LauncherThemeSoundPlayer : IDisposable
 {
-    private const uint SoundAsync = 0x0001;
-    private const uint SoundNoDefault = 0x0002;
-    private const uint SoundFileName = 0x00020000;
+    private readonly object _gate = new();
+    private readonly HashSet<PlaybackInstance> _activeInstances = new();
     private bool _disposed;
 
     internal bool Play(LauncherThemePack? theme, string? profileId, string actionId)
     {
-        if (_disposed || theme is null || string.IsNullOrWhiteSpace(profileId))
+        if (theme is null || string.IsNullOrWhiteSpace(profileId))
             return false;
 
         var sound = FindSound(theme, profileId, actionId);
@@ -25,44 +28,121 @@ internal sealed class LauncherThemeSoundPlayer : IDisposable
         if (!path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
             return false;
 
+        MediaPlayer? player = null;
+        MediaSource? source = null;
+        PlaybackInstance? instance = null;
         try
         {
-            return PlaySound(path, 0, SoundFileName | SoundAsync | SoundNoDefault);
+            source = MediaSource.CreateFromUri(new Uri(path, UriKind.Absolute));
+            player = new MediaPlayer
+            {
+                AutoPlay = false,
+                AudioCategory = MediaPlayerAudioCategory.GameMedia,
+                Volume = 1
+            };
+            instance = new PlaybackInstance(player, source);
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    instance.DisposeResources();
+                    return false;
+                }
+
+                _activeInstances.Add(instance);
+                player.MediaEnded += (_, _) => Release(instance);
+                player.MediaFailed += (_, args) =>
+                {
+                    Debug.WriteLine($"Theme UI sound could not play: {args.ErrorMessage}");
+                    Release(instance);
+                };
+                player.Source = source;
+                player.Play();
+            }
+
+            return true;
         }
-        catch (DllNotFoundException) { return false; }
-        catch (EntryPointNotFoundException) { return false; }
+        catch (Exception error) when (IsPlaybackError(error))
+        {
+            Debug.WriteLine($"Theme UI sound could not start: {error.Message}");
+            if (instance is not null)
+                Release(instance);
+            else
+                DisposePlayback(player, source);
+            return false;
+        }
     }
 
     private static LauncherThemeSound? FindSound(LauncherThemePack theme, string profileId, string actionId)
     {
-        var profileSounds = theme.ButtonSounds
-            .Where(sound => string.Equals(sound.ProfileId, profileId, StringComparison.Ordinal)).ToArray();
-        var direct = profileSounds.FirstOrDefault(sound => sound.Id == actionId);
-        if (direct is not null)
-            return direct;
+        LauncherThemeSound? FindAction(string? id) => id is null ? null : theme.ButtonSounds.FirstOrDefault(sound =>
+            string.Equals(sound.ProfileId, profileId, StringComparison.Ordinal) && sound.Id == id);
 
-        string? fallback = actionId switch
+        // Never substitute a different action or a different profile when an asset is missing.
+        (string? legacyId, string? extractedId) = actionId switch
         {
-            "click" => "select",
-            "selected" => "select",
-            "move-setting" => "selected",
-            "seek-drag" => "progress",
-            _ => null
+            "selected" => ("click", "vi-02-click"),
+            "select" => ("move-setting", "vi-01-select"),
+            "progress" => ("seek-drag", "vi-03-seek-drag"),
+            "back" => (null, "vi-04-back"),
+            "toggle" => (null, "vi-05-toggle"),
+            _ => (null, null)
         };
-        return fallback is null ? null : profileSounds.FirstOrDefault(sound => sound.Id == fallback);
+        return FindAction(actionId) ?? FindAction(legacyId) ?? FindAction(extractedId);
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-        _disposed = true;
-        try { PlaySound(null, 0, 0); }
-        catch (DllNotFoundException) { }
-        catch (EntryPointNotFoundException) { }
+        PlaybackInstance[] active;
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            active = _activeInstances.ToArray();
+            _activeInstances.Clear();
+        }
+
+        foreach (var instance in active)
+            Release(instance);
     }
 
-    [DllImport("winmm.dll", EntryPoint = "PlaySoundW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PlaySound(string? soundFile, nint module, uint flags);
+    private void Release(PlaybackInstance instance)
+    {
+        if (!instance.TryBeginDispose())
+            return;
+
+        lock (_gate)
+            _activeInstances.Remove(instance);
+
+        instance.DisposeResources();
+    }
+
+    private static void DisposePlayback(MediaPlayer? player, MediaSource? source)
+    {
+        try { player?.Dispose(); }
+        catch (Exception error) when (IsPlaybackError(error))
+        {
+            Debug.WriteLine($"Theme UI sound player could not close: {error.Message}");
+        }
+
+        try { source?.Dispose(); }
+        catch (Exception error) when (IsPlaybackError(error))
+        {
+            Debug.WriteLine($"Theme UI sound source could not close: {error.Message}");
+        }
+    }
+
+    private static bool IsPlaybackError(Exception error) => error is InvalidOperationException or IOException or
+        UnauthorizedAccessException or COMException or ArgumentException or TimeoutException or NotSupportedException;
+
+    private sealed class PlaybackInstance(MediaPlayer player, MediaSource source)
+    {
+        private int _disposeStarted;
+
+        internal bool TryBeginDispose() => Interlocked.Exchange(ref _disposeStarted, 1) == 0;
+
+        internal void DisposeResources() => DisposePlayback(player, source);
+    }
 }

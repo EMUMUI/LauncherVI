@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
 
 namespace LauncherVI;
 
@@ -16,6 +18,11 @@ public sealed partial class MainWindow
     private Uri? _authorizationPage;
     private Uri? _openingAuthorizationPage;
     private bool _personalCenterOpening;
+    private const int AccountAvatarSourcePixels = 128;
+    private byte[]? _accountAvatarPng;
+    private ImageSource? _greetingAvatarSource;
+    private (int Greeting, int Details) _accountAvatarSampleSize;
+    private bool _accountAvatarResampling;
 
     private static readonly string[] RankIds = ["owner", "admin", "moderator", "sponsor", "star-scout", "vice-city"];
 
@@ -32,6 +39,9 @@ public sealed partial class MainWindow
         {
             _account = null;
             _accountAvatar = null;
+            _greetingAvatarSource = null;
+            _accountAvatarPng = null;
+            _accountAvatarSampleSize = default;
             _accountStatus = null;
             ApplyAppearance();
             UpdateAccountDisplay();
@@ -68,9 +78,14 @@ public sealed partial class MainWindow
             });
             signInToken.ThrowIfCancellationRequested();
 
-            var avatar = await ReadAccountAvatarAsync(account.Avatar);
+            var png = ReadAccountAvatar(account.Avatar);
+            var sampleSize = GetAccountAvatarSampleSize();
+            (ImageSource? Greeting, ImageSource? Details) pictures = png is null
+                ? default : await DecodeAccountAvatarAsync(png, sampleSize);
             signInToken.ThrowIfCancellationRequested();
-            _accountAvatar = avatar;
+            _accountAvatarPng = pictures.Details is null ? null : png;
+            _accountAvatarSampleSize = sampleSize;
+            (_greetingAvatarSource, _accountAvatar) = pictures;
             _account = account;
             _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
             ApplyAppearance();
@@ -191,9 +206,10 @@ public sealed partial class MainWindow
         PreferencesPane.SetAccountDanmakuStyle(_account?.DanmakuStyle);
         PreferencesPane.SetAccountDetails(nickname, _account?.Username, _account?.Uid.ToString(CultureInfo.InvariantCulture),
             _accountAvatar, _signIn is not null, LauncherAccountClient.CanEditPreferences, _accountStatus);
+        RequestAccountAvatarResample();
     }
 
-    private static async Task<ImageSource?> ReadAccountAvatarAsync(string? data)
+    private static byte[]? ReadAccountAvatar(string? data)
     {
         const string prefix = "data:image/png;base64,";
         const int maxBytes = 72 * 1024;
@@ -205,9 +221,89 @@ public sealed partial class MainWindow
         if (!Convert.TryFromBase64Chars(data.AsSpan(prefix.Length), png, out int count) || count < 24 ||
             BinaryPrimitives.ReadUInt64BigEndian(png) != 0x89504E470D0A1A0A ||
             !png.AsSpan(12, 4).SequenceEqual("IHDR"u8) ||
-            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != 128 ||
-            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != 128)
+            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != AccountAvatarSourcePixels ||
+            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != AccountAvatarSourcePixels)
             return null;
-        return await DecodeImageAsync(png[..count], 128);
+        return png[..count];
+    }
+
+    private (int Greeting, int Details) GetAccountAvatarSampleSize()
+    {
+        // The Viewbox applies UiScale after layout. Convert those DIPs to the monitor's physical pixels.
+        double pixelsPerDip = (_appearance.UiScale ?? 100) / 100d * (Root.XamlRoot?.RasterizationScale ?? 1);
+        int SampleSize(double diameter) => Math.Clamp((int)Math.Round(diameter * pixelsPerDip,
+            MidpointRounding.AwayFromZero), 1, AccountAvatarSourcePixels);
+        return (SampleSize(GreetingAvatar.Width),
+            PreferencesPane.FindName("AccountAvatar") is FrameworkElement { Width: > 0 } details
+                ? SampleSize(details.Width) : AccountAvatarSourcePixels);
+    }
+
+    private void RequestAccountAvatarResample()
+    {
+        if (_closed || _accountAvatarResampling || _accountAvatarPng is not { } png)
+            return;
+        var size = GetAccountAvatarSampleSize();
+        if (size != _accountAvatarSampleSize)
+            _ = ResampleAccountAvatarAsync(png, size);
+    }
+
+    private async Task ResampleAccountAvatarAsync(byte[] png, (int Greeting, int Details) size)
+    {
+        _accountAvatarResampling = true;
+        try
+        {
+            var pictures = await DecodeAccountAvatarAsync(png, size);
+            if (_closed || !ReferenceEquals(_accountAvatarPng, png) || GetAccountAvatarSampleSize() != size)
+                return;
+
+            _accountAvatarSampleSize = size;
+            if (pictures.Details is not null)
+            {
+                (_greetingAvatarSource, _accountAvatar) = pictures;
+                UpdateAccountDisplay();
+            }
+        }
+        finally
+        {
+            _accountAvatarResampling = false;
+            // Coalesce layout changes and never apply a result to a different account or DPI.
+            RequestAccountAvatarResample();
+        }
+    }
+
+    private static async Task<(ImageSource? Greeting, ImageSource? Details)> DecodeAccountAvatarAsync(
+        byte[] png, (int Greeting, int Details) size)
+    {
+        try
+        {
+            using var memory = new MemoryStream(png, writable: false);
+            using var stream = memory.AsRandomAccessStream();
+            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.PngDecoderId, stream);
+            var greeting = await SampleAccountAvatarAsync(decoder, size.Greeting);
+            var details = size.Details == size.Greeting ? greeting : await SampleAccountAvatarAsync(decoder, size.Details);
+            return (greeting, details);
+        }
+        catch (Exception error) when (error is COMException or ArgumentException or IOException)
+        {
+            var original = await DecodeImageAsync(png, AccountAvatarSourcePixels);
+            return (original, original);
+        }
+    }
+
+    private static async Task<ImageSource> SampleAccountAvatarAsync(BitmapDecoder decoder, int pixels)
+    {
+        // Area averaging retains thin outlines when shrinking; premultiplied BGRA preserves alpha in XAML.
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = (uint)pixels,
+            ScaledHeight = (uint)pixels,
+            InterpolationMode = BitmapInterpolationMode.Fant
+        };
+        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        var source = new WriteableBitmap(pixels, pixels);
+        bitmap.CopyToBuffer(source.PixelBuffer);
+        source.Invalidate();
+        return source;
     }
 }

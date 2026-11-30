@@ -35,6 +35,7 @@
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0" PrivateAssets="all" />
     <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
     <ProjectReference Include="Updates/UpdateHelper/UpdateHelper.csproj" ReferenceOutputAssembly="false" />

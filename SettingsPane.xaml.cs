@@ -26,10 +26,13 @@ public sealed partial class SettingsPane : UserControl
     private bool _reduceMotion;
     private bool _isOpen;
     private bool _isClosing;
+    private bool _pageTransitioning;
     private bool _appearanceReady;
     private int _animationGeneration;
-    private int _selectedIndex;
+    private int _selectedIndex = -1;
+    private int _lastCategoryIndex;
     private Storyboard? _activeStoryboard;
+    private Storyboard? _pageStoryboard;
     private Storyboard? _appearanceStoryboard;
     private Storyboard? _scaleFieldStoryboard;
     private Storyboard? _updatesStoryboard;
@@ -53,6 +56,8 @@ public sealed partial class SettingsPane : UserControl
     private double? _updateProgress;
     private bool _canInstallUpdate;
     private LauncherAppearanceSettings _appearance = LauncherAppearanceSettings.Defaults;
+    private LauncherAccountPreferencesResponse? _accountPreferences;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sliderRepeatTimer;
 
     public ImageSource? AccountAvatarSource => _avatar;
     public string AccountNickname => _nickname ?? string.Empty;
@@ -66,10 +71,21 @@ public sealed partial class SettingsPane : UserControl
             PersonalizationButton, UpdatesButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, ConnectionMarker, RepositoriesMarker, SavesMarker,
             PersonalizationMarker, UpdatesMarker, AboutMarker];
-        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
-            ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeKeySoundComboBox,
-            ThemeStatusBarScaleSlider, MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
-        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, ThemePacksCard, MaterialCard, ScaleCard, WindowRatioCard];
+        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, AccountStyleComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
+            ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeStatusBarScaleSlider, ThemeKeySoundComboBox,
+            MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
+        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, ThemePacksCard, ThemeSoundCard, MaterialCard, ScaleCard, WindowRatioCard];
+        _sliderRepeatTimer = DispatcherQueue.CreateTimer();
+        _sliderRepeatTimer.Interval = TimeSpan.FromMilliseconds(50);
+        _sliderRepeatTimer.Tick += (_, _) =>
+        {
+            if (_isOpen && !_isClosing && _selectedIndex == Array.IndexOf(_categories, PersonalizationButton) &&
+                XamlRoot is { } root && ReferenceEquals(FindAppearanceField(FocusManager.GetFocusedElement(root)), ThemeStatusBarScaleSlider))
+                SliderProgressSoundRequested?.Invoke(this, EventArgs.Empty);
+            else
+                StopSliderRepeatSound();
+        };
+        ThemeStatusBarScaleSlider.LostFocus += (_, _) => StopSliderRepeatSound();
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         SetCategoryText();
@@ -82,6 +98,8 @@ public sealed partial class SettingsPane : UserControl
     }
 
     public event EventHandler? Dismissed;
+    internal event EventHandler? BackNavigationRequested;
+    internal event EventHandler? SliderProgressSoundRequested;
     public event EventHandler? AccountActionRequested;
     public event EventHandler? AccountPreferencesLoadRequested;
     public event EventHandler? AccountPreferencesSignOutRequested;
@@ -153,8 +171,6 @@ public sealed partial class SettingsPane : UserControl
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
-        var styleKey = style?.LabelKey ?? (signedIn ? "styleUnavailable" : "styleSignIn");
-        AccountStyleValue.Text = _text(styleKey);
         LimitedStyleLabel.Text = _text("styleLimited");
         LimitedStyleLabel.Visibility = style?.Limited == true ? Visibility.Visible : Visibility.Collapsed;
         AccountStyleSwatch.Fill = style is { } accountStyle && LauncherPalette.TryParseColor(accountStyle.Accent, out var accountAccent)
@@ -210,10 +226,12 @@ public sealed partial class SettingsPane : UserControl
         }
         if (_nickname is null)
         {
+            _accountPreferences = null;
             _accountPreferencesReady = _accountPreferenceLoadPending = _accountPreferenceBusy = false;
             AccountPreferencesCard.Visibility = AccountBundlesSection.Visibility = Visibility.Collapsed;
             AccountBundleItems.ItemsSource = null;
             AccountTitleListView.ItemsSource = null;
+            UpdateAccountDanmakuStyle();
         }
     }
 
@@ -228,6 +246,7 @@ public sealed partial class SettingsPane : UserControl
     {
         if (result is not null)
         {
+            _accountPreferences = result;
             var bundles = (result.Bundles ?? Array.Empty<string>()).Select(id => new LauncherPreferenceOption(id, _text(LauncherPreferenceLabels.Bundle(id)!))).ToArray();
             AccountBundleItems.ItemsSource = bundles;
             AccountBundlesLabel.Text = _text("accountBundlesHeading");
@@ -258,10 +277,12 @@ public sealed partial class SettingsPane : UserControl
             AutomationProperties.SetName(AccountColorComboBox, AccountColorLabel.Text);
             AutomationProperties.SetName(AccountTitleModeComboBox, AccountTitleLabel.Text);
             _accountPreferencesReady = true;
+            UpdateAccountDanmakuStyle();
             AccountPreferencesCard.Visibility = Visibility.Visible;
         }
         else
         {
+            _accountPreferences = null;
             AccountBundleItems.ItemsSource = Array.Empty<LauncherPreferenceOption>();
             AccountBundlesSection.Visibility = Visibility.Collapsed;
         }
@@ -276,12 +297,23 @@ public sealed partial class SettingsPane : UserControl
     {
         _accountPreferenceBusy = saving;
         AccountPreferencesSaveButton.IsEnabled = !saving && _accountPreferencesReady;
+        AccountStyleComboBox.IsEnabled = !saving && _accountPreferencesReady && _accountPreferences is not null;
         AccountPreferencesStatus.Text = status ?? string.Empty;
     }
 
     private void AccountPreference_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_accountPreferencesReady && !_accountPreferenceBusy) AccountPreferencesSaveButton.IsEnabled = true;
+    }
+
+    private void AccountStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_accountPreferencesReady || _accountPreferenceBusy || AccountStyleComboBox.SelectedValue is not string color ||
+            _accountPreferences is not { } preferences || color == preferences.Preferences.Color)
+            return;
+
+        AccountPreferencesSaveRequested?.Invoke(this,
+            new LauncherAccountPreferenceSelection(color, preferences.Preferences.RankTags));
     }
 
     private void AccountTitleMode_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -325,7 +357,13 @@ public sealed partial class SettingsPane : UserControl
         ArgumentNullException.ThrowIfNull(returnFocus); ArgumentNullException.ThrowIfNull(text);
         var wasVisible = _isOpen;
         _animationGeneration++; _returnFocus = returnFocus; _reduceMotion = reduceMotion; _text = text;
-        _isClosing = false; _isOpen = true; PaneHeading.Text = _text("settings"); SetCategoryText();
+        _isClosing = false;
+        _isOpen = true;
+        _pageTransitioning = false;
+        _selectedIndex = -1;
+        PaneHeading.Text = _text("settings");
+        AutomationProperties.SetName(BackButton, _text("close"));
+        SetCategoryText();
         if (!_updateStateSet)
         {
             _updateStatus = _text("updateSourceNotConfigured");
@@ -333,9 +371,35 @@ public sealed partial class SettingsPane : UserControl
             UpdateSourceValue.Text = _text("updateSourceNotConfigured");
             UpdateNoteText.Text = _text("updateSafetyNote");
         }
-        CategoryHeading.Text = _text((string)_categories[_selectedIndex].Tag); UpdateCategoryContent(); UpdateSelectionVisuals(); UpdateResponsiveLayout();
+        CategoryHeading.Text = string.Empty;
+        CategoryNavigation.Visibility = Visibility.Visible;
+        CategoryDivider.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(ContentArea, 2);
+        Grid.SetColumnSpan(ContentArea, 1);
+        ContentArea.Visibility = Visibility.Collapsed;
+        UpdateCategoryContent();
+        UpdateSelectionVisuals();
+        UpdateResponsiveLayout();
         if (!wasVisible) { Visibility = Visibility.Visible; OverlayRoot.Opacity = 0; PaneTranslation.X = -PaneWidth; }
         Animate(true, _animationGeneration); DispatcherQueue.TryEnqueue(FocusSelectedCategory);
+    }
+
+    internal Task DismissForThemePreviewAsync()
+    {
+        if (!_isOpen)
+            return Task.CompletedTask;
+
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler? dismissed = null;
+        dismissed = (_, _) =>
+        {
+            if (dismissed is not null)
+                Dismissed -= dismissed;
+            completion.TrySetResult();
+        };
+        Dismissed += dismissed;
+        RequestDismiss();
+        return completion.Task;
     }
 
     private void SetCategoryText()
@@ -352,7 +416,9 @@ public sealed partial class SettingsPane : UserControl
                 textBlock.Text = label;
             AutomationProperties.SetName(_categories[i], label);
         }
-        AutomationProperties.SetName(CloseButton, _text("close"));
+        AutomationProperties.SetName(BackButton, _text(_selectedIndex < 0 ? "close" : "back"));
+        if (_selectedIndex >= 0)
+            CategoryHeading.Text = _text((string)_categories[_selectedIndex].Tag);
         UsernameLabel.Text = _text("accountUsername"); UidLabel.Text = _text("accountUid"); RankLabel.Text = _text("accountRank");
         AccountDanmakuStyleLabel.Text = _text("accountDanmakuStyle");
         OpenAuthorizationText.Text = _text("accountOpenPage");
@@ -374,27 +440,37 @@ public sealed partial class SettingsPane : UserControl
 
     private void UpdateAccountDanmakuStyle()
     {
-        if (AccountDanmakuStyleValue is null)
+        if (AccountStyleComboBox is null)
             return;
 
-        AccountDanmakuStyleValue.Text = _text(_accountDanmakuStyle?.LabelKey ?? (_nickname is null ? "styleSignIn" : "styleUnavailable"));
         AccountDanmakuStyleLimited.Text = _text("styleLimited");
         AccountDanmakuStyleLimited.Visibility = _accountDanmakuStyle?.Limited == true ? Visibility.Visible : Visibility.Collapsed;
         AccountDanmakuStyleSwatch.Fill = _accountDanmakuStyle is { } style && LauncherPalette.TryParseColor(style.Accent, out var color)
             ? Brush(color) : (Brush)Resources["CardBrush"];
         AccountDanmakuStyleSwatch.Visibility = _accountDanmakuStyle is null ? Visibility.Collapsed : Visibility.Visible;
+        LauncherPreferenceOption[] options = _accountPreferences is { } preferences
+            ? preferences.Colors.Select(id => new LauncherPreferenceOption(id, _text(LauncherPreferenceLabels.Color(id)))).ToArray()
+            : _accountDanmakuStyle is { LabelKey: { } labelKey } current
+                ? [new LauncherPreferenceOption(current.Id, _text(labelKey))]
+                : [new LauncherPreferenceOption(string.Empty, _text(_nickname is null ? "styleSignIn" : "styleUnavailable"))];
+        AccountStyleComboBox.ItemsSource = options;
+        string? selectedId = _accountPreferences?.Preferences.Color ?? _accountDanmakuStyle?.Id;
+        AccountStyleComboBox.SelectedValue = options.Any(option => option.Id == selectedId) ? selectedId : options[0].Id;
+        AccountStyleComboBox.IsEnabled = _accountPreferencesReady && !_accountPreferenceBusy && _accountPreferences is not null;
+        AutomationProperties.SetName(AccountStyleComboBox, AccountStyleLabel.Text);
     }
 
     private void UpdateAppearanceLabels()
     {
         ThemeLabel.Text = _text("appearanceTheme");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
-        AccountStyleLabel.Text = _text("appearanceAccountStyle");
+        AccountStyleLabel.Text = _text("appearanceAccountThemeColor");
         MaterialLabel.Text = _text("appearanceMaterial");
         ScaleLabel.Text = _text("appearanceScale");
         WindowRatioLabel.Text = _text("appearanceWindowRatio");
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
+        AutomationProperties.SetLabeledBy(AccountStyleComboBox, AccountStyleLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
         AutomationProperties.SetLabeledBy(UiScaleModeComboBox, ScaleLabel);
         AutomationProperties.SetName(UiScaleNumberBox, _text("appearanceScalePercent"));
@@ -450,7 +526,7 @@ public sealed partial class SettingsPane : UserControl
     private void SetCornerRadius(double radius)
     {
         if (ThemeCard.CornerRadius.TopLeft == radius && AccountDetails.CornerRadius.TopLeft == radius && AccountPreferencesCard.CornerRadius.TopLeft == radius &&
-            CloseButton.CornerRadius.TopLeft == radius / 2)
+            BackButton.CornerRadius.TopLeft == radius / 2)
             return;
 
         var surface = new CornerRadius(radius);
@@ -466,7 +542,7 @@ public sealed partial class SettingsPane : UserControl
         PreviewGameLocationCard.CornerRadius = PreviewRepositoryLocationCard.CornerRadius = PreviewShaderLocationCard.CornerRadius = surface;
         PreviewGamePathButton.CornerRadius = PreviewRepositoryPathButton.CornerRadius =
             PreviewShaderPathButton.CornerRadius = PreviewShaderClearButton.CornerRadius = control;
-        CloseButton.CornerRadius = AccountActionButton.CornerRadius = control;
+        BackButton.CornerRadius = AccountActionButton.CornerRadius = control;
         HeadingAccent.CornerRadius = new CornerRadius(radius == 0 ? 0 : 2);
     }
 
@@ -516,30 +592,43 @@ public sealed partial class SettingsPane : UserControl
         if (ActualWidth <= 0)
             return;
 
-        double width = Math.Min(850, ActualWidth);
+        bool navigationOnly = _selectedIndex < 0;
+        double width = Math.Min(navigationOnly ? 352 : 760, Math.Max(0, ActualWidth - 12));
         PaneSurface.Width = width;
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -width, 0);
-        bool compact = width < 640;
+        bool compact = width < 620;
+        bool iconRail = !navigationOnly && width < 600;
         bool shortPane = ActualHeight is > 0 and < 445;
-        if (PaneContent.Child is Grid layout && layout.ColumnDefinitions.Count == 4)
+        var padding = compact ? new Thickness(12, 12, 10, 12)
+            : shortPane ? new Thickness(24, 12, 20, 12) : new Thickness(24, 18, 20, 16);
+        double innerWidth = Math.Max(0, width - padding.Left - padding.Right);
+        double navigationWidth = navigationOnly ? innerWidth : iconRail ? 56 : Math.Clamp(innerWidth * 0.3, 150, 190);
+        double dividerSpace = navigationOnly ? 0 : iconRail ? 12 : 20;
+        if (PaneContent.Child is Grid layout && layout.ColumnDefinitions.Count == 3)
         {
-            layout.ColumnDefinitions[0].Width = new GridLength(compact ? Math.Clamp(width * 0.29, 90, 145) : 184);
-            layout.ColumnDefinitions[1].Width = new GridLength(compact ? 12 : 20);
-            PaneContent.Padding = compact ? new Thickness(12, 12, 10, 12)
-                : shortPane ? new Thickness(24, 12, 20, 12) : new Thickness(24, 18, 20, 16);
+            layout.ColumnDefinitions[0].Width = navigationOnly
+                ? new GridLength(1, GridUnitType.Star)
+                : new GridLength(navigationWidth, GridUnitType.Pixel);
+            layout.ColumnDefinitions[1].Width = new GridLength(dividerSpace, GridUnitType.Pixel);
+            layout.ColumnDefinitions[2].Width = navigationOnly
+                ? new GridLength(0)
+                : new GridLength(1, GridUnitType.Star);
+            PaneContent.Padding = padding;
             foreach (var button in _categories)
             {
                 if (button.Content is not Grid item || item.Children.Count < 3 ||
                     item.Children[1] is not FontIcon icon || item.Children[2] is not TextBlock label)
                     continue;
-                item.ColumnSpacing = compact ? 6 : 10;
+                item.ColumnSpacing = iconRail ? 0 : compact ? 6 : 10;
                 icon.Visibility = Visibility.Visible;
+                label.Visibility = iconRail ? Visibility.Collapsed : Visibility.Visible;
                 label.FontSize = compact ? 12 : 14;
                 label.TextWrapping = TextWrapping.Wrap;
             }
         }
 
-        bool stackCards = width < 520;
+        double detailWidth = navigationOnly ? 0 : Math.Max(0, innerWidth - navigationWidth - dividerSpace);
+        bool stackCards = !navigationOnly && detailWidth < 450;
         PaneHeader.Margin = new Thickness(0, 0, 0, shortPane ? 7 : 14);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
         foreach (var card in _appearanceCards)
@@ -548,7 +637,7 @@ public sealed partial class SettingsPane : UserControl
             card.MinHeight = shortPane ? 56 : 64;
             if (card.Child is not Grid row)
                 continue;
-            row.ColumnDefinitions[1].Width = new GridLength(stackCards ? 0 : compact ? 142 : 168);
+            row.ColumnDefinitions[1].Width = new GridLength(stackCards ? 0 : detailWidth < 540 ? 132 : 168);
             row.ColumnSpacing = stackCards ? 0 : 12;
             row.RowSpacing = stackCards ? 5 : 0;
             if (row.Children[0] is FrameworkElement label && row.Children[1] is FrameworkElement field)
@@ -564,16 +653,185 @@ public sealed partial class SettingsPane : UserControl
         Grid.SetRow(ScaleValuePanel, stackCards ? 2 : 1);
     }
     private void Pane_SizeChanged(object sender, SizeChangedEventArgs args) => UpdateResponsiveLayout();
-    private void CategoryButton_Click(object sender, RoutedEventArgs args) { if (sender is Button button) SelectCategory(Array.IndexOf(_categories, button)); }
+    private void CategoryButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button button)
+            OpenCategoryPage(Array.IndexOf(_categories, button));
+    }
     private void SelectCategory(int index)
     {
         if (index < 0 || index >= _categories.Length)
             return;
 
-        _selectedIndex = index;
+        if (_selectedIndex < 0)
+        {
+            _lastCategoryIndex = index;
+            UpdateSelectionVisuals();
+        }
+    }
+
+    private void OpenCategoryPage(int index)
+    {
+        if (!_isOpen || _isClosing || _pageTransitioning || index < 0 || index >= _categories.Length)
+            return;
+
+        if (_selectedIndex == index)
+        {
+            if (FirstCategoryFocusStop(index) is { } currentFirst)
+                FocusControl(currentFirst);
+            return;
+        }
+
+        _selectedIndex = _lastCategoryIndex = index;
         CategoryHeading.Text = _text((string)_categories[index].Tag);
         UpdateCategoryContent();
         UpdateSelectionVisuals();
+        CategoryNavigation.Visibility = Visibility.Visible;
+        CategoryDivider.Visibility = Visibility.Visible;
+        Grid.SetColumn(ContentArea, 2);
+        Grid.SetColumnSpan(ContentArea, 1);
+        UpdateResponsiveLayout();
+        ContentArea.Visibility = Visibility.Visible;
+        ContentArea.Opacity = _reduceMotion ? 1 : 0;
+        PageTranslation.X = _reduceMotion ? 0 : Math.Min(48, PaneSurface.Width * 0.08);
+        AutomationProperties.SetName(BackButton, _text("back"));
+        _pageTransitioning = true;
+        AnimatePageTransition(show: true);
+
+        if (FirstCategoryFocusStop(index) is { } first)
+            FocusControl(first);
+    }
+
+    private Control? FirstCategoryFocusStop(int index) =>
+        index == Array.IndexOf(_categories, PersonalizationButton) ? _appearanceFields.FirstOrDefault(control => control.IsEnabled)
+            : index == Array.IndexOf(_categories, AccountButton) ? AccountPreferenceStops().FirstOrDefault() ?? AccountActionButton
+            : index == Array.IndexOf(_categories, ConnectionButton) ? ConnectionFocusStops().FirstOrDefault() ?? BackButton
+            : index == Array.IndexOf(_categories, RepositoriesButton) || index == Array.IndexOf(_categories, SavesButton)
+                ? RepositorySettingsControl.FocusStops().FirstOrDefault() ?? BackButton
+                : index == Array.IndexOf(_categories, UpdatesButton) ? CheckUpdatesButton
+                : index == Array.IndexOf(_categories, GeneralButton) ? GeneralSettingsFocusStops().FirstOrDefault() ?? BackButton
+                : BackButton;
+
+    private void ReturnToNavigation()
+    {
+        if (!_isOpen || _isClosing || _pageTransitioning)
+            return;
+        if (_selectedIndex < 0)
+        {
+            RequestDismiss();
+            return;
+        }
+
+        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        ReturnToNavigationWithoutSound();
+    }
+
+    private void ReturnToNavigationWithoutSound()
+    {
+        if (!_isOpen || _isClosing || _pageTransitioning || _selectedIndex < 0)
+            return;
+        _pageTransitioning = true;
+        AnimatePageTransition(show: false);
+    }
+
+    private void BackButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (!_isOpen || _isClosing || _pageTransitioning)
+            return;
+        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        if (_selectedIndex >= 0)
+            ReturnToNavigationWithoutSound();
+        else
+            RequestDismiss();
+    }
+
+    private void StartSliderRepeatSound(VirtualKey key)
+    {
+        if (_sliderRepeatTimer.IsRunning)
+            return;
+        SliderProgressSoundRequested?.Invoke(this, EventArgs.Empty);
+        _sliderRepeatTimer.Start();
+    }
+
+    private void StopSliderRepeatSound() => _sliderRepeatTimer.Stop();
+
+    private void Pane_PreviewKeyUp(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is VirtualKey.Left or VirtualKey.Right)
+            StopSliderRepeatSound();
+    }
+
+    private void AnimatePageTransition(bool show)
+    {
+        _pageStoryboard?.Stop();
+        _pageStoryboard = null;
+        if (_reduceMotion)
+        {
+            CompletePageTransition(show);
+            return;
+        }
+
+        var storyboard = new Storyboard();
+        var movement = new DoubleAnimation
+        {
+            From = PageTranslation.X,
+            To = show ? 0 : Math.Min(48, PaneSurface.Width * 0.08),
+            Duration = TimeSpan.FromMilliseconds(show ? 260 : 210),
+            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(movement, PageTranslation);
+        Storyboard.SetTargetProperty(movement, "X");
+        storyboard.Children.Add(movement);
+        var fade = new DoubleAnimation
+        {
+            From = ContentArea.Opacity,
+            To = show ? 1 : 0,
+            Duration = TimeSpan.FromMilliseconds(show ? 220 : 170),
+            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(fade, ContentArea);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        storyboard.Children.Add(fade);
+        storyboard.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(_pageStoryboard, storyboard))
+                return;
+            _pageStoryboard = null;
+            storyboard.Stop();
+            CompletePageTransition(show);
+        };
+        _pageStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    private void CompletePageTransition(bool show)
+    {
+        _pageTransitioning = false;
+        if (show)
+        {
+            ContentArea.Visibility = Visibility.Visible;
+            ContentArea.Opacity = 1;
+            PageTranslation.X = 0;
+            return;
+        }
+
+        StopSliderRepeatSound();
+        ContentArea.Visibility = Visibility.Collapsed;
+        ContentArea.Opacity = 1;
+        PageTranslation.X = 0;
+        int returnCategory = _selectedIndex;
+        _selectedIndex = -1;
+        _lastCategoryIndex = returnCategory;
+        CategoryHeading.Text = string.Empty;
+        AutomationProperties.SetName(BackButton, _text("close"));
+        CategoryNavigation.Visibility = Visibility.Visible;
+        CategoryDivider.Visibility = Visibility.Collapsed;
+        UpdateCategoryContent();
+        UpdateSelectionVisuals();
+        UpdateResponsiveLayout();
+        FocusControl(_categories[_lastCategoryIndex]);
     }
 
     private void UpdateCategoryContent()
@@ -791,7 +1049,7 @@ public sealed partial class SettingsPane : UserControl
         var storyboard = _reduceMotion ? null : new Storyboard();
         for (var i = 0; i < _categories.Length; i++)
         {
-            bool selected = i == _selectedIndex;
+            bool selected = i == (_selectedIndex >= 0 ? _selectedIndex : _lastCategoryIndex);
             _categories[i].Background = selected ? (Brush)Resources["SelectedCategoryBrush"] : (Brush)Resources["TransparentBrush"];
             _categories[i].Foreground = selected ? (Brush)Resources["SelectedCategoryTextBrush"] : (Brush)Resources["CategoryTextBrush"];
             var marker = _categoryMarkers[i];
@@ -820,7 +1078,16 @@ public sealed partial class SettingsPane : UserControl
             storyboard.Begin();
         }
     }
-    private void FocusSelectedCategory() { if (_isOpen && !_isClosing) { UpdateSelectionVisuals(); _categories[_selectedIndex].Focus(FocusState.Programmatic); } }
+    private void FocusSelectedCategory()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        UpdateSelectionVisuals();
+        if (_selectedIndex < 0)
+            _categories[_lastCategoryIndex].Focus(FocusState.Programmatic);
+        else
+            BackButton.Focus(FocusState.Programmatic);
+    }
 
     private void Pane_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
@@ -831,9 +1098,76 @@ public sealed partial class SettingsPane : UserControl
         var key = args.Key;
         var openCombo = _appearanceFields.OfType<ComboBox>().Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
+        bool repositoryMenuOpen = _selectedIndex >= 0 &&
+            (_selectedIndex == Array.IndexOf(_categories, RepositoriesButton) || _selectedIndex == Array.IndexOf(_categories, SavesButton)) &&
+            RepositorySettingsControl.IsMenuOpen;
+        if (repositoryMenuOpen)
+            return;
+        if (key is VirtualKey.Escape or VirtualKey.Back)
+        {
+            if (key == VirtualKey.Back && focused is TextBox)
+                return;
+            args.Handled = true;
+            if (openCombo is not null)
+            {
+                openCombo.IsDropDownOpen = false;
+                return;
+            }
+            BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+            if (_selectedIndex >= 0)
+                ReturnToNavigationWithoutSound();
+            else
+                RequestDismiss();
+            return;
+        }
         var connectionField = ConnectionSettingsControl.FindField(focused);
         var field = FindAppearanceField(focused);
         var accountPreferenceField = FindAccountPreferenceField(focused);
+        var category = Array.IndexOf(_categories, focused as Button);
+        if (_selectedIndex < 0)
+        {
+            if (key == VirtualKey.Tab)
+            {
+                args.Handled = true;
+                bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                    .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+                MoveTab(focused, null, shift);
+                return;
+            }
+            if (key is VirtualKey.Up or VirtualKey.Down)
+            {
+                args.Handled = true;
+                int current = category >= 0 ? category : _lastCategoryIndex;
+                int next = Math.Clamp(current + (key == VirtualKey.Down ? 1 : -1), 0, _categories.Length - 1);
+                _lastCategoryIndex = next;
+                UpdateSelectionVisuals();
+                FocusControl(_categories[next]);
+                return;
+            }
+            if (key == VirtualKey.Enter && category >= 0)
+            {
+                args.Handled = true;
+                OpenCategoryPage(category);
+                return;
+            }
+            if (key == VirtualKey.Right && (category >= 0 || ReferenceEquals(focused, BackButton)))
+            {
+                args.Handled = true;
+                OpenCategoryPage(category >= 0 ? category : _lastCategoryIndex);
+                return;
+            }
+            return;
+        }
+        if (category >= 0 && (key is VirtualKey.Enter or VirtualKey.Space))
+        {
+            args.Handled = true;
+            OpenCategoryPage(category);
+            return;
+        }
+        if (field is Slider slider && (key is VirtualKey.Left or VirtualKey.Right) &&
+            ReferenceEquals(slider, ThemeStatusBarScaleSlider))
+            StartSliderRepeatSound(key);
+
         bool generalPage = _selectedIndex == Array.IndexOf(_categories, GeneralButton);
         bool repositoryPage = ReferenceEquals(_categories[_selectedIndex], RepositoriesButton) ||
                               ReferenceEquals(_categories[_selectedIndex], SavesButton);
@@ -842,19 +1176,13 @@ public sealed partial class SettingsPane : UserControl
         var previewStops = generalPage ? GeneralSettingsFocusStops()
             : repositoryPage ? RepositorySettingsControl.FocusStops() : Array.Empty<Control>();
         var previewField = FindSettingsFocusStop(focused, previewStops);
-        if (key == VirtualKey.Escape)
-        {
-            args.Handled = true;
-            if (openCombo is not null)
-                openCombo.IsDropDownOpen = false;
-            else if (ReferenceEquals(field, UiScaleNumberBox))
-                FocusControl(UiScaleModeComboBox);
-            else
-                RequestDismiss();
-            return;
-        }
         if (openCombo is not null)
             return;
+        if (_selectedIndex >= 0 && ReferenceEquals(focused, BackButton) && (key is VirtualKey.Up or VirtualKey.Down))
+        {
+            args.Handled = true;
+            return;
+        }
         if (key == VirtualKey.Tab)
         {
             args.Handled = true;
@@ -899,7 +1227,6 @@ public sealed partial class SettingsPane : UserControl
                 FocusControl(adjacentConnection);
             return;
         }
-        var category = Array.IndexOf(_categories, focused as Button);
         if (key is VirtualKey.Up or VirtualKey.Down)
         {
             var direction = key == VirtualKey.Down ? 1 : -1;
@@ -955,29 +1282,31 @@ public sealed partial class SettingsPane : UserControl
         if (key == VirtualKey.Right && category >= 0)
         {
             args.Handled = true;
-            if (_selectedIndex != category)
-                SelectCategory(category);
-            var categoryButton = _categories[category];
-            var accountPreference = ReferenceEquals(categoryButton, AccountButton) ? AccountPreferenceStops().FirstOrDefault() : null;
-            var categoryStops = ReferenceEquals(categoryButton, GeneralButton) ? GeneralSettingsFocusStops()
-                : ReferenceEquals(categoryButton, RepositoriesButton) || ReferenceEquals(categoryButton, SavesButton)
-                    ? RepositorySettingsControl.FocusStops() : Array.Empty<Control>();
-            FocusControl(ReferenceEquals(categoryButton, PersonalizationButton) ? _appearanceFields[0]
-                : ReferenceEquals(categoryButton, AccountButton) ? accountPreference ?? (_authorizationPageReady ? OpenAuthorizationButton : AccountActionButton)
-                : ReferenceEquals(categoryButton, ConnectionButton) ? ConnectionFocusStops().FirstOrDefault() ?? CloseButton
-                : categoryStops.FirstOrDefault()
-                  ?? (ReferenceEquals(categoryButton, UpdatesButton) ? CheckUpdatesButton : CloseButton));
+            OpenCategoryPage(category);
             return;
         }
+        if (key == VirtualKey.Left && ReferenceEquals(focused, BackButton))
+        {
+            args.Handled = true;
+            ReturnToNavigation();
+            return;
+        }
+        if (key == VirtualKey.Left && field is Slider)
+            return;
         if (key == VirtualKey.Left && !ReferenceEquals(field, UiScaleNumberBox))
         {
             bool fromConnection = connectionField is not null && focused is not TextBox && focused is not RadioButton;
-            if (category >= 0 || field is not null || fromConnection || ReferenceEquals(focused, CloseButton) || ReferenceEquals(focused, AccountActionButton)
-                || ReferenceEquals(focused, CheckUpdatesButton) || ReferenceEquals(focused, InstallUpdateButton))
+            bool fromDetail = field is not null || fromConnection || ReferenceEquals(focused, AccountActionButton)
+                || ReferenceEquals(focused, CheckUpdatesButton) || ReferenceEquals(focused, InstallUpdateButton);
+            if (category >= 0)
             {
                 args.Handled = true;
-                if (category < 0)
-                    FocusControl(_categories[_selectedIndex]);
+                return;
+            }
+            if (fromDetail)
+            {
+                args.Handled = true;
+                FocusControl(_categories[_selectedIndex]);
             }
             return;
         }
@@ -1044,36 +1373,47 @@ public sealed partial class SettingsPane : UserControl
 
     private void MoveTab(object? focused, Control? field, bool shift)
     {
-        var stops = new List<Control> { CloseButton };
-        foreach (Button category in _categories)
+        var stops = new List<Control> { BackButton };
+        stops.AddRange(_categories.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        if (_selectedIndex == Array.IndexOf(_categories, GeneralButton))
+            stops.AddRange(GeneralSettingsFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, RepositoriesButton) || _selectedIndex == Array.IndexOf(_categories, SavesButton))
+            stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
+            stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, ConnectionButton))
+            stops.AddRange(ConnectionFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, AccountButton))
         {
-            stops.Add(category);
-            if (!ReferenceEquals(category, _categories[_selectedIndex]))
-                continue;
-            if (ReferenceEquals(category, GeneralButton))
-                stops.AddRange(GeneralSettingsFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-            else if (ReferenceEquals(category, RepositoriesButton) || ReferenceEquals(category, SavesButton))
-                stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-            else if (ReferenceEquals(category, PersonalizationButton))
-                stops.AddRange(_appearanceFields.Where(control => control.IsEnabled));
-            else if (ReferenceEquals(category, ConnectionButton))
-                stops.AddRange(ConnectionFocusStops());
-            else if (ReferenceEquals(category, AccountButton))
-            {
-                stops.AddRange(AccountPreferenceStops());
-                if (OpenAuthorizationButton.Visibility == Visibility.Visible && OpenAuthorizationButton.IsEnabled)
-                    stops.Add(OpenAuthorizationButton);
-                if (AccountActionButton.Visibility == Visibility.Visible && AccountActionButton.IsEnabled)
-                    stops.Add(AccountActionButton);
-            }
-            else if (ReferenceEquals(category, UpdatesButton))
-                stops.AddRange(new Control[] { CheckUpdatesButton, InstallUpdateButton }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+            stops.AddRange(AccountPreferenceStops());
+            if (OpenAuthorizationButton.Visibility == Visibility.Visible && OpenAuthorizationButton.IsEnabled)
+                stops.Add(OpenAuthorizationButton);
+            if (AccountActionButton.Visibility == Visibility.Visible && AccountActionButton.IsEnabled)
+                stops.Add(AccountActionButton);
         }
-        int index = stops.IndexOf(field ?? focused as Control ?? CloseButton);
-        FocusControl(stops[(index + (shift ? -1 : 1) + stops.Count) % stops.Count]);
+        else if (_selectedIndex == Array.IndexOf(_categories, UpdatesButton))
+            stops.AddRange(new Control[] { CheckUpdatesButton, InstallUpdateButton }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+
+        int index = stops.IndexOf(field ?? focused as Control ?? BackButton);
+        int next = (index + (shift ? -1 : 1) + stops.Count) % stops.Count;
+        int categoryIndex = Array.IndexOf(_categories, stops[next] as Button);
+        if (_selectedIndex < 0 && categoryIndex >= 0)
+        {
+            _lastCategoryIndex = categoryIndex;
+            UpdateSelectionVisuals();
+        }
+        FocusControl(stops[next]);
     }
-    private void CloseButton_Click(object sender, RoutedEventArgs args) => RequestDismiss();
-    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) { if (ReferenceEquals(args.OriginalSource, Backdrop)) RequestDismiss(); }
+    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args)
+    {
+        if (!ReferenceEquals(args.OriginalSource, Backdrop))
+            return;
+        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        if (_selectedIndex >= 0)
+            ReturnToNavigationWithoutSound();
+        else
+            RequestDismiss();
+    }
     private void CheckUpdatesButton_Click(object sender, RoutedEventArgs args) => UpdateCheckRequested?.Invoke(this, EventArgs.Empty);
     private void InstallUpdateButton_Click(object sender, RoutedEventArgs args) => UpdateInstallRequested?.Invoke(this, EventArgs.Empty);
 
@@ -1126,7 +1466,17 @@ public sealed partial class SettingsPane : UserControl
         AppearanceChanged?.Invoke(this, settings);
     }
 
-    private void RequestDismiss() { if (!_isOpen || _isClosing) return; _isClosing = true; Animate(false, ++_animationGeneration); }
+    private void RequestDismiss()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        StopSliderRepeatSound();
+        _pageStoryboard?.Stop();
+        _pageStoryboard = null;
+        _pageTransitioning = false;
+        _isClosing = true;
+        Animate(false, ++_animationGeneration);
+    }
     private void Animate(bool opening, int generation)
     {
         _activeStoryboard?.Stop(); _activeStoryboard = null;
@@ -1142,5 +1492,6 @@ public sealed partial class SettingsPane : UserControl
         if (opening) { PaneTranslation.X = 0; OverlayRoot.Opacity = 1; return; }
         PaneTranslation.X = -PaneWidth; OverlayRoot.Opacity = 0; Visibility = Visibility.Collapsed; _isOpen = false; _isClosing = false; _activeStoryboard = null; Dismissed?.Invoke(this, EventArgs.Empty); _returnFocus?.Focus(FocusState.Programmatic);
     }
-    private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : 760;
+    private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : NavigationPaneWidth;
+    private const double NavigationPaneWidth = 352;
 }

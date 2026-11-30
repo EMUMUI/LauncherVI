@@ -18,10 +18,23 @@ public sealed partial class MainWindow
     private bool _greetingPresenceInFlight;
     private Storyboard? _greetingProfileTransition;
 
+    private void AvatarSampling_Loaded(object sender, RoutedEventArgs args)
+    {
+        if (Root.XamlRoot is not { } xamlRoot)
+            return;
+
+        Root.Loaded -= AvatarSampling_Loaded;
+        void RasterizationChanged(XamlRoot root, XamlRootChangedEventArgs change) => RequestAccountAvatarResample();
+        xamlRoot.Changed += RasterizationChanged;
+        ScaledContent.SizeChanged += (_, _) => RequestAccountAvatarResample();
+        Closed += (_, _) => xamlRoot.Changed -= RasterizationChanged;
+        RequestAccountAvatarResample();
+    }
+
     private void UpdateGreetingProfile(string? nickname, long? uid)
     {
         bool hasIdentity = nickname is not null && uid is > 0;
-        GreetingAvatar.ProfilePicture = hasIdentity ? _accountAvatar : null;
+        GreetingAvatar.ProfilePicture = hasIdentity ? _greetingAvatarSource : null;
         GreetingAvatar.DisplayName = hasIdentity ? nickname! : string.Empty;
         GreetingAvatar.Initials = hasIdentity ? StringInfo.GetNextTextElement(nickname!) : string.Empty;
         GreetingUidText.Text = hasIdentity
@@ -73,7 +86,9 @@ public sealed partial class MainWindow
             byte[] payload;
             try
             {
-                payload = await LauncherData.RequestPublicAsync(heartbeat, 2048, timeout.Token);
+                // The public proxy allowlist rejects all request bodies. Keep this anonymous
+                // heartbeat on the existing direct, cookie-free client instead.
+                payload = await LauncherData.RequestAsync(heartbeat, 2048, timeout.Token);
             }
             catch (HttpRequestException error) when (error.StatusCode is not null && !timeout.IsCancellationRequested)
             {
@@ -83,7 +98,8 @@ public sealed partial class MainWindow
             var sample = JsonSerializer.Deserialize<LauncherTraffic>(payload, LauncherData.Json);
             if (!_closed) ShowGreetingPresence(sample?.Online is >= 0 ? sample.Online : null);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException or
+            InvalidOperationException or OperationCanceledException)
         {
             if (!_closed) ShowGreetingPresence(null);
         }

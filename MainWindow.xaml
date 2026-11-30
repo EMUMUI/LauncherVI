@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:LauncherVI"
     Title="Launcher VI">
-    <Grid x:Name="Root" Background="#FFF7FA" RequestedTheme="Light">
+    <Grid x:Name="Root" Background="#FFF7FA" RequestedTheme="Light" Loaded="AvatarSampling_Loaded">
         <Grid.Resources>
             <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="LineBrush" Color="#E6CBD6" />
@@ -241,9 +241,10 @@
             </Grid>
               </Grid>
               <local:SettingsPane x:Name="PreferencesPane" />
-              <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.RowSpan="2" Canvas.ZIndex="20" />
             </Grid>
           </Viewbox>
         </Grid>
+        <!-- The player has its own viewport; the launcher shell can fade and resize independently. -->
+        <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.Row="1" Canvas.ZIndex="20" />
     </Grid>
 </Window>

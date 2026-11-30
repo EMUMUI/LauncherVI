@@ -87,6 +87,7 @@ public sealed partial class SettingsPane
         ThemePackPreviewLoadingButton.Content = _text("themePackPreviewGame");
         ThemePackRemoveButton.Content = _text("themePackRemove");
         ThemeKeySoundLabel.Text = _text("themeKeySound");
+        ThemeSoundDescription.Text = _text("themeSoundDescription");
         ThemeStatusBarScaleLabel.Text = _text("themeStatusBarScale");
         AutomationProperties.SetLabeledBy(ActiveThemePackComboBox, ThemePackLabel);
         AutomationProperties.SetLabeledBy(ThemeKeySoundComboBox, ThemeKeySoundLabel);

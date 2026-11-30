@@ -1,4 +1,4 @@
-export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
+export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode, onFirstFrame) {
   "use strict";
 
   const SCENE_IDS = Object.freeze(["00", ...Array.from({ length: 35 }, (_, i) => String(i + 2).padStart(2, "0"))]);
@@ -12,7 +12,6 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
   const MAX_SCENE_PIXELS = 80_000_000;
   const ID_SET = new Set(["00", ...Array.from({ length: 36 }, (_, i) => String(i + 1).padStart(2, "0"))]);
   const canvas = hostCanvas;
-  const status = document.getElementById("status");
   const ctx = canvas.getContext("2d", { alpha: false });
   const cache = new Map();
   const identity = [1, 0, 0, 1, 0, 0];
@@ -29,18 +28,13 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
   let waitingForNext = false;
   let rafId = 0;
   let stopped = false;
-  let completionPosted = false;
+  let firstFrame = false;
   let resizeObserver = null;
 
   const clamp = (value, upper) => Math.min(upper, Math.max(0, value));
   const lerp = (a, b, weight) => a + (b - a) * weight;
   const tween = (a, b, weight) => a.map((value, index) => lerp(value, b[index], weight));
   const cssColor = (color) => `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${color[3] / 255})`;
-
-  function showStatus() {
-    // Progress and errors are surfaced by the launcher's fixed lower-right status bar.
-    status.hidden = true;
-  }
 
   function postHostMessage(type, details = {}) {
     const bridge = window.chrome && window.chrome.webview;
@@ -51,10 +45,8 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
 
   function fail(error) {
     if (stopped) return;
-    stopFrames();
-    stopped = true;
+    stop();
     const message = error instanceof Error ? error.message : String(error);
-    showStatus(`主题播放失败：${message}`);
     postHostMessage("error", { message });
   }
 
@@ -191,7 +183,7 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
   }
 
   async function fetchBitmap(relativePath) {
-    const { bytes, contentType } = await fetchBytes(`scenes-v2/${relativePath}`, MAX_TEXTURE_BYTES, "image/webp");
+    const { bytes, contentType } = await fetchBytes(`media/scenes-v2/${relativePath}`, MAX_TEXTURE_BYTES, "image/webp");
     if ((contentType && contentType !== "image/webp" && contentType !== "application/octet-stream") || !isWebp(bytes)) {
       throw new Error(`纹理不是有效 WebP：${relativePath}`);
     }
@@ -218,7 +210,7 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     entry.promise = (async () => {
       const record = indexById.get(id);
       if (!record) throw new Error(`索引中不存在场景：${id}`);
-      const scene = await fetchJson(`scenes-v2/${id}.json`, MAX_SCENE_BYTES);
+      const scene = await fetchJson(`media/scenes-v2/${id}.json`, MAX_SCENE_BYTES);
       const images = validateScene(scene, id, record);
       const decoded = await Promise.allSettled(images.map(async ([, object]) => {
         const picture = await fetchBitmap(object.url);
@@ -269,6 +261,8 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
 
   function followingSceneId(id) {
     if (mode === "launcher") return null;
+    // The website's 00-2 is the exported Scaleform scene 00. Play it once;
+    // after that, the game's artwork loop is strictly 02–36.
     if (id === "00") return "02";
     const numeric = Number(id);
     return numeric >= 36 ? "02" : String(numeric + 1).padStart(2, "0");
@@ -306,7 +300,7 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     const width = stageWidth * scale;
     const height = stageHeight * scale;
     const viewport = [(canvas.width - width) / 2, (canvas.height - height) / 2, width, height];
-    renderFrame(ctx, currentScene, position, { clear: true, viewport });
+    renderFrame(ctx, currentScene, position, viewport);
   }
 
   function activateScene(scene, id) {
@@ -317,25 +311,20 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     lastTimestamp = null;
     terminalFramePresented = false;
     waitingForNext = false;
-    drawCurrentFrame(0);
-    showStatus(`场景 ${id}`, false);
-
     const nextId = followingSceneId(id);
     nextScene = nextId ? { id: nextId, promise: loadScene(nextId) } : null;
+    // Observe eager decode errors immediately, rather than leaving an unhandled
+    // rejection until the transition actually awaits the same promise.
+    if (nextScene) void nextScene.promise.catch(fail);
     retainScenes([id, nextId]);
     if (previous && previous !== scene && !cache.has(previous.refs?.id)) releaseScene(previous);
-    postHostMessage("sceneChanged", { sceneId: id });
+    postHostMessage("sceneChanged", { sceneId: id === "00" && mode === "game" ? "00-2" : id });
     requestFrames();
   }
 
   function completeLauncherIntro() {
-    stopFrames();
-    stopped = true;
-    showStatus("启动器开场动画已完成。", true);
-    if (!completionPosted) {
-      completionPosted = true;
-      postHostMessage("completed", { sceneId: "00" });
-    }
+    stop();
+    postHostMessage("completed", { sceneId: "00" });
   }
 
   async function advanceScene(expectedScene, expectedId) {
@@ -350,7 +339,6 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     }
     waitingForNext = true;
     stopFrames();
-    showStatus(`正在准备场景 ${nextScene.id}…`, true);
     const target = nextScene;
     try {
       const scene = await target.promise;
@@ -393,6 +381,10 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     // The renderer interpolates between adjacent exported Scaleform poses.
     // Fractional positions are kept; missed display frames are never replayed.
     drawCurrentFrame(elapsedSeconds * currentScene.fps);
+    if (!firstFrame) {
+      firstFrame = true;
+      onFirstFrame();
+    }
     requestFrames();
   }
 
@@ -595,42 +587,46 @@ export function startViThemePlayback(hostCanvas, rawThemeBase, requestedMode) {
     mode = requestedMode;
     if (mode !== "launcher" && mode !== "game") throw new Error("mode 必须是 launcher 或 game。");
     themeBase = parseThemeBase(rawThemeBase);
-    showStatus("正在读取 VI 场景索引…");
-    indexById = validateIndex(await fetchJson("scenes-v2/index.json", MAX_INDEX_BYTES));
+    indexById = validateIndex(await fetchJson("media/scenes-v2/index.json", MAX_INDEX_BYTES));
     const initial = await loadScene("00");
     if (stopped) return;
     resizeCanvas();
     activateScene(initial, "00");
-    showStatus("", false);
-    postHostMessage("ready", { sceneId: "00" });
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stopFrames();
-    else {
-      lastTimestamp = null;
-      requestFrames();
-    }
-  });
-  window.addEventListener("pageshow", () => {
+  function resumeFrames() {
     lastTimestamp = null;
     requestFrames();
-  });
-  window.addEventListener("pagehide", stopFrames);
-  window.stopThemePlayback = () => {
+  }
+
+  function visibilityChanged() {
+    if (document.hidden) stopFrames();
+    else resumeFrames();
+  }
+
+  function stop() {
     if (stopped) return;
     stopped = true;
     stopFrames();
     resizeObserver?.disconnect();
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    window.removeEventListener("pageshow", resumeFrames);
+    window.removeEventListener("pagehide", stop);
+    window.removeEventListener("resize", resizeCanvas);
     retainScenes([]);
     currentScene = null;
     nextScene = null;
-  };
+  }
+
+  document.addEventListener("visibilitychange", visibilityChanged);
+  window.addEventListener("pageshow", resumeFrames);
+  window.addEventListener("pagehide", stop);
   window.addEventListener("resize", resizeCanvas, { passive: true });
   if (typeof ResizeObserver === "function") {
     resizeObserver = new ResizeObserver(resizeCanvas);
     resizeObserver.observe(canvas);
   }
 
-  return start().catch(fail);
+  void start().catch(fail);
+  return stop;
 }
