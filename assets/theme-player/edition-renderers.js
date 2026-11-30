@@ -7,7 +7,7 @@ const MAX_DELTA_SECONDS = 0.25;
 const VNEW_IDS = Object.freeze([6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]);
 const OL_IDS = Object.freeze([3, 4, 5, 18, 19, 20]);
 
-export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMode, variant, onFirstFrame, indicator) {
+export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, variant, onFirstFrame, indicator) {
   'use strict';
 
   let stopped = false;
@@ -341,11 +341,11 @@ export function startEditionThemePlayback(hostCanvas, rawThemeBase, requestedMod
 
   async function start() {
     try {
-      if (!hostCanvas || typeof hostCanvas.getContext !== 'function') throw new Error('当前环境不支持 Canvas。');
+      if (!canvas || typeof canvas.getContext !== 'function') throw new Error('当前环境不支持 Canvas。');
       if (mode !== 'launcher' && mode !== 'game') throw new Error('mode 必须是 launcher 或 game。');
       if (edition !== 'v-new' && edition !== 'ol') throw new Error(`不支持的版本主题：${edition}`);
       themeBase = parseThemeBase(rawThemeBase);
-      context = hostCanvas.getContext('2d', { alpha: false });
+      context = canvas.getContext('2d', { alpha: false });
       if (!context) throw new Error('当前环境不支持 Canvas 2D。');
 
       timeline = validateCommonTimeline(await fetchJson('media/timeline.json'));

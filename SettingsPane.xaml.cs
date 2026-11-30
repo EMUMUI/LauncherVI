@@ -168,6 +168,9 @@ public sealed partial class SettingsPane : UserControl
         Backdrop.Background = highContrast ? Brush(palette.Background) : BackdropAcrylic;
         PaneSurface.Background = hasSystemBackdrop && !highContrast ? PaneAcrylic : Brush(palette.Surface);
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
+        SetBrush("SecondaryNavigationBrush", highContrast
+            ? palette.Background
+            : LauncherPalette.Mix(palette.Surface, palette.Background, 0.7));
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
@@ -596,19 +599,16 @@ public sealed partial class SettingsPane : UserControl
         double width = Math.Min(navigationOnly ? 352 : 760, Math.Max(0, ActualWidth - 12));
         PaneSurface.Width = width;
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -width, 0);
-        bool compact = width < 620;
         bool iconRail = !navigationOnly && width < 600;
         bool shortPane = ActualHeight is > 0 and < 445;
-        var padding = compact ? new Thickness(12, 12, 10, 12)
-            : shortPane ? new Thickness(24, 12, 20, 12) : new Thickness(24, 18, 20, 16);
+        var padding = new Thickness(12, width < 620 ? 12 : shortPane ? 12 : 18,
+            10, width < 620 ? 12 : shortPane ? 12 : 16);
         double innerWidth = Math.Max(0, width - padding.Left - padding.Right);
-        double navigationWidth = navigationOnly ? innerWidth : iconRail ? 56 : Math.Clamp(innerWidth * 0.3, 150, 190);
+        double navigationWidth = iconRail ? 56 : Math.Min(320, innerWidth);
         double dividerSpace = navigationOnly ? 0 : iconRail ? 12 : 20;
         if (PaneContent.Child is Grid layout && layout.ColumnDefinitions.Count == 3)
         {
-            layout.ColumnDefinitions[0].Width = navigationOnly
-                ? new GridLength(1, GridUnitType.Star)
-                : new GridLength(navigationWidth, GridUnitType.Pixel);
+            layout.ColumnDefinitions[0].Width = new GridLength(navigationWidth, GridUnitType.Pixel);
             layout.ColumnDefinitions[1].Width = new GridLength(dividerSpace, GridUnitType.Pixel);
             layout.ColumnDefinitions[2].Width = navigationOnly
                 ? new GridLength(0)
@@ -619,10 +619,10 @@ public sealed partial class SettingsPane : UserControl
                 if (button.Content is not Grid item || item.Children.Count < 3 ||
                     item.Children[1] is not FontIcon icon || item.Children[2] is not TextBlock label)
                     continue;
-                item.ColumnSpacing = iconRail ? 0 : compact ? 6 : 10;
+                item.ColumnSpacing = iconRail ? 0 : 6;
                 icon.Visibility = Visibility.Visible;
                 label.Visibility = iconRail ? Visibility.Collapsed : Visibility.Visible;
-                label.FontSize = compact ? 12 : 14;
+                label.FontSize = 12;
                 label.TextWrapping = TextWrapping.Wrap;
             }
         }
@@ -693,7 +693,7 @@ public sealed partial class SettingsPane : UserControl
         UpdateResponsiveLayout();
         ContentArea.Visibility = Visibility.Visible;
         ContentArea.Opacity = _reduceMotion ? 1 : 0;
-        PageTranslation.X = _reduceMotion ? 0 : Math.Min(48, PaneSurface.Width * 0.08);
+        PageTranslation.X = _reduceMotion ? 0 : -Math.Min(48, PaneSurface.Width * 0.08);
         AutomationProperties.SetName(BackButton, _text("back"));
         _pageTransitioning = true;
         AnimatePageTransition(show: true);
@@ -765,32 +765,47 @@ public sealed partial class SettingsPane : UserControl
     {
         _pageStoryboard?.Stop();
         _pageStoryboard = null;
+        double offset = Math.Min(48, PaneSurface.Width * 0.08);
+        PageTranslation.X = show ? -offset : 0;
+        ContentArea.Opacity = show ? 0 : 1;
         if (_reduceMotion)
         {
             CompletePageTransition(show);
             return;
         }
 
+        var easing = show
+            ? new KeySpline
+            {
+                ControlPoint1 = new Windows.Foundation.Point(0, 0),
+                ControlPoint2 = new Windows.Foundation.Point(0.2, 1)
+            }
+            : new KeySpline
+            {
+                ControlPoint1 = new Windows.Foundation.Point(0.4, 0),
+                ControlPoint2 = new Windows.Foundation.Point(1, 1)
+            };
         var storyboard = new Storyboard();
-        var movement = new DoubleAnimation
+        var movementDuration = TimeSpan.FromMilliseconds(show ? 300 : 220);
+        var movement = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        movement.KeyFrames.Add(new SplineDoubleKeyFrame
         {
-            From = PageTranslation.X,
-            To = show ? 0 : Math.Min(48, PaneSurface.Width * 0.08),
-            Duration = TimeSpan.FromMilliseconds(show ? 260 : 210),
-            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
-        };
+            KeyTime = KeyTime.FromTimeSpan(movementDuration),
+            Value = show ? 0 : -offset,
+            KeySpline = easing
+        });
         Storyboard.SetTarget(movement, PageTranslation);
         Storyboard.SetTargetProperty(movement, "X");
         storyboard.Children.Add(movement);
-        var fade = new DoubleAnimation
+
+        var fadeDuration = TimeSpan.FromMilliseconds(show ? 260 : 180);
+        var fade = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame
         {
-            From = ContentArea.Opacity,
-            To = show ? 1 : 0,
-            Duration = TimeSpan.FromMilliseconds(show ? 220 : 170),
-            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
-        };
+            KeyTime = KeyTime.FromTimeSpan(fadeDuration),
+            Value = show ? 1 : 0,
+            KeySpline = easing
+        });
         Storyboard.SetTarget(fade, ContentArea);
         Storyboard.SetTargetProperty(fade, "Opacity");
         storyboard.Children.Add(fade);
@@ -1103,6 +1118,13 @@ public sealed partial class SettingsPane : UserControl
             RepositorySettingsControl.IsMenuOpen;
         if (repositoryMenuOpen)
             return;
+        if (key == VirtualKey.Enter && focused is ToggleSwitch toggleSwitch)
+        {
+            args.Handled = true;
+            if (toggleSwitch.IsEnabled && !args.KeyStatus.WasKeyDown)
+                toggleSwitch.IsOn = !toggleSwitch.IsOn;
+            return;
+        }
         if (key is VirtualKey.Escape or VirtualKey.Back)
         {
             if (key == VirtualKey.Back && focused is TextBox)
