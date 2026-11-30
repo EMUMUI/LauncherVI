@@ -46,7 +46,6 @@ public sealed partial class LauncherThemePlayback : UserControl
     private bool _reduceMotion;
     private bool _disposed;
     private Color _fallbackBackground = Color.FromArgb(255, 16, 17, 21);
-    private (string? Information, double? Percentage)? _pendingLoadingStatus;
 
     public LauncherThemePlayback()
     {
@@ -60,7 +59,7 @@ public sealed partial class LauncherThemePlayback : UserControl
     internal event EventHandler? ReturnRequested;
     internal event Action<bool>? PlaybackPresentationChanged;
     internal string CaptionLanguage { get; set; } = "zh-CN";
-    internal bool IsOpen => Visibility == Visibility.Visible;
+    internal bool IsOpen => _run is { IsPresented: true };
 
     internal void SetPalette(LauncherPalette palette, bool highContrast, string? themeAccentOverride = null)
     {
@@ -113,7 +112,7 @@ public sealed partial class LauncherThemePlayback : UserControl
                 StartVideo(run, ResolvePath(theme, video));
             else if (useLayeredRenderer)
                 await StartWebRendererAsync(run, theme);
-            else if (!TryStartFrames(theme.FrameDurationMilliseconds, ResolveFrames(theme, theme.LauncherIntroFrames), []))
+            else if (!TryStartFrames(run, theme.FrameDurationMilliseconds, ResolveFrames(theme, theme.LauncherIntroFrames), []))
                 return;
 
             await run.Finished.Task.WaitAsync(IntroWatchdog, run.Token);
@@ -129,25 +128,18 @@ public sealed partial class LauncherThemePlayback : UserControl
         }
     }
 
-    internal async Task ShowGameLaunchAsync(LauncherThemePack? theme, Func<string, string> text,
+    internal async Task<bool> ShowGameLaunchAsync(LauncherThemePack? theme, Func<string, string> text,
         bool reduceMotion, int statusBarScalePercent)
     {
         if (BeginPlayback(theme, text, isIntro: false, reduceMotion) is not { } run)
-            return;
+            return false;
 
         SetLoadingScale(statusBarScalePercent);
-        var initialStatus = _pendingLoadingStatus;
-        _pendingLoadingStatus = null;
-        SetLoadingStatus(initialStatus is { } status ? status.Information : _text("themeLoadingModuleUnavailable"),
-            initialStatus?.Percentage);
-        ShowStatusPanel("themeLoadingProgressUnknown");
+        SetLoadingStatus(_text("themeLoadingModuleUnavailable"), percentage: null);
         try
         {
             if (theme is not null && !reduceMotion && !_highContrast)
                 PrepareSoundtrack(run, theme);
-            await OpenSurfaceAsync(run);
-            if (!IsActive(run))
-                return;
 
             if (theme is null || reduceMotion || _highContrast)
             {
@@ -155,10 +147,9 @@ public sealed partial class LauncherThemePlayback : UserControl
             }
             else if (theme.SupportsLayeredScenePlayback)
             {
-                // The caller's preview duration starts once the renderer has a frame.
                 await StartWebRendererAsync(run, theme);
             }
-            else if (TryStartFrames(theme.FrameDurationMilliseconds, ResolveFrames(theme, theme.GameLaunchIntroFrames),
+            else if (TryStartFrames(run, theme.FrameDurationMilliseconds, ResolveFrames(theme, theme.GameLaunchIntroFrames),
                          ResolveFrames(theme, theme.GameLaunchLoopFrames)))
             {
                 await run.FirstFrame.Task.WaitAsync(WebStartupTimeout, run.Token);
@@ -181,17 +172,18 @@ public sealed partial class LauncherThemePlayback : UserControl
                 ShowStatusPanel("themeLoadingFallbackTitle");
             }
         }
+
+        // Readiness or a real fallback can present; cancellation retires the run instead.
+        if (IsActive(run))
+            await OpenSurfaceAsync(run);
+        return true;
     }
 
     internal void SetLoadingStatus(string? information, double? percentage)
     {
         ValidateLoadingPercentage(percentage);
-        if (_run is not { IsIntro: false } run)
-        {
-            // Status may arrive during the shell's exit animation, before a run exists.
-            _pendingLoadingStatus = (information, percentage);
+        if (_run is not { IsIntro: false } run || !IsActive(run))
             return;
-        }
         if (run.LoadingInformation == information && run.LoadingPercentage == percentage)
             return;
         run.LoadingInformation = information;
@@ -283,8 +275,9 @@ public sealed partial class LauncherThemePlayback : UserControl
         _text = text;
         _reduceMotion = reduceMotion;
         run.LoadingTextLayout = theme?.LoadingTextLayout ?? LauncherThemeLoadingTextLayout.Vi;
-        IsTabStop = true;
         PlaybackRoot.Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
+        // Keep a laid-out, visible WebView so it can draw and report its first frame.
+        // The transparent playback root does not cover or interact with the launcher yet.
         Visibility = Visibility.Visible;
         return run;
     }
@@ -319,7 +312,17 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private async Task OpenSurfaceAsync(PlaybackRun run)
     {
+        if (!IsActive(run) || run.IsPresented)
+            return;
+
+        run.IsPresented = true;
+        IsTabStop = true;
+        IsHitTestVisible = true;
         PlaybackPresentationChanged?.Invoke(true);
+        if (!run.IsIntro && _frames.Length != 0)
+            _renderClock.Start();
+        if (!run.SoundtrackSuspended)
+            SetSoundtrackSuspended(run, false);
         if (!Focus(FocusState.Programmatic))
         {
             _ = DispatcherQueue.TryEnqueue(() =>
@@ -359,7 +362,8 @@ public sealed partial class LauncherThemePlayback : UserControl
                     Debug.WriteLine($"Theme video could not pause: {error.Message}");
                 }
             }
-            await AnimateSurfaceAsync(opening: false, run.ReduceMotion);
+            if (run.IsPresented)
+                await AnimateSurfaceAsync(opening: false, run.ReduceMotion);
         }
         catch (Exception error) when (IsPlaybackError(error))
         {
@@ -398,6 +402,7 @@ public sealed partial class LauncherThemePlayback : UserControl
             run?.Cancellation.Cancel();
             StopSurfaceAnimation();
             IsTabStop = false;
+            IsHitTestVisible = false;
             Visibility = Visibility.Collapsed;
             PlaybackRoot.Opacity = 0;
             ClearFrames();
@@ -413,7 +418,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         {
             try
             {
-                if (run is not null)
+                if (run is { IsPresented: true })
                     PlaybackPresentationChanged?.Invoke(false);
             }
             finally
@@ -726,7 +731,7 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private static void SetSoundtrackSuspended(PlaybackRun run, bool suspended)
     {
-        if (!run.FirstFrame.Task.IsCompletedSuccessfully)
+        if (!run.IsPresented || !run.FirstFrame.Task.IsCompletedSuccessfully)
         {
             run.SoundtrackSuspended = suspended;
             return;
@@ -892,7 +897,7 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     // Only use an explicitly supplied sequence, not screenshots in place of a
     // layered renderer that failed to load.
-    private bool TryStartFrames(int intervalMilliseconds, string[] intro, string[] loop)
+    private bool TryStartFrames(PlaybackRun run, int intervalMilliseconds, string[] intro, string[] loop)
     {
         string[] frames = [.. intro, .. loop];
         if (frames.Length < 2 || !frames.All(File.Exists))
@@ -901,6 +906,17 @@ public sealed partial class LauncherThemePlayback : UserControl
         _frames = frames;
         _loopStartIndex = intro.Length;
         _frameDurationMilliseconds = Math.Clamp(intervalMilliseconds > 0 ? intervalMilliseconds : DefaultFrameDurationMilliseconds, 16, 10_000);
+        if (!run.IsIntro)
+        {
+            // Bind readiness to this run's bitmap, not to events on the shared Image control.
+            var first = new BitmapImage();
+            first.ImageOpened += (_, _) => MarkFirstFrame(run);
+            first.ImageFailed += (_, args) => ReportFrameFailure(run, args.ErrorMessage);
+            _frameBitmaps.Add(frames[0], first);
+            RenderFrameBlend(0, 0, 0);
+            first.UriSource = new Uri(frames[0], UriKind.Absolute);
+            return true;
+        }
         RenderFrameBlend(0, 0, 0);
         return true;
     }
@@ -943,7 +959,7 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private void Frame_ImageOpened(object sender, RoutedEventArgs args)
     {
-        if (_frames.Length == 0 || _renderClock.IsRunning || _run is not { } run || !IsActive(run))
+        if (_frames.Length == 0 || _renderClock.IsRunning || _run is not { IsIntro: true } run || !IsActive(run))
             return;
         MarkFirstFrame(run);
         _renderClock.Start();
@@ -951,9 +967,16 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private void Frame_ImageFailed(object sender, ExceptionRoutedEventArgs args)
     {
-        if (_frames.Length == 0 || _run is not { } run || !IsActive(run))
+        if (_run is not { } run || (!run.IsIntro && !run.IsPresented))
             return;
-        Debug.WriteLine($"Theme frame could not be decoded: {args.ErrorMessage}");
+        ReportFrameFailure(run, args.ErrorMessage);
+    }
+
+    private void ReportFrameFailure(PlaybackRun run, string message)
+    {
+        if (_frames.Length == 0 || !IsActive(run))
+            return;
+        Debug.WriteLine($"Theme frame could not be decoded: {message}");
         FinishFrames(run);
     }
 
@@ -1163,6 +1186,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool IsClosing { get; set; }
+        internal bool IsPresented { get; set; }
         internal bool SkipArmed { get; set; }
         internal LauncherThemeLoadingTextLayout LoadingTextLayout { get; set; }
         internal string? LoadingInformation { get; set; }

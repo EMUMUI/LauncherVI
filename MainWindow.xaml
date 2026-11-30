@@ -123,14 +123,37 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="GreetingAvatarButton" Width="52" Height="52" MinWidth="52" MinHeight="52" Margin="0,0,12,0"
-                                Padding="0" BorderThickness="0" Background="Transparent" CornerRadius="26" VerticalAlignment="Center"
-                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" RenderTransformOrigin="0.5,0.5"
+                        <Button x:Name="GreetingAvatarButton" MinWidth="0" MinHeight="58" MaxWidth="360"
+                                Padding="8,6,14,6" Background="{StaticResource SurfaceBrush}"
+                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="32"
+                                HorizontalAlignment="Left" VerticalAlignment="Center"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" RenderTransformOrigin="0.5,0.5"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="GreetingAvatarButton">
                             <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                            <PersonPicture x:Name="GreetingAvatar" Width="46" Height="46" IsTabStop="False" IsHitTestVisible="False"
-                                           AutomationProperties.AccessibilityView="Raw" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <PersonPicture x:Name="GreetingAvatar" Width="44" Height="44" IsTabStop="False" IsHitTestVisible="False"
+                                               AutomationProperties.AccessibilityView="Raw" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MinWidth="0" MaxWidth="270">
+                                    <TextBlock x:Name="GreetingUidText" Foreground="{StaticResource GreetingAccentBrush}" FontSize="14"
+                                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"
+                                               AutomationProperties.AutomationId="GreetingUidText" />
+                                    <Grid x:Name="GreetingPresenceRow" ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="GreetingPresenceDot" Width="7" Height="7" VerticalAlignment="Center"
+                                                 Fill="{StaticResource MutedBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="GreetingPresenceText" Grid.Column="1" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                                                   AutomationProperties.AutomationId="GreetingPresenceText" />
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
                             <Button.Flyout>
                                 <MenuFlyout x:Name="GreetingAvatarMenu" Placement="TopEdgeAlignedLeft" Opening="GreetingAvatarMenu_Opening">
                                     <MenuFlyoutItem x:Name="GreetingSignInItem" Click="GreetingSignInItem_Click" AutomationProperties.AutomationId="GreetingSignInItem">
@@ -150,21 +173,6 @@
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
-                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center" MinWidth="0">
-                            <TextBlock x:Name="GreetingUidText" Foreground="{StaticResource GreetingAccentBrush}" FontSize="21"
-                                       FontWeight="Bold" TextTrimming="CharacterEllipsis"
-                                       AutomationProperties.AutomationId="GreetingUidText" />
-                            <Grid x:Name="GreetingPresenceRow" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Ellipse x:Name="GreetingPresenceDot" Width="10" Height="10" VerticalAlignment="Center"
-                                         Fill="{StaticResource MutedBrush}" AutomationProperties.AccessibilityView="Raw" />
-                                <TextBlock x:Name="GreetingPresenceText" Grid.Column="1" Foreground="{StaticResource TextBrush}" FontSize="18"
-                                           FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                           AutomationProperties.AutomationId="GreetingPresenceText" />
-                            </Grid>
-                        </StackPanel>
                     </Grid>
                 </StackPanel>
 
@@ -203,6 +211,7 @@
                     </Button>
 
                     <Button x:Name="LaunchButton" Grid.Row="1" Grid.Column="1" Padding="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             Background="{StaticResource AccentBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
                             Foreground="{StaticResource AccentLabelBrush}" CornerRadius="7"
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
@@ -216,7 +225,8 @@
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
                         <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                             <ProgressBar x:Name="LaunchProgressBar" Height="3" MinHeight="2" MaxHeight="3" MinWidth="160"
                                          Foreground="{StaticResource AccentLabelBrush}"
                                          Visibility="Collapsed" IsIndeterminate="True"

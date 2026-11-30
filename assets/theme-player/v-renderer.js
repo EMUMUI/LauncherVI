@@ -6,12 +6,194 @@ const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const DEFAULT_DWELL_MS = 14_000;
 const DEFAULT_TRANSITION_MS = 850;
 const DEFAULT_TWEEN_MS = 42_000;
+const PERSPECTIVE_GRID_COLUMNS = 8;
+const PERSPECTIVE_GRID_ROWS = 6;
+const PERSPECTIVE_TILE_OVERLAP = 2;
+const perspectiveSurfaceCache = new WeakMap();
 
 const GEOMETRY_KEYS = new Set(["x", "y", "width", "height", "rotateX", "rotateY"]);
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const lerp = (from, to, amount) => from + (to - from) * amount;
 const easeInOut = (value) => value * value * (3 - 2 * value);
+
+export function projectVLayerPoint(layer, u, v, slideX = 0) {
+  const rotateX = (layer.rotateX ?? 0) * Math.PI / 180;
+  const rotateY = (layer.rotateY ?? 0) * Math.PI / 180;
+  const localX = (u - 0.5) * layer.width;
+  const localY = (v - 0.5) * layer.height;
+
+  // Match the website renderer's rotateY(-rotateY) rotateX(-rotateX) under
+  // its 1280px perspective camera instead of rolling the bitmap in 2D.
+  const rotatedY = localY * Math.cos(rotateX);
+  const rotatedZ = -localY * Math.sin(rotateX);
+  const x = localX * Math.cos(rotateY) - rotatedZ * Math.sin(rotateY);
+  const y = rotatedY;
+  const z = localX * Math.sin(rotateY) + rotatedZ * Math.cos(rotateY);
+  const perspective = STAGE_WIDTH;
+  const depthScale = perspective / Math.max(1, perspective - z);
+  const cameraX = STAGE_WIDTH / 2 - slideX;
+  const cameraY = STAGE_HEIGHT / 2;
+
+  return {
+    x: slideX + cameraX + (layer.x + layer.width / 2 + x - cameraX) * depthScale,
+    y: cameraY + (layer.y + layer.height / 2 + y - cameraY) * depthScale,
+  };
+}
+
+const affineMap = (source, target) => {
+  const [a, b, c] = source;
+  const [u, v, w] = target;
+  const firstX = b.x - a.x;
+  const firstY = b.y - a.y;
+  const secondX = c.x - a.x;
+  const secondY = c.y - a.y;
+  const determinant = firstX * secondY - secondX * firstY;
+  if (Math.abs(determinant) < 1e-8) return null;
+
+  const targetFirstX = v.x - u.x;
+  const targetFirstY = v.y - u.y;
+  const targetSecondX = w.x - u.x;
+  const targetSecondY = w.y - u.y;
+  const scaleX = (targetFirstX * secondY - targetSecondX * firstY) / determinant;
+  const skewX = (targetSecondX * firstX - targetFirstX * secondX) / determinant;
+  const skewY = (targetFirstY * secondY - targetSecondY * firstY) / determinant;
+  const scaleY = (targetSecondY * firstX - targetFirstY * secondX) / determinant;
+  return [scaleX, skewY, skewX, scaleY,
+    u.x - scaleX * a.x - skewX * a.y,
+    u.y - skewY * a.x - scaleY * a.y];
+};
+
+export function expandPerspectiveTriangle(points, overlap = PERSPECTIVE_TILE_OVERLAP) {
+  if (!Array.isArray(points) || points.length !== 3 ||
+      !points.every((point) => finite(point?.x) && finite(point?.y)) ||
+      !finite(overlap) || overlap < 0) {
+    throw new TypeError("透视网格三角形或重叠边界无效。");
+  }
+
+  const area = points.reduce((sum, point, index) => {
+    const next = points[(index + 1) % points.length];
+    return sum + point.x * next.y - next.x * point.y;
+  }, 0);
+  if (Math.abs(area) < 1e-8 || overlap === 0) return points.map(({ x, y }) => ({ x, y }));
+
+  const orientation = Math.sign(area);
+  const lines = points.map((start, index) => {
+    const end = points[(index + 1) % points.length];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    const normal = { x: orientation * dy / length, y: orientation * -dx / length };
+    return {
+      start: { x: start.x + normal.x * overlap, y: start.y + normal.y * overlap },
+      direction: { x: dx, y: dy },
+    };
+  });
+
+  return points.map((_, index) => {
+    const previous = lines[(index + lines.length - 1) % lines.length];
+    const current = lines[index];
+    const cross = current.direction.x * previous.direction.y -
+      current.direction.y * previous.direction.x;
+    if (Math.abs(cross) < 1e-8) return { ...points[index] };
+
+    const delta = {
+      x: previous.start.x - current.start.x,
+      y: previous.start.y - current.start.y,
+    };
+    const amount = (delta.x * previous.direction.y - delta.y * previous.direction.x) / cross;
+    return {
+      x: current.start.x + amount * current.direction.x,
+      y: current.start.y + amount * current.direction.y,
+    };
+  });
+}
+
+const drawMappedTriangle = (context, image, source, target, alpha) => {
+  const transform = affineMap(source, target);
+  if (!transform) return;
+  const clip = expandPerspectiveTriangle(target);
+
+  context.save();
+  context.globalAlpha = alpha;
+  // The expanded clip can overlap adjacent tiles. Replace those pixels in the
+  // offscreen layer so transparent source pixels and crossfades are not doubled.
+  context.globalCompositeOperation = "copy";
+  context.beginPath();
+  context.moveTo(clip[0].x, clip[0].y);
+  context.lineTo(clip[1].x, clip[1].y);
+  context.lineTo(clip[2].x, clip[2].y);
+  context.closePath();
+  context.clip();
+  context.transform(...transform);
+  context.drawImage(image, 0, 0);
+  context.restore();
+};
+
+const getPerspectiveSurface = (image) => {
+  const cached = perspectiveSurfaceCache.get(image);
+  if (cached) return cached;
+
+  const surface = typeof OffscreenCanvas === "function"
+    ? new OffscreenCanvas(STAGE_WIDTH, STAGE_HEIGHT)
+    : Object.assign(document.createElement("canvas"), { width: STAGE_WIDTH, height: STAGE_HEIGHT });
+  const context = surface.getContext("2d");
+  if (!context) throw new Error("无法创建 V 场景透视合成画布。");
+  const result = { surface, context };
+  perspectiveSurfaceCache.set(image, result);
+  return result;
+};
+
+const drawPerspectiveImage = (context, image, layer, slideX, alpha) => {
+  const { surface, context: warpContext } = getPerspectiveSurface(image);
+  warpContext.setTransform(1, 0, 0, 1, 0, 0);
+  warpContext.globalAlpha = 1;
+  warpContext.globalCompositeOperation = "source-over";
+  warpContext.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+  const sourceVertices = [];
+  const targetVertices = [];
+  for (let row = 0; row <= PERSPECTIVE_GRID_ROWS; row += 1) {
+    const v = row / PERSPECTIVE_GRID_ROWS;
+    for (let column = 0; column <= PERSPECTIVE_GRID_COLUMNS; column += 1) {
+      const u = column / PERSPECTIVE_GRID_COLUMNS;
+      sourceVertices.push({ x: u * image.naturalWidth, y: v * image.naturalHeight });
+      targetVertices.push(projectVLayerPoint(layer, u, v, slideX));
+    }
+  }
+
+  const indexAt = (column, row) => row * (PERSPECTIVE_GRID_COLUMNS + 1) + column;
+  const corners = [
+    targetVertices[indexAt(0, 0)],
+    targetVertices[indexAt(PERSPECTIVE_GRID_COLUMNS, 0)],
+    targetVertices[indexAt(PERSPECTIVE_GRID_COLUMNS, PERSPECTIVE_GRID_ROWS)],
+    targetVertices[indexAt(0, PERSPECTIVE_GRID_ROWS)],
+  ];
+  warpContext.save();
+  warpContext.beginPath();
+  warpContext.moveTo(corners[0].x, corners[0].y);
+  for (const point of corners.slice(1)) warpContext.lineTo(point.x, point.y);
+  warpContext.closePath();
+  warpContext.clip();
+  for (let row = 0; row < PERSPECTIVE_GRID_ROWS; row += 1) {
+    for (let column = 0; column < PERSPECTIVE_GRID_COLUMNS; column += 1) {
+      const topLeft = indexAt(column, row);
+      const topRight = topLeft + 1;
+      const bottomLeft = topLeft + PERSPECTIVE_GRID_COLUMNS + 1;
+      const bottomRight = bottomLeft + 1;
+      drawMappedTriangle(warpContext, image,
+        [sourceVertices[topLeft], sourceVertices[topRight], sourceVertices[bottomRight]],
+        [targetVertices[topLeft], targetVertices[topRight], targetVertices[bottomRight]], 1);
+      drawMappedTriangle(warpContext, image,
+        [sourceVertices[topLeft], sourceVertices[bottomRight], sourceVertices[bottomLeft]],
+        [targetVertices[topLeft], targetVertices[bottomRight], targetVertices[bottomLeft]], 1);
+    }
+  }
+  warpContext.restore();
+  context.save();
+  context.globalAlpha = alpha;
+  context.drawImage(surface, 0, 0);
+  context.restore();
+};
 
 export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, onFirstFrame, indicator) {
   const canvas = hostCanvas;
@@ -245,37 +427,36 @@ export function startVThemePlayback(hostCanvas, rawThemeBase, requestedMode, onF
     }
   };
 
-  const drawLayer = (scene, layer, layerIndex, timeMs, slideX, alpha) => {
+  const drawLayer = (layer, timeMs, slideX, alpha) => {
     const from = layer.from;
     const to = layer.to;
-    const amount = easeInOut(clamp(timeMs / manifest.timing.tweenMs, 0, 1));
-    const x = lerp(from.x, to.x, amount) + slideX;
+    // Match the reference web player's linear per-layer tween clock.
+    const amount = clamp(timeMs / manifest.timing.tweenMs, 0, 1);
     const y = lerp(from.y, to.y, amount);
-    const width = lerp(from.width, to.width, amount);
-    const height = lerp(from.height, to.height, amount);
-    const rotateX = lerp(from.rotateX, to.rotateX, amount);
-    const rotateY = lerp(from.rotateY, to.rotateY, amount);
-    const pulse = 1 + Math.sin((timeMs / 1000) * 0.35 + layerIndex * 0.61) * 0.006;
-    const perspectiveX = 1 + clamp(rotateY / 90, -0.12, 0.12);
-    const perspectiveY = 1 + clamp(rotateX / 90, -0.08, 0.08);
-    const drawWidth = width * pulse * perspectiveX;
-    const drawHeight = height * pulse * perspectiveY;
-    const rotation = (rotateY + rotateX * 0.25) * Math.PI / 180;
-    const centerX = x + width / 2;
-    const centerY = y + height / 2;
+    const width = from.width;
+    const height = from.height;
+    const geometry = {
+      x: lerp(from.x, to.x, amount),
+      y,
+      width,
+      height,
+      rotateX: lerp(from.rotateX, to.rotateX, amount),
+      rotateY: lerp(from.rotateY, to.rotateY, amount),
+    };
 
-    context.save();
-    context.globalAlpha = alpha;
-    context.translate(centerX, centerY);
-    context.rotate(rotation);
-    context.drawImage(layer.image, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-    context.restore();
+    if (geometry.rotateX === 0 && geometry.rotateY === 0) {
+      context.save();
+      context.globalAlpha = alpha;
+      context.drawImage(layer.image, geometry.x + slideX, y, width, height);
+      context.restore();
+      return;
+    }
+
+    drawPerspectiveImage(context, layer.image, geometry, slideX, alpha);
   };
 
   const drawScene = (scene, timeMs, slideX = 0, alpha = 1) => {
-    for (let index = 0; index < scene.layers.length; index += 1) {
-      drawLayer(scene, scene.layers[index], index, timeMs, slideX, alpha);
-    }
+    for (const layer of scene.layers) drawLayer(layer, timeMs, slideX, alpha);
   };
 
   const drawFrame = () => {

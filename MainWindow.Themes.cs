@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Windows.Storage.Pickers;
 using VirtualKey = Windows.System.VirtualKey;
 
@@ -17,10 +16,9 @@ public sealed partial class MainWindow
     private IReadOnlyList<LauncherThemePack> _installedThemePacks = Array.Empty<LauncherThemePack>();
     private LauncherThemePack? _activeThemePack;
     private readonly LauncherThemeSoundPlayer _themeSoundPlayer = new();
-    private Storyboard? _shellStoryboard;
-    private TaskCompletionSource? _shellTransitionCompletion;
     private CancellationTokenSource? _themePreviewCancellation;
     private bool _launchLoadingScreenOpen;
+    private bool _returningFromLaunchLoading;
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
@@ -65,7 +63,7 @@ public sealed partial class MainWindow
             PlayThemeSound("back");
             _ = ReturnFromLaunchLoadingAsync();
         };
-        Root.KeyDown += Root_KeyDown;
+        Root.PreviewKeyDown += InlineLaunch_PreviewKeyDown;
         InitializeThemeSounds();
         ThemePlayback.SetPalette(_palette, _highContrast,
             _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
@@ -116,12 +114,12 @@ public sealed partial class MainWindow
     }
     private async void ThemePreviewRequested(LauncherThemePreviewKind kind)
     {
-        if (_closed || _activeThemePack is null)
+        if (_closed || _launchLoadingScreenOpen || _inlineLaunchLoading || _activeThemePack is null)
             return;
 
         if (PreferencesPane.IsOpen)
             await PreferencesPane.DismissForThemePreviewAsync();
-        if (_closed || _activeThemePack is null)
+        if (_closed || _launchLoadingScreenOpen || _inlineLaunchLoading || _activeThemePack is null)
             return;
 
         if (kind == LauncherThemePreviewKind.LauncherIntro)
@@ -157,10 +155,12 @@ public sealed partial class MainWindow
         }
         if (_inlineLaunchLoading)
         {
-            LaunchHint.Text = LauncherThemePlayback.FormatLoadingStatus(layout, information, percentage, _text.Get);
+            string caption = LauncherThemePlayback.FormatLoadingStatus(layout, information, percentage, _text.Get);
+            SetLaunchHint(string.IsNullOrWhiteSpace(information) ? null : caption);
             LaunchProgressBar.IsIndeterminate = percentage is null;
             if (percentage is { } value)
                 LaunchProgressBar.Value = Math.Clamp(value, 0, 100);
+            LaunchProgressBar.Visibility = Visibility.Visible;
         }
     }
 
@@ -169,50 +169,43 @@ public sealed partial class MainWindow
         if (_launchLoadingScreenOpen || _inlineLaunchLoading || _closed)
             return;
 
-        if (_activeThemePack is null || !_appearance.UseGameLoadingScreen)
+        if (_activeThemePack is not { } theme || !_appearance.UseGameLoadingScreen)
         {
-            BeginInlineLaunchLoading();
+            _inlineLaunchLoading = true;
+            SetLaunchButtonState(starting: true);
             return;
         }
 
         _launchLoadingScreenOpen = true;
-        LaunchButton.IsEnabled = false;
-        SetMainInteractive(false);
-        await AnimateLauncherShellAsync(show: false);
-        if (_closed)
-            return;
-        await ThemePlayback.ShowGameLaunchAsync(_activeThemePack, _text.Get, _reduceMotion,
-            _appearance.LoadingStatusBarScalePercent);
+        SetLaunchButtonState(starting: true);
+        if (!await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, _reduceMotion,
+                _appearance.LoadingStatusBarScalePercent))
+        {
+            // No playback layer could be attached. Keep the inline launch state cancellable.
+            _launchLoadingScreenOpen = false;
+            _inlineLaunchLoading = true;
+        }
     }
 
-    private void BeginInlineLaunchLoading()
+    private void SetLaunchButtonState(bool starting)
     {
-        _inlineLaunchLoading = true;
-        LaunchButton.IsEnabled = false;
-        LaunchLabel.Text = _text.Get("themeLoadingInlineLabel");
-        LaunchHint.Text = _text.Get("themeLoadingInlineHint");
-        LaunchProgressBar.Value = 0;
-        LaunchProgressBar.IsIndeterminate = true;
-        LaunchProgressBar.Visibility = Visibility.Visible;
-    }
-
-    private void CancelInlineLaunchLoading()
-    {
-        if (!_inlineLaunchLoading)
-            return;
-        _inlineLaunchLoading = false;
-        LaunchButton.IsEnabled = true;
+        if (starting && LaunchButton.FocusState != FocusState.Unfocused)
+            RepositoryComboBox.Focus(FocusState.Programmatic);
+        LaunchButton.IsEnabled = !starting;
+        LaunchLabel.Text = _text.Get(starting ? "themeLoadingInlineLabel" : "launch");
+        AutomationProperties.SetName(LaunchButton, LaunchLabel.Text);
         LaunchProgressBar.IsIndeterminate = false;
         LaunchProgressBar.Value = 0;
         LaunchProgressBar.Visibility = Visibility.Collapsed;
-        LaunchLabel.Text = _text.Get("launch");
-        UpdateLaunchHint();
-        LaunchButton.Focus(FocusState.Programmatic);
+        if (starting)
+            SetLaunchHint(null);
+        else
+            UpdateLaunchHint();
     }
 
     private async Task ShowGameLoadingPreviewAsync()
     {
-        if (_closed || _launchLoadingScreenOpen || _inlineLaunchLoading)
+        if (_closed || _launchLoadingScreenOpen || _inlineLaunchLoading || _activeThemePack is not { } theme)
             return;
 
         _launchLoadingScreenOpen = true;
@@ -221,13 +214,15 @@ public sealed partial class MainWindow
         _themePreviewCancellation?.Dispose();
         _themePreviewCancellation = new CancellationTokenSource();
         CancellationToken cancellation = _themePreviewCancellation.Token;
-        SetMainInteractive(false);
-        await AnimateLauncherShellAsync(show: false);
+        bool attached = await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, _reduceMotion,
+            _appearance.LoadingStatusBarScalePercent);
         if (_closed || cancellation.IsCancellationRequested)
             return;
-
-        await ThemePlayback.ShowGameLaunchAsync(_activeThemePack, _text.Get, _reduceMotion,
-            _appearance.LoadingStatusBarScalePercent);
+        if (!attached)
+        {
+            await ReturnFromLaunchLoadingAsync();
+            return;
+        }
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(12), cancellation);
@@ -316,113 +311,13 @@ public sealed partial class MainWindow
         ThemePlayback.SetPalette(_palette, _highContrast,
             _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null);
     }
-    private Task AnimateLauncherShellAsync(bool show)
+    private void InlineLaunch_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        StopShellStoryboard();
-        if (_reduceMotion)
-        {
-            TitleBarContent.Opacity = ControlViewportOpacity(show);
-            ContentViewport.Opacity = show ? 1 : 0;
-            TitleBarTranslation().Y = 0;
-            ContentTranslation().Y = 0;
-            return Task.CompletedTask;
-        }
-
-        var titleTranslation = TitleBarTranslation();
-        var contentTranslation = ContentTranslation();
-        if (show)
-        {
-            TitleBarContent.Opacity = 0;
-            ContentViewport.Opacity = 0;
-            titleTranslation.Y = -12;
-            contentTranslation.Y = 14;
-        }
-
-        var storyboard = new Storyboard();
-        AddShellAnimation(storyboard, TitleBarContent, titleTranslation, show, -12);
-        AddShellAnimation(storyboard, ContentViewport, contentTranslation, show, 14);
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _shellTransitionCompletion = completion;
-        storyboard.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(_shellStoryboard, storyboard))
-                return;
-            _shellStoryboard = null;
-            _shellTransitionCompletion = null;
-            storyboard.Stop();
-            TitleBarContent.Opacity = show ? 1 : 0;
-            ContentViewport.Opacity = show ? 1 : 0;
-            titleTranslation.Y = 0;
-            contentTranslation.Y = 0;
-            completion.TrySetResult();
-        };
-        _shellStoryboard = storyboard;
-        storyboard.Begin();
-        return completion.Task;
-    }
-
-    private static void AddShellAnimation(Storyboard storyboard, FrameworkElement element,
-        TranslateTransform translation, bool show, double distance)
-    {
-        var fade = new DoubleAnimation
-        {
-            From = element.Opacity,
-            To = show ? 1 : 0,
-            Duration = TimeSpan.FromMilliseconds(show ? 300 : 220),
-            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
-        };
-        Storyboard.SetTarget(fade, element);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        var move = new DoubleAnimation
-        {
-            From = translation.Y,
-            To = show ? 0 : distance,
-            Duration = TimeSpan.FromMilliseconds(show ? 360 : 280),
-            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
-        };
-        Storyboard.SetTarget(move, translation);
-        Storyboard.SetTargetProperty(move, "Y");
-        storyboard.Children.Add(fade);
-        storyboard.Children.Add(move);
-    }
-
-    private TranslateTransform TitleBarTranslation()
-    {
-        if (TitleBarContent.RenderTransform is TranslateTransform translation)
-            return translation;
-        translation = new TranslateTransform();
-        TitleBarContent.RenderTransform = translation;
-        return translation;
-    }
-
-    private TranslateTransform ContentTranslation()
-    {
-        if (ContentViewport.RenderTransform is TranslateTransform translation)
-            return translation;
-        translation = new TranslateTransform();
-        ContentViewport.RenderTransform = translation;
-        return translation;
-    }
-
-    private static double ControlViewportOpacity(bool show) => show ? 1 : 0;
-
-    private void StopShellStoryboard()
-    {
-        _shellTransitionCompletion?.TrySetResult();
-        _shellTransitionCompletion = null;
-        _shellStoryboard?.Stop();
-        _shellStoryboard = null;
-    }
-
-    private void Root_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
-    {
-        if (args.Key is not (VirtualKey.Escape or VirtualKey.Back))
+        if (!_inlineLaunchLoading || args.Handled || args.Key is not (VirtualKey.Escape or VirtualKey.Back))
             return;
-        if (_launchLoadingScreenOpen || _inlineLaunchLoading)
+        args.Handled = true;
+        if (!args.KeyStatus.WasKeyDown)
         {
-            args.Handled = true;
             PlayThemeSound("back");
             _ = ReturnFromLaunchLoadingAsync();
         }
@@ -663,23 +558,30 @@ public sealed partial class MainWindow
     {
         if (_inlineLaunchLoading)
         {
-            CancelInlineLaunchLoading();
+            _inlineLaunchLoading = false;
+            SetLaunchButtonState(starting: false);
+            if (!PreferencesPane.IsOpen)
+                LaunchButton.Focus(FocusState.Programmatic);
             return;
         }
-        if (!_launchLoadingScreenOpen)
+        if (!_launchLoadingScreenOpen || _returningFromLaunchLoading)
             return;
 
-        _launchLoadingScreenOpen = false;
+        _returningFromLaunchLoading = true;
         _themePreviewCancellation?.Cancel();
         _themePreviewCancellation?.Dispose();
         _themePreviewCancellation = null;
         await ThemePlayback.HideAsync();
+        _launchLoadingScreenOpen = false;
+        _returningFromLaunchLoading = false;
         if (_closed)
             return;
-        SetMainInteractive(true);
-        LaunchButton.IsEnabled = true;
-        await AnimateLauncherShellAsync(show: true);
-        LaunchButton.Focus(FocusState.Programmatic);
+        SetLaunchButtonState(starting: false);
+        if (!PreferencesPane.IsOpen)
+        {
+            SetMainInteractive(true);
+            LaunchButton.Focus(FocusState.Programmatic);
+        }
     }
     private async Task PlayStartupThemeIntroAsync()
     {
