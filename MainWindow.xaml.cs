@@ -77,7 +77,6 @@ public sealed partial class MainWindow : Window
             if (Root.XamlRoot is { } root)
                 root.Changed -= ContentRoot_Changed;
             DisposeAppearance();
-            StopShellStoryboard();
             _themePreviewCancellation?.Cancel();
             _themePreviewCancellation?.Dispose();
             _themeSoundPlayer.Dispose();
@@ -117,6 +116,8 @@ public sealed partial class MainWindow : Window
         _themePlaybackHidesCaption = hideCaption;
         if (hideCaption)
         {
+            if (_launchLoadingScreenOpen)
+                SetMainInteractive(false);
             OnMaximizeAllowedChanged(IsMaximizeAllowed);
             return;
         }
@@ -320,7 +321,7 @@ public sealed partial class MainWindow : Window
 
     private void SettingsButton_Click(object sender, RoutedEventArgs args)
     {
-        if (PreferencesPane.IsOpen)
+        if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
         SetMainInteractive(false);
         PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get);

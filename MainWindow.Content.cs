@@ -126,8 +126,15 @@ public sealed partial class MainWindow
 
     private void UpdateLaunchHint()
     {
-        if (LaunchHint is not null)
-            LaunchHint.Text = RepositoryComboBox.SelectedItem is null ? _text.Get("chooseRepository") : "";
+        if (LaunchHint is null || _launchLoadingScreenOpen || _inlineLaunchLoading)
+            return;
+        SetLaunchHint(RepositoryComboBox.SelectedItem is null ? _text.Get("chooseRepository") : null);
+    }
+
+    private void SetLaunchHint(string? hint)
+    {
+        LaunchHint.Text = hint ?? string.Empty;
+        LaunchHint.Visibility = string.IsNullOrWhiteSpace(hint) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static async Task<ImageSource?> DecodeImageAsync(byte[] data, int width)

@@ -71,6 +71,14 @@ public sealed partial class SettingsPane : UserControl
             PersonalizationButton, UpdatesButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, ConnectionMarker, RepositoriesMarker, SavesMarker,
             PersonalizationMarker, UpdatesMarker, AboutMarker];
+        foreach (var button in _categories)
+        {
+            if (button.Content is Grid { Children: { Count: > 2 } } item && item.Children[2] is TextBlock label)
+            {
+                item.ColumnSpacing = 6;
+                label.FontSize = 12;
+            }
+        }
         _appearanceFields = [ThemeComboBox, WindowStyleComboBox, AccountStyleComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
             ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeStatusBarScaleSlider, ThemeKeySoundComboBox,
             MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
@@ -375,11 +383,7 @@ public sealed partial class SettingsPane : UserControl
             UpdateNoteText.Text = _text("updateSafetyNote");
         }
         CategoryHeading.Text = string.Empty;
-        CategoryNavigation.Visibility = Visibility.Visible;
-        CategoryDivider.Visibility = Visibility.Collapsed;
-        Grid.SetColumn(ContentArea, 2);
-        Grid.SetColumnSpan(ContentArea, 1);
-        ContentArea.Visibility = Visibility.Collapsed;
+        DetailPane.Visibility = Visibility.Collapsed;
         UpdateCategoryContent();
         UpdateSelectionVisuals();
         UpdateResponsiveLayout();
@@ -596,40 +600,17 @@ public sealed partial class SettingsPane : UserControl
             return;
 
         bool navigationOnly = _selectedIndex < 0;
-        double width = Math.Min(navigationOnly ? 352 : 760, Math.Max(0, ActualWidth - 12));
+        double availableWidth = Math.Max(0, ActualWidth - 12);
+        // Choose the navigation width from the window, never from whether a detail is open.
+        double navigationWidth = Math.Min(availableWidth, Math.Clamp(availableWidth - 248, 176, NavigationPaneWidth));
+        double width = navigationOnly ? navigationWidth : Math.Min(760, availableWidth);
         PaneSurface.Width = width;
+        NavigationColumn.Width = new GridLength(Math.Max(0, navigationWidth - 1));
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -width, 0);
-        bool iconRail = !navigationOnly && width < 600;
         bool shortPane = ActualHeight is > 0 and < 445;
-        var padding = new Thickness(12, width < 620 ? 12 : shortPane ? 12 : 18,
-            10, width < 620 ? 12 : shortPane ? 12 : 16);
-        double innerWidth = Math.Max(0, width - padding.Left - padding.Right);
-        double navigationWidth = iconRail ? 56 : Math.Min(320, innerWidth);
-        double dividerSpace = navigationOnly ? 0 : iconRail ? 12 : 20;
-        if (PaneContent.Child is Grid layout && layout.ColumnDefinitions.Count == 3)
-        {
-            layout.ColumnDefinitions[0].Width = new GridLength(navigationWidth, GridUnitType.Pixel);
-            layout.ColumnDefinitions[1].Width = new GridLength(dividerSpace, GridUnitType.Pixel);
-            layout.ColumnDefinitions[2].Width = navigationOnly
-                ? new GridLength(0)
-                : new GridLength(1, GridUnitType.Star);
-            PaneContent.Padding = padding;
-            foreach (var button in _categories)
-            {
-                if (button.Content is not Grid item || item.Children.Count < 3 ||
-                    item.Children[1] is not FontIcon icon || item.Children[2] is not TextBlock label)
-                    continue;
-                item.ColumnSpacing = iconRail ? 0 : 6;
-                icon.Visibility = Visibility.Visible;
-                label.Visibility = iconRail ? Visibility.Collapsed : Visibility.Visible;
-                label.FontSize = 12;
-                label.TextWrapping = TextWrapping.Wrap;
-            }
-        }
-
-        double detailWidth = navigationOnly ? 0 : Math.Max(0, innerWidth - navigationWidth - dividerSpace);
+        double detailWidth = Math.Max(0, width - navigationWidth - ContentArea.Margin.Left - ContentArea.Margin.Right);
         bool stackCards = !navigationOnly && detailWidth < 450;
-        PaneHeader.Margin = new Thickness(0, 0, 0, shortPane ? 7 : 14);
+        PaneHeader.Margin = new Thickness(22, 18, 20, shortPane ? 7 : 14);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
         foreach (var card in _appearanceCards)
         {
@@ -653,6 +634,9 @@ public sealed partial class SettingsPane : UserControl
         Grid.SetRow(ScaleValuePanel, stackCards ? 2 : 1);
     }
     private void Pane_SizeChanged(object sender, SizeChangedEventArgs args) => UpdateResponsiveLayout();
+    private void DetailPane_SizeChanged(object sender, SizeChangedEventArgs args) =>
+        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
+
     private void CategoryButton_Click(object sender, RoutedEventArgs args)
     {
         if (sender is Button button)
@@ -670,14 +654,14 @@ public sealed partial class SettingsPane : UserControl
         }
     }
 
-    private void OpenCategoryPage(int index)
+    private void OpenCategoryPage(int index, bool focusDetail = false)
     {
         if (!_isOpen || _isClosing || _pageTransitioning || index < 0 || index >= _categories.Length)
             return;
 
         if (_selectedIndex == index)
         {
-            if (FirstCategoryFocusStop(index) is { } currentFirst)
+            if (focusDetail && FirstCategoryFocusStop(index) is { } currentFirst)
                 FocusControl(currentFirst);
             return;
         }
@@ -686,19 +670,13 @@ public sealed partial class SettingsPane : UserControl
         CategoryHeading.Text = _text((string)_categories[index].Tag);
         UpdateCategoryContent();
         UpdateSelectionVisuals();
-        CategoryNavigation.Visibility = Visibility.Visible;
-        CategoryDivider.Visibility = Visibility.Visible;
-        Grid.SetColumn(ContentArea, 2);
-        Grid.SetColumnSpan(ContentArea, 1);
         UpdateResponsiveLayout();
-        ContentArea.Visibility = Visibility.Visible;
-        ContentArea.Opacity = _reduceMotion ? 1 : 0;
-        PageTranslation.X = _reduceMotion ? 0 : -Math.Min(48, PaneSurface.Width * 0.08);
+        DetailPane.Visibility = Visibility.Visible;
         AutomationProperties.SetName(BackButton, _text("back"));
         _pageTransitioning = true;
         AnimatePageTransition(show: true);
 
-        if (FirstCategoryFocusStop(index) is { } first)
+        if (focusDetail && FirstCategoryFocusStop(index) is { } first)
             FocusControl(first);
     }
 
@@ -763,8 +741,6 @@ public sealed partial class SettingsPane : UserControl
 
     private void AnimatePageTransition(bool show)
     {
-        _pageStoryboard?.Stop();
-        _pageStoryboard = null;
         double offset = Math.Min(48, PaneSurface.Width * 0.08);
         PageTranslation.X = show ? -offset : 0;
         ContentArea.Opacity = show ? 0 : 1;
@@ -774,75 +750,75 @@ public sealed partial class SettingsPane : UserControl
             return;
         }
 
-        var easing = show
-            ? new KeySpline
+        try
+        {
+            var storyboard = CreatePageTransitionStoryboard(show);
+            storyboard.Completed += (_, _) =>
             {
-                ControlPoint1 = new Windows.Foundation.Point(0, 0),
-                ControlPoint2 = new Windows.Foundation.Point(0.2, 1)
-            }
-            : new KeySpline
-            {
-                ControlPoint1 = new Windows.Foundation.Point(0.4, 0),
-                ControlPoint2 = new Windows.Foundation.Point(1, 1)
+                if (ReferenceEquals(_pageStoryboard, storyboard))
+                    CompletePageTransition(show);
             };
-        var storyboard = new Storyboard();
-        var movementDuration = TimeSpan.FromMilliseconds(show ? 300 : 220);
-        var movement = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
-        movement.KeyFrames.Add(new SplineDoubleKeyFrame
+            _pageStoryboard = storyboard;
+            storyboard.Begin();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            KeyTime = KeyTime.FromTimeSpan(movementDuration),
-            Value = show ? 0 : -offset,
-            KeySpline = easing
-        });
-        Storyboard.SetTarget(movement, PageTranslation);
-        Storyboard.SetTargetProperty(movement, "X");
-        storyboard.Children.Add(movement);
-
-        var fadeDuration = TimeSpan.FromMilliseconds(show ? 260 : 180);
-        var fade = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
-        fade.KeyFrames.Add(new SplineDoubleKeyFrame
-        {
-            KeyTime = KeyTime.FromTimeSpan(fadeDuration),
-            Value = show ? 1 : 0,
-            KeySpline = easing
-        });
-        Storyboard.SetTarget(fade, ContentArea);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        storyboard.Children.Add(fade);
-        storyboard.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(_pageStoryboard, storyboard))
-                return;
-            _pageStoryboard = null;
-            storyboard.Stop();
+            System.Diagnostics.Debug.WriteLine($"Settings page transition could not start: {ex}");
             CompletePageTransition(show);
-        };
-        _pageStoryboard = storyboard;
-        storyboard.Begin();
+        }
+    }
+
+    private Storyboard CreatePageTransitionStoryboard(bool show)
+    {
+        var storyboard = new Storyboard();
+        double offset = Math.Min(48, PaneSurface.Width * 0.08);
+        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 300 : 220);
+        AddAnimation(ContentArea, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 260 : 180);
+        return storyboard;
+
+        void AddAnimation(DependencyObject target, string property, double from, double to, int durationMs)
+        {
+            var animation = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
+                Value = from
+            });
+            animation.KeyFrames.Add(new SplineDoubleKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(durationMs)),
+                Value = to,
+                // WinUI requires a separate KeySpline for each key frame.
+                KeySpline = new KeySpline
+                {
+                    ControlPoint1 = show ? new(0, 0) : new(0.4, 0),
+                    ControlPoint2 = show ? new(0.2, 1) : new(1, 1)
+                }
+            });
+            Storyboard.SetTarget(animation, target);
+            Storyboard.SetTargetProperty(animation, property);
+            storyboard.Children.Add(animation);
+        }
     }
 
     private void CompletePageTransition(bool show)
     {
         _pageTransitioning = false;
-        if (show)
-        {
-            ContentArea.Visibility = Visibility.Visible;
-            ContentArea.Opacity = 1;
-            PageTranslation.X = 0;
-            return;
-        }
-
-        StopSliderRepeatSound();
-        ContentArea.Visibility = Visibility.Collapsed;
+        DetailPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var storyboard = _pageStoryboard;
+        _pageStoryboard = null;
+        storyboard?.Stop();
         ContentArea.Opacity = 1;
         PageTranslation.X = 0;
+        if (show)
+            return;
+
+        StopSliderRepeatSound();
         int returnCategory = _selectedIndex;
         _selectedIndex = -1;
         _lastCategoryIndex = returnCategory;
         CategoryHeading.Text = string.Empty;
         AutomationProperties.SetName(BackButton, _text("close"));
-        CategoryNavigation.Visibility = Visibility.Visible;
-        CategoryDivider.Visibility = Visibility.Collapsed;
         UpdateCategoryContent();
         UpdateSelectionVisuals();
         UpdateResponsiveLayout();
@@ -1066,7 +1042,14 @@ public sealed partial class SettingsPane : UserControl
         {
             bool selected = i == (_selectedIndex >= 0 ? _selectedIndex : _lastCategoryIndex);
             _categories[i].Background = selected ? (Brush)Resources["SelectedCategoryBrush"] : (Brush)Resources["TransparentBrush"];
-            _categories[i].Foreground = selected ? (Brush)Resources["SelectedCategoryTextBrush"] : (Brush)Resources["CategoryTextBrush"];
+            var foreground = (Brush)Resources[selected ? "SelectedCategoryTextBrush" : "CategoryTextBrush"];
+            _categories[i].Foreground = foreground;
+            if (_categories[i].Content is Grid { Children: { Count: > 2 } } item &&
+                item.Children[1] is FontIcon icon && item.Children[2] is TextBlock label)
+            {
+                icon.Foreground = foreground;
+                label.Foreground = foreground;
+            }
             var marker = _categoryMarkers[i];
             if (storyboard is null)
             {
@@ -1175,7 +1158,7 @@ public sealed partial class SettingsPane : UserControl
             if (key == VirtualKey.Right && (category >= 0 || ReferenceEquals(focused, BackButton)))
             {
                 args.Handled = true;
-                OpenCategoryPage(category >= 0 ? category : _lastCategoryIndex);
+                OpenCategoryPage(category >= 0 ? category : _lastCategoryIndex, focusDetail: true);
                 return;
             }
             return;
@@ -1304,7 +1287,7 @@ public sealed partial class SettingsPane : UserControl
         if (key == VirtualKey.Right && category >= 0)
         {
             args.Handled = true;
-            OpenCategoryPage(category);
+            OpenCategoryPage(category, focusDetail: true);
             return;
         }
         if (key == VirtualKey.Left && ReferenceEquals(focused, BackButton))
