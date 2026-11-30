@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -124,8 +125,13 @@ public sealed partial class MainWindow
         var systemForeground = _systemColors.GetColorValue(UIColorType.Foreground);
         bool dark = _appearance.Theme == AppearanceTheme.Dark || (_appearance.Theme == AppearanceTheme.System &&
             2 * systemForeground.R + 5 * systemForeground.G + systemForeground.B > 8 * 128);
+        _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
         var accountStyle = _account?.DanmakuStyle;
-        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle);
+        string? themeAccent = _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null;
+        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent);
+        ApplySystemAccentResources();
+        ThemePlayback.SetPalette(_palette, _highContrast, themeAccent);
+        ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
 
         var requestedTheme = _highContrast ? ElementTheme.Default
             : dark ? ElementTheme.Dark : ElementTheme.Light;
@@ -168,6 +174,9 @@ public sealed partial class MainWindow
             _appearance = _appearance with { UiScale = _appearance.EffectiveScalePercent(ContentViewport.ActualWidth, ContentViewport.ActualHeight) };
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, translucent, _account is not null, accountStyle);
+        SetBrush(PreferencesPane.Resources, "SelectedCategoryBrush", _palette.AccentSoft);
+        SetBrush(PreferencesPane.Resources, "SelectedCategoryTextBrush", _palette.OnAccentSoft);
+        SetBrush(PreferencesPane.Resources, "CategoryMarkerBrush", _palette.AccentStrong);
         ApplyDashboardCardsPalette(_palette, _highContrast);
         RefreshNicknameRankBadges();
     }
@@ -176,6 +185,11 @@ public sealed partial class MainWindow
     {
         if (resources[key] is SolidColorBrush brush && brush.Color != color)
             brush.Color = color;
+    }
+
+    private void ApplySystemAccentResources()
+    {
+        Application.Current.Resources["SystemAccentColor"] = _palette.Accent;
     }
 
     private void SetCaptionColors()

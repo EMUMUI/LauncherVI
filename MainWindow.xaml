@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:LauncherVI"
     Title="Launcher VI">
-    <Grid x:Name="Root" Background="#FFF7FA" RequestedTheme="Light">
+    <Grid x:Name="Root" Background="#FFF7FA" RequestedTheme="Light" Loaded="AvatarSampling_Loaded">
         <Grid.Resources>
             <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="LineBrush" Color="#E6CBD6" />
@@ -217,6 +217,10 @@
                         <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <ProgressBar x:Name="LaunchProgressBar" Height="3" MinHeight="2" MaxHeight="3" MinWidth="160"
+                                         Foreground="{StaticResource AccentLabelBrush}"
+                                         Visibility="Collapsed" IsIndeterminate="True"
+                                         AutomationProperties.AutomationId="LaunchProgress" />
                         </StackPanel>
                     </Button>
 
@@ -240,5 +244,7 @@
             </Grid>
           </Viewbox>
         </Grid>
+        <!-- The player has its own viewport; the launcher shell can fade and resize independently. -->
+        <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.Row="1" Canvas.ZIndex="20" />
     </Grid>
 </Window>

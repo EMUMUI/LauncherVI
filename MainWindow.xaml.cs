@@ -33,6 +33,8 @@ public sealed partial class MainWindow : Window
     private bool _compactLayout;
     private bool _closed;
     private bool _usesFallbackCaption;
+    private bool _themeIntroIsImmersive;
+    private bool _customTitleBarRegistered;
     private int _captionDragWidth;
     private int _captionDragHeight;
     private int _captionTopResizeInset;
@@ -48,6 +50,7 @@ public sealed partial class MainWindow : Window
         InitializeAvatarMenu();
         ShowGreetingPresence(null, loading: true);
         InitializeAppearance();
+        InitializeThemeSystem();
         ApplyConfiguration(_configuration);
         UpdateAccountDisplay();
         PreferencesPane.AccountActionRequested += AccountActionRequested;
@@ -74,6 +77,11 @@ public sealed partial class MainWindow : Window
             if (Root.XamlRoot is { } root)
                 root.Changed -= ContentRoot_Changed;
             DisposeAppearance();
+            StopShellStoryboard();
+            _themePreviewCancellation?.Cancel();
+            _themePreviewCancellation?.Dispose();
+            _themeSoundPlayer.Dispose();
+            ThemePlayback.DisposePlayback();
             DisposeUpdateSupport();
             _infoWindowClient.Dispose();
             _greetingTimer.Stop();
@@ -90,6 +98,8 @@ public sealed partial class MainWindow : Window
 
     private void ConfigureNativeTitleBar()
     {
+        ThemePlayback.CaptionLanguage = _text.Language;
+        ThemePlayback.IntroPresentationChanged += SetThemeIntroPresentation;
         TitleBar.Loaded += (_, _) => UpdateCaptionInset();
         TitleBar.SizeChanged += (_, _) => UpdateCaptionInset();
         FallbackCaptionButtons.SizeChanged += (_, _) => UpdateCaptionInset();
@@ -99,34 +109,81 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(FallbackCloseButton, _text.Get("close"));
     }
 
+    private void SetThemeIntroPresentation(bool immersive)
+    {
+        if (_closed || _themeIntroIsImmersive == immersive)
+            return;
+
+        if (immersive)
+        {
+            if (AppWindow.Presenter is not OverlappedPresenter)
+                return;
+
+            _themeIntroIsImmersive = true;
+            _usesFallbackCaption = false;
+            FallbackCaptionButtons.Visibility = Visibility.Collapsed;
+            TitleBarContainer.Visibility = Visibility.Collapsed;
+            if (ExtendsContentIntoTitleBar)
+            {
+                SetTitleBar(null);
+                ExtendsContentIntoTitleBar = false;
+                _customTitleBarRegistered = false;
+            }
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            return;
+        }
+
+        _themeIntroIsImmersive = false;
+
+        _ = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_closed)
+                return;
+
+            // Restore after the playback layer finishes tearing down its XAML tree.
+            AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+            OnMaximizeAllowedChanged(IsMaximizeAllowed);
+        });
+    }
+
     partial void OnMaximizeAllowedChanged(bool allowed)
     {
         if (AppWindow.Presenter is not OverlappedPresenter presenter)
             return;
+
+        if (_themeIntroIsImmersive)
+        {
+            _usesFallbackCaption = false;
+            FallbackCaptionButtons.Visibility = Visibility.Collapsed;
+            TitleBarContainer.Visibility = Visibility.Collapsed;
+            return;
+        }
 
         // IsMaximizable disables the system control but can leave its slot drawn.
         // Remove the system caption entirely on incompatible monitors.
         _usesFallbackCaption = !allowed;
         if (!allowed)
         {
-            if (ExtendsContentIntoTitleBar)
-            {
-                SetTitleBar(null);
-                ExtendsContentIntoTitleBar = false;
-            }
-            presenter.SetBorderAndTitleBar(true, false);
+            if (presenter.HasTitleBar || !presenter.HasBorder)
+                presenter.SetBorderAndTitleBar(true, false);
             TitleBarContainer.Visibility = Visibility.Visible;
             FallbackCaptionButtons.Visibility = Visibility.Visible;
         }
         else
         {
             FallbackCaptionButtons.Visibility = Visibility.Collapsed;
-            presenter.SetBorderAndTitleBar(true, true);
+            if (!presenter.HasTitleBar || !presenter.HasBorder)
+                presenter.SetBorderAndTitleBar(true, true);
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
                 TitleBarContainer.Visibility = Visibility.Visible;
-                ExtendsContentIntoTitleBar = true;
-                SetTitleBar(TitleBar);
+                if (!ExtendsContentIntoTitleBar)
+                    ExtendsContentIntoTitleBar = true;
+                if (!_customTitleBarRegistered)
+                {
+                    SetTitleBar(TitleBar);
+                    _customTitleBarRegistered = true;
+                }
                 AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
                 SetCaptionColors();
             }
@@ -241,6 +298,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
+        _ = PlayStartupThemeIntroAsync();
     }
 
     private void ContentRoot_Changed(XamlRoot root, XamlRootChangedEventArgs args)
@@ -278,6 +336,7 @@ public sealed partial class MainWindow : Window
 
     private void SetMainInteractive(bool enabled)
     {
+        enabled &= !_themeIntroIsImmersive;
         Stage.IsHitTestVisible = enabled;
         foreach (Control control in _spatialControls)
             control.IsTabStop = enabled;
@@ -452,16 +511,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Root.XamlRoot,
-            RequestedTheme = Root.RequestedTheme,
-            CornerRadius = new CornerRadius(_appearance.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0),
-            Title = _text.Get("launch"),
-            Content = _text.Get("launchPreview"),
-            CloseButtonText = _text.Get("close"),
-            DefaultButton = ContentDialogButton.Close
-        };
-        await dialog.ShowAsync();
+        await BeginGameLaunchLoadingAsync();
     }
 }

@@ -124,10 +124,10 @@
                             <FontIcon Glyph="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                             <Button.Flyout>
                                 <MenuFlyout x:Name="LocalActionsPreviewMenu">
-                                    <MenuFlyoutItem x:Name="LocalPreviewMoveUpItem" Click="LocalPreviewAction_Click" />
-                                    <MenuFlyoutItem x:Name="LocalPreviewMoveDownItem" Click="LocalPreviewAction_Click" />
+                                    <MenuFlyoutItem x:Name="LocalPreviewMoveUpItem" AutomationProperties.AutomationId="LocalPreviewMoveUpItem" Click="LocalPreviewAction_Click" />
+                                    <MenuFlyoutItem x:Name="LocalPreviewMoveDownItem" AutomationProperties.AutomationId="LocalPreviewMoveDownItem" Click="LocalPreviewAction_Click" />
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="LocalPreviewUninstallItem" Click="LocalPreviewAction_Click" />
+                                    <MenuFlyoutItem x:Name="LocalPreviewUninstallItem" AutomationProperties.AutomationId="LocalPreviewUninstallItem" Click="LocalPreviewAction_Click" />
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>

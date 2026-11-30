@@ -1,0 +1,48 @@
+<UserControl
+    x:Class="LauncherVI.LauncherThemePlayback"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    HorizontalContentAlignment="Stretch"
+    VerticalContentAlignment="Stretch"
+    IsTabStop="False"
+    UseSystemFocusVisuals="False"
+    TabFocusNavigation="Cycle"
+    Visibility="Collapsed">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="AccentBrush" Color="#FFD98AA8" />
+            <SolidColorBrush x:Key="SurfaceBrush" Color="#FF25232A" />
+            <SolidColorBrush x:Key="LineBrush" Color="#66777780" />
+            <SolidColorBrush x:Key="TextBrush" Color="#FFF8F7FA" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid x:Name="PlaybackRoot" Background="Black" Opacity="0" SizeChanged="PlaybackRoot_SizeChanged"
+          Tapped="PlaybackRoot_Tapped">
+        <Grid x:Name="SceneHost" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+            <Image x:Name="SceneFront" Stretch="UniformToFill" Visibility="Collapsed" />
+            <Image x:Name="SceneBack" Stretch="UniformToFill" Visibility="Collapsed" Opacity="0" />
+        </Grid>
+        <Grid x:Name="FallbackPanel" Canvas.ZIndex="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+              Margin="28" Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="520">
+                <ProgressRing x:Name="FallbackProgressRing" Width="56" Height="56" IsActive="False"
+                              HorizontalAlignment="Center" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock x:Name="FallbackTitle" FontSize="22" FontWeight="SemiBold" TextAlignment="Center"
+                           TextWrapping="Wrap" Foreground="{StaticResource TextBrush}" />
+            </StackPanel>
+        </Grid>
+        <Button x:Name="ReturnButton" Canvas.ZIndex="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="28"
+                MinWidth="150" MinHeight="42" Padding="16,8" AutomationProperties.AutomationId="ThemePlaybackReturn"
+                Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="7"
+                Click="ReturnButton_Click">
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                <TextBlock x:Name="ReturnButtonText" VerticalAlignment="Center" />
+            </StackPanel>
+        </Button>
+    </Grid>
+</UserControl>

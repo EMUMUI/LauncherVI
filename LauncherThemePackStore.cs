@@ -1,0 +1,1415 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace LauncherVI;
+
+internal enum LauncherThemeLoadingTextLayout
+{
+    Iv,
+    V,
+    Vi
+}
+
+internal sealed record LauncherThemeSound(
+    string ProfileId,
+    string ProfileLabel,
+    string Id,
+    string Label,
+    string RelativePath);
+
+internal sealed class LauncherThemePack
+{
+    public string Id { get; }
+    public string DisplayName { get; }
+    public string GameVariant { get; }
+    public string? DanmakuColorId { get; }
+    public string? DanmakuAccent { get; }
+    public LauncherThemeLoadingTextLayout LoadingTextLayout { get; }
+    public int FrameDurationMilliseconds { get; }
+    public string? LauncherIntroVideo { get; }
+    public string? LauncherIntroAudio { get; }
+    public IReadOnlyList<string> GameLaunchAudioTracks { get; }
+    public IReadOnlyList<string> LauncherIntroFrames { get; }
+    public IReadOnlyList<string> OptionalFiles { get; }
+    public IReadOnlyList<string> GameLaunchIntroFrames { get; }
+    public IReadOnlyList<string> GameLaunchLoopFrames { get; }
+    public IReadOnlyList<LauncherThemeSound> ButtonSounds { get; }
+    public string RootPath { get; }
+    public bool SupportsViScaleformScenes => GameVariant == "vi" &&
+        File.Exists(Path.Combine(RootPath, "media", "scenes-v2", "index.json"));
+    public bool SupportsLayeredScenePlayback => GameVariant switch
+    {
+        "iv" => File.Exists(Path.Combine(RootPath, "media", "timeline.json")),
+        "v" or "v-legacy" => File.Exists(Path.Combine(RootPath, "media", "startup-scenes.json")),
+        "v-new" or "ol" => File.Exists(Path.Combine(RootPath, "media", "timeline.json")),
+        _ => SupportsViScaleformScenes
+    };
+
+    internal LauncherThemePack(
+        string id,
+        string displayName,
+        string gameVariant,
+        string? danmakuColorId,
+        string? danmakuAccent,
+        LauncherThemeLoadingTextLayout loadingTextLayout,
+        int frameDurationMilliseconds,
+        string? launcherIntroVideo,
+        string? launcherIntroAudio,
+        IEnumerable<string> gameLaunchAudioTracks,
+        IEnumerable<string> launcherIntroFrames,
+        IEnumerable<string> optionalFiles,
+        IEnumerable<string> gameLaunchIntroFrames,
+        IEnumerable<string> gameLaunchLoopFrames,
+        IEnumerable<LauncherThemeSound> buttonSounds,
+        string rootPath)
+    {
+        Id = id;
+        DisplayName = displayName;
+        GameVariant = gameVariant;
+        DanmakuColorId = danmakuColorId;
+        DanmakuAccent = danmakuAccent;
+        LoadingTextLayout = loadingTextLayout;
+        FrameDurationMilliseconds = frameDurationMilliseconds;
+        LauncherIntroVideo = launcherIntroVideo;
+        LauncherIntroAudio = launcherIntroAudio;
+        GameLaunchAudioTracks = Array.AsReadOnly(gameLaunchAudioTracks.ToArray());
+        LauncherIntroFrames = Array.AsReadOnly(launcherIntroFrames.ToArray());
+        OptionalFiles = Array.AsReadOnly(optionalFiles.ToArray());
+        GameLaunchIntroFrames = Array.AsReadOnly(gameLaunchIntroFrames.ToArray());
+        GameLaunchLoopFrames = Array.AsReadOnly(gameLaunchLoopFrames.ToArray());
+        ButtonSounds = Array.AsReadOnly(buttonSounds.ToArray());
+        RootPath = rootPath;
+    }
+}
+
+/// <summary>JSON model for the root theme.json file. Runtime validation is performed after deserialization.</summary>
+internal sealed class LauncherThemeManifest
+{
+    [JsonPropertyName("schemaVersion")]
+    public int SchemaVersion { get; init; }
+    [JsonPropertyName("id")]
+    public string? Id { get; init; }
+    [JsonPropertyName("displayName")]
+    public string? DisplayName { get; init; }
+    [JsonPropertyName("gameVariant")]
+    public string? GameVariant { get; init; }
+    [JsonPropertyName("danmakuColorId")]
+    public string? DanmakuColorId { get; init; }
+    [JsonPropertyName("danmakuAccent")]
+    public string? DanmakuAccent { get; init; }
+    [JsonPropertyName("frameDurationMilliseconds")]
+    public int FrameDurationMilliseconds { get; init; }
+    [JsonPropertyName("loadingTextLayout")]
+    public string? LoadingTextLayout { get; init; }
+    [JsonPropertyName("launcherIntroVideo")]
+    public string? LauncherIntroVideo { get; init; }
+    [JsonPropertyName("launcherIntroAudio")]
+    public string? LauncherIntroAudio { get; init; }
+    [JsonPropertyName("gameLaunchAudioTracks")]
+    public List<string?>? GameLaunchAudioTracks { get; init; }
+    [JsonPropertyName("launcherIntroFrames")]
+    public List<string?>? LauncherIntroFrames { get; init; }
+    // Optional source assets are preserved as inert package files; importing never executes them.
+    [JsonPropertyName("optionalFiles")]
+    public List<string?>? OptionalFiles { get; init; }
+    [JsonPropertyName("gameLaunchIntroFrames")]
+    public List<string?>? GameLaunchIntroFrames { get; init; }
+    [JsonPropertyName("gameLaunchLoopFrames")]
+    public List<string?>? GameLaunchLoopFrames { get; init; }
+    [JsonPropertyName("buttonSounds")]
+    public List<LauncherThemeSoundManifest?>? ButtonSounds { get; init; }
+}
+
+internal sealed class LauncherThemeSoundManifest
+{
+    [JsonPropertyName("profileId")]
+    public string? ProfileId { get; init; }
+    [JsonPropertyName("profileLabel")]
+    public string? ProfileLabel { get; init; }
+    [JsonPropertyName("id")]
+    public string? Id { get; init; }
+    [JsonPropertyName("label")]
+    public string? Label { get; init; }
+    [JsonPropertyName("file")]
+    public string? File { get; init; }
+}
+
+internal class LauncherThemePackStoreException : Exception
+{
+    internal LauncherThemePackStoreException(string message, string? sourcePath = null, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        SourcePath = sourcePath;
+    }
+
+    internal string? SourcePath { get; }
+}
+
+internal sealed class LauncherThemePackValidationException : LauncherThemePackStoreException
+{
+    internal LauncherThemePackValidationException(string message, string? sourcePath = null, Exception? innerException = null)
+        : base(message, sourcePath, innerException)
+    {
+    }
+}
+
+internal sealed class LauncherThemePackAlreadyInstalledException : LauncherThemePackStoreException
+{
+    internal LauncherThemePackAlreadyInstalledException(string id, string destinationPath)
+        : base($"Theme '{id}' is already installed; existing themes are never overwritten.", destinationPath)
+    {
+        Id = id;
+    }
+
+    internal string Id { get; }
+}
+
+/// <summary>Reads installed theme packs and explicitly installs validated .vitheme packages (ZIP containers).</summary>
+/// <remarks>
+/// LAUNCHER_THEME_DIR must be an absolute path when set. Otherwise the root is
+/// %LOCALAPPDATA%\Ramirinko\LauncherVI\Themes. Reading never creates the store.
+/// </remarks>
+internal sealed class LauncherThemePackStore
+{
+    private const string ManifestFileName = "theme.json";
+    private const int MaxArchiveEntryCount = 4096;
+    private const int MaxFileCount = 2048;
+    private const int MaxPathLength = 1024;
+    private const int MaxPathSegmentLength = 255;
+    private const int MaxFramesPerSequence = 4096;
+    private const int MaxButtonSounds = 128;
+    private const int MaxManifestBytes = 1024 * 1024;
+    private const long MaxArchiveBytes = 256L * 1024 * 1024;
+    private const long MaxSingleFileBytes = 64L * 1024 * 1024;
+    private const long MaxExpandedBytes = 512L * 1024 * 1024;
+    private const int MinFrameDurationMilliseconds = 16;
+    private const int MaxFrameDurationMilliseconds = 10_000;
+
+    private static readonly HashSet<string> SupportedGameVariants = new(StringComparer.Ordinal)
+    {
+        "iv", "v", "v-legacy", "v-new", "ol", "vi"
+    };
+
+    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = false,
+        AllowTrailingCommas = false,
+        ReadCommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 32,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    private readonly string _rootPath;
+
+    internal LauncherThemePackStore()
+    {
+        _rootPath = ResolveRootPath();
+    }
+
+    /// <summary>
+    /// Loads immediate child theme directories in ID order. Returns an empty list if the root does not exist.
+    /// A malformed child fails the call with LauncherThemePackValidationException; filesystem access errors
+    /// propagate as I/O exceptions.
+    /// </summary>
+    internal IReadOnlyList<LauncherThemePack> LoadInstalled()
+    {
+        if (!TryGetAttributes(_rootPath, out var rootAttributes))
+            return Array.Empty<LauncherThemePack>();
+
+        EnsureOrdinaryDirectory(_rootPath, rootAttributes, "The theme store root must be a normal directory.");
+        var packs = new List<LauncherThemePack>();
+        foreach (var entryPath in Directory.EnumerateFileSystemEntries(_rootPath))
+        {
+            var attributes = File.GetAttributes(entryPath);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw Validation("Reparse points and symbolic links are not allowed in the theme store.", entryPath);
+            if ((attributes & FileAttributes.Directory) == 0)
+                throw Validation("The theme store may contain only theme directories.", entryPath);
+
+            var directoryName = Path.GetFileName(entryPath);
+            if (IsStagingDirectoryName(directoryName))
+                continue;
+            packs.Add(LoadPackFromDirectory(entryPath, expectedDirectoryId: directoryName));
+        }
+
+        packs.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Id, right.Id));
+        return Array.AsReadOnly(packs.ToArray());
+    }
+
+    /// <summary>Removes the exact installed directory for a validated theme ID.</summary>
+    /// <returns>True when a theme directory was removed; false when the store or exact ID directory is absent.</returns>
+    /// <exception cref="ArgumentException">The ID is not a lowercase ASCII slug.</exception>
+    /// <exception cref="LauncherThemePackStoreException">The target is not a normal directory or contains a reparse point.</exception>
+    /// <exception cref="IOException">A filesystem operation failed.</exception>
+    /// <exception cref="UnauthorizedAccessException">The store or package cannot be accessed.</exception>
+    internal bool Uninstall(string id)
+    {
+        if (!IsAsciiSlug(id, maxLength: 64))
+            throw new ArgumentException("The theme ID must be a lowercase ASCII slug.", nameof(id));
+        if (!TryGetAttributes(_rootPath, out var rootAttributes))
+            return false;
+        EnsureOrdinaryDirectory(_rootPath, rootAttributes, "The theme store root must be a normal directory.");
+
+        var targetPath = Directory.EnumerateFileSystemEntries(_rootPath)
+            .FirstOrDefault(path => string.Equals(Path.GetFileName(path), id, StringComparison.Ordinal));
+        if (targetPath is null)
+            return false;
+
+        targetPath = Path.GetFullPath(targetPath);
+        if (!string.Equals(Path.GetDirectoryName(targetPath), _rootPath, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(targetPath), id, StringComparison.Ordinal))
+        {
+            throw new LauncherThemePackStoreException("The uninstall target is not the exact theme ID directory.", targetPath);
+        }
+
+        var targetAttributes = File.GetAttributes(targetPath);
+        if ((targetAttributes & FileAttributes.ReparsePoint) != 0)
+            throw Validation("A theme directory containing a reparse point cannot be uninstalled.", targetPath);
+        if ((targetAttributes & FileAttributes.Directory) == 0)
+            throw new LauncherThemePackStoreException("The uninstall target is not a directory.", targetPath);
+
+        EnsureNoReparsePointsRecursively(targetPath);
+        DeleteDirectoryTreeRejectingReparsePoints(targetPath);
+        return true;
+    }
+
+    /// <summary>
+    /// Validates and installs one .vitheme package (ZIP container) through a unique staging directory below the store root.
+    /// The validated directory is moved to the manifest ID path without overwriting an existing theme.
+    /// </summary>
+    /// <exception cref="ArgumentException">The archive path is empty or not absolute.</exception>
+    /// <exception cref="FileNotFoundException">The archive does not exist.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested; staging is cleaned up.</exception>
+    /// <exception cref="LauncherThemePackAlreadyInstalledException">The manifest ID is already installed.</exception>
+    /// <exception cref="LauncherThemePackValidationException">The archive, manifest, or resources are invalid.</exception>
+    /// <exception cref="IOException">An archive or filesystem I/O operation failed.</exception>
+    /// <exception cref="UnauthorizedAccessException">The archive or store cannot be accessed.</exception>
+    internal async Task<LauncherThemePack> InstallArchiveAsync(
+        string archivePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!Path.IsPathFullyQualified(archivePath))
+            throw new ArgumentException("The archive path must be absolute.", nameof(archivePath));
+        var fullArchivePath = Path.GetFullPath(archivePath);
+        var archiveAttributes = File.GetAttributes(fullArchivePath);
+        if ((archiveAttributes & FileAttributes.Directory) != 0)
+            throw new ArgumentException("The archive path must point to a file.", nameof(archivePath));
+        if ((archiveAttributes & FileAttributes.ReparsePoint) != 0)
+            throw Validation("Symbolic-link or reparse-point archives are not accepted.", fullArchivePath);
+        if (!string.Equals(Path.GetExtension(fullArchivePath), ".vitheme", StringComparison.OrdinalIgnoreCase))
+            throw Validation("Theme packages must use the .vitheme extension (ZIP format).", fullArchivePath);
+
+        var archiveInfo = new FileInfo(fullArchivePath);
+        if (archiveInfo.Length > MaxArchiveBytes)
+            throw Validation($"The archive exceeds the {MaxArchiveBytes} byte compressed-size limit.", fullArchivePath);
+
+        string? stagingPath = null;
+        try
+        {
+            await using var archiveStream = new FileStream(
+                fullArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+            if (archiveStream.Length > MaxArchiveBytes)
+                throw Validation($"The archive exceeds the {MaxArchiveBytes} byte compressed-size limit.", fullArchivePath);
+            using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Read, leaveOpen: false);
+            var entries = PreflightArchive(archive, fullArchivePath);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            EnsureStoreRootForInstall();
+            stagingPath = CreateStagingDirectory();
+            await ExtractArchiveAsync(entries, stagingPath, cancellationToken).ConfigureAwait(false);
+
+            var stagedPack = LoadPackFromDirectory(stagingPath, expectedDirectoryId: null);
+            cancellationToken.ThrowIfCancellationRequested();
+            var destinationPath = Path.Combine(_rootPath, stagedPack.Id);
+            if (PathEntryExists(destinationPath))
+                throw new LauncherThemePackAlreadyInstalledException(stagedPack.Id, destinationPath);
+
+            Directory.Move(stagingPath, destinationPath);
+            stagingPath = null;
+            return CopyWithRootPath(stagedPack, destinationPath);
+        }
+        catch (NotSupportedException error)
+        {
+            throw Validation("The .vitheme package uses an unsupported ZIP feature or compression method.", fullArchivePath, error);
+        }        catch (InvalidDataException error)
+        {
+            throw Validation("The .vitheme package is malformed or contains invalid ZIP-compressed data.", fullArchivePath, error);
+        }
+        finally
+        {
+            if (stagingPath is not null)
+                TryDeleteStagingDirectory(stagingPath);
+        }
+    }
+
+    private static string ResolveRootPath()
+    {
+        var configuredRoot = Environment.GetEnvironmentVariable("LAUNCHER_THEME_DIR");
+        if (configuredRoot is not null)
+        {
+            if (string.IsNullOrWhiteSpace(configuredRoot) || !Path.IsPathFullyQualified(configuredRoot))
+                throw new ArgumentException("LAUNCHER_THEME_DIR must contain an absolute path.", "LAUNCHER_THEME_DIR");
+            return NormalizeDirectoryPath(configuredRoot);
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData) || !Path.IsPathFullyQualified(localAppData))
+            throw new InvalidOperationException("The local application data directory is unavailable.");
+        return NormalizeDirectoryPath(Path.Combine(localAppData, "Ramirinko", "LauncherVI", "Themes"));
+    }
+
+    private static string NormalizeDirectoryPath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var pathRoot = Path.GetPathRoot(fullPath) ?? string.Empty;
+        while (fullPath.Length > pathRoot.Length && Path.EndsInDirectorySeparator(fullPath))
+            fullPath = fullPath[..^1];
+        return fullPath;
+    }
+    private void EnsureStoreRootForInstall()
+    {
+        if (TryGetAttributes(_rootPath, out var attributes))
+        {
+            EnsureOrdinaryDirectory(_rootPath, attributes, "The theme store root must be a normal directory.");
+            return;
+        }
+
+        Directory.CreateDirectory(_rootPath);
+        attributes = File.GetAttributes(_rootPath);
+        EnsureOrdinaryDirectory(_rootPath, attributes, "The theme store root must be a normal directory.");
+    }
+
+    private string CreateStagingDirectory()
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var path = Path.Combine(_rootPath, ".staging-" + Guid.NewGuid().ToString("N"));
+            if (PathEntryExists(path))
+                continue;
+            Directory.CreateDirectory(path);
+            var attributes = File.GetAttributes(path);
+            EnsureOrdinaryDirectory(path, attributes, "The staging path must be a normal directory.");
+            return path;
+        }
+
+        throw new IOException("Could not allocate a unique theme staging directory.");
+    }
+
+    private static IReadOnlyList<ValidatedArchiveEntry> PreflightArchive(ZipArchive archive, string archivePath)
+    {
+        if (archive.Entries.Count == 0 || archive.Entries.Count > MaxArchiveEntryCount)
+            throw Validation($"The archive must contain between 1 and {MaxArchiveEntryCount} entries.", archivePath);
+
+        var result = new List<ValidatedArchiveEntry>(archive.Entries.Count);
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var filePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fileCount = 0;
+        long expandedBytes = 0;
+        var hasRootManifest = false;
+
+        foreach (var entry in archive.Entries)
+        {
+            if (!TryNormalizeArchiveEntryPath(entry.FullName, out var relativePath, out var isDirectory))
+                throw Validation($"Unsafe or unsupported archive path '{entry.FullName}'.", archivePath);
+            ValidateRelativePath(relativePath, archivePath);
+            if (!seenPaths.Add(relativePath))
+                throw Validation($"The archive contains duplicate or case-colliding path '{relativePath}'.", archivePath);
+
+            ValidateArchiveEntryType(entry, isDirectory, archivePath);
+            if (isDirectory)
+            {
+                if (entry.Length != 0)
+                    throw Validation($"Directory entry '{relativePath}' contains data.", archivePath);
+                result.Add(new(entry, relativePath, IsDirectory: true));
+                continue;
+            }
+
+            fileCount++;
+            if (fileCount > MaxFileCount)
+                throw Validation($"The archive exceeds the {MaxFileCount} file limit.", archivePath);
+            if (entry.Length <= 0)
+                throw Validation($"File '{relativePath}' is empty.", archivePath);
+
+            var maxLength = relativePath == ManifestFileName ? MaxManifestBytes : MaxSingleFileBytes;
+            if (entry.Length > maxLength)
+                throw Validation($"File '{relativePath}' exceeds its {maxLength} byte limit.", archivePath);
+            try
+            {
+                expandedBytes = checked(expandedBytes + entry.Length);
+            }
+            catch (OverflowException error)
+            {
+                throw Validation("The archive's expanded size overflows the supported limit.", archivePath, error);
+            }
+            if (expandedBytes > MaxExpandedBytes)
+                throw Validation($"The archive exceeds the {MaxExpandedBytes} byte total expanded-size limit.", archivePath);
+
+            if (relativePath == ManifestFileName)
+                hasRootManifest = true;
+            filePaths.Add(relativePath);
+            result.Add(new(entry, relativePath, IsDirectory: false));
+        }
+
+        if (!hasRootManifest)
+            throw Validation("The archive must contain a root-level theme.json file.", archivePath);
+
+        foreach (var entry in result)
+        {
+            var separator = entry.RelativePath.IndexOf('/');
+            while (separator >= 0)
+            {
+                var parent = entry.RelativePath[..separator];
+                if (filePaths.Contains(parent))
+                    throw Validation($"File path '{parent}' is also used as a directory.", archivePath);
+                separator = entry.RelativePath.IndexOf('/', separator + 1);
+            }
+        }
+
+        return result.AsReadOnly();
+    }
+
+    private static bool TryNormalizeArchiveEntryPath(string archivePath, out string relativePath, out bool isDirectory)
+    {
+        relativePath = string.Empty;
+        isDirectory = false;
+        if (string.IsNullOrEmpty(archivePath) || archivePath.Contains('\\'))
+            return false;
+
+        isDirectory = archivePath.EndsWith("/", StringComparison.Ordinal);
+        var candidate = isDirectory ? archivePath[..^1] : archivePath;
+        if (candidate.Length == 0 || candidate.EndsWith("/", StringComparison.Ordinal))
+            return false;
+
+        relativePath = candidate;
+        return true;
+    }
+
+    private static void ValidateArchiveEntryType(ZipArchiveEntry entry, bool isDirectory, string archivePath)
+    {
+        var attributes = unchecked((uint)entry.ExternalAttributes);
+        if ((attributes & (uint)FileAttributes.ReparsePoint) != 0)
+            throw Validation($"Reparse-point entry '{entry.FullName}' is not allowed.", archivePath);
+
+        var unixType = (attributes >> 16) & 0xF000;
+        if (unixType == 0xA000)
+            throw Validation($"Symbolic-link entry '{entry.FullName}' is not allowed.", archivePath);
+        if (unixType is not (0 or 0x4000 or 0x8000))
+            throw Validation($"Special filesystem entry '{entry.FullName}' is not allowed.", archivePath);
+        if ((unixType == 0x4000 && !isDirectory) || (unixType == 0x8000 && isDirectory))
+            throw Validation($"Entry type does not match archive path '{entry.FullName}'.", archivePath);
+        if ((attributes & (uint)FileAttributes.Directory) != 0 && !isDirectory)
+            throw Validation($"Directory attributes do not match archive path '{entry.FullName}'.", archivePath);
+    }
+
+    private static async Task ExtractArchiveAsync(
+        IReadOnlyList<ValidatedArchiveEntry> entries,
+        string stagingPath,
+        CancellationToken cancellationToken)
+    {
+        long extractedBytes = 0;
+        foreach (var item in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var destinationPath = GetContainedPath(stagingPath, item.RelativePath);
+            if (item.IsDirectory)
+            {
+                Directory.CreateDirectory(destinationPath);
+                continue;
+            }
+
+            var parentDirectory = Path.GetDirectoryName(destinationPath)
+                ?? throw Validation($"Invalid destination for '{item.RelativePath}'.", item.RelativePath);
+            Directory.CreateDirectory(parentDirectory);
+
+            await using var input = item.Entry.Open();
+            await using var output = new FileStream(
+                destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            var buffer = new byte[81920];
+            var maxFileBytes = item.RelativePath == ManifestFileName ? MaxManifestBytes : MaxSingleFileBytes;
+            long fileBytes = 0;
+            while (true)
+            {
+                var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
+                fileBytes += read;
+                extractedBytes += read;
+                if (fileBytes > maxFileBytes || extractedBytes > MaxExpandedBytes)
+                    throw Validation("The archive expanded beyond its declared size limits.", item.RelativePath);
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+
+            if (fileBytes != item.Entry.Length)
+                throw Validation($"Extracted length does not match the archive directory for '{item.RelativePath}'.", item.RelativePath);
+        }
+    }
+
+    private static LauncherThemePack LoadPackFromDirectory(string packageRoot, string? expectedDirectoryId)
+    {
+        var rootAttributes = File.GetAttributes(packageRoot);
+        EnsureOrdinaryDirectory(packageRoot, rootAttributes, "A theme package root must be a normal directory.");
+
+        var inventory = ReadDirectoryInventory(packageRoot);
+        var manifestPath = GetContainedPath(packageRoot, ManifestFileName);
+        if (!inventory.Files.Contains(ManifestFileName))
+            throw Validation("The theme package is missing its root theme.json file.", packageRoot);
+
+        var manifestInfo = new FileInfo(manifestPath);
+        if (manifestInfo.Length <= 0 || manifestInfo.Length > MaxManifestBytes)
+            throw Validation($"theme.json must be between 1 and {MaxManifestBytes} bytes.", manifestPath);
+
+        LauncherThemeManifest manifest;
+        try
+        {
+            var manifestBytes = File.ReadAllBytes(manifestPath);
+            ValidateNoDuplicateJsonProperties(manifestBytes, manifestPath);
+            manifest = JsonSerializer.Deserialize<LauncherThemeManifest>(manifestBytes, ManifestJsonOptions)
+                ?? throw Validation("theme.json must contain a JSON object.", manifestPath);
+        }
+        catch (JsonException error)
+        {
+            throw Validation("theme.json is not valid supported JSON.", manifestPath, error);
+        }
+
+        var validated = ValidateManifest(manifest, packageRoot, manifestPath);
+        if (expectedDirectoryId is not null && !string.Equals(expectedDirectoryId, validated.Id, StringComparison.Ordinal))
+            throw Validation("The installed directory name must exactly match the manifest ID.", packageRoot);
+
+        var referencedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ManifestFileName };
+        foreach (var frame in validated.LauncherIntroFrames)
+            referencedFiles.Add(frame);
+        foreach (var frame in validated.GameLaunchIntroFrames)
+            referencedFiles.Add(frame);
+        foreach (var frame in validated.GameLaunchLoopFrames)
+            referencedFiles.Add(frame);
+        foreach (var sound in validated.ButtonSounds)
+            referencedFiles.Add(sound.RelativePath);
+        if (validated.LauncherIntroVideo is { } video && !referencedFiles.Add(video))
+            throw Validation($"launcherIntroVideo entry '{video}' is already referenced by another playback field.", manifestPath);
+        if (validated.LauncherIntroAudio is { } introAudio && !referencedFiles.Add(introAudio))
+            throw Validation($"launcherIntroAudio entry '{introAudio}' is already referenced by another playback field.", manifestPath);
+        foreach (var track in validated.GameLaunchAudioTracks)
+        {
+            if (!referencedFiles.Add(track))
+                throw Validation($"gameLaunchAudioTracks entry '{track}' is already referenced by another playback or sound field.", manifestPath);
+        }
+        foreach (var optionalFile in validated.OptionalFiles)
+        {
+            if (!referencedFiles.Add(optionalFile))
+                throw Validation($"optionalFiles entry '{optionalFile}' is already referenced by a playback or sound field.", manifestPath);
+        }
+
+        foreach (var referencedFile in referencedFiles)
+        {
+            if (!inventory.Files.Contains(referencedFile))
+                throw Validation($"Referenced resource '{referencedFile}' is missing.", packageRoot);
+        }
+        foreach (var file in inventory.Files)
+        {
+            if (!referencedFiles.Contains(file))
+                throw Validation($"Unreferenced file '{file}' is not allowed in a theme package.", packageRoot);
+        }
+
+        if (validated.LauncherIntroVideo is not null)
+            ValidateVideoExtension(validated.LauncherIntroVideo, packageRoot);
+        foreach (var frame in validated.LauncherIntroFrames
+                     .Concat(validated.GameLaunchIntroFrames)
+                     .Concat(validated.GameLaunchLoopFrames))
+        {
+            ValidateImageExtension(frame, packageRoot);
+        }
+        foreach (var sound in validated.ButtonSounds)
+        {
+            if (!string.Equals(Path.GetExtension(sound.RelativePath), ".wav", StringComparison.OrdinalIgnoreCase))
+                throw Validation($"Button sound '{sound.Id}' must reference a .wav file.", packageRoot);
+            ValidateWaveFile(GetContainedPath(packageRoot, sound.RelativePath), sound.RelativePath);
+        }
+
+        return new LauncherThemePack(
+            validated.Id, validated.DisplayName, validated.GameVariant, validated.DanmakuColorId,
+            validated.DanmakuAccent, validated.LoadingTextLayout, validated.FrameDurationMilliseconds,
+            validated.LauncherIntroVideo, validated.LauncherIntroAudio, validated.GameLaunchAudioTracks,
+            validated.LauncherIntroFrames, validated.OptionalFiles,
+            validated.GameLaunchIntroFrames, validated.GameLaunchLoopFrames, validated.ButtonSounds,
+            Path.GetFullPath(packageRoot));
+    }
+
+    private static ValidatedManifest ValidateManifest(
+        LauncherThemeManifest manifest,
+        string packageRoot,
+        string manifestPath)
+    {
+        if (manifest.SchemaVersion != 1)
+            throw Validation("schemaVersion must be 1.", manifestPath);
+        if (!IsAsciiSlug(manifest.Id, maxLength: 64))
+            throw Validation("id must be a lowercase ASCII slug containing letters, digits, and single hyphens.", manifestPath);
+        if (!IsDisplayText(manifest.DisplayName, maxLength: 128))
+            throw Validation("displayName must be non-empty, at most 128 characters, and contain no control characters.", manifestPath);
+        if (manifest.GameVariant is null || !SupportedGameVariants.Contains(manifest.GameVariant))
+            throw Validation("gameVariant must be one of iv, v, v-legacy, v-new, ol, or vi.", manifestPath);
+        if (manifest.DanmakuColorId is not null && !IsAsciiSlug(manifest.DanmakuColorId, maxLength: 64))
+            throw Validation("danmakuColorId, when present, must be a lowercase ASCII slug.", manifestPath);
+        if (manifest.DanmakuAccent is not null && !IsRgbHexColor(manifest.DanmakuAccent))
+            throw Validation("danmakuAccent, when present, must use the #RRGGBB format.", manifestPath);
+        if (manifest.FrameDurationMilliseconds is < MinFrameDurationMilliseconds or > MaxFrameDurationMilliseconds)
+            throw Validation($"frameDurationMilliseconds must be between {MinFrameDurationMilliseconds} and {MaxFrameDurationMilliseconds}.", manifestPath);
+
+        var loadingTextLayout = manifest.LoadingTextLayout switch
+        {
+            "IV" => LauncherThemeLoadingTextLayout.Iv,
+            "V" => LauncherThemeLoadingTextLayout.V,
+            "VI" => LauncherThemeLoadingTextLayout.Vi,
+            _ => throw Validation("loadingTextLayout must be IV, V, or VI.", manifestPath)
+        };
+
+        var optionalFiles = ValidateOptionalFiles(manifest.OptionalFiles, packageRoot, manifestPath);
+        bool hasViScaleformScenes = manifest.GameVariant == "vi" &&
+            File.Exists(Path.Combine(packageRoot, "media", "scenes-v2", "index.json"));
+        string? sceneManifestPath = null;
+        bool hasLayeredScenePlayback = hasViScaleformScenes;
+        if (!hasLayeredScenePlayback && TryGetLayeredSceneManifest(manifest.GameVariant, out sceneManifestPath))
+            hasLayeredScenePlayback = File.Exists(Path.Combine(packageRoot, sceneManifestPath!.Replace('/', Path.DirectorySeparatorChar)));
+        if (hasViScaleformScenes)
+            ValidateViScaleformPackage(packageRoot, optionalFiles, manifestPath);
+        else if (hasLayeredScenePlayback)
+        {
+            ValidateLayeredScenePackage(optionalFiles, sceneManifestPath!, manifestPath);
+            if (manifest.GameVariant is "iv" or "v" or "v-legacy")
+                ValidateLayeredSceneAssetDirectory(optionalFiles, manifest.GameVariant, manifestPath);
+        }
+
+        var launcherFrames = ValidateFrameList(manifest.LauncherIntroFrames ?? new List<string?>(), "launcherIntroFrames", packageRoot, allowEmpty: true);
+        var launcherIntroVideo = ValidateOptionalVideoPath(manifest.LauncherIntroVideo, packageRoot, manifestPath);
+        var launcherIntroAudio = ValidateAudioPath(manifest.LauncherIntroAudio, packageRoot, manifestPath);
+        if (launcherIntroVideo is not null && launcherIntroAudio is not null)
+            throw Validation("launcherIntroAudio cannot be combined with launcherIntroVideo (which carries its own audio).", manifestPath);
+        var gameLaunchAudioTracks = ValidateAudioTracks(manifest.GameLaunchAudioTracks, packageRoot, manifestPath);
+
+        // Before these fields existed, the stock layered packs listed their media as optional files.
+        // Promote only known paths from an already validated inventory, without rewriting installed packs.
+        if (hasLayeredScenePlayback)
+        {
+            var legacyFiles = new HashSet<string>(optionalFiles, StringComparer.OrdinalIgnoreCase);
+            var promotedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string? Promote(string? relativePath)
+            {
+                if (relativePath is null || !legacyFiles.Contains(relativePath))
+                    return null;
+                promotedFiles.Add(relativePath);
+                return relativePath;
+            }
+
+            if (launcherIntroVideo is null && launcherIntroAudio is null && launcherFrames.Count == 0)
+            {
+                launcherIntroVideo = Promote(manifest.GameVariant switch
+                {
+                    "v" or "v-legacy" or "v-new" or "ol" => "media/intro-rockstar.mp4",
+                    "vi" => "media/intro-boot.mp4",
+                    _ => null
+                });
+                if (manifest.GameVariant == "iv")
+                    launcherIntroAudio = Promote("media/audio/logos.mp3");
+            }
+            if (manifest.GameLaunchAudioTracks is null)
+            {
+                string[] defaults = manifest.GameVariant switch
+                {
+                    "iv" => ["media/audio/loading.mp3"],
+                    "vi" => ["media/bgm-a.opus", "media/bgm-b.opus", "media/bgm-c.opus", "media/bgm-d.opus"],
+                    _ => ["media/td-loading-music.mp3"]
+                };
+                gameLaunchAudioTracks = defaults.Select(Promote).OfType<string>().ToArray();
+            }
+            if (promotedFiles.Count != 0)
+                optionalFiles = Array.AsReadOnly(optionalFiles.Where(path => !promotedFiles.Contains(path)).ToArray());
+        }
+
+        if (launcherFrames.Count == 0 && launcherIntroVideo is null && !hasLayeredScenePlayback)
+            throw Validation("A launcher intro video, launcher intro frames, or a supported layered scene timeline must be provided.", manifestPath);
+        var gameIntroFrames = ValidateFrameList(manifest.GameLaunchIntroFrames ?? new List<string?>(), "gameLaunchIntroFrames", packageRoot, allowEmpty: true);
+        var gameLoopFrames = ValidateFrameList(manifest.GameLaunchLoopFrames ?? new List<string?>(), "gameLaunchLoopFrames", packageRoot,
+            allowEmpty: hasLayeredScenePlayback);
+        if (gameLoopFrames.Count == 0 && !hasLayeredScenePlayback)
+            throw Validation("gameLaunchLoopFrames must contain at least one frame unless the theme includes a supported layered scene timeline.", manifestPath);
+        var buttonSounds = ValidateSounds(manifest.ButtonSounds, packageRoot, manifestPath);
+
+        return new ValidatedManifest(
+            manifest.Id!, manifest.DisplayName!, manifest.GameVariant, manifest.DanmakuColorId,
+            manifest.DanmakuAccent, loadingTextLayout, manifest.FrameDurationMilliseconds,
+            launcherIntroVideo, launcherIntroAudio, gameLaunchAudioTracks, launcherFrames, optionalFiles,
+            gameIntroFrames, gameLoopFrames, buttonSounds);
+    }
+
+    private static bool TryGetLayeredSceneManifest(string gameVariant, out string? relativePath)
+    {
+        relativePath = gameVariant switch
+        {
+            "iv" or "v-new" or "ol" => "media/timeline.json",
+            "v" or "v-legacy" => "media/startup-scenes.json",
+            _ => null
+        };
+        return relativePath is not null;
+    }
+
+    private static void ValidateLayeredScenePackage(
+        IReadOnlyList<string> optionalFiles,
+        string relativePath,
+        string manifestPath)
+    {
+        if (!optionalFiles.Contains(relativePath, StringComparer.Ordinal))
+            throw Validation($"optionalFiles must include '{relativePath}'.", manifestPath);
+    }
+
+    private static void ValidateLayeredSceneAssetDirectory(
+        IReadOnlyList<string> optionalFiles,
+        string gameVariant,
+        string manifestPath)
+    {
+        string[] assetPrefixes = gameVariant == "iv" ? ["textures/", "media/textures/"] :
+            ["media/story-scenes/", "media/images/", "images/"];
+        if (!optionalFiles.Any(path => assetPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal)) &&
+            (path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))))
+        {
+            throw Validation($"optionalFiles must include layered scene image assets below '{string.Join(" or ", assetPrefixes)}'.", manifestPath);
+        }
+    }
+
+    private static void ValidateViScaleformPackage(
+        string packageRoot,
+        IReadOnlyList<string> optionalFiles,
+        string manifestPath)
+    {
+        const string sceneDirectory = "media/scenes-v2";
+        const string indexRelativePath = sceneDirectory + "/index.json";
+        if (!optionalFiles.Contains(indexRelativePath, StringComparer.Ordinal))
+            throw Validation($"optionalFiles must include '{indexRelativePath}'.", manifestPath);
+
+        JsonDocument index;
+        try
+        {
+            var indexBytes = File.ReadAllBytes(GetContainedPath(packageRoot, indexRelativePath));
+            if (indexBytes.Length > MaxManifestBytes)
+                throw Validation("The VI Scaleform scene index is too large.", indexRelativePath);
+            ValidateNoDuplicateJsonProperties(indexBytes, indexRelativePath);
+            index = JsonDocument.Parse(indexBytes, new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException error)
+        {
+            throw Validation("The VI Scaleform scene index is not valid supported JSON.", indexRelativePath, error);
+        }
+
+        using (index)
+        {
+            if (index.RootElement.ValueKind != JsonValueKind.Array)
+                throw Validation("The VI Scaleform scene index must be an array.", indexRelativePath);
+
+            var sceneIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var scene in index.RootElement.EnumerateArray())
+            {
+                if (scene.ValueKind != JsonValueKind.Object ||
+                    !scene.TryGetProperty("refs", out var refs) || refs.ValueKind != JsonValueKind.Object ||
+                    !refs.TryGetProperty("id", out var idElement) ||
+                    idElement.ValueKind != JsonValueKind.String)
+                {
+                    throw Validation("Each VI Scaleform scene index entry must provide refs.id.", indexRelativePath);
+                }
+
+                string id = idElement.GetString()!;
+                if (id is not ("00" or "01" or "02" or "03" or "04" or "05" or "06" or "07" or "08" or "09" or
+                    "10" or "11" or "12" or "13" or "14" or "15" or "16" or "17" or "18" or "19" or
+                    "20" or "21" or "22" or "23" or "24" or "25" or "26" or "27" or "28" or "29" or
+                    "30" or "31" or "32" or "33" or "34" or "35" or "36") || !sceneIds.Add(id))
+                {
+                    throw Validation($"VI Scaleform scene ID '{id}' is unsupported or duplicated.", indexRelativePath);
+                }
+
+                if (!scene.TryGetProperty("count", out var count) || !count.TryGetInt32(out int frameCount) ||
+                    frameCount is < 1 or > 10_000 ||
+                    !scene.TryGetProperty("fps", out var fps) || !fps.TryGetDouble(out double frameRate) ||
+                    !double.IsFinite(frameRate) || frameRate is <= 0 or > 240)
+                {
+                    throw Validation($"VI Scaleform scene '{id}' has invalid frame timing.", indexRelativePath);
+                }
+
+                string sceneRelativePath = $"{sceneDirectory}/{id}.json";
+                if (!optionalFiles.Contains(sceneRelativePath, StringComparer.Ordinal))
+                    throw Validation($"optionalFiles must include '{sceneRelativePath}'.", manifestPath);
+
+                ValidateViScaleformScene(packageRoot, optionalFiles, sceneRelativePath, id);
+            }
+
+            if (sceneIds.Count != 37 || Enumerable.Range(0, 37).Any(sceneNumber =>
+                !sceneIds.Contains(sceneNumber.ToString("D2", System.Globalization.CultureInfo.InvariantCulture))))
+            {
+                throw Validation("The VI Scaleform index must contain scenes 00 through 36; playback skips scene 01 and loops 02 through 36.", indexRelativePath);
+            }
+        }
+    }
+
+    private static void ValidateViScaleformScene(
+        string packageRoot,
+        IReadOnlyList<string> optionalFiles,
+        string sceneRelativePath,
+        string expectedId)
+    {
+        try
+        {
+            var sceneBytes = File.ReadAllBytes(GetContainedPath(packageRoot, sceneRelativePath));
+            if (sceneBytes.Length > MaxManifestBytes)
+                throw Validation($"VI Scaleform scene '{expectedId}' is too large.", sceneRelativePath);
+            ValidateNoDuplicateJsonProperties(sceneBytes, sceneRelativePath);
+            using var scene = JsonDocument.Parse(sceneBytes, new JsonDocumentOptions { MaxDepth = 64 });
+            var root = scene.RootElement;
+            if (!root.TryGetProperty("refs", out var refs) || refs.ValueKind != JsonValueKind.Object ||
+                !refs.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || id.GetString() != expectedId ||
+                !root.TryGetProperty("objects", out var objects) || objects.ValueKind != JsonValueKind.Object)
+            {
+                throw Validation($"VI Scaleform scene '{expectedId}' has an invalid object table.", sceneRelativePath);
+            }
+
+            foreach (var item in objects.EnumerateObject())
+            {
+                if (item.Value.ValueKind != JsonValueKind.Object || !item.Value.TryGetProperty("kind", out var kind) ||
+                    kind.ValueKind != JsonValueKind.String)
+                {
+                    throw Validation($"VI Scaleform object '{item.Name}' has an invalid kind.", sceneRelativePath);
+                }
+                if (kind.GetString() != "image")
+                    continue;
+                if (!item.Value.TryGetProperty("url", out var urlElement) || urlElement.ValueKind != JsonValueKind.String)
+                    throw Validation($"VI Scaleform image '{item.Name}' has no local URL.", sceneRelativePath);
+
+                string url = urlElement.GetString()!;
+                ValidateRelativePath(url, sceneRelativePath);
+                if (!string.Equals(Path.GetExtension(url), ".webp", StringComparison.OrdinalIgnoreCase))
+                    throw Validation($"VI Scaleform image '{url}' must use WebP.", sceneRelativePath);
+                string imagePath = $"media/scenes-v2/{url}";
+                if (!optionalFiles.Contains(imagePath, StringComparer.Ordinal))
+                    throw Validation($"optionalFiles must include '{imagePath}'.", sceneRelativePath);
+            }
+        }
+        catch (JsonException error)
+        {
+            throw Validation($"VI Scaleform scene '{expectedId}' is not valid supported JSON.", sceneRelativePath, error);
+        }
+    }
+
+    private static IReadOnlyList<string> ValidateFrameList(
+        List<string?>? frames,
+        string propertyName,
+        string packageRoot,
+        bool allowEmpty)
+    {
+        if (frames is null)
+            throw Validation($"{propertyName} is required and must be an array.", packageRoot);
+        if (frames.Count > MaxFramesPerSequence)
+            throw Validation($"{propertyName} exceeds the {MaxFramesPerSequence} frame limit.", packageRoot);
+        if (!allowEmpty && frames.Count == 0)
+            throw Validation($"{propertyName} must contain at least one frame.", packageRoot);
+
+        var result = new List<string>(frames.Count);
+        foreach (var frame in frames)
+        {
+            if (string.IsNullOrEmpty(frame))
+                throw Validation($"{propertyName} cannot contain empty paths.", packageRoot);
+            ValidateRelativePath(frame, packageRoot);
+            if (frame == ManifestFileName)
+                throw Validation($"{propertyName} cannot reference theme.json.", packageRoot);
+            result.Add(frame);
+        }
+
+        return Array.AsReadOnly(result.ToArray());
+    }
+
+    private static IReadOnlyList<string> ValidateOptionalFiles(
+        List<string?>? optionalFiles,
+        string packageRoot,
+        string manifestPath)
+    {
+        if (optionalFiles is null)
+            return Array.Empty<string>();
+        if (optionalFiles.Count > MaxFileCount)
+            throw Validation($"optionalFiles exceeds the {MaxFileCount} file limit.", manifestPath);
+
+        var result = new List<string>(optionalFiles.Count);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in optionalFiles)
+        {
+            if (string.IsNullOrEmpty(file))
+                throw Validation("optionalFiles cannot contain empty paths.", manifestPath);
+            ValidateRelativePath(file, packageRoot);
+            if (file == ManifestFileName)
+                throw Validation("optionalFiles cannot reference theme.json.", manifestPath);
+            if (!seenFiles.Add(file))
+                throw Validation($"Duplicate optionalFiles entry '{file}'.", manifestPath);
+            result.Add(file);
+        }
+
+        return Array.AsReadOnly(result.ToArray());
+    }
+
+    private static IReadOnlyList<LauncherThemeSound> ValidateSounds(
+        List<LauncherThemeSoundManifest?>? sounds,
+        string packageRoot,
+        string manifestPath)
+    {
+        if (sounds is null)
+            throw Validation("buttonSounds is required and must be an array.", manifestPath);
+        if (sounds.Count > MaxButtonSounds)
+            throw Validation($"buttonSounds exceeds the {MaxButtonSounds} sound limit.", manifestPath);
+
+        var result = new List<LauncherThemeSound>(sounds.Count);
+        var soundKeys = new HashSet<(string ProfileId, string Id)>();
+        var profileLabels = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var sound in sounds)
+        {
+            if (sound is null || !IsAsciiSlug(sound.ProfileId, maxLength: 64))
+                throw Validation("Each button sound must have a valid lowercase ASCII profileId.", manifestPath);
+            if (!IsDisplayText(sound.ProfileLabel, maxLength: 128))
+                throw Validation($"Button sound profile '{sound.ProfileId}' must have a non-empty profileLabel of at most 128 characters.", manifestPath);
+            if (!IsAsciiSlug(sound.Id, maxLength: 64))
+                throw Validation("Each button sound must have a valid lowercase ASCII id.", manifestPath);
+            if (!soundKeys.Add((sound.ProfileId!, sound.Id!)))
+                throw Validation($"Duplicate button sound id '{sound.Id}' in profile '{sound.ProfileId}'.", manifestPath);
+            if (profileLabels.TryGetValue(sound.ProfileId!, out var existingProfileLabel) &&
+                !string.Equals(existingProfileLabel, sound.ProfileLabel, StringComparison.Ordinal))
+            {
+                throw Validation($"All button sounds in profile '{sound.ProfileId}' must use the same profileLabel.", manifestPath);
+            }
+            profileLabels[sound.ProfileId!] = sound.ProfileLabel!;
+            if (!IsDisplayText(sound.Label, maxLength: 128))
+                throw Validation($"Button sound '{sound.Id}' must have a non-empty label of at most 128 characters.", manifestPath);
+            if (string.IsNullOrEmpty(sound.File))
+                throw Validation($"Button sound '{sound.Id}' is missing its file path.", manifestPath);
+
+            ValidateRelativePath(sound.File, packageRoot);
+            if (sound.File == ManifestFileName)
+                throw Validation($"Button sound '{sound.Id}' cannot reference theme.json.", manifestPath);
+            if (!string.Equals(Path.GetExtension(sound.File), ".wav", StringComparison.OrdinalIgnoreCase))
+                throw Validation($"Button sound '{sound.Id}' must use the .wav extension.", manifestPath);
+            result.Add(new LauncherThemeSound(
+                sound.ProfileId!, sound.ProfileLabel!, sound.Id!, sound.Label!, sound.File));
+        }
+
+        return Array.AsReadOnly(result.ToArray());
+    }
+
+    private static FileInventory ReadDirectoryInventory(string packageRoot)
+    {
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        var allPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pendingDirectories = new Stack<string>();
+        pendingDirectories.Push(packageRoot);
+        var entryCount = 0;
+        long totalFileBytes = 0;
+
+        while (pendingDirectories.Count > 0)
+        {
+            var directory = pendingDirectories.Pop();
+            foreach (var entryPath in Directory.EnumerateFileSystemEntries(directory))
+            {
+                entryCount++;
+                if (entryCount > MaxArchiveEntryCount)
+                    throw Validation($"The installed theme exceeds the {MaxArchiveEntryCount} filesystem-entry limit.", packageRoot);
+
+                var attributes = File.GetAttributes(entryPath);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw Validation("Reparse points and symbolic links are not allowed in a theme package.", entryPath);
+
+                var relativePath = Path.GetRelativePath(packageRoot, entryPath)
+                    .Replace(Path.DirectorySeparatorChar, '/');
+                ValidateRelativePath(relativePath, entryPath);
+                if (!allPaths.Add(relativePath))
+                    throw Validation($"The theme contains duplicate or case-colliding path '{relativePath}'.", entryPath);
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    pendingDirectories.Push(entryPath);
+                    continue;
+                }
+
+                files.Add(relativePath);
+                var length = new FileInfo(entryPath).Length;
+                if (length <= 0)
+                    throw Validation($"Theme file '{relativePath}' is empty.", entryPath);
+                if (length > MaxSingleFileBytes)
+                    throw Validation($"Theme file '{relativePath}' exceeds the {MaxSingleFileBytes} byte limit.", entryPath);
+                try
+                {
+                    totalFileBytes = checked(totalFileBytes + length);
+                }
+                catch (OverflowException error)
+                {
+                    throw Validation("The installed theme's total size overflows the supported limit.", packageRoot, error);
+                }
+                if (totalFileBytes > MaxExpandedBytes)
+                    throw Validation($"The installed theme exceeds the {MaxExpandedBytes} byte total size limit.", packageRoot);
+            }
+        }
+
+        return new FileInventory(files);
+    }
+
+    private static void ValidateNoDuplicateJsonProperties(byte[] utf8Json, string manifestPath)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(utf8Json, new JsonDocumentOptions
+            {
+                AllowTrailingCommas = false,
+                CommentHandling = JsonCommentHandling.Disallow,
+                MaxDepth = 32
+            });
+            ValidateObjectProperties(document.RootElement, manifestPath);
+        }
+        catch (JsonException error)
+        {
+            throw Validation("theme.json is not valid supported JSON.", manifestPath, error);
+        }
+    }
+
+    private static void ValidateObjectProperties(JsonElement element, string manifestPath)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!names.Add(property.Name))
+                    throw Validation($"theme.json contains duplicate property '{property.Name}'.", manifestPath);
+                ValidateObjectProperties(property.Value, manifestPath);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                ValidateObjectProperties(item, manifestPath);
+        }
+    }
+
+    private static void ValidateImageExtension(string relativePath, string sourcePath)
+    {
+        var extension = Path.GetExtension(relativePath);
+        if (!string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(extension, ".jpg", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(extension, ".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            throw Validation($"Frame '{relativePath}' must use png, jpg, jpeg, or webp.", sourcePath);
+        }
+    }
+
+    private static string? ValidateOptionalVideoPath(string? relativePath, string packageRoot, string manifestPath)
+    {
+        if (relativePath is null)
+            return null;
+        ValidateRelativePath(relativePath, packageRoot);
+        if (relativePath == ManifestFileName)
+            throw Validation("launcherIntroVideo cannot reference theme.json.", manifestPath);
+        ValidateVideoExtension(relativePath, manifestPath);
+        return relativePath;
+    }
+
+    private static string? ValidateAudioPath(string? relativePath, string packageRoot, string manifestPath)
+    {
+        if (relativePath is null)
+            return null;
+        ValidateRelativePath(relativePath, packageRoot);
+        if (Path.GetExtension(relativePath).ToLowerInvariant() is not (".mp3" or ".opus" or ".m4a"))
+            throw Validation($"Theme audio '{relativePath}' must use the .mp3, .opus, or .m4a extension.", manifestPath);
+        return relativePath;
+    }
+
+    private static IReadOnlyList<string> ValidateAudioTracks(List<string?>? tracks, string packageRoot, string manifestPath)
+    {
+        if (tracks is null)
+            return Array.Empty<string>();
+        if (tracks.Count > 16)
+            throw Validation("gameLaunchAudioTracks must contain no more than 16 tracks.", manifestPath);
+        return tracks.Select(track => ValidateAudioPath(track, packageRoot, manifestPath) ??
+            throw Validation("gameLaunchAudioTracks cannot contain empty paths.", manifestPath)).ToArray();
+    }
+
+    private static void ValidateVideoExtension(string relativePath, string sourcePath)
+    {
+        if (!string.Equals(Path.GetExtension(relativePath), ".mp4", StringComparison.OrdinalIgnoreCase))
+            throw Validation($"launcherIntroVideo '{relativePath}' must use the .mp4 extension.", sourcePath);
+    }
+
+    private static void ValidateWaveFile(string fullPath, string relativePath)
+    {
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Span<byte> header = stackalloc byte[12];
+        var read = stream.Read(header);
+        var riffOrRf64 = read >= header.Length &&
+            (header[..4].SequenceEqual("RIFF"u8) || header[..4].SequenceEqual("RF64"u8));
+        if (!riffOrRf64 || !header[8..12].SequenceEqual("WAVE"u8))
+            throw Validation($"Button sound '{relativePath}' is not a RIFF/RF64 WAVE file.", fullPath);
+    }
+
+    private static void ValidateRelativePath(string relativePath, string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || relativePath.Length > MaxPathLength ||
+            relativePath.Contains('\\') || relativePath.StartsWith("/", StringComparison.Ordinal) ||
+            Path.IsPathRooted(relativePath) || relativePath.Contains(':'))
+        {
+            throw Validation($"Resource path '{relativePath}' must be a safe relative path using '/' separators.", sourcePath);
+        }
+
+        foreach (var segment in relativePath.Split('/'))
+        {
+            if (segment.Length == 0 || segment.Length > MaxPathSegmentLength || segment is "." or ".." ||
+                segment.EndsWith(' ') || segment.EndsWith('.') || IsReservedWindowsDeviceName(segment))
+            {
+                throw Validation($"Resource path '{relativePath}' contains an unsafe path segment.", sourcePath);
+            }
+
+            foreach (var character in segment)
+            {
+                if (char.IsControl(character) || Path.GetInvalidFileNameChars().Contains(character) ||
+                    character is '<' or '>' or '"' or '|' or '?' or '*')
+                {
+                    throw Validation($"Resource path '{relativePath}' contains an invalid filename character.", sourcePath);
+                }
+            }
+        }
+    }
+
+    private static string GetContainedPath(string rootPath, string relativePath)
+    {
+        var fullRoot = Path.GetFullPath(rootPath);
+        var rootWithSeparator = Path.EndsInDirectorySeparator(fullRoot)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
+        var destinationPath = Path.GetFullPath(Path.Combine(
+            fullRoot,
+            relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        if (!destinationPath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+            throw Validation($"Resource path '{relativePath}' escapes its package directory.", rootPath);
+        return destinationPath;
+    }
+
+    private static bool IsReservedWindowsDeviceName(string segment)
+    {
+        var baseName = segment.Split('.', 2)[0];
+        if (baseName.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return baseName.Length == 4 &&
+               (baseName.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+                baseName.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+               baseName[3] is >= '1' and <= '9';
+    }
+
+    private static bool IsAsciiSlug(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > maxLength || value[0] == '-' || value[^1] == '-')
+            return false;
+
+        var previousWasHyphen = false;
+        foreach (var character in value)
+        {
+            var isHyphen = character == '-';
+            var isAsciiLowerOrDigit = character is >= 'a' and <= 'z' or >= '0' and <= '9';
+            if ((!isHyphen && !isAsciiLowerOrDigit) || (isHyphen && previousWasHyphen))
+                return false;
+            previousWasHyphen = isHyphen;
+        }
+        return true;
+    }
+
+    private static bool IsDisplayText(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
+
+    private static bool IsRgbHexColor(string value)
+    {
+        if (value.Length != 7 || value[0] != '#')
+            return false;
+
+        for (var index = 1; index < value.Length; index++)
+        {
+            var character = value[index];
+            var isHex = character is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
+            if (!isHex)
+                return false;
+        }
+        return true;
+    }
+
+    private static LauncherThemePack CopyWithRootPath(LauncherThemePack pack, string rootPath) => new(
+        pack.Id,
+        pack.DisplayName,
+        pack.GameVariant,
+        pack.DanmakuColorId,
+        pack.DanmakuAccent,
+        pack.LoadingTextLayout,
+        pack.FrameDurationMilliseconds,
+        pack.LauncherIntroVideo,
+        pack.LauncherIntroAudio,
+        pack.GameLaunchAudioTracks,
+        pack.LauncherIntroFrames,
+        pack.OptionalFiles,
+        pack.GameLaunchIntroFrames,
+        pack.GameLaunchLoopFrames,
+        pack.ButtonSounds,
+        Path.GetFullPath(rootPath));
+
+    private static bool TryGetAttributes(string path, out FileAttributes attributes)
+    {
+        try
+        {
+            attributes = File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            attributes = default;
+            return false;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            attributes = default;
+            return false;
+        }
+    }
+
+    private static bool PathEntryExists(string path) => TryGetAttributes(path, out _);
+
+    private static void EnsureOrdinaryDirectory(string path, FileAttributes attributes, string message)
+    {
+        if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
+            throw new LauncherThemePackStoreException(message, path);
+    }
+
+    private static bool IsStagingDirectoryName(string name)
+    {
+        if (name.Length != 41 || !name.StartsWith(".staging-", StringComparison.Ordinal))
+            return false;
+        for (var index = 9; index < name.Length; index++)
+        {
+            var character = name[index];
+            if (character is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))
+                return false;
+        }
+        return true;
+    }
+
+    private void TryDeleteStagingDirectory(string stagingPath)
+    {
+        try
+        {
+            var fullStagingPath = Path.GetFullPath(stagingPath);
+            if (!string.Equals(Path.GetDirectoryName(fullStagingPath), _rootPath, StringComparison.OrdinalIgnoreCase) ||
+                !IsStagingDirectoryName(Path.GetFileName(fullStagingPath)) ||
+                !PathEntryExists(fullStagingPath))
+            {
+                return;
+            }
+            DeleteDirectoryTreeWithoutFollowingReparsePoints(fullStagingPath);
+        }
+        catch (IOException)
+        {
+            // Preserve the original install/validation/cancellation exception if cleanup cannot finish.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // A stale staging folder can be removed on a later run; do not mask the original failure.
+        }
+    }
+
+    private static void EnsureNoReparsePointsRecursively(string rootPath)
+    {
+        var pendingDirectories = new Stack<string>();
+        pendingDirectories.Push(rootPath);
+        while (pendingDirectories.Count > 0)
+        {
+            foreach (var entryPath in Directory.EnumerateFileSystemEntries(pendingDirectories.Pop()))
+            {
+                var attributes = File.GetAttributes(entryPath);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw Validation("A theme containing a reparse point cannot be uninstalled.", entryPath);
+                if ((attributes & FileAttributes.Device) != 0)
+                    throw new LauncherThemePackStoreException("A theme contains an unsupported filesystem entry.", entryPath);
+                if ((attributes & FileAttributes.Directory) != 0)
+                    pendingDirectories.Push(entryPath);
+            }
+        }
+    }
+
+    private static void DeleteDirectoryTreeRejectingReparsePoints(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw Validation("A theme containing a reparse point cannot be uninstalled.", path);
+        if ((attributes & FileAttributes.Directory) == 0)
+            throw new LauncherThemePackStoreException("The uninstall target is not a directory.", path);
+
+        foreach (var childPath in Directory.EnumerateFileSystemEntries(path))
+        {
+            var childAttributes = File.GetAttributes(childPath);
+            if ((childAttributes & FileAttributes.ReparsePoint) != 0)
+                throw Validation("A theme containing a reparse point cannot be uninstalled.", childPath);
+            if ((childAttributes & FileAttributes.Directory) != 0)
+                DeleteDirectoryTreeRejectingReparsePoints(childPath);
+            else
+                File.Delete(childPath);
+        }
+        Directory.Delete(path);
+    }
+    private static void DeleteDirectoryTreeWithoutFollowingReparsePoints(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            if ((attributes & FileAttributes.Directory) != 0)
+                Directory.Delete(path);
+            else
+                File.Delete(path);
+            return;
+        }
+        if ((attributes & FileAttributes.Directory) == 0)
+        {
+            File.Delete(path);
+            return;
+        }
+
+        foreach (var childPath in Directory.EnumerateFileSystemEntries(path))
+            DeleteDirectoryTreeWithoutFollowingReparsePoints(childPath);
+        Directory.Delete(path);
+    }
+
+    private static LauncherThemePackValidationException Validation(
+        string message,
+        string? sourcePath = null,
+        Exception? innerException = null) => new(message, sourcePath, innerException);
+
+    private sealed record ValidatedArchiveEntry(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory);
+    private sealed record FileInventory(HashSet<string> Files);
+    private sealed record ValidatedManifest(
+        string Id,
+        string DisplayName,
+        string GameVariant,
+        string? DanmakuColorId,
+        string? DanmakuAccent,
+        LauncherThemeLoadingTextLayout LoadingTextLayout,
+        int FrameDurationMilliseconds,
+        string? LauncherIntroVideo,
+        string? LauncherIntroAudio,
+        IReadOnlyList<string> GameLaunchAudioTracks,
+        IReadOnlyList<string> LauncherIntroFrames,
+        IReadOnlyList<string> OptionalFiles,
+        IReadOnlyList<string> GameLaunchIntroFrames,
+        IReadOnlyList<string> GameLaunchLoopFrames,
+        IReadOnlyList<LauncherThemeSound> ButtonSounds);
+}

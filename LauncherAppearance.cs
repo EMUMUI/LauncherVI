@@ -15,13 +15,16 @@ internal enum AppearanceAspectRatio { Ratio16x9, Ratio16x10 }
 internal enum AppearanceScaleMode { System, Adaptive, Custom }
 
 internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, AppearanceWindowStyle WindowStyle,
-    AppearanceMaterial Material, int? UiScale, AppearanceAspectRatio WindowRatio, AppearanceScaleMode ScaleMode)
+    AppearanceMaterial Material, int? UiScale, AppearanceAspectRatio WindowRatio, AppearanceScaleMode ScaleMode,
+    string? ActiveThemePackId, bool UseLauncherIntro, bool UseThemeColorOverride, bool UseGameLoadingScreen,
+    string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent)
 {
     internal const int MinimumUiScale = 75;
     internal const int MaximumUiScale = 125;
     internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
-        AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System);
+        AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System,
+        null, false, false, false, null, 100);
 
     internal int EffectiveScalePercent(double viewportWidth, double viewportHeight)
     {
@@ -48,7 +51,9 @@ internal static class LauncherAppearanceFile
     };
 
     private sealed record StoredAppearance(AppearanceTheme? Theme, AppearanceWindowStyle? WindowStyle,
-        AppearanceMaterial? Material, int? UiScale, AppearanceAspectRatio? WindowRatio, AppearanceScaleMode? ScaleMode);
+        AppearanceMaterial? Material, int? UiScale, AppearanceAspectRatio? WindowRatio, AppearanceScaleMode? ScaleMode,
+        string? ActiveThemePackId, bool? UseLauncherIntro, bool? UseThemeColorOverride, bool? UseGameLoadingScreen,
+        string? SelectedKeySoundProfileId, int? LoadingStatusBarScalePercent);
 
     internal static LauncherAppearanceSettings Load()
     {
@@ -64,7 +69,13 @@ internal static class LauncherAppearanceFile
                 stored.Material ?? defaults.Material,
                 stored.UiScale is >= LauncherAppearanceSettings.MinimumUiScale and <= LauncherAppearanceSettings.MaximumUiScale
                     ? stored.UiScale : defaults.UiScale,
-                stored.WindowRatio ?? defaults.WindowRatio, mode);
+                stored.WindowRatio ?? defaults.WindowRatio, mode,
+                stored.ActiveThemePackId is { Length: <= 64 } themeId ? themeId : defaults.ActiveThemePackId,
+                stored.UseLauncherIntro ?? defaults.UseLauncherIntro,
+                stored.UseThemeColorOverride ?? defaults.UseThemeColorOverride,
+                stored.UseGameLoadingScreen ?? defaults.UseGameLoadingScreen,
+                stored.SelectedKeySoundProfileId is { Length: <= 64 } soundId ? soundId : defaults.SelectedKeySoundProfileId,
+                stored.LoadingStatusBarScalePercent is >= 75 and <= 140 ? stored.LoadingStatusBarScalePercent.Value : defaults.LoadingStatusBarScalePercent);
         }
         catch (Exception error) when (IsPathError(error) || error is JsonException)
         {
@@ -114,7 +125,7 @@ internal static class LauncherAppearanceFile
 internal readonly record struct LauncherPalette(Color Background, Color Surface, Color Title, Color Text, Color Muted,
     Color Line, Color Accent, Color AccentText, Color AccentStrong, Color AccentSoft, Color OnAccentSoft, bool IsDark)
 {
-    internal static LauncherPalette Create(UISettings ui, bool dark, bool highContrast, LauncherDanmakuStyle? style = null)
+    internal static LauncherPalette Create(UISettings ui, bool dark, bool highContrast, LauncherDanmakuStyle? style = null, string? localAccentOverride = null)
     {
         if (highContrast)
         {
@@ -126,16 +137,32 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
                 highlight, onHighlight, content, highlight, onHighlight, Luminance(canvas) < 0.5);
         }
 
-        var background = dark ? Rgb(0x1D171D) : Rgb(0xFFF7FA);
-        var surface = dark ? Rgb(0x2A222A) : Colors.White;
-        var title = dark ? Rgb(0x221B22) : Rgb(0xFFFDFE);
-        var text = dark ? Rgb(0xF9EDF3) : Rgb(0x30212D);
-        var muted = dark ? Rgb(0xC3ABB9) : Rgb(0x735869);
-        var line = dark ? Rgb(0x493843) : Rgb(0xE6CBD6);
-        var accent = Rgb(0xD98AA8);
-        if (style is not null && TryParseColor(style.Accent, out var accountAccent))
+        bool hasThemeAccent = TryParseColor(localAccentOverride, out var themeAccent);
+        Color accountAccent = default;
+        bool hasAccountAccent = style is not null && TryParseColor(style.Accent, out accountAccent);
+
+        // A local theme color controls emphasis only; keep the launcher surfaces neutral.
+        var background = hasThemeAccent
+            ? (dark ? Rgb(0x191B1E) : Rgb(0xF6F7F8))
+            : (dark ? Rgb(0x1D171D) : Rgb(0xFFF7FA));
+        var surface = hasThemeAccent
+            ? (dark ? Rgb(0x24272B) : Colors.White)
+            : (dark ? Rgb(0x2A222A) : Colors.White);
+        var title = hasThemeAccent
+            ? (dark ? Rgb(0x202327) : Rgb(0xFBFCFD))
+            : (dark ? Rgb(0x221B22) : Rgb(0xFFFDFE));
+        var text = hasThemeAccent
+            ? (dark ? Rgb(0xF1F3F5) : Rgb(0x24272B))
+            : (dark ? Rgb(0xF9EDF3) : Rgb(0x30212D));
+        var muted = hasThemeAccent
+            ? (dark ? Rgb(0xB4BBC3) : Rgb(0x606872))
+            : (dark ? Rgb(0xC3ABB9) : Rgb(0x735869));
+        var line = hasThemeAccent
+            ? (dark ? Rgb(0x41464E) : Rgb(0xDDE1E6))
+            : (dark ? Rgb(0x493843) : Rgb(0xE6CBD6));
+        var accent = hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : Rgb(0xD98AA8);
+        if (hasAccountAccent && !hasThemeAccent)
         {
-            accent = accountAccent;
             background = Mix(background, accent, dark ? 0.06 : 0.11);
             title = Mix(title, accent, 0.04);
             line = Mix(line, accent, dark ? 0.09 : 0.20);

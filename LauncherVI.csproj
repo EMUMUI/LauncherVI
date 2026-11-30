@@ -28,12 +28,14 @@
     <ApplicationDefinition Remove="InfoHost/App.xaml" />
     <Page Remove="InfoHost/**/*.xaml" />
     <None Update="assets/launcher-vi.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="assets/theme-player/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="launcher-defaults.json" LogicalName="LauncherVI.DefaultConfig" />
     <EmbeddedResource Include="launcher-strings.json" LogicalName="LauncherVI.Strings" />
     <None Update="Register-LauncherProtocol.ps1;Unregister-LauncherProtocol.ps1"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0" PrivateAssets="all" />
     <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
     <ProjectReference Include="Updates/UpdateHelper/UpdateHelper.csproj" ReferenceOutputAssembly="false" />

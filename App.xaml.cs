@@ -25,9 +25,9 @@ public partial class App : Application
         string icon = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "launcher-vi.ico");
         if (System.IO.File.Exists(icon))
             window.AppWindow.SetIcon(icon);
-        window.Activate();
-
         if (isProtocol)
             window.HandleProtocolActivation(activation);
+
+        window.Activate();
     }
 }
