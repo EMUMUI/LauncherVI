@@ -80,7 +80,8 @@ public sealed class UpdateFeedClient : IDisposable
         throw new InvalidOperationException("No trusted update feed could be read. " + string.Join(" | ", errors));
     }
 
-    public async Task<string> DownloadVerifiedAsync(UpdateRelease release, string stagingDirectory, CancellationToken cancellationToken = default)
+    public async Task<string> DownloadVerifiedAsync(UpdateRelease release, string stagingDirectory, CancellationToken cancellationToken = default,
+        Action<long, long>? progress = null)
     {
         EnsureConfigured();
         release = VerifyConfiguredEnvelope(release.Envelope, release.FeedUri);
@@ -93,7 +94,7 @@ public sealed class UpdateFeedClient : IDisposable
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(15));
-            try { return await DownloadFromAsync(release, new Uri(feed, "packages/" + release.PackageFile), destination, deadline.Token); }
+            try { return await DownloadFromAsync(release, new Uri(feed, "packages/" + release.PackageFile), destination, deadline.Token, progress); }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException) { }
         }
@@ -133,7 +134,8 @@ public sealed class UpdateFeedClient : IDisposable
         throw new HttpRequestException("Expected HTTP 200 without redirect or content encoding.");
     }
 
-    private async Task<string> DownloadFromAsync(UpdateRelease release, Uri packageUri, string destination, CancellationToken cancellationToken)
+    private async Task<string> DownloadFromAsync(UpdateRelease release, Uri packageUri, string destination, CancellationToken cancellationToken,
+        Action<long, long>? progress)
     {
         string partial = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
         bool ownsPartial = false;
@@ -148,13 +150,21 @@ public sealed class UpdateFeedClient : IDisposable
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[] buffer = new byte[131072];
             long total = 0;
+            long lastReported = 0;
+            long reportStep = Math.Max(1, release.SizeBytes / 100);
             int read;
+            progress?.Invoke(0, release.SizeBytes);
             while ((read = await source.ReadAsync(buffer, cancellationToken)) != 0)
             {
                 total += read;
                 if (total > release.SizeBytes) throw new InvalidDataException("Package exceeds the signed size.");
                 hash.AppendData(buffer, 0, read);
                 await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                if (total == release.SizeBytes || total - lastReported >= reportStep)
+                {
+                    lastReported = total;
+                    progress?.Invoke(total, release.SizeBytes);
+                }
             }
             await target.FlushAsync(cancellationToken);
             if (total != release.SizeBytes || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(release.Sha256)))

@@ -60,7 +60,13 @@ public sealed partial class MainWindow : Window
         PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
         PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
         PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
-        PreferencesPane.Dismissed += (_, _) => SetMainInteractive(true);
+        Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
+        PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
+        PreferencesPane.Dismissed += (_, _) =>
+        {
+            SetMainInteractive(true);
+            ApplySettingsRail();
+        };
         InitializeUpdateSupport();
         _greetingTimer = DispatcherQueue.CreateTimer();
         _greetingTimer.Interval = TimeSpan.FromSeconds(30);
@@ -114,6 +120,7 @@ public sealed partial class MainWindow : Window
             return;
 
         _themePlaybackHidesCaption = hideCaption;
+        ApplySettingsRail();
         if (hideCaption)
         {
             if (_launchLoadingScreenOpen)
@@ -250,11 +257,16 @@ public sealed partial class MainWindow : Window
     {
         const double compactBreakpoint = 600;
         bool compact = width < compactBreakpoint;
+        double leftGutter = compact ? 18 : 31;
+        double uiScale = _appearance.UiScale is int scalePercent && scalePercent > 0 ? scalePercent / 100d : 1d;
+        double railGutter = _appearance.EnableSettingsRail ? 80 / uiScale : 0;
+        BottomDock.Margin = compact
+            ? new Thickness(leftGutter + railGutter, 0, 18, 18)
+            : new Thickness(leftGutter + railGutter, 0, 33, 28);
         if (_compactLayout == compact)
             return;
 
         _compactLayout = compact;
-        BottomDock.Margin = compact ? new Thickness(18, 0, 18, 18) : new Thickness(31, 0, 33, 28);
         BottomDock.ColumnSpacing = compact ? 0 : 14;
         Grid.SetRow(ControlPanel, compact ? 0 : 1);
         Grid.SetColumn(ControlPanel, compact ? 0 : 1);
@@ -319,6 +331,22 @@ public sealed partial class MainWindow : Window
         storyboard.Begin();
     }
 
+    private void SettingsPane_GlobalPreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || !PreferencesPane.IsOpen || args.Key != VirtualKey.Escape || Root.XamlRoot is not { } root)
+            return;
+
+        if (PreferencesPane.HasOpenTransientPopup)
+            return;
+
+        var focused = FocusManager.GetFocusedElement(root);
+        if (PreferencesPane.IsFocusWithinPane(focused))
+            return;
+
+        args.Handled = true;
+        PreferencesPane.HandleEscapeFromOutside();
+    }
+
     private void SettingsButton_Click(object sender, RoutedEventArgs args)
     {
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
@@ -356,6 +384,11 @@ public sealed partial class MainWindow : Window
 
         foreach (Control source in _spatialControls)
         {
+            if (source.Visibility != Visibility.Visible)
+            {
+                source.XYFocusLeft = source.XYFocusRight = source.XYFocusUp = source.XYFocusDown = null;
+                continue;
+            }
             SetDirectionalTarget(source, FocusNavigationDirection.Left);
             SetDirectionalTarget(source, FocusNavigationDirection.Right);
             SetDirectionalTarget(source, FocusNavigationDirection.Up);
@@ -379,9 +412,15 @@ public sealed partial class MainWindow : Window
     {
         // The avatar is linked to the left edge of the launch controls without changing their vertical routes.
         if (ReferenceEquals(source, GreetingAvatarButton))
-            return direction == FocusNavigationDirection.Right ? SettingsButton : null;
+        {
+            if (direction == FocusNavigationDirection.Left && _appearance.EnableSettingsRail)
+                return SettingsRailButton;
+            if (direction == FocusNavigationDirection.Right)
+                return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
+            return null;
+        }
         if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
-            return GreetingAvatarButton;
+            return SettingsButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
 
         // Moving down from the wide repository selector should land on the primary action.
         if (ReferenceEquals(source, RepositoryComboBox) && direction == FocusNavigationDirection.Down)
@@ -400,7 +439,7 @@ public sealed partial class MainWindow : Window
         double bestScore = double.MaxValue;
         foreach (Control candidate in _spatialControls)
         {
-            if (ReferenceEquals(candidate, source) || ReferenceEquals(candidate, GreetingAvatarButton) || !candidate.IsEnabled || !candidate.IsLoaded)
+            if (ReferenceEquals(candidate, source) || ReferenceEquals(candidate, GreetingAvatarButton) || !candidate.IsEnabled || !candidate.IsLoaded || candidate.Visibility != Visibility.Visible)
                 continue;
 
             Point center = GetCenter(candidate);

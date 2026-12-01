@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Input;
 
 namespace LauncherVI;
 
@@ -16,6 +17,11 @@ public sealed partial class LauncherDashboardCard : UserControl
     private string? _badge;
     private string? _glyph;
     private bool _compactPrimary;
+    private int _archiveItemCount;
+
+    internal event EventHandler? PreviousRequested;
+    internal event EventHandler? NextRequested;
+    internal event Action<int>? ArchiveWheelRequested;
 
     public LauncherDashboardCard()
     {
@@ -36,10 +42,16 @@ public sealed partial class LauncherDashboardCard : UserControl
     }
 
     internal bool SetContent(string title, string primary, string detail, string glyph, string? staleBadge,
-        bool compactPrimary)
+        bool compactPrimary, decimal? progress = null, string? pageIndicator = null,
+        string? previousName = null, string? nextName = null, int archiveItemCount = 0)
     {
         if (_title == title && _primary == primary && _detail == detail && _glyph == glyph &&
-            _badge == staleBadge && _compactPrimary == compactPrimary)
+            _badge == staleBadge && _compactPrimary == compactPrimary && CardProgress.Visibility ==
+            (progress is null ? Visibility.Collapsed : Visibility.Visible) &&
+            (progress is null || CardProgress.Value == (double)progress.Value) && CardPageIndicator.Text == pageIndicator &&
+            PreviousButton.IsEnabled == (previousName is not null) && NextButton.IsEnabled == (nextName is not null) &&
+            AutomationProperties.GetName(PreviousButton) == previousName && AutomationProperties.GetName(NextButton) == nextName &&
+            _archiveItemCount == archiveItemCount)
             return false;
 
         StopAnimation();
@@ -56,6 +68,17 @@ public sealed partial class LauncherDashboardCard : UserControl
         CardDetail.Text = detail;
         CardDetail.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
         CardIcon.Glyph = glyph;
+        CardProgress.Visibility = progress is null ? Visibility.Collapsed : Visibility.Visible;
+        if (progress is decimal progressValue)
+            CardProgress.Value = (double)Math.Clamp(progressValue, 0, 100);
+        bool showNavigation = pageIndicator is not null;
+        CardNavigation.Visibility = showNavigation ? Visibility.Visible : Visibility.Collapsed;
+        CardPageIndicator.Text = pageIndicator ?? string.Empty;
+        PreviousButton.IsEnabled = previousName is not null;
+        NextButton.IsEnabled = nextName is not null;
+        AutomationProperties.SetName(PreviousButton, previousName ?? string.Empty);
+        AutomationProperties.SetName(NextButton, nextName ?? string.Empty);
+        _archiveItemCount = Math.Max(0, archiveItemCount);
         StaleBadgeText.Text = staleBadge ?? string.Empty;
         StaleBadge.Visibility = string.IsNullOrWhiteSpace(staleBadge) ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(this, string.Join(". ", new[] { title, primary, detail }
@@ -141,6 +164,21 @@ public sealed partial class LauncherDashboardCard : UserControl
         Storyboard.SetTargetProperty(movement, "Y");
         storyboard.Children.Add(movement);
         return storyboard;
+    }
+
+    private void PreviousButton_Click(object sender, RoutedEventArgs args) => PreviousRequested?.Invoke(this, EventArgs.Empty);
+
+    private void NextButton_Click(object sender, RoutedEventArgs args) => NextRequested?.Invoke(this, EventArgs.Empty);
+
+    private void Card_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
+    {
+        if (_archiveItemCount < 2)
+            return;
+        int delta = args.GetCurrentPoint(this).Properties.MouseWheelDelta;
+        if (delta == 0)
+            return;
+        ArchiveWheelRequested?.Invoke(Math.Sign(delta));
+        args.Handled = true;
     }
 
     private void StopAnimation()

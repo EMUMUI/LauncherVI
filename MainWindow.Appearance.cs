@@ -128,7 +128,7 @@ public sealed partial class MainWindow
         _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
         var accountStyle = _account?.DanmakuStyle;
         string? themeAccent = _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null;
-        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent);
+        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent, _appearance.LauncherAccentId);
         ApplySystemAccentResources();
         ThemePlayback.SetPalette(_palette, _highContrast, themeAccent);
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
@@ -173,10 +173,8 @@ public sealed partial class MainWindow
         if (_appearance.ScaleMode == AppearanceScaleMode.Adaptive)
             _appearance = _appearance with { UiScale = _appearance.EffectiveScalePercent(ContentViewport.ActualWidth, ContentViewport.ActualHeight) };
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
-        PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, translucent, _account is not null, accountStyle);
-        SetBrush(PreferencesPane.Resources, "SelectedCategoryBrush", _palette.AccentSoft);
-        SetBrush(PreferencesPane.Resources, "SelectedCategoryTextBrush", _palette.OnAccentSoft);
-        SetBrush(PreferencesPane.Resources, "CategoryMarkerBrush", _palette.AccentStrong);
+        PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, _account is not null, accountStyle);
+        ApplySettingsRail();
         ApplyDashboardCardsPalette(_palette, _highContrast);
         RefreshNicknameRankBadges();
     }
@@ -222,7 +220,10 @@ public sealed partial class MainWindow
         resources["OverlayCornerRadius"] = overlayRadius;
 
         foreach (var control in _spatialControls)
-            control.CornerRadius = controlRadius;
+        {
+            if (!ReferenceEquals(control, GreetingAvatarButton))
+                control.CornerRadius = controlRadius;
+        }
         VersionBadge.CornerRadius = badgeRadius;
         if (MoreButton.Flyout is Flyout flyout)
         {
@@ -245,7 +246,11 @@ public sealed partial class MainWindow
         var theme = _palette.IsDark ? SystemBackdropTheme.Dark : SystemBackdropTheme.Light;
         if (_appliedMaterial == material)
         {
-            if (_backdropConfiguration is not null)
+            if (_backdropController is MicaController existingMica)
+                ConfigureMica(existingMica, material, theme);
+            else if (_backdropController is DesktopAcrylicController existingAcrylic)
+                ConfigureAcrylic(existingAcrylic, material, theme);
+            else if (_backdropConfiguration is not null)
                 _backdropConfiguration.Theme = theme;
             return;
         }
@@ -253,14 +258,12 @@ public sealed partial class MainWindow
 
         if ((material is AppearanceMaterial.Mica or AppearanceMaterial.MicaAlt) && _backdropController is MicaController mica)
         {
-            mica.Kind = material == AppearanceMaterial.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base;
-            _backdropConfiguration!.Theme = theme;
+            ConfigureMica(mica, material, theme);
             return;
         }
         if ((material is AppearanceMaterial.AcrylicThin or AppearanceMaterial.AcrylicBase) && _backdropController is DesktopAcrylicController acrylic)
         {
-            acrylic.Kind = material == AppearanceMaterial.AcrylicThin ? DesktopAcrylicKind.Thin : DesktopAcrylicKind.Base;
-            _backdropConfiguration!.Theme = theme;
+            ConfigureAcrylic(acrylic, material, theme);
             return;
         }
 
@@ -274,22 +277,56 @@ public sealed partial class MainWindow
             bool wantsMica = material is AppearanceMaterial.Mica or AppearanceMaterial.MicaAlt;
             if (wantsMica && MicaController.IsSupported())
             {
-                var controller = new MicaController { Kind = material == AppearanceMaterial.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base };
+                var controller = new MicaController();
+                ConfigureMica(controller, material, theme);
                 if (ConnectBackdrop(controller, theme))
                     return;
             }
             if (DesktopAcrylicController.IsSupported())
             {
-                var controller = new DesktopAcrylicController
-                {
-                    Kind = material == AppearanceMaterial.AcrylicThin ? DesktopAcrylicKind.Thin : DesktopAcrylicKind.Base
-                };
+                var controller = new DesktopAcrylicController();
+                ConfigureAcrylic(controller, material, theme);
                 _ = ConnectBackdrop(controller, theme);
             }
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or NotSupportedException)
         {
             ReleaseBackdrop(); // Unsupported environments retain the usable solid palette.
+        }
+    }
+
+    private void ConfigureMica(MicaController mica, AppearanceMaterial material, SystemBackdropTheme theme)
+    {
+        mica.Kind = material == AppearanceMaterial.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base;
+        mica.TintColor = _palette.Background;
+        mica.FallbackColor = _palette.Background;
+        mica.TintOpacity = _palette.IsDark
+            ? (material == AppearanceMaterial.MicaAlt ? 0.68f : 0.56f)
+            : (material == AppearanceMaterial.MicaAlt ? 0.62f : 0.48f);
+        mica.LuminosityOpacity = _palette.IsDark ? 0.94f : 0.96f;
+        if (_backdropConfiguration is not null)
+        {
+            _backdropConfiguration.Theme = theme;
+            _backdropConfiguration.IsInputActive = _windowActive;
+        }
+    }
+
+    private void ConfigureAcrylic(DesktopAcrylicController acrylic, AppearanceMaterial material, SystemBackdropTheme theme)
+    {
+        bool thin = material == AppearanceMaterial.AcrylicThin;
+        acrylic.Kind = thin ? DesktopAcrylicKind.Thin : DesktopAcrylicKind.Base;
+        acrylic.TintColor = _palette.IsDark ? _palette.Background : _palette.Title;
+        acrylic.FallbackColor = _palette.Background;
+        acrylic.TintOpacity = thin
+            ? (_palette.IsDark ? 0.24f : 0.26f)
+            : (_palette.IsDark ? 0.52f : 0.50f);
+        acrylic.LuminosityOpacity = thin
+            ? (_palette.IsDark ? 0.56f : 0.78f)
+            : (_palette.IsDark ? 0.82f : 0.88f);
+        if (_backdropConfiguration is not null)
+        {
+            _backdropConfiguration.Theme = theme;
+            _backdropConfiguration.IsInputActive = _windowActive;
         }
     }
 

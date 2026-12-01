@@ -21,6 +21,9 @@ public sealed partial class MainWindow
     private Brush? _dashboardAccentBrush;
     private Brush? _dashboardAccentSoftBrush;
     private long _dashboardCardsRequestGeneration;
+    private int _dashboardTimelinePageIndex;
+    private int _dashboardArchiveProjectIndex;
+    private LauncherDashboardCardsSnapshot? _dashboardSnapshot;
     private int _dashboardCardExitGeneration;
     private bool _dashboardCardsInitialized;
 
@@ -168,10 +171,13 @@ public sealed partial class MainWindow
         var card = new LauncherDashboardCard
         {
             Width = DashboardCardsPanel.ActualWidth > 0 ? DashboardCardsPanel.ActualWidth : 365,
-            Height = 112,
+            Height = 128,
             IsTabStop = false,
-            IsHitTestVisible = false
+            IsHitTestVisible = true
         };
+        card.PreviousRequested += DashboardTimelinePreviousRequested;
+        card.NextRequested += DashboardTimelineNextRequested;
+        card.ArchiveWheelRequested += DashboardArchiveWheelRequested;
         SetDashboardCardContent(card, kind, null, animateChange: false);
         return card;
     }
@@ -263,6 +269,11 @@ public sealed partial class MainWindow
 
     private void ApplyDashboardSnapshot(LauncherDashboardCardsSnapshot? snapshot)
     {
+        _dashboardSnapshot = snapshot;
+        int timelineCount = snapshot?.Timeline.Count ?? 0;
+        _dashboardTimelinePageIndex = timelineCount == 0 ? 0 : Math.Clamp(_dashboardTimelinePageIndex, 0, timelineCount - 1);
+        int projectCount = snapshot?.Projects.Count ?? 0;
+        _dashboardArchiveProjectIndex = projectCount == 0 ? 0 : ((_dashboardArchiveProjectIndex % projectCount) + projectCount) % projectCount;
         foreach (var (kind, card) in _dashboardCards)
         {
             if (!IsDashboardCardEnabled(kind))
@@ -283,6 +294,11 @@ public sealed partial class MainWindow
         string detail;
         string glyph;
         bool compactPrimary;
+        decimal? progress = null;
+        string? pageIndicator = null;
+        string? previousName = null;
+        string? nextName = null;
+        int archiveItemCount = 0;
 
         switch (kind)
         {
@@ -293,34 +309,101 @@ public sealed partial class MainWindow
                     : _text.Get("dashboardProgressUnavailable");
                 detail = snapshot?.FurthestMilestone ??
                     (snapshot?.RankedCount is int ranked ? FormatDashboard("dashboardRankedCount", ranked) : string.Empty);
+                progress = snapshot?.ProgressScore;
                 glyph = "\uE9D9";
                 compactPrimary = false;
                 break;
             case DashboardCardKind.Timeline:
                 title = _text.Get("dashboardCardTimeline");
-                primary = snapshot?.LatestNews?.Title ?? _text.Get("dashboardTimelineUnavailable");
-                detail = snapshot?.LatestNews?.Date ?? string.Empty;
+                var timeline = snapshot?.Timeline ?? Array.Empty<LauncherDashboardEvent>();
+                var timelineIndex = timeline.Count == 0 ? 0 : Math.Clamp(_dashboardTimelinePageIndex, 0, timeline.Count - 1);
+                var timelineEvent = timeline.Count == 0 ? null : timeline[timelineIndex];
+                primary = timelineEvent?.Title ?? _text.Get("dashboardTimelineUnavailable");
+                detail = timelineEvent?.Date ?? string.Empty;
+                if (timeline.Count > 1)
+                {
+                    pageIndicator = $"{timelineIndex + 1} / {timeline.Count}";
+                    previousName = timelineIndex > 0 ? LocalizedDashboardNavigationName(previous: true, item: "event") : null;
+                    nextName = timelineIndex < timeline.Count - 1
+                        ? LocalizedDashboardNavigationName(previous: false, item: "event") : null;
+                }
                 glyph = "\uE787";
                 compactPrimary = true;
                 break;
             default:
                 title = _text.Get("dashboardCardArchive");
-                primary = snapshot?.ProjectCount is int projectCount
-                    ? projectCount.ToString("N0", DashboardCulture)
-                    : _text.Get("dashboardArchiveUnavailable");
-                detail = snapshot?.ActiveThisWeek is int active
-                    ? FormatDashboard("dashboardActiveWeek", active)
-                    : snapshot is null || snapshot.ProjectCount is null
-                        ? string.Empty
+                var projects = snapshot?.Projects ?? Array.Empty<LauncherDashboardProject>();
+                if (projects.Count > 0)
+                {
+                    archiveItemCount = projects.Count;
+                    var projectIndex = _dashboardArchiveProjectIndex % projects.Count;
+                    var project = projects[projectIndex];
+                    primary = project.Repository;
+                    detail = !string.IsNullOrWhiteSpace(project.Progress)
+                        ? project.Progress
+                        : project.Title + (string.IsNullOrWhiteSpace(project.Status) ? string.Empty : $" · {project.Status}");
+                }
+                else
+                {
+                    primary = snapshot?.ProjectCount is int projectCount
+                        ? projectCount.ToString("N0", DashboardCulture)
                         : _text.Get("dashboardArchiveUnavailable");
+                    detail = snapshot?.ActiveThisWeek is int active
+                        ? FormatDashboard("dashboardActiveWeek", active)
+                        : snapshot is null || snapshot.ProjectCount is null
+                            ? string.Empty
+                            : _text.Get("dashboardArchiveUnavailable");
+                }
                 glyph = "\uE8B7";
-                compactPrimary = false;
+                compactPrimary = archiveItemCount > 0;
                 break;
         }
 
-        bool changed = card.SetContent(title, primary, detail, glyph, stale, compactPrimary);
+        bool changed = card.SetContent(title, primary, detail, glyph, stale, compactPrimary, progress,
+            pageIndicator, previousName, nextName, archiveItemCount);
         return animateChange && changed;
     }
+
+    private void DashboardTimelinePreviousRequested(object? sender, EventArgs args) => MoveDashboardTimeline(-1);
+
+    private void DashboardTimelineNextRequested(object? sender, EventArgs args) => MoveDashboardTimeline(1);
+
+    private void MoveDashboardTimeline(int offset)
+    {
+        int count = _dashboardSnapshot?.Timeline.Count ?? 0;
+        if (count < 2)
+            return;
+        int nextIndex = Math.Clamp(_dashboardTimelinePageIndex + offset, 0, count - 1);
+        if (nextIndex == _dashboardTimelinePageIndex)
+            return;
+        _dashboardTimelinePageIndex = nextIndex;
+        UpdateDashboardCardAfterUserNavigation(DashboardCardKind.Timeline);
+    }
+
+    private void DashboardArchiveWheelRequested(int direction)
+    {
+        int count = _dashboardSnapshot?.Projects.Count ?? 0;
+        if (count < 2)
+            return;
+        _dashboardArchiveProjectIndex = (_dashboardArchiveProjectIndex + (direction > 0 ? -1 : 1) + count) % count;
+        UpdateDashboardCardAfterUserNavigation(DashboardCardKind.Archive);
+    }
+
+    private void UpdateDashboardCardAfterUserNavigation(DashboardCardKind kind)
+    {
+        if (!_dashboardCards.TryGetValue(kind, out var card) || !IsDashboardCardEnabled(kind))
+            return;
+        if (SetDashboardCardContent(card, kind, _dashboardSnapshot, animateChange: true))
+            card.AnimateChange(_reduceMotion);
+    }
+
+    private string LocalizedDashboardNavigationName(bool previous, string item) => _text.Language switch
+    {
+        "en" => $"{(previous ? "Previous" : "Next")} {item}",
+        "ja" => previous ? "前のイベント" : "次のイベント",
+        "zh-Hant" => previous ? "上一則事件" : "下一則事件",
+        _ => previous ? "上一条事件" : "下一条事件"
+    };
 
     private string FormatDashboard(string key, int value) =>
         string.Format(DashboardCulture, _text.Get(key), value.ToString("N0", DashboardCulture));

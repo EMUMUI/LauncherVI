@@ -35,3 +35,9 @@ server/updates/incoming/
 # Media without a verified redistribution license / not required to build
 素材/
 assets/vice-city-keyart.webp
+
+# Locally assembled theme package bundle (contains redistributable media)
+themepack/
+
+# Opt-in theme library for local preview builds
+.launcher-local/

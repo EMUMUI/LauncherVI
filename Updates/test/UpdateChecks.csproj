@@ -7,6 +7,6 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Checks.cs.in;../UpdateFeedClient.cs;../UpdateVersion.cs;../UpdateTrustConfiguration.cs" />
+    <Compile Include="Checks.cs.in;../UpdateFeedClient.cs;../UpdateVersion.cs;../UpdateTrustConfiguration.cs;../UpdateUiSnapshot.cs" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -29,14 +28,17 @@ public sealed class LauncherDashboardCardsChangedEventArgs : EventArgs
 
 internal sealed record LauncherDashboardEvent(string Title, string? Date);
 
+internal sealed record LauncherDashboardProject(string Repository, string Title, string? Progress, string? Status);
+
 internal sealed record LauncherDashboardCardsSnapshot(
     bool IsStale,
     decimal? ProgressScore,
     string? FurthestMilestone,
     int? RankedCount,
-    LauncherDashboardEvent? LatestNews,
+    IReadOnlyList<LauncherDashboardEvent> Timeline,
     int? ProjectCount,
-    int? ActiveThisWeek);
+    int? ActiveThisWeek,
+    IReadOnlyList<LauncherDashboardProject> Projects);
 
 internal static class LauncherDashboardCardsPreferences
 {
@@ -90,8 +92,9 @@ internal static class LauncherDashboardCardsPreferences
     private static string FilePath()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var root = string.IsNullOrWhiteSpace(local) ? AppContext.BaseDirectory : local;
-        return Path.Combine(root, "Ramirinko", "LauncherVI", "dashboard-cards.json");
+        if (string.IsNullOrWhiteSpace(local) || !Path.IsPathFullyQualified(local))
+            throw new IOException("Local application data is unavailable.");
+        return Path.Combine(local, "Ramirinko", "LauncherVI", "dashboard-cards.json");
     }
 
     private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException
@@ -139,38 +142,66 @@ internal static class LauncherDashboardCardsClient
             (projectCount is null || parsedActive <= projectCount.Value) ? parsedActive : null;
 
         bool isStale = TryProperty(root, "stale", out var staleValue) && staleValue.ValueKind == JsonValueKind.True;
-        var latestNews = ReadLatestNews(root, language);
+        var timeline = ReadTimeline(root, language);
+        var projectsList = ReadProjects(root, language);
         return new LauncherDashboardCardsSnapshot(isStale, score, EmptyToNull(stage), rankedCount,
-            latestNews, projectCount, activeThisWeek);
+            timeline, projectCount, activeThisWeek, projectsList);
     }
 
-    private static LauncherDashboardEvent? ReadLatestNews(JsonElement root, string language)
+    private static IReadOnlyList<LauncherDashboardEvent> ReadTimeline(JsonElement root, string language)
     {
         if (!TryProperty(root, "timeline", out var timeline) || timeline.ValueKind != JsonValueKind.Array)
-            return null;
+            return Array.Empty<LauncherDashboardEvent>();
 
-        var entries = new List<(bool Editorial, DateTimeOffset Date, LauncherDashboardEvent Event)>();
+        var entries = new List<LauncherDashboardEvent>();
         foreach (var entry in timeline.EnumerateArray().Take(400))
         {
             if (entry.ValueKind != JsonValueKind.Object)
                 continue;
-            var title = ReadString(entry, "title", language);
-            if (string.IsNullOrWhiteSpace(title))
+            var title = EmptyToNull(ReadString(entry, "title", language));
+            if (title is null)
                 continue;
-            var rawDate = ReadString(entry, "date", language);
-            var parsedDate = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date)
-                ? date : DateTimeOffset.MinValue;
-            var kind = ReadString(entry, "kind", language);
-            entries.Add((string.Equals(kind, "milestone", StringComparison.OrdinalIgnoreCase), parsedDate,
-                new LauncherDashboardEvent(title, EmptyToNull(rawDate))));
+            var rawDate = EmptyToNull(ReadString(entry, "date", language));
+            entries.Add(new LauncherDashboardEvent(BoundText(title, 500), rawDate is null ? null : BoundText(rawDate, 80)));
         }
-
-        var editorial = entries.Where(item => item.Editorial).ToArray();
-        IEnumerable<(bool Editorial, DateTimeOffset Date, LauncherDashboardEvent Event)> selected =
-            editorial.Length > 0 ? editorial : entries;
-        return selected.OrderByDescending(item => item.Date).Select(item => item.Event).FirstOrDefault();
+        return entries;
     }
+
+    private static IReadOnlyList<LauncherDashboardProject> ReadProjects(JsonElement root, string language)
+    {
+        var entries = new List<LauncherDashboardProject>();
+        AddProjects(root, "projects", language, entries, 500);
+        AddProjects(root, "privateRepositories", language, entries, 500 - entries.Count);
+        return entries;
+    }
+
+    private static void AddProjects(JsonElement root, string property, string language,
+        List<LauncherDashboardProject> entries, int limit)
+    {
+        if (limit <= 0 || !TryProperty(root, property, out var projects) || projects.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var project in projects.EnumerateArray().Take(limit))
+        {
+            if (project.ValueKind != JsonValueKind.Object)
+                continue;
+            var title = EmptyToNull(ReadString(project, "title", language));
+            var repository = EmptyToNull(ReadString(project, "repo", language)) ??
+                EmptyToNull(ReadString(project, "slug", language)) ??
+                EmptyToNull(ReadString(project, "id", language)) ?? title;
+            if (repository is null)
+                continue;
+            title ??= repository;
+            var progress = EmptyToNull(ReadString(project, "progress", language)) ??
+                EmptyToNull(ReadString(project, "summary", language));
+            var status = EmptyToNull(ReadString(project, "statusLabel", language));
+            entries.Add(new LauncherDashboardProject(BoundText(repository, 180), BoundText(title, 300),
+                progress is null ? null : BoundText(progress, 400), status is null ? null : BoundText(status, 80)));
+        }
+    }
+
+    private static string BoundText(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..(maxLength - 1)].TrimEnd() + "…";
 
     private static string? ReadString(JsonElement element, string property, string language)
     {
@@ -222,5 +253,5 @@ internal static class LauncherDashboardCardsClient
         ? Strings.StrConv(value, VbStrConv.TraditionalChinese, 0x0404) ?? value
         : value;
 
-    private static LauncherDashboardCardsSnapshot Empty { get; } = new(false, null, null, null, null, null, null);
+    private static LauncherDashboardCardsSnapshot Empty { get; } = new(false, null, null, null, Array.Empty<LauncherDashboardEvent>(), null, null, Array.Empty<LauncherDashboardProject>());
 }
