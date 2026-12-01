@@ -72,7 +72,7 @@
             <Rectangle x:Name="BackdropWash" Fill="#B8FFF7FA" Visibility="Collapsed" IsHitTestVisible="False" />
 
             <Grid x:Name="DashboardCardsHost" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="30,28,33,0"
-                  Width="370" MaxHeight="390" Visibility="Collapsed" IsHitTestVisible="False"
+                  Width="370" MaxHeight="390" Visibility="Collapsed" IsHitTestVisible="True"
                   AutomationProperties.AutomationId="DashboardCardsHost">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False"
                               MaxHeight="390" Padding="0,0,5,0">
@@ -253,6 +253,28 @@
               <local:SettingsPane x:Name="PreferencesPane" />
             </Grid>
           </Viewbox>
+        </Grid>
+        <!-- Optional fixed rail overlays the shell; BottomDock reserves its 80px gutter when enabled. -->
+        <Grid x:Name="SettingsRail" Grid.Row="1" Width="80" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+              Canvas.ZIndex="10" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
+            <Grid.RenderTransform><TranslateTransform x:Name="SettingsRailTranslation" X="-14" /></Grid.RenderTransform>
+            <Grid.Background><AcrylicBrush x:Name="SettingsRailAcrylic" TintColor="#FF131724" TintOpacity="0.84" TintLuminosityOpacity="0.90" FallbackColor="#F2131724" /></Grid.Background>
+            <Border x:Name="SettingsRailBorder" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel x:Name="SettingsRailItems" Margin="12,16,12,0" Spacing="8" XYFocusKeyboardNavigation="Enabled" />
+                    <StackPanel Grid.Row="1" Margin="12,0,12,14" Spacing="8" HorizontalAlignment="Center">
+                        <Border Height="1" Width="44" Background="{StaticResource LineBrush}" Margin="0,0,0,3" />
+                        <Button x:Name="SettingsRailButton" Width="48" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
+                                Foreground="{StaticResource MutedBrush}" CornerRadius="14"
+                                FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
+                                AutomationProperties.AutomationId="SettingsRailButton" AutomationProperties.Name="设置"
+                                Click="SettingsRailButton_Click">
+                            <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
         <!-- The player has its own viewport; the launcher shell can fade and resize independently. -->
         <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.Row="1" Canvas.ZIndex="20" />

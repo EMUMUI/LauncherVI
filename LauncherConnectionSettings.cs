@@ -167,10 +167,17 @@ internal static class LauncherConnectionFile
     {
         string? directory = Environment.GetEnvironmentVariable("LAUNCHER_CONNECTION_DIR");
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string root = directory is not null && Path.IsPathFullyQualified(directory)
-            ? directory
-            : Path.Combine(string.IsNullOrWhiteSpace(localAppData) ? AppContext.BaseDirectory : localAppData,
-                "Ramirinko", "LauncherVI");
+        string root;
+        if (directory is not null && Path.IsPathFullyQualified(directory))
+        {
+            root = directory;
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(localAppData) || !Path.IsPathFullyQualified(localAppData))
+                throw new IOException("Local application data is unavailable.");
+            root = Path.Combine(localAppData, "Ramirinko", "LauncherVI");
+        }
         return Path.Combine(root, "connection.json");
     }
 

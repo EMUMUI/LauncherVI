@@ -8,32 +8,32 @@
     PreviewKeyDown="Pane_PreviewKeyDown" PreviewKeyUp="Pane_PreviewKeyUp" SizeChanged="Pane_SizeChanged">
     <UserControl.Resources>
         <SolidColorBrush x:Key="CategoryButtonBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#FFFFE4EC" />
-        <SolidColorBrush x:Key="CategoryTextBrush" Color="#FF594650" />
-        <SolidColorBrush x:Key="SelectedCategoryTextBrush" Color="#FF9E2858" />
-        <SolidColorBrush x:Key="CategoryMarkerBrush" Color="#FF9E2858" />
-        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFDFE" />
-        <SolidColorBrush x:Key="SecondaryNavigationBrush" Color="#FFFDFE" />
-        <SolidColorBrush x:Key="CardBrush" Color="#FFFFFBFD" />
-        <SolidColorBrush x:Key="LineBrush" Color="#FFE9EF" />
-        <SolidColorBrush x:Key="TitleBrush" Color="#FF302631" />
-        <SolidColorBrush x:Key="TextBrush" Color="#FF40353B" />
-        <SolidColorBrush x:Key="MutedBrush" Color="#FF806D77" />
-        <SolidColorBrush x:Key="AccentBrush" Color="#FFD83C79" />
-        <SolidColorBrush x:Key="AccentStrongBrush" Color="#FF9E2858" />
-        <SolidColorBrush x:Key="AccentSoftBrush" Color="#FFFFE4EC" />
-        <SolidColorBrush x:Key="OnAccentSoftBrush" Color="#FF9E2858" />
+        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#FF2F1D2C" />
+        <SolidColorBrush x:Key="CategoryTextBrush" Color="#FF96A1BE" />
+        <SolidColorBrush x:Key="SelectedCategoryTextBrush" Color="#FFF3F5FB" />
+        <SolidColorBrush x:Key="CategoryMarkerBrush" Color="#FFFF7AA3" />
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#FF181D2D" />
+        <SolidColorBrush x:Key="SecondaryNavigationBrush" Color="#FF141827" />
+        <SolidColorBrush x:Key="CardBrush" Color="#FF21273C" />
+        <SolidColorBrush x:Key="LineBrush" Color="#FF2A324B" />
+        <SolidColorBrush x:Key="TitleBrush" Color="#FFF3F5FB" />
+        <SolidColorBrush x:Key="TextBrush" Color="#FFF3F5FB" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#FF96A1BE" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#FFFF5C8D" />
+        <SolidColorBrush x:Key="AccentStrongBrush" Color="#FFFF7AA3" />
+        <SolidColorBrush x:Key="AccentSoftBrush" Color="#FF2F1D2C" />
+        <SolidColorBrush x:Key="OnAccentSoftBrush" Color="#FFFF9EBC" />
         <SolidColorBrush x:Key="TransparentBrush" Color="Transparent" />
         <Style x:Key="CategoryButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="48" />
+            <Setter Property="Height" Value="44" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="{StaticResource CategoryButtonBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="{StaticResource CategoryTextBrush}" />
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource AccentStrongBrush}" />
             <Setter Property="FocusVisualSecondaryBrush" Value="{StaticResource AccentSoftBrush}" />
         </Style>
@@ -44,12 +44,12 @@
             <Setter Property="FocusVisualSecondaryBrush" Value="{StaticResource AccentSoftBrush}" />
         </Style>
         <Style x:Key="AppearanceCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="Padding" Value="16,10" />
             <Setter Property="MinHeight" Value="50" />
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="10" />
         </Style>
         <Style x:Key="PreviewActionStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="36" />
@@ -76,11 +76,10 @@
     </UserControl.Resources>
     <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
         <Grid x:Name="Backdrop" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="SettingsBackdrop">
-            <Grid.Background><AcrylicBrush x:Name="BackdropAcrylic" TintColor="#FFF7FA" TintOpacity="0.58" TintLuminosityOpacity="0.72" FallbackColor="#E6FFF7FA" /></Grid.Background>
+            <Grid.Background><AcrylicBrush x:Name="BackdropAcrylic" TintColor="#FF0E111A" TintOpacity="0.42" TintLuminosityOpacity="0.56" FallbackColor="#CC0E111A" /></Grid.Background>
         </Grid>
-        <Border x:Name="PaneSurface" Width="352" MaxWidth="780" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+        <Border x:Name="PaneSurface" Width="352" HorizontalAlignment="Left" VerticalAlignment="Stretch"
                 BorderThickness="0,0,1,0" RenderTransformOrigin="0,0.5">
-            <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FFFDFE" TintOpacity="0.9" TintLuminosityOpacity="0.94" FallbackColor="#FFFDFE" /></Border.Background>
             <Border.RenderTransform><TranslateTransform x:Name="PaneTranslation" X="-352" /></Border.RenderTransform>
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
@@ -88,6 +87,9 @@
                     <ColumnDefinition x:Name="NavigationColumn" Width="351" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Border x:Name="NavigationSurface" Grid.RowSpan="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
+                <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF141827" TintOpacity="0.82" TintLuminosityOpacity="0.88" FallbackColor="#F2141827" /></Border.Background>
+                </Border>
                 <Grid x:Name="PaneHeader" Margin="22,18,20,14">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                     <Button x:Name="BackButton" Width="40" Height="40" Margin="0,0,10,0" Padding="0"
@@ -140,11 +142,62 @@
                         <TextBlock x:Name="SidebarVersionValue" FontSize="12" Foreground="{StaticResource MutedBrush}" />
                     </StackPanel>
                 </Grid>
-                <Grid x:Name="DetailPane" Grid.Column="1" Grid.RowSpan="2" Background="{StaticResource SecondaryNavigationBrush}"
-                      Visibility="Collapsed" SizeChanged="DetailPane_SizeChanged">
+                <Grid Grid.Column="1" Grid.RowSpan="2">
                     <Grid.Clip><RectangleGeometry x:Name="DetailPaneClip" /></Grid.Clip>
-                    <Grid x:Name="ContentArea" Margin="13,12,10,12" MinWidth="0">
-                        <Grid.RenderTransform><TranslateTransform x:Name="PageTranslation" X="0" /></Grid.RenderTransform>
+                    <Grid x:Name="DetailPane" Background="{StaticResource SecondaryNavigationBrush}" Visibility="Collapsed" SizeChanged="DetailPane_SizeChanged">
+                    <Grid.RenderTransform><TranslateTransform x:Name="PageTranslation" /></Grid.RenderTransform>
+                    <Grid x:Name="ContentArea" Margin="18,14,18,14" MinWidth="0">
+                        <Grid.Resources>
+                            <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
+                            <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />
+                            <SolidColorBrush x:Key="DetailAccentHover" Color="Transparent" />
+                            <SolidColorBrush x:Key="DetailAccentPressed" Color="Transparent" />
+                            <SolidColorBrush x:Key="DetailOnAccent" Color="Transparent" />
+                            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="SliderThumbBackground" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="SliderTrackValueFill" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminate" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" ResourceKey="DetailAccentHover" />
+                            <StaticResource x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" ResourceKey="DetailAccentPressed" />
+                            <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminate" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="CheckBoxCheckGlyphForegroundIndeterminatePressed" ResourceKey="DetailOnAccent" />
+                            <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="DetailAccent" />
+                            <StaticResource x:Key="ProgressBarForeground" ResourceKey="DetailAccent" />
+                        </Grid.Resources>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
                                    Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
@@ -403,6 +456,29 @@
                                         </ComboBox>
                                     </Grid>
                                 </Border>
+                                <Border x:Name="LauncherAccentCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="190"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock x:Name="LauncherAccentLabel" Style="{StaticResource AppearanceLabelStyle}"/>
+                                            <TextBlock x:Name="LauncherAccentDescription" FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <Grid Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Ellipse x:Name="LauncherAccentSwatch" Width="16" Height="16" Stroke="{StaticResource LineBrush}"
+                                                     StrokeThickness="1" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                            <ComboBox x:Name="LauncherAccentComboBox" Grid.Column="1" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                      SelectionChanged="LauncherAccentComboBox_SelectionChanged"
+                                                      AutomationProperties.AutomationId="LauncherAccentComboBox">
+                                                <ComboBoxItem Tag=""/><ComboBoxItem Tag="default"/><ComboBoxItem Tag="mint"/>
+                                                <ComboBoxItem Tag="sky"/><ComboBoxItem Tag="rose"/><ComboBoxItem Tag="lemon"/>
+                                                <ComboBoxItem Tag="star-scout"/><ComboBoxItem Tag="owner-red"/><ComboBoxItem Tag="admin-teal"/>
+                                                <ComboBoxItem Tag="moderator-teal"/><ComboBoxItem Tag="hatsune-green"/><ComboBoxItem Tag="gold"/>
+                                                <ComboBoxItem Tag="orange"/><ComboBoxItem Tag="kotori-red"/><ComboBoxItem Tag="vice-city-pink"/>
+                                            </ComboBox>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
                                 <Border x:Name="WindowStyleCard" Style="{StaticResource AppearanceCardStyle}">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
@@ -433,21 +509,27 @@
                                         </Grid>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="ThemePacksCard" Style="{StaticResource AppearanceCardStyle}">
-                                    <StackPanel x:Name="ThemePacksContent" Spacing="10">
+                                <Border x:Name="ThemePacksCard" Style="{StaticResource AppearanceCardStyle}" CornerRadius="10">
+                                    <StackPanel x:Name="ThemePacksContent" Spacing="12">
                                         <StackPanel Spacing="3">
                                             <TextBlock x:Name="ThemePacksHeading" Style="{StaticResource AppearanceLabelStyle}" />
                                             <TextBlock x:Name="ThemePacksDescription" FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <TextBlock x:Name="ThemePackLabel" FontSize="12" Foreground="{StaticResource MutedBrush}" />
-                                        <ComboBox x:Name="ActiveThemePackComboBox" Style="{StaticResource AppearanceComboBoxStyle}"
-                                                  DisplayMemberPath="Label" SelectedValuePath="Id"
-                                                  SelectionChanged="ActiveThemePackComboBox_SelectionChanged"
-                                                  AutomationProperties.AutomationId="ActiveThemePackComboBox" />
-                                        <TextBlock x:Name="ThemeGroupsLabel" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
-                                        <ToggleSwitch x:Name="ThemeIntroToggle" IsEnabled="False" Toggled="ThemeIntroToggle_Toggled" AutomationProperties.AutomationId="ThemeIntroToggle" />
-                                        <ToggleSwitch x:Name="ThemeColorOverrideToggle" IsEnabled="False" Toggled="ThemeColorOverrideToggle_Toggled" AutomationProperties.AutomationId="ThemeColorOverrideToggle" />
-                                        <ToggleSwitch x:Name="ThemeLoadingToggle" IsEnabled="False" Toggled="ThemeLoadingToggle_Toggled" AutomationProperties.AutomationId="ThemeLoadingToggle" />
+                                        <StackPanel Spacing="6">
+                                            <TextBlock x:Name="ThemePackLabel" FontSize="12" Foreground="{StaticResource MutedBrush}" />
+                                            <ComboBox x:Name="ActiveThemePackComboBox" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                      DisplayMemberPath="Label" SelectedValuePath="Id"
+                                                      SelectionChanged="ActiveThemePackComboBox_SelectionChanged"
+                                                      AutomationProperties.AutomationId="ActiveThemePackComboBox" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock x:Name="ThemeGroupsLabel" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
+                                            <ToggleSwitch x:Name="ThemeIntroToggle" IsEnabled="False" Toggled="ThemeIntroToggle_Toggled" AutomationProperties.AutomationId="ThemeIntroToggle" />
+                                            <Border Height="1" Background="{StaticResource LineBrush}" />
+                                            <ToggleSwitch x:Name="ThemeColorOverrideToggle" IsEnabled="False" Toggled="ThemeColorOverrideToggle_Toggled" AutomationProperties.AutomationId="ThemeColorOverrideToggle" />
+                                            <Border Height="1" Background="{StaticResource LineBrush}" />
+                                            <ToggleSwitch x:Name="ThemeLoadingToggle" IsEnabled="False" Toggled="ThemeLoadingToggle_Toggled" AutomationProperties.AutomationId="ThemeLoadingToggle" />
+                                        </StackPanel>
                                         <Grid ColumnSpacing="8" VerticalAlignment="Center">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                             <Ellipse x:Name="ThemePackColorSwatch" Width="16" Height="16" Stroke="{StaticResource LineBrush}"
@@ -456,20 +538,30 @@
                                             <TextBlock x:Name="ThemePackColorValue" Grid.Column="1" FontSize="12" Foreground="{StaticResource MutedBrush}"
                                                        TextWrapping="Wrap" Visibility="Collapsed" />
                                         </Grid>
-                                        <Button x:Name="ThemePackInstallButton" MinHeight="40" Click="ThemePackInstallButton_Click" AutomationProperties.AutomationId="ThemePackInstallButton" />
-                                        <Button x:Name="ThemePackPreviewIntroButton" MinHeight="40" IsEnabled="False" Click="ThemePackPreviewIntroButton_Click" AutomationProperties.AutomationId="ThemePackPreviewIntroButton" />
-                                        <Button x:Name="ThemePackPreviewLoadingButton" MinHeight="40" IsEnabled="False" Click="ThemePackPreviewLoadingButton_Click" AutomationProperties.AutomationId="ThemePackPreviewLoadingButton" />
-                                        <Button x:Name="ThemePackRemoveButton" MinHeight="40" IsEnabled="False" Click="ThemePackRemoveButton_Click" AutomationProperties.AutomationId="ThemePackRemoveButton" />
-                                        <Grid ColumnSpacing="8" RowSpacing="4">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                            <TextBlock x:Name="ThemeStatusBarScaleLabel" FontSize="12" Foreground="{StaticResource MutedBrush}"
-                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ThemeStatusBarScaleValue" Grid.Column="1" FontSize="12" Foreground="{StaticResource TextBrush}"
-                                                       VerticalAlignment="Center" />
-                                            <Slider x:Name="ThemeStatusBarScaleSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="75" Maximum="140"
-                                                    StepFrequency="5" Value="100" ValueChanged="ThemeStatusBarScaleSlider_ValueChanged"
-                                                    AutomationProperties.AutomationId="ThemeStatusBarScaleSlider" />
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="ThemeStatusBarScaleLabel" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="ThemeStatusBarScaleValue" Grid.Column="1" FontSize="12" Foreground="{StaticResource TextBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Slider x:Name="ThemeStatusBarScaleSlider" Minimum="75" Maximum="140" StepFrequency="5" Value="100"
+                                                    ValueChanged="ThemeStatusBarScaleSlider_ValueChanged" AutomationProperties.AutomationId="ThemeStatusBarScaleSlider" />
+                                        </StackPanel>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Button x:Name="ThemePackPreviewIntroButton" MinHeight="42" IsEnabled="False" Click="ThemePackPreviewIntroButton_Click"
+                                                    AutomationProperties.AutomationId="ThemePackPreviewIntroButton" />
+                                            <Button x:Name="ThemePackPreviewLoadingButton" Grid.Column="1" MinHeight="42" IsEnabled="False" Click="ThemePackPreviewLoadingButton_Click"
+                                                    AutomationProperties.AutomationId="ThemePackPreviewLoadingButton" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Button x:Name="ThemePackInstallButton" MinHeight="40" HorizontalAlignment="Stretch"
+                                                    Click="ThemePackInstallButton_Click" AutomationProperties.AutomationId="ThemePackInstallButton" />
+                                            <Button x:Name="ThemePackRemoveButton" Grid.Column="1" MinHeight="40" IsEnabled="False" Click="ThemePackRemoveButton_Click"
+                                                    AutomationProperties.AutomationId="ThemePackRemoveButton" />
                                         </Grid>
                                         <TextBlock x:Name="ThemePackStatus" Visibility="Collapsed" Opacity="0" FontSize="12"
                                                    Foreground="{StaticResource AccentStrongBrush}" TextWrapping="Wrap" />
@@ -517,6 +609,31 @@
                                         </Grid>
                                     </Grid>
                                 </Border>
+                                <Border x:Name="SettingsRailCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock x:Name="SettingsRailLabel" Style="{StaticResource AppearanceLabelStyle}" />
+                                                <TextBlock x:Name="SettingsRailDescription" Style="{StaticResource PreviewLocationValueStyle}" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="SettingsRailToggle" Grid.Column="1" Toggled="SettingsRailToggle_Toggled" AutomationProperties.AutomationId="SettingsRailToggle" />
+                                        </Grid>
+                                        <TextBlock x:Name="SettingsRailPagesHeading" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
+                                        <Grid ColumnSpacing="8" RowSpacing="2">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <CheckBox x:Name="RailGeneralCheckBox" Grid.Row="0" Grid.Column="0" Tag="general" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailAccountCheckBox" Grid.Row="0" Grid.Column="1" Tag="account" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailConnectionCheckBox" Grid.Row="1" Grid.Column="0" Tag="connection" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailRepositoryCheckBox" Grid.Row="1" Grid.Column="1" Tag="repositorySection" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailSavesCheckBox" Grid.Row="2" Grid.Column="0" Tag="savesSection" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailPersonalizationCheckBox" Grid.Row="2" Grid.Column="1" Tag="personalization" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailUpdatesCheckBox" Grid.Row="3" Grid.Column="0" Tag="updates" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                            <CheckBox x:Name="RailAboutCheckBox" Grid.Row="3" Grid.Column="1" Tag="about" Checked="SettingsRailPage_Changed" Unchecked="SettingsRailPage_Changed" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
                                 <Border x:Name="WindowRatioCard" Style="{StaticResource AppearanceCardStyle}">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
@@ -534,6 +651,7 @@
                         </ScrollViewer>
                     </Grid>
                     <Border Width="1" HorizontalAlignment="Left" Background="{StaticResource LineBrush}" IsHitTestVisible="False" />
+                    </Grid>
                 </Grid>
             </Grid>
         </Border>

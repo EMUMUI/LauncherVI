@@ -165,6 +165,17 @@ internal sealed class LauncherThemePackAlreadyInstalledException : LauncherTheme
     internal string Id { get; }
 }
 
+internal sealed class LauncherThemePackSpaceException : IOException
+{
+    internal LauncherThemePackSpaceException(string message, string? path = null, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        StorePath = path;
+    }
+
+    internal string? StorePath { get; }
+}
+
 /// <summary>Reads installed theme packs and explicitly installs validated .vitheme packages (ZIP containers).</summary>
 /// <remarks>
 /// LAUNCHER_THEME_DIR must be an absolute path when set. Otherwise the root is
@@ -319,23 +330,26 @@ internal sealed class LauncherThemePackStore
             cancellationToken.ThrowIfCancellationRequested();
 
             EnsureStoreRootForInstall();
+            EnsureAvailableSpace(entries, _rootPath);
             stagingPath = CreateStagingDirectory();
             await ExtractArchiveAsync(entries, stagingPath, cancellationToken).ConfigureAwait(false);
 
             var stagedPack = LoadPackFromDirectory(stagingPath, expectedDirectoryId: null);
             cancellationToken.ThrowIfCancellationRequested();
             var destinationPath = Path.Combine(_rootPath, stagedPack.Id);
-            if (PathEntryExists(destinationPath))
-                throw new LauncherThemePackAlreadyInstalledException(stagedPack.Id, destinationPath);
-
-            Directory.Move(stagingPath, destinationPath);
+            await MoveStagingDirectoryAsync(stagingPath, destinationPath, stagedPack.Id, cancellationToken).ConfigureAwait(false);
             stagingPath = null;
             return CopyWithRootPath(stagedPack, destinationPath);
+        }
+        catch (IOException error) when (IsDiskFull(error))
+        {
+            throw CreateSpaceException(_rootPath, error);
         }
         catch (NotSupportedException error)
         {
             throw Validation("The .vitheme package uses an unsupported ZIP feature or compression method.", fullArchivePath, error);
-        }        catch (InvalidDataException error)
+        }
+        catch (InvalidDataException error)
         {
             throw Validation("The .vitheme package is malformed or contains invalid ZIP-compressed data.", fullArchivePath, error);
         }
@@ -382,6 +396,90 @@ internal sealed class LauncherThemePackStore
         attributes = File.GetAttributes(_rootPath);
         EnsureOrdinaryDirectory(_rootPath, attributes, "The theme store root must be a normal directory.");
     }
+
+    private static void EnsureAvailableSpace(IReadOnlyList<ValidatedArchiveEntry> entries, string storePath)
+    {
+        long requiredBytes = 0;
+        foreach (var entry in entries)
+        {
+            if (!entry.IsDirectory)
+                requiredBytes = checked(requiredBytes + entry.Entry.Length);
+        }
+
+        try
+        {
+            var volumeRoot = Path.GetPathRoot(Path.GetFullPath(storePath));
+            if (string.IsNullOrEmpty(volumeRoot))
+                return;
+
+            var drive = new DriveInfo(volumeRoot);
+            if (drive.IsReady)
+                EnsureRequiredSpace(requiredBytes, drive.AvailableFreeSpace, storePath);
+        }
+        catch (LauncherThemePackSpaceException)
+        {
+            throw;
+        }
+        catch (IOException)
+        {
+            // Capacity is advisory; classify disk-full failures from actual writes below.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Continue when volume capacity cannot be queried.
+        }
+        catch (ArgumentException)
+        {
+            // Continue when the path does not identify a queryable volume.
+        }
+        catch (NotSupportedException)
+        {
+            // Continue on filesystems without DriveInfo support.
+        }
+    }
+
+    internal static void EnsureRequiredSpace(long requiredBytes, long availableBytes, string storePath)
+    {
+        if (availableBytes < requiredBytes)
+        {
+            throw new LauncherThemePackSpaceException(
+                $"The theme package requires {requiredBytes} bytes, but the destination volume has {availableBytes} bytes available.",
+                storePath);
+        }
+    }
+
+    internal static bool IsDiskFull(IOException error) => error.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027);
+
+    private static LauncherThemePackSpaceException CreateSpaceException(string storePath, IOException error) =>
+        new("The theme store volume ran out of space while installing this package.", storePath, error);
+
+    private async Task MoveStagingDirectoryAsync(
+        string stagingPath,
+        string destinationPath,
+        string themeId,
+        CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (PathEntryExists(destinationPath))
+                throw new LauncherThemePackAlreadyInstalledException(themeId, destinationPath);
+
+            try
+            {
+                Directory.Move(stagingPath, destinationPath);
+                return;
+            }
+            catch (IOException error) when (IsTransientMoveFailure(error) && attempt < maxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static bool IsTransientMoveFailure(IOException error) =>
+        error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020);
 
     private string CreateStagingDirectory()
     {

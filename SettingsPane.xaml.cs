@@ -27,6 +27,7 @@ public sealed partial class SettingsPane : UserControl
     private bool _isOpen;
     private bool _isClosing;
     private bool _pageTransitioning;
+    private bool _focusDetailAfterTransition;
     private bool _appearanceReady;
     private int _animationGeneration;
     private int _selectedIndex = -1;
@@ -79,10 +80,11 @@ public sealed partial class SettingsPane : UserControl
                 label.FontSize = 12;
             }
         }
-        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, AccountStyleComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
+        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, AccountStyleComboBox, LauncherAccentComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
             ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeStatusBarScaleSlider, ThemeKeySoundComboBox,
-            MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox];
-        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, ThemePacksCard, ThemeSoundCard, MaterialCard, ScaleCard, WindowRatioCard];
+            MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox, SettingsRailToggle, RailGeneralCheckBox, RailAccountCheckBox,
+            RailConnectionCheckBox, RailRepositoryCheckBox, RailSavesCheckBox, RailPersonalizationCheckBox, RailUpdatesCheckBox, RailAboutCheckBox];
+        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, LauncherAccentCard, ThemePacksCard, ThemeSoundCard, MaterialCard, ScaleCard, WindowRatioCard, SettingsRailCard];
         _sliderRepeatTimer = DispatcherQueue.CreateTimer();
         _sliderRepeatTimer.Interval = TimeSpan.FromMilliseconds(50);
         _sliderRepeatTimer.Tick += (_, _) =>
@@ -106,7 +108,9 @@ public sealed partial class SettingsPane : UserControl
     }
 
     public event EventHandler? Dismissed;
+    internal event EventHandler? Opened;
     internal event EventHandler? BackNavigationRequested;
+    internal event EventHandler? KeyboardCategorySoundRequested;
     internal event EventHandler? SliderProgressSoundRequested;
     public event EventHandler? AccountActionRequested;
     public event EventHandler? AccountPreferencesLoadRequested;
@@ -153,14 +157,14 @@ public sealed partial class SettingsPane : UserControl
     }
 
     internal void ApplyAppearance(LauncherAppearanceSettings settings, LauncherPalette palette, LauncherText text,
-        bool highContrast, bool hasSystemBackdrop, bool signedIn, LauncherDanmakuStyle? style)
+        bool highContrast, bool signedIn, LauncherDanmakuStyle? style)
     {
         _appearance = settings;
         _highContrast = highContrast;
         _text = text.Get;
         _launcherText = text;
         ConnectionSettingsControl.ApplyLocalization(text);
-        SetPaletteResources(palette);
+        SetPaletteResources(palette, highContrast);
         ApplyConnectionPalette();
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
@@ -169,16 +173,19 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
-        BackdropAcrylic.TintColor = palette.Background;
-        BackdropAcrylic.FallbackColor = LauncherPalette.WithAlpha(palette.Background, 220);
-        PaneAcrylic.TintColor = palette.Surface;
-        PaneAcrylic.FallbackColor = palette.Surface;
+        Color backdropTint = palette.Background;
+        Color paneTint = palette.Surface;
+        BackdropAcrylic.TintColor = backdropTint;
+        BackdropAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.58 : 0.46;
+        BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.62 : 0.78;
+        BackdropAcrylic.FallbackColor = highContrast ? palette.Background : LauncherPalette.Mix(palette.Background, palette.Surface, 0.34);
+        PaneAcrylic.TintColor = paneTint;
+        PaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.78 : 0.74;
+        PaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.76 : 0.92;
+        PaneAcrylic.FallbackColor = highContrast ? palette.Surface : LauncherPalette.Mix(palette.Surface, palette.Background, 0.08);
         Backdrop.Background = highContrast ? Brush(palette.Background) : BackdropAcrylic;
-        PaneSurface.Background = hasSystemBackdrop && !highContrast ? PaneAcrylic : Brush(palette.Surface);
+        NavigationSurface.Background = highContrast ? Brush(palette.Surface) : PaneAcrylic;
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
-        SetBrush("SecondaryNavigationBrush", highContrast
-            ? palette.Background
-            : LauncherPalette.Mix(palette.Surface, palette.Background, 0.7));
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
@@ -186,6 +193,7 @@ public sealed partial class SettingsPane : UserControl
         LimitedStyleLabel.Visibility = style?.Limited == true ? Visibility.Visible : Visibility.Collapsed;
         AccountStyleSwatch.Fill = style is { } accountStyle && LauncherPalette.TryParseColor(accountStyle.Accent, out var accountAccent)
             ? Brush(accountAccent) : Brush(palette.Accent);
+        LauncherAccentSwatch.Fill = Brush(palette.Accent);
         AccountStyleSwatch.Visibility = style is null ? Visibility.Collapsed : Visibility.Visible;
         _accountDanmakuStyle = style;
         UpdateAccountDanmakuStyle();
@@ -363,15 +371,25 @@ public sealed partial class SettingsPane : UserControl
         RefreshAccountContent();
     }
 
-    public void Open(Control returnFocus, bool reduceMotion, Func<string, string> text)
+    internal void SetDismissFocus(Control focus) => _returnFocus = focus;
+
+    public void Open(Control returnFocus, bool reduceMotion, Func<string, string> text, string? initialCategory = null)
     {
         ArgumentNullException.ThrowIfNull(returnFocus); ArgumentNullException.ThrowIfNull(text);
+        _pageStoryboard?.Stop();
+        _pageStoryboard = null;
+        DetailPane.Opacity = 1;
+        PageTranslation.X = 0;
         var wasVisible = _isOpen;
         _animationGeneration++; _returnFocus = returnFocus; _reduceMotion = reduceMotion; _text = text;
         _isClosing = false;
         _isOpen = true;
         _pageTransitioning = false;
-        _selectedIndex = -1;
+        _selectedIndex = initialCategory is null ? -1 : Array.FindIndex(_categories, button => string.Equals(button.Tag as string, initialCategory, StringComparison.Ordinal));
+        if (_selectedIndex < 0)
+            _selectedIndex = -1;
+        else
+            _lastCategoryIndex = _selectedIndex;
         PaneHeading.Text = _text("settings");
         AutomationProperties.SetName(BackButton, _text("close"));
         SetCategoryText();
@@ -382,13 +400,14 @@ public sealed partial class SettingsPane : UserControl
             UpdateSourceValue.Text = _text("updateSourceNotConfigured");
             UpdateNoteText.Text = _text("updateSafetyNote");
         }
-        CategoryHeading.Text = string.Empty;
-        DetailPane.Visibility = Visibility.Collapsed;
+        CategoryHeading.Text = _selectedIndex >= 0 ? _text((string)_categories[_selectedIndex].Tag) : string.Empty;
+        DetailPane.Visibility = _selectedIndex >= 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateCategoryContent();
         UpdateSelectionVisuals();
         UpdateResponsiveLayout();
         if (!wasVisible) { Visibility = Visibility.Visible; OverlayRoot.Opacity = 0; PaneTranslation.X = -PaneWidth; }
-        Animate(true, _animationGeneration); DispatcherQueue.TryEnqueue(FocusSelectedCategory);
+        Animate(true, _animationGeneration);
+        Opened?.Invoke(this, EventArgs.Empty);
     }
 
     internal Task DismissForThemePreviewAsync()
@@ -433,6 +452,20 @@ public sealed partial class SettingsPane : UserControl
         AutomationProperties.SetName(OpenAuthorizationButton, OpenAuthorizationText.Text);
         UpdateCurrentVersionLabel.Text = _text("updateCurrentVersion");
         AboutVersionLabel.Text = _text("aboutVersion");
+        SettingsRailLabel.Text = _text("settingsRailLabel");
+        SettingsRailDescription.Text = _text("settingsRailDescription");
+        SettingsRailPagesHeading.Text = _text("settingsRailPages");
+        RailGeneralCheckBox.Content = _text("general");
+        RailAccountCheckBox.Content = _text("account");
+        RailConnectionCheckBox.Content = _text("connection");
+        RailRepositoryCheckBox.Content = _text("repositorySection");
+        RailSavesCheckBox.Content = _text("savesSection");
+        RailPersonalizationCheckBox.Content = _text("personalization");
+        RailUpdatesCheckBox.Content = _text("updates");
+        RailAboutCheckBox.Content = _text("about");
+        AutomationProperties.SetName(SettingsRailToggle, _text("settingsRailToggle"));
+        foreach (var pageCheckBox in SettingsRailPageCheckBoxes())
+            AutomationProperties.SetName(pageCheckBox, pageCheckBox.Content?.ToString() ?? string.Empty);
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
         UpdateSourceLabel.Text = _text("updateSource");
         UpdateSourceValue.Text = _text(_updateSourceConfigured ? "updateSourceConfigured" : "updateSourceNotConfigured");
@@ -472,21 +505,50 @@ public sealed partial class SettingsPane : UserControl
         ThemeLabel.Text = _text("appearanceTheme");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
         AccountStyleLabel.Text = _text("appearanceAccountThemeColor");
+        LauncherAccentLabel.Text = _text("launcherAccentLabel");
+        LauncherAccentDescription.Text = _text("launcherAccentDescription");
         MaterialLabel.Text = _text("appearanceMaterial");
         ScaleLabel.Text = _text("appearanceScale");
         WindowRatioLabel.Text = _text("appearanceWindowRatio");
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
         AutomationProperties.SetLabeledBy(AccountStyleComboBox, AccountStyleLabel);
+        AutomationProperties.SetLabeledBy(LauncherAccentComboBox, LauncherAccentLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
         AutomationProperties.SetLabeledBy(UiScaleModeComboBox, ScaleLabel);
         AutomationProperties.SetName(UiScaleNumberBox, _text("appearanceScalePercent"));
         AutomationProperties.SetLabeledBy(WindowRatioComboBox, WindowRatioLabel);
         SetItemText(ThemeComboBox, ["appearanceLight", "appearanceDark", "appearanceSystem"]);
+        SetItemText(LauncherAccentComboBox, ["launcherAccentFollowCurrent", "launcherAccentDefault", "launcherAccentMint",
+            "launcherAccentSky", "launcherAccentRose", "launcherAccentLemon", "launcherAccentStarScout", "launcherAccentOwnerRed",
+            "launcherAccentAdminTeal", "launcherAccentModeratorTeal", "launcherAccentHatsuneGreen", "launcherAccentGold",
+            "launcherAccentOrange", "launcherAccentKotoriRed", "launcherAccentViceCityPink"]);
         SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
         ApplyThemePackLabels();
+    }
+
+    private CheckBox[] SettingsRailPageCheckBoxes() => [RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox, RailRepositoryCheckBox, RailSavesCheckBox, RailPersonalizationCheckBox, RailUpdatesCheckBox, RailAboutCheckBox];
+
+    private void SettingsRailToggle_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (_appearanceReady)
+            Commit(_appearance with { EnableSettingsRail = SettingsRailToggle.IsOn });
+    }
+
+    private void SettingsRailPage_Changed(object sender, RoutedEventArgs args)
+    {
+        if (!_appearanceReady)
+            return;
+
+        string[] pages = SettingsRailPageCheckBoxes()
+            .Where(checkBox => checkBox.IsChecked == true && checkBox.Tag is string)
+            .Select(checkBox => (string)checkBox.Tag!)
+            .ToArray();
+        if (_appearance.PinnedSettingsPages.SequenceEqual(pages, StringComparer.Ordinal))
+            return;
+        Commit(_appearance with { PinnedSettingsPages = pages });
     }
 
     private void SetItemText(ComboBox comboBox, string[] keys, string[]? fallback = null)
@@ -500,8 +562,20 @@ public sealed partial class SettingsPane : UserControl
         _appearanceReady = false;
         ThemeComboBox.SelectedIndex = _appearance.Theme switch { AppearanceTheme.Light => 0, AppearanceTheme.Dark => 1, _ => 2 };
         WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle == AppearanceWindowStyle.Windows10 ? 0 : 1;
+        string selectedAccentId = _appearance.LauncherAccentId ?? string.Empty;
+        LauncherAccentComboBox.SelectedIndex = 0;
+        for (int i = 0; i < LauncherAccentComboBox.Items.Count; i++)
+            if (LauncherAccentComboBox.Items[i] is ComboBoxItem item && (item.Tag as string ?? string.Empty) == selectedAccentId)
+            {
+                LauncherAccentComboBox.SelectedIndex = i;
+                break;
+            }
         MaterialComboBox.SelectedIndex = _appearance.Material switch { AppearanceMaterial.Mica => 0, AppearanceMaterial.MicaAlt => 1, AppearanceMaterial.AcrylicThin => 2, AppearanceMaterial.AcrylicBase => 3, _ => 4 };
         WindowRatioComboBox.SelectedIndex = _appearance.WindowRatio == AppearanceAspectRatio.Ratio16x10 ? 1 : 0;
+        SettingsRailToggle.IsOn = _appearance.EnableSettingsRail;
+        var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
+        foreach (var pageCheckBox in SettingsRailPageCheckBoxes())
+            pageCheckBox.IsChecked = pageCheckBox.Tag is string page && pinned.Contains(page);
         UiScaleModeComboBox.SelectedIndex = _appearance.ScaleMode switch
         {
             AppearanceScaleMode.Adaptive => 1,
@@ -515,24 +589,49 @@ public sealed partial class SettingsPane : UserControl
         UpdateThemePackControls();
     }
 
-    private void SetPaletteResources(LauncherPalette palette)
+    private void SetPaletteResources(LauncherPalette palette, bool highContrast)
     {
-        SetBrush("CardBrush", LauncherPalette.Mix(palette.Surface, palette.Background, 0.28));
-        SetBrush("TitleBrush", palette.Text);
-        SetBrush("TextBrush", palette.Text);
-        SetBrush("MutedBrush", palette.Muted);
-        SetBrush("LineBrush", palette.Line);
+        Color panel = palette.Surface;
+        Color elevated = highContrast ? palette.Surface : LauncherPalette.Mix(palette.Surface, palette.Background, palette.IsDark ? 0.16 : 0.045);
+        Color secondary = palette.Background;
+        Color text = palette.Text;
+        Color muted = palette.Muted;
+        Color line = palette.Line;
+        Color accentSoft = palette.AccentSoft;
+        SetBrush("SurfaceBrush", panel);
+        SetBrush("SecondaryNavigationBrush", secondary);
+        SetBrush("CardBrush", elevated);
+        SetBrush("TitleBrush", text);
+        SetBrush("TextBrush", text);
+        SetBrush("MutedBrush", muted);
+        SetBrush("LineBrush", line);
         SetBrush("AccentBrush", palette.Accent);
+        // Templates retain these brush instances, including when the page is already open.
+        // In high contrast the palette provides the system highlight and highlight text.
+        var detail = ContentArea.Resources;
+        SetDetailBrush("DetailAccent", palette.Accent);
+        SetDetailBrush("DetailAccentHover", highContrast ? palette.Accent : LauncherPalette.Mix(palette.Accent, elevated, 0.10));
+        SetDetailBrush("DetailAccentPressed", highContrast ? palette.Accent : LauncherPalette.Mix(palette.Accent, elevated, 0.20));
+        SetDetailBrush("DetailOnAccent", palette.AccentText);
+        void SetDetailBrush(string key, Color color)
+        {
+            if (detail[key] is SolidColorBrush brush && brush.Color != color)
+                brush.Color = color;
+        }
         SetBrush("AccentStrongBrush", palette.AccentStrong);
-        SetBrush("AccentSoftBrush", palette.AccentSoft);
+        SetBrush("AccentSoftBrush", accentSoft);
         SetBrush("OnAccentSoftBrush", palette.OnAccentSoft);
-        SetBrush("CategoryTextBrush", palette.Text);
+        SetBrush("CategoryButtonBrush", default);
+        SetBrush("SelectedCategoryBrush", accentSoft);
+        SetBrush("CategoryTextBrush", muted);
+        SetBrush("SelectedCategoryTextBrush", highContrast ? palette.OnAccentSoft : text);
+        SetBrush("CategoryMarkerBrush", palette.AccentStrong);
     }
     private void SetBrush(string key, Color color) { if (Resources[key] is SolidColorBrush brush) brush.Color = color; }
     private static SolidColorBrush Brush(Color color) => new(color);
     private void SetCornerRadius(double radius)
     {
-        if (ThemeCard.CornerRadius.TopLeft == radius && AccountDetails.CornerRadius.TopLeft == radius && AccountPreferencesCard.CornerRadius.TopLeft == radius &&
+        if (ThemeCard.CornerRadius.TopLeft == radius && SettingsRailCard.CornerRadius.TopLeft == radius && AccountDetails.CornerRadius.TopLeft == radius && AccountPreferencesCard.CornerRadius.TopLeft == radius &&
             BackButton.CornerRadius.TopLeft == radius / 2)
             return;
 
@@ -600,10 +699,11 @@ public sealed partial class SettingsPane : UserControl
             return;
 
         bool navigationOnly = _selectedIndex < 0;
-        double availableWidth = Math.Max(0, ActualWidth - 12);
+        double availableWidth = Math.Max(0, ActualWidth);
         // Choose the navigation width from the window, never from whether a detail is open.
         double navigationWidth = Math.Min(availableWidth, Math.Clamp(availableWidth - 248, 176, NavigationPaneWidth));
-        double width = navigationOnly ? navigationWidth : Math.Min(760, availableWidth);
+        double width = navigationOnly ? navigationWidth : availableWidth;
+        PaneSurface.MaxWidth = availableWidth;
         PaneSurface.Width = width;
         NavigationColumn.Width = new GridLength(Math.Max(0, navigationWidth - 1));
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -width, 0);
@@ -667,6 +767,9 @@ public sealed partial class SettingsPane : UserControl
         }
 
         _selectedIndex = _lastCategoryIndex = index;
+        if (focusDetail)
+            KeyboardCategorySoundRequested?.Invoke(this, EventArgs.Empty);
+        _focusDetailAfterTransition = focusDetail;
         CategoryHeading.Text = _text((string)_categories[index].Tag);
         UpdateCategoryContent();
         UpdateSelectionVisuals();
@@ -676,8 +779,6 @@ public sealed partial class SettingsPane : UserControl
         _pageTransitioning = true;
         AnimatePageTransition(show: true);
 
-        if (focusDetail && FirstCategoryFocusStop(index) is { } first)
-            FocusControl(first);
     }
 
     private Control? FirstCategoryFocusStop(int index) =>
@@ -702,6 +803,34 @@ public sealed partial class SettingsPane : UserControl
 
         BackNavigationRequested?.Invoke(this, EventArgs.Empty);
         ReturnToNavigationWithoutSound();
+    }
+
+    internal void HandleEscapeFromOutside()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        NavigateBackOrDismiss();
+    }
+
+    private void NavigateBackOrDismiss()
+    {
+        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        if (_selectedIndex >= 0)
+            ReturnToNavigationWithoutSound();
+        else
+            RequestDismiss();
+    }
+
+    internal bool HasOpenTransientPopup => _appearanceFields.OfType<ComboBox>()
+        .Append(AccountColorComboBox).Append(AccountTitleModeComboBox).Append(ConnectionSettingsControl.OpenComboBox)
+        .Any(combo => combo?.IsDropDownOpen == true) || RepositorySettingsControl.IsMenuOpen;
+
+    internal bool IsFocusWithinPane(object? focused)
+    {
+        for (var element = focused as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, this))
+                return true;
+        return false;
     }
 
     private void ReturnToNavigationWithoutSound()
@@ -741,11 +870,13 @@ public sealed partial class SettingsPane : UserControl
 
     private void AnimatePageTransition(bool show)
     {
-        double offset = Math.Min(48, PaneSurface.Width * 0.08);
+        double offset = Math.Max(0, PaneSurface.Width - NavigationColumn.Width.Value);
         PageTranslation.X = show ? -offset : 0;
-        ContentArea.Opacity = show ? 0 : 1;
+        DetailPane.Opacity = show ? 0 : 1;
         if (_reduceMotion)
         {
+            PageTranslation.X = 0;
+            DetailPane.Opacity = 1;
             CompletePageTransition(show);
             return;
         }
@@ -771,9 +902,9 @@ public sealed partial class SettingsPane : UserControl
     private Storyboard CreatePageTransitionStoryboard(bool show)
     {
         var storyboard = new Storyboard();
-        double offset = Math.Min(48, PaneSurface.Width * 0.08);
-        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 300 : 220);
-        AddAnimation(ContentArea, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 260 : 180);
+        double offset = Math.Max(0, PaneSurface.Width - NavigationColumn.Width.Value);
+        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 380 : 300);
+        AddAnimation(DetailPane, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 320 : 250);
         return storyboard;
 
         void AddAnimation(DependencyObject target, string property, double from, double to, int durationMs)
@@ -810,9 +941,17 @@ public sealed partial class SettingsPane : UserControl
         storyboard?.Stop();
         ContentArea.Opacity = 1;
         PageTranslation.X = 0;
-        if (show)
-            return;
 
+        DetailPane.Opacity = 1;
+        if (show)
+        {
+            if (_focusDetailAfterTransition && FirstCategoryFocusStop(_selectedIndex) is { } first)
+                FocusControl(first);
+            _focusDetailAfterTransition = false;
+            return;
+        }
+
+        _focusDetailAfterTransition = false;
         StopSliderRepeatSound();
         int returnCategory = _selectedIndex;
         _selectedIndex = -1;
@@ -1083,6 +1222,8 @@ public sealed partial class SettingsPane : UserControl
         UpdateSelectionVisuals();
         if (_selectedIndex < 0)
             _categories[_lastCategoryIndex].Focus(FocusState.Programmatic);
+        else if (FirstCategoryFocusStop(_selectedIndex) is { } first)
+            FocusControl(first);
         else
             BackButton.Focus(FocusState.Programmatic);
     }
@@ -1118,11 +1259,7 @@ public sealed partial class SettingsPane : UserControl
                 openCombo.IsDropDownOpen = false;
                 return;
             }
-            BackNavigationRequested?.Invoke(this, EventArgs.Empty);
-            if (_selectedIndex >= 0)
-                ReturnToNavigationWithoutSound();
-            else
-                RequestDismiss();
+            NavigateBackOrDismiss();
             return;
         }
         var connectionField = ConnectionSettingsControl.FindField(focused);
@@ -1152,7 +1289,7 @@ public sealed partial class SettingsPane : UserControl
             if (key == VirtualKey.Enter && category >= 0)
             {
                 args.Handled = true;
-                OpenCategoryPage(category);
+                OpenCategoryPage(category, focusDetail: true);
                 return;
             }
             if (key == VirtualKey.Right && (category >= 0 || ReferenceEquals(focused, BackButton)))
@@ -1166,7 +1303,7 @@ public sealed partial class SettingsPane : UserControl
         if (category >= 0 && (key is VirtualKey.Enter or VirtualKey.Space))
         {
             args.Handled = true;
-            OpenCategoryPage(category);
+            OpenCategoryPage(category, focusDetail: true);
             return;
         }
         if (field is Slider slider && (key is VirtualKey.Left or VirtualKey.Right) &&
@@ -1423,6 +1560,12 @@ public sealed partial class SettingsPane : UserControl
     private void InstallUpdateButton_Click(object sender, RoutedEventArgs args) => UpdateInstallRequested?.Invoke(this, EventArgs.Empty);
 
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(ThemeComboBox) is string tag && Enum.TryParse<AppearanceTheme>(tag, true, out var value)) Commit(_appearance with { Theme = value }); }
+    private void LauncherAccentComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_appearanceReady || GetTag(LauncherAccentComboBox) is not { } id)
+            return;
+        Commit(_appearance with { LauncherAccentId = string.IsNullOrEmpty(id) ? null : id });
+    }
     private void WindowStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(WindowStyleComboBox) is string tag && Enum.TryParse<AppearanceWindowStyle>(tag, true, out var value)) Commit(_appearance with { WindowStyle = value }); }
     private void MaterialComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(MaterialComboBox) is string tag && Enum.TryParse<AppearanceMaterial>(tag, true, out var value)) Commit(_appearance with { Material = value }); }
     private void WindowRatioComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -1494,7 +1637,13 @@ public sealed partial class SettingsPane : UserControl
     private void CompleteAnimation(bool opening, int generation)
     {
         if (generation != _animationGeneration) return;
-        if (opening) { PaneTranslation.X = 0; OverlayRoot.Opacity = 1; return; }
+        if (opening)
+        {
+            PaneTranslation.X = 0;
+            OverlayRoot.Opacity = 1;
+            FocusSelectedCategory();
+            return;
+        }
         PaneTranslation.X = -PaneWidth; OverlayRoot.Opacity = 0; Visibility = Visibility.Collapsed; _isOpen = false; _isClosing = false; _activeStoryboard = null; Dismissed?.Invoke(this, EventArgs.Empty); _returnFocus?.Focus(FocusState.Programmatic);
     }
     private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : NavigationPaneWidth;

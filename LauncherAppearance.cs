@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -17,14 +18,22 @@ internal enum AppearanceScaleMode { System, Adaptive, Custom }
 internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, AppearanceWindowStyle WindowStyle,
     AppearanceMaterial Material, int? UiScale, AppearanceAspectRatio WindowRatio, AppearanceScaleMode ScaleMode,
     string? ActiveThemePackId, bool UseLauncherIntro, bool UseThemeColorOverride, bool UseGameLoadingScreen,
-    string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent)
+    string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent, bool EnableSettingsRail, string[] PinnedSettingsPages,
+    string? LauncherAccentId)
 {
     internal const int MinimumUiScale = 75;
     internal const int MaximumUiScale = 125;
+    internal static readonly string[] DefaultPinnedSettingsPages = ["general", "account", "connection", "personalization", "updates", "about"];
+    private static readonly string[] ValidSettingsRailPages = ["general", "account", "connection", "repositorySection", "savesSection", "personalization", "updates", "about"];
     internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
         AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System,
-        null, false, false, false, null, 100);
+        null, false, false, false, null, 100, false, DefaultPinnedSettingsPages, null);
+
+    internal static string[] NormalizePinnedSettingsPages(string[]? pages) => pages is null
+        ? DefaultPinnedSettingsPages
+        : pages.Where(page => ValidSettingsRailPages.Contains(page, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal).Take(ValidSettingsRailPages.Length).ToArray();
 
     internal int EffectiveScalePercent(double viewportWidth, double viewportHeight)
     {
@@ -53,14 +62,17 @@ internal static class LauncherAppearanceFile
     private sealed record StoredAppearance(AppearanceTheme? Theme, AppearanceWindowStyle? WindowStyle,
         AppearanceMaterial? Material, int? UiScale, AppearanceAspectRatio? WindowRatio, AppearanceScaleMode? ScaleMode,
         string? ActiveThemePackId, bool? UseLauncherIntro, bool? UseThemeColorOverride, bool? UseGameLoadingScreen,
-        string? SelectedKeySoundProfileId, int? LoadingStatusBarScalePercent);
+        string? SelectedKeySoundProfileId, int? LoadingStatusBarScalePercent, bool? EnableSettingsRail, string[]? PinnedSettingsPages,
+        string? LauncherAccentId);
 
     internal static LauncherAppearanceSettings Load()
     {
         var defaults = LauncherAppearanceSettings.Defaults;
         try
         {
-            using var file = File.OpenRead(FilePath());
+            var path = FilePath();
+            MigrateLegacyFileIfNeeded(path);
+            using var file = File.OpenRead(path);
             if (file.Length > 4096 || JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not { } stored)
                 return defaults;
 
@@ -75,7 +87,10 @@ internal static class LauncherAppearanceFile
                 stored.UseThemeColorOverride ?? defaults.UseThemeColorOverride,
                 stored.UseGameLoadingScreen ?? defaults.UseGameLoadingScreen,
                 stored.SelectedKeySoundProfileId is { Length: <= 64 } soundId ? soundId : defaults.SelectedKeySoundProfileId,
-                stored.LoadingStatusBarScalePercent is >= 75 and <= 140 ? stored.LoadingStatusBarScalePercent.Value : defaults.LoadingStatusBarScalePercent);
+                stored.LoadingStatusBarScalePercent is >= 75 and <= 140 ? stored.LoadingStatusBarScalePercent.Value : defaults.LoadingStatusBarScalePercent,
+                stored.EnableSettingsRail ?? defaults.EnableSettingsRail,
+                LauncherAppearanceSettings.NormalizePinnedSettingsPages(stored.PinnedSettingsPages),
+                LauncherPalette.IsValidAccentPreset(stored.LauncherAccentId) ? stored.LauncherAccentId : defaults.LauncherAccentId);
         }
         catch (Exception error) when (IsPathError(error) || error is JsonException)
         {
@@ -111,11 +126,55 @@ internal static class LauncherAppearanceFile
         }
     }
 
-    private static string FilePath()
+    internal static string FilePath()
     {
         string? directory = Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR");
-        return Path.Combine(directory is not null && Path.IsPathFullyQualified(directory) ? directory : AppContext.BaseDirectory,
-            "appearance.json");
+        string root;
+        if (directory is not null && Path.IsPathFullyQualified(directory))
+        {
+            root = directory;
+        }
+        else
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData) || !Path.IsPathFullyQualified(localAppData))
+                throw new IOException("Local application data is unavailable.");
+            root = Path.Combine(localAppData, "Ramirinko", "LauncherVI");
+        }
+        return Path.Combine(root, "appearance.json");
+    }
+
+    private static void MigrateLegacyFileIfNeeded(string destination)
+    {
+        // Environment overrides are commonly used by isolated runs; never migrate into them.
+        if (Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR") is not null || File.Exists(destination))
+            return;
+
+        string legacy = Path.Combine(AppContext.BaseDirectory, "appearance.json");
+        if (!File.Exists(legacy) || string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string destinationDirectory = Path.GetDirectoryName(destination)!;
+        Directory.CreateDirectory(destinationDirectory);
+        string temporaryPath = Path.Combine(destinationDirectory, $"appearance-migration-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.Copy(legacy, temporaryPath, overwrite: false);
+            try
+            {
+                // Non-overwriting rename is atomic and preserves a concurrently created destination.
+                File.Move(temporaryPath, destination, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(destination))
+            {
+                // Another launcher instance completed the one-time migration first.
+            }
+        }
+        finally
+        {
+            try { File.Delete(temporaryPath); }
+            catch (Exception error) when (IsPathError(error)) { }
+        }
     }
 
     private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException
@@ -125,7 +184,41 @@ internal static class LauncherAppearanceFile
 internal readonly record struct LauncherPalette(Color Background, Color Surface, Color Title, Color Text, Color Muted,
     Color Line, Color Accent, Color AccentText, Color AccentStrong, Color AccentSoft, Color OnAccentSoft, bool IsDark)
 {
-    internal static LauncherPalette Create(UISettings ui, bool dark, bool highContrast, LauncherDanmakuStyle? style = null, string? localAccentOverride = null)
+    private static readonly IReadOnlyDictionary<string, string> AccentPresets = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["default"] = "#D8D0E7",
+        ["mint"] = "#A9E7C1",
+        ["sky"] = "#A8D5FF",
+        ["rose"] = "#DFB6E4",
+        ["lemon"] = "#D7E69B",
+        ["star-scout"] = "#D65BFF",
+        ["owner-red"] = "#ECA2B2",
+        ["admin-teal"] = "#6F98BD",
+        ["moderator-teal"] = "#A28AB5",
+        ["hatsune-green"] = "#39C5BB",
+        ["gold"] = "#F4CB7D",
+        ["orange"] = "#ED9E65",
+        ["kotori-red"] = "#C83E5B",
+        ["vice-city-pink"] = "#F4A1C0"
+    };
+
+    internal static IReadOnlyList<string> AccentPresetIds { get; } = AccentPresets.Keys.ToArray();
+
+    internal static bool IsValidAccentPreset(string? id) => id is not null && AccentPresets.ContainsKey(id);
+
+    internal static bool TryGetAccentPresetColor(string? id, out Color color) =>
+        id is not null && AccentPresets.TryGetValue(id, out var hex) && TryParseColor(hex, out color)
+            ? true
+            : ReturnNoAccent(out color);
+
+    private static bool ReturnNoAccent(out Color color)
+    {
+        color = default;
+        return false;
+    }
+
+    internal static LauncherPalette Create(UISettings ui, bool dark, bool highContrast, LauncherDanmakuStyle? style = null,
+        string? localAccentOverride = null, string? launcherAccentId = null)
     {
         if (highContrast)
         {
@@ -160,7 +253,8 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
         var line = hasThemeAccent
             ? (dark ? Rgb(0x41464E) : Rgb(0xDDE1E6))
             : (dark ? Rgb(0x493843) : Rgb(0xE6CBD6));
-        var accent = hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : Rgb(0xD98AA8);
+        bool hasLauncherAccent = TryGetAccentPresetColor(launcherAccentId, out var launcherAccent);
+        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : Rgb(0xD98AA8);
         if (hasAccountAccent && !hasThemeAccent)
         {
             background = Mix(background, accent, dark ? 0.06 : 0.11);

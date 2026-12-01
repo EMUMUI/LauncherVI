@@ -19,17 +19,34 @@ byte[] stale = Sign(zip, version: "0.1.0.9");
     using var handler = new FakeHandler();
     using var client = new UpdateFeedClient(handler, publicKey, "stable", [primary, mirror]);
     handler.Reply = uri => uri == primary ? Response(stale) : Response(envelope);
-Assert((await client.CheckAsync("0.1.1.0"))!.FeedUri == mirror, "stale primary must fall back");
+    Assert((await client.CheckAsync("0.1.1.0"))!.FeedUri == mirror, "stale primary must fall back");
     handler.Reply = uri => uri == primary ? Response(Sign(zip, channel: "preview")) : Response(envelope);
 UpdateRelease release = (await client.CheckAsync("0.1.1.0"))!;
-Assert(release.FeedUri == mirror && release.Version == "0.1.1.1", "wrong channel must fall back");
+    Assert(release.FeedUri == mirror && release.Version == "0.1.1.1", "wrong channel must fall back");
     handler.Reply = uri => uri == primary ? Response(stale) : Response(envelope);
-Assert(await client.CheckAsync("0.1.1.1") is null, "must not reinstall or downgrade");
+    Assert(await client.CheckAsync("0.1.1.1") is null, "must not reinstall or downgrade");
     handler.Reply = uri => uri == primary ? new HttpResponseMessage(HttpStatusCode.Redirect) : Response(envelope);
-Assert((await client.CheckAsync("0.1.1.0"))!.FeedUri == mirror, "redirect must not be used as a feed");
+    Assert((await client.CheckAsync("0.1.1.0"))!.FeedUri == mirror, "redirect must not be used as a feed");
     handler.Reply = uri => uri.Host == mirror.Host ? Response(new byte[zip.Length]) : Response(zip);
-    string downloaded = await client.DownloadVerifiedAsync(release, Path.Combine(root, "download"));
+    List<(long Received, long Total)> progress = [];
+    string downloaded = await client.DownloadVerifiedAsync(release, Path.Combine(root, "download"),
+        progress: (received, total) => progress.Add((received, total)));
     Assert(File.ReadAllBytes(downloaded).SequenceEqual(zip), "only verified bytes may survive fallback");
+    Assert(progress.Count >= 2 && progress[0] == (0, zip.LongLength)
+        && progress[^1] == (zip.LongLength, zip.LongLength), "download progress must report signed byte totals");
+
+    Assert(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured).StatusKey == "updateSourceNotConfigured"
+        && new UpdateUiSnapshot(UpdateUiActivity.Idle).StatusKey == "updateIdle"
+        && new UpdateUiSnapshot(UpdateUiActivity.Checking).StatusKey == "updateChecking"
+        && new UpdateUiSnapshot(UpdateUiActivity.Downloading).StatusKey == "updateDownloading"
+        && new UpdateUiSnapshot(UpdateUiActivity.StartingHelper).StatusKey == "updateStartingHelper"
+        && new UpdateUiSnapshot(UpdateUiActivity.UpToDate).StatusKey == "updateLatest"
+        && new UpdateUiSnapshot(UpdateUiActivity.Available).StatusKey == "updateAvailable"
+        && new UpdateUiSnapshot(UpdateUiActivity.Failed).StatusKey == "updateFailed", "update UI snapshots must map every activity to a user-visible state");
+    Assert(new UpdateUiSnapshot(UpdateUiActivity.Downloading, Progress: -5).ProgressPercent == 0
+        && new UpdateUiSnapshot(UpdateUiActivity.Downloading, Progress: 120).ProgressPercent == 100
+        && new UpdateUiSnapshot(UpdateUiActivity.Downloading, Progress: double.NaN).ProgressPercent is null,
+        "snapshot progress must be finite and bounded");
 
     string install = Path.Combine(root, "installation");
     Directory.CreateDirectory(install);

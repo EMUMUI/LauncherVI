@@ -134,13 +134,20 @@ public sealed partial class SettingsPane
             }
 
             var sounds = new List<ThemeSoundOption> { new(string.Empty, _text("themeKeySoundOff")) };
-            if (selectedTheme is not null)
-                sounds.AddRange(selectedTheme.ButtonSounds.GroupBy(sound => sound.ProfileId, StringComparer.Ordinal)
-                    .Select(group => new ThemeSoundOption(group.Key, SoundProfileLabel(group.First().ProfileLabel, group.Key))));
+            sounds.AddRange(_themePacks.SelectMany(theme => theme.ButtonSounds)
+                .GroupBy(sound => sound.ProfileId, StringComparer.Ordinal)
+                .Select(group => new ThemeSoundOption(group.Key, SoundProfileLabel(group.First().ProfileLabel, group.Key))));
+            if (!string.IsNullOrEmpty(_appearance.SelectedKeySoundProfileId) &&
+                sounds.All(option => option.Id != _appearance.SelectedKeySoundProfileId))
+            {
+                sounds.Add(new ThemeSoundOption(_appearance.SelectedKeySoundProfileId,
+                    string.Format(_text("themeKeySoundUnavailableFormat"), _appearance.SelectedKeySoundProfileId)));
+            }
             ThemeKeySoundComboBox.ItemsSource = sounds;
             ThemeKeySoundComboBox.SelectedValue = sounds.Any(option => option.Id == _appearance.SelectedKeySoundProfileId)
                 ? _appearance.SelectedKeySoundProfileId : string.Empty;
-            ThemeKeySoundComboBox.IsEnabled = selectedTheme?.ButtonSounds.Count > 0;
+            ThemeKeySoundComboBox.IsEnabled = _themePacks.Any(theme => theme.ButtonSounds.Count > 0) ||
+                !string.IsNullOrEmpty(_appearance.SelectedKeySoundProfileId);
             ThemePackPreviewIntroButton.IsEnabled = selectedTheme is not null && (selectedTheme.LauncherIntroFrames.Count > 0 || selectedTheme.LauncherIntroVideo is not null || selectedTheme.SupportsLayeredScenePlayback);
             ThemePackPreviewLoadingButton.IsEnabled = selectedTheme is not null;
             ThemePackRemoveButton.IsEnabled = selectedTheme is not null;
@@ -172,8 +179,7 @@ public sealed partial class SettingsPane
             ActiveThemePackId = selectedId,
             UseLauncherIntro = hasIntro,
             UseThemeColorOverride = hasColor,
-            UseGameLoadingScreen = hasLoading,
-            SelectedKeySoundProfileId = null
+            UseGameLoadingScreen = hasLoading
         });
         UpdateThemePackControls();
     }

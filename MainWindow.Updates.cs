@@ -22,16 +22,16 @@ public sealed partial class MainWindow
         {
             if (!UpdateTrustConfiguration.Compiled.IsConfigured)
             {
-                PreferencesPane.SetUpdateState(_text.Get("updateSourceNotConfigured"));
+                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
                 return;
             }
 
             _updateFeed = new UpdateFeedClient();
-            PreferencesPane.SetUpdateState(_text.Get("updateLatest"));
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
         {
-            PreferencesPane.SetUpdateState(_text.Get("updateFailed"));
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed));
         }
     }
 
@@ -51,14 +51,16 @@ public sealed partial class MainWindow
 
         if (_updateFeed is null || !UpdateTrustConfiguration.Compiled.IsConfigured)
         {
-            PreferencesPane.SetUpdateState(_text.Get("updateSourceNotConfigured"));
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
             return;
         }
 
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _updateAction = action;
-        string resultStatus = _text.Get("updateLatest");
-        PreferencesPane.SetUpdateState(_text.Get("updateChecking"), isWorking: true);
+        _availableUpdate = null;
+        _verifiedUpdatePackage = null;
+        UpdateUiActivity resultActivity = UpdateUiActivity.UpToDate;
+        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Checking, IsWorking: true, SourceConfigured: true));
         try
         {
             using var feed = CreateUpdateOperationClient();
@@ -67,14 +69,13 @@ public sealed partial class MainWindow
                 return;
 
             _availableUpdate = release;
-            _verifiedUpdatePackage = null;
             if (release is null)
             {
-                resultStatus = _text.Get("updateLatest");
+                resultActivity = UpdateUiActivity.UpToDate;
                 return;
             }
 
-            resultStatus = _text.Get("updateAvailable");
+            resultActivity = UpdateUiActivity.Available;
             ShowLauncherNotice(_text.Get("updateAvailable"), string.Format(_text.Get("updateAvailableFormat"), release.Version));
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
@@ -85,7 +86,7 @@ public sealed partial class MainWindow
         {
             if (!_closed)
             {
-                resultStatus = _text.Get("updateFailed");
+                resultActivity = UpdateUiActivity.Failed;
                 ShowLauncherNotice(_text.Get("updates"), _text.Get("updateFailed"));
             }
         }
@@ -95,8 +96,9 @@ public sealed partial class MainWindow
             {
                 _updateAction = null;
                 if (!_closed)
-                    PreferencesPane.SetUpdateState(resultStatus,
-                        _availableUpdate?.Version, canInstall: _availableUpdate is not null);
+                    PublishUpdateState(new UpdateUiSnapshot(resultActivity,
+                        _availableUpdate?.Version, CanInstall: _availableUpdate is not null,
+                        SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
             }
         }
     }
@@ -110,15 +112,29 @@ public sealed partial class MainWindow
         _updateAction = action;
         UpdateRelease release = _availableUpdate;
         bool installFailed = false;
-        PreferencesPane.SetUpdateState(_text.Get("updateDownloading"), release.Version, isWorking: true);
+        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
+            IsWorking: true, SourceConfigured: true));
         try
         {
             using var feed = CreateUpdateOperationClient();
-            _verifiedUpdatePackage = await feed.DownloadVerifiedAsync(release, UpdateStagingDirectory(), action.Token);
+            _verifiedUpdatePackage = await feed.DownloadVerifiedAsync(release, UpdateStagingDirectory(), action.Token,
+                (received, total) =>
+                {
+                    if (_closed || action.IsCancellationRequested || total <= 0)
+                        return;
+                    double percent = Math.Clamp(received * 100d / total, 0, 100);
+                    PreferencesPane.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_closed && !action.IsCancellationRequested && ReferenceEquals(_updateAction, action))
+                            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
+                                percent, IsWorking: true, SourceConfigured: true));
+                    });
+                });
             if (_closed || action.IsCancellationRequested)
                 return;
 
-            PreferencesPane.SetUpdateState(_text.Get("updateStartingHelper"), release.Version, isWorking: true);
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.StartingHelper, release.Version,
+                IsWorking: true, SourceConfigured: true));
             await UpdateHelperLauncher.LaunchAsync(release, _verifiedUpdatePackage, LauncherBuildInfo.Version, action.Token);
             _updateAction = null;
             Close();
@@ -133,7 +149,8 @@ public sealed partial class MainWindow
             if (!_closed)
             {
                 installFailed = true;
-                PreferencesPane.SetUpdateState(_text.Get("updateFailed"), release.Version, canInstall: true);
+                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed, release.Version,
+                    CanInstall: true, SourceConfigured: true));
                 ShowLauncherNotice(_text.Get("updates"), _text.Get("updateFailed"));
             }
         }
@@ -142,10 +159,13 @@ public sealed partial class MainWindow
             if (ReferenceEquals(_updateAction, action))
                 _updateAction = null;
             if (!_closed && _updateAction is null && _availableUpdate is not null)
-                PreferencesPane.SetUpdateState(installFailed ? _text.Get("updateFailed") : _text.Get("updateAvailable"),
-                    _availableUpdate.Version, canInstall: true);
+                PublishUpdateState(new UpdateUiSnapshot(installFailed ? UpdateUiActivity.Failed : UpdateUiActivity.Available,
+                    _availableUpdate.Version, CanInstall: true, SourceConfigured: true));
         }
     }
+
+    private void PublishUpdateState(UpdateUiSnapshot snapshot) =>
+        PreferencesPane.SetUpdateSnapshot(snapshot, key => _text.Get(key));
 
     private static UpdateFeedClient CreateUpdateOperationClient() =>
         new(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download));

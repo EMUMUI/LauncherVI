@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.Windows.Storage.Pickers;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace LauncherVI;
@@ -22,6 +21,7 @@ public sealed partial class MainWindow
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
+    private bool _themeImportPending;
     private bool _suppressNextRepositoryPickerOpenSound;
     private readonly HashSet<Control> _themePointerTargets = new();
     private readonly ConditionalWeakTable<UIElement, object> _themeSoundKeyScopes = new();
@@ -75,7 +75,7 @@ public sealed partial class MainWindow
         UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
     private async void ThemePackInstallRequested(object? sender, EventArgs args)
     {
-        if (_closed)
+        if (_closed || _themeImportPending)
             return;
         if (_themePackStore is not { } store)
         {
@@ -83,33 +83,51 @@ public sealed partial class MainWindow
             return;
         }
 
+        _themeImportPending = true;
+        bool picking = true;
         try
         {
-            var picker = new FileOpenPicker(AppWindow.Id);
-            picker.FileTypeFilter.Add(".vitheme");
-            picker.CommitButtonText = _text.Get("themePackInstall");
-            var selectedFile = await picker.PickSingleFileAsync();
-            if (selectedFile is null || _closed)
+            var selectedPath = LauncherThemeFilePicker.Pick(
+                Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id), _text.Get("themePackInstall"));
+            if (selectedPath is null || _closed)
                 return;
 
-            LauncherThemePack installed = await store.InstallArchiveAsync(selectedFile.Path, _lifetime.Token);
+            picking = false;
+            PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
+            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _lifetime.Token);
             if (_closed)
                 return;
 
             RefreshInstalledThemePacks();
-            PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
+            if (!_themeStoreUnavailable)
+                PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (LauncherThemePackAlreadyInstalledException)
-        {
-            if (!_closed)
-                PreferencesPane.SetThemePackStatus(_text.Get("themePackInstallConflict"), error: true);
-        }
         catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException or InvalidOperationException or
-            System.Runtime.InteropServices.COMException)
+            System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
         {
-            if (!_closed)
-                PreferencesPane.SetThemePackStatus(_text.Get("themePackInstallFailed"), error: true);
+            if (_closed)
+                return;
+            string key = picking ? "themePackPickerFailed" : error switch
+            {
+                LauncherThemePackAlreadyInstalledException => "themePackInstallConflict",
+                LauncherThemePackValidationException { InnerException: NotSupportedException } => "themePackInstallUnsupported",
+                LauncherThemePackValidationException or InvalidDataException => "themePackInstallInvalid",
+                LauncherThemePackSpaceException => "themePackNoSpace",
+                UnauthorizedAccessException or System.Security.SecurityException => "themePackInstallAccessDenied",
+                IOException { HResult: unchecked((int)0x80070005) } => "themePackInstallAccessDenied",
+                IOException => "themePackInstallStorageError",
+                NotSupportedException => "themePackInstallUnsupported",
+                _ => "themePackInstallFailed"
+            };
+            string message = _text.Get(key);
+            if (picking || key is "themePackInstallFailed" or "themePackInstallAccessDenied" or "themePackInstallStorageError")
+                message += $" (0x{error.HResult:X8})";
+            PreferencesPane.SetThemePackStatus(message, error: true);
+        }
+        finally
+        {
+            _themeImportPending = false;
         }
     }
     private async void ThemePreviewRequested(LauncherThemePreviewKind kind)
@@ -177,6 +195,7 @@ public sealed partial class MainWindow
         }
 
         _launchLoadingScreenOpen = true;
+        ApplySettingsRail();
         SetLaunchButtonState(starting: true);
         if (!await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, _reduceMotion,
                 _appearance.LoadingStatusBarScalePercent))
@@ -209,6 +228,7 @@ public sealed partial class MainWindow
             return;
 
         _launchLoadingScreenOpen = true;
+        ApplySettingsRail();
         LaunchButton.IsEnabled = false;
         _themePreviewCancellation?.Cancel();
         _themePreviewCancellation?.Dispose();
@@ -266,8 +286,7 @@ public sealed partial class MainWindow
                     ActiveThemePackId = null,
                     UseLauncherIntro = false,
                     UseThemeColorOverride = false,
-                    UseGameLoadingScreen = false,
-                    SelectedKeySoundProfileId = null
+                    UseGameLoadingScreen = false
                 };
                 _ = LauncherAppearanceFile.Save(_appearance);
             }
@@ -326,6 +345,7 @@ public sealed partial class MainWindow
     private void InitializeThemeSounds()
     {
         PreferencesPane.BackNavigationRequested += (_, _) => PlayThemeSound("back");
+        PreferencesPane.KeyboardCategorySoundRequested += (_, _) => PlayThemeSound("select");
         PreferencesPane.SliderProgressSoundRequested += (_, _) => PlayThemeSound("progress");
         AttachThemeSoundKeyScope(Root);
         Root.Loaded += (_, _) => AttachThemeSoundHandlers();
@@ -404,9 +424,13 @@ public sealed partial class MainWindow
             ? ItemsControl.ItemsControlFromItemContainer(item) as Selector
             : null) ?? FindVisualAncestor<Selector>(element);
 
+    private LauncherThemePack? FindThemeSoundPack(string profileId) => _installedThemePacks.FirstOrDefault(theme =>
+        ReferenceEquals(theme, _activeThemePack) && theme.ButtonSounds.Any(sound => sound.ProfileId == profileId)) ??
+        _installedThemePacks.FirstOrDefault(theme => theme.ButtonSounds.Any(sound => sound.ProfileId == profileId));
+
     private void QueueThemeKeySound(string actionId, Func<bool> didNavigate)
     {
-        if (_appearance.SelectedKeySoundProfileId is not { } profileId || _activeThemePack is not { } theme)
+        if (_appearance.SelectedKeySoundProfileId is not { } profileId || FindThemeSoundPack(profileId) is not { } soundTheme)
             return;
 
         // Navigation may complete after PreviewKeyDown. Only the newest still-current input may speak.
@@ -417,8 +441,8 @@ public sealed partial class MainWindow
             if (_closed || !ReferenceEquals(_pendingThemeKeySound, request))
                 return;
             _pendingThemeKeySound = null;
-            if (ReferenceEquals(_activeThemePack, theme) && _appearance.SelectedKeySoundProfileId == profileId && didNavigate())
-                PlayThemeSound(actionId);
+            if (_appearance.SelectedKeySoundProfileId == profileId && didNavigate())
+                _themeSoundPlayer.Play(FindThemeSoundPack(profileId) ?? soundTheme, profileId, actionId);
         }))
             _pendingThemeKeySound = null;
     }
@@ -543,7 +567,9 @@ public sealed partial class MainWindow
     {
         _pendingThemeKeySound = null;
         if (!_closed && _appearance.SelectedKeySoundProfileId is { } profileId)
-            _themeSoundPlayer.Play(_activeThemePack, profileId, actionId);
+        {
+            _themeSoundPlayer.Play(FindThemeSoundPack(profileId), profileId, actionId);
+        }
     }
 
     private static T? FindVisualAncestor<T>(DependencyObject? start) where T : DependencyObject
@@ -574,6 +600,7 @@ public sealed partial class MainWindow
         await ThemePlayback.HideAsync();
         _launchLoadingScreenOpen = false;
         _returningFromLaunchLoading = false;
+        ApplySettingsRail();
         if (_closed)
             return;
         SetLaunchButtonState(starting: false);

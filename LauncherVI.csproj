@@ -4,6 +4,7 @@
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <UseWinUI>true</UseWinUI>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**</DefaultItemExcludes>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
@@ -36,13 +37,14 @@
           CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0" PrivateAssets="all" />
-    <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
-    <ProjectReference Include="Updates/UpdateHelper/UpdateHelper.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="Updates/UpdateHelper/UpdateHelper.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
   <Target Name="CopyLauncherInfoHostToBuild" AfterTargets="Build">
     <ItemGroup>
-      <LauncherInfoHostFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*" />
+      <LauncherInfoHostFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*"
+                            Exclude="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/**" />
     </ItemGroup>
     <Copy SourceFiles="@(LauncherInfoHostFile)"
           DestinationFiles="@(LauncherInfoHostFile->'$(OutDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
@@ -50,8 +52,12 @@
   </Target>
   <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish">
     <ItemGroup>
-      <LauncherInfoHostPublishFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*" />
+      <LauncherXamlResource Include="$(OutDir)*.xbf;$(OutDir)$(AssemblyName).pri" />
+      <LauncherInfoHostPublishFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*"
+                            Exclude="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/**" />
     </ItemGroup>
+    <Copy SourceFiles="@(LauncherXamlResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(OutDir)LauncherVI.UpdateHelper.exe" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(LauncherInfoHostPublishFile)"
           DestinationFiles="@(LauncherInfoHostPublishFile->'$(PublishDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
