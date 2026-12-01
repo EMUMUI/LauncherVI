@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <UseWinUI>true</UseWinUI>
-    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**;bootstrap/**</DefaultItemExcludes>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
@@ -50,24 +50,34 @@
           DestinationFiles="@(LauncherInfoHostFile->'$(OutDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish">
+  <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish" DependsOnTargets="PublishLauncherUpdateHelper">
     <ItemGroup>
       <LauncherXamlResource Include="$(OutDir)*.xbf;$(OutDir)$(AssemblyName).pri" />
       <LauncherInfoHostPublishFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*"
                             Exclude="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/**" />
     </ItemGroup>
     <Copy SourceFiles="@(LauncherXamlResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(OutDir)LauncherVI.UpdateHelper.exe" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(PublishDir)%(RelativePath)')" SkipUnchangedFiles="true" />
+    <ReadLinesFromFile File="$(PublishDir)LauncherVI.UpdateHelper.files">
+      <Output TaskParameter="Lines" ItemName="_RequiredHelperFile" />
+    </ReadLinesFromFile>
+    <Error Condition="!Exists('$(PublishDir)%(_RequiredHelperFile.Identity)')" Text="Shared updater dependency missing from publish output: %(_RequiredHelperFile.Identity)" />
     <Copy SourceFiles="@(LauncherInfoHostPublishFile)"
           DestinationFiles="@(LauncherInfoHostPublishFile->'$(PublishDir)info-host/%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishLauncherUpdateHelper" AfterTargets="Build">
     <MSBuild Projects="$(MSBuildThisFileDirectory)Updates/UpdateHelper/UpdateHelper.csproj"
-             Targets="Publish"
-             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;UpdateTrustConfigurationFile=$(UpdateTrustConfigurationFile);PublishDir=$(MSBuildThisFileDirectory)Updates/UpdateHelper/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)Updates/UpdateHelper/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/LauncherVI.UpdateHelper.exe"
-          DestinationFolder="$(OutDir)"
-          SkipUnchangedFiles="true" />
+             Targets="GetLauncherHelperPayload" RemoveProperties="OutDir;PublishDir"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;UpdateTrustConfigurationFile=$(UpdateTrustConfigurationFile)">
+      <Output TaskParameter="TargetOutputs" ItemName="_LauncherHelperPayload" />
+    </MSBuild>
+    <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(OutDir)%(RelativePath)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <PropertyGroup>
+      <LauncherBuildPowerShell Condition="'$(LauncherBuildPowerShell)' == ''">pwsh</LauncherBuildPowerShell>
+    </PropertyGroup>
+    <Exec Command="&quot;$(LauncherBuildPowerShell)&quot; -NoLogo -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)bootstrap\Publish-Host.ps1&quot; -PublishDir &quot;$([MSBuild]::NormalizePath('$(PublishDir)', '.'))/.&quot; -OriginalHost &quot;$([MSBuild]::NormalizePath('$(OutDir)', 'LauncherVI.exe'))&quot; -WorkDir &quot;$([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'native-host'))&quot;" />
   </Target>
 </Project>

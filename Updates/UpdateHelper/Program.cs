@@ -10,25 +10,58 @@ if (args.Length != 6 || args[0] != "--request" || args[2] != "--parent-pid" || a
     || !int.TryParse(args[3], out int parentPid) || parentPid <= 0 || !long.TryParse(args[5], out long parentTicks) || parentTicks <= 0)
     return 64;
 
+string requestFile;
+string? transaction = null;
+string? transactionRoot = null;
+string? staging = null;
+string? stagingRoot = null;
+FileStream? transactionLock = null;
+FileStream? stagingLock = null;
+int exitCode;
 try
 {
-    string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ramirinko", "LauncherVI", "Updates");
-    UpdateInstallTransaction.EnsureNoReparsePoints(root);
-    string requestFile = Path.GetFullPath(args[1]);
-    string transactions = Path.GetFullPath(Path.Combine(root, "transactions")) + Path.DirectorySeparatorChar;
-    if (!requestFile.StartsWith(transactions, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(requestFile) != "request.dpapi") return 64;
+    requestFile = Path.GetFullPath(args[1]);
+    if (Path.GetFileName(requestFile) != "request.dpapi") return 64;
+    transaction = Path.GetDirectoryName(requestFile);
+    if (transaction is null || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(transaction), @"\Atx-[0-9a-f]{32}\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 64;
+    transactionRoot = Path.GetDirectoryName(transaction);
+    if (transactionRoot is null || Path.GetFileName(transactionRoot) != "transactions") return 64;
+    string? runtimeRootFromRequest = Path.GetDirectoryName(transactionRoot);
+    if (runtimeRootFromRequest is null || Path.GetFileName(runtimeRootFromRequest) != ".launchervi-update-runtime") return 64;
+    UpdateInstallTransaction.EnsureNoReparsePoints(runtimeRootFromRequest);
+    UpdateInstallTransaction.EnsureNoReparsePoints(transactionRoot);
+    UpdateInstallTransaction.EnsureNoReparsePoints(transaction);
     UpdateInstallTransaction.EnsureNoReparsePoints(requestFile);
+    transactionLock = UpdateHelperStaging.OpenActiveLock(transaction);
+    UpdateHelperStaging.CleanupStale(Path.Combine(runtimeRootFromRequest, "staging"), "helper-", TimeSpan.FromMinutes(10));
+    UpdateHelperStaging.CleanupStale(transactionRoot, "tx-", TimeSpan.FromMinutes(10));
+
     byte[] protectedBytes = await File.ReadAllBytesAsync(requestFile);
     UpdateHelperRequest handoff = UpdateHelperProtocol.Unprotect(protectedBytes);
-    if (handoff.ParentPid != parentPid.ToString(System.Globalization.CultureInfo.InvariantCulture)
-        || handoff.ParentStartUtcTicks != parentTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)) return 64;
+    string install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(handoff.InstallDirectory));
+    string runtimeRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(UpdateHelperStaging.GetRuntimeRoot(install)));
+    if (!StringComparer.OrdinalIgnoreCase.Equals(runtimeRoot, runtimeRootFromRequest)) return 64;
+    string expectedTransactionRoot = Path.Combine(runtimeRoot, "transactions");
+    if (!StringComparer.OrdinalIgnoreCase.Equals(expectedTransactionRoot, transactionRoot)) return 64;
+    string stagingProcessPath = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the update helper executable.");
+    stagingProcessPath = Path.GetFullPath(stagingProcessPath);
+    if (Path.GetFileName(stagingProcessPath) != UpdateHelperStaging.HelperExecutableFileName) return 64;
+    staging = Path.GetDirectoryName(stagingProcessPath);
+    if (staging is null || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(staging), @"\Ahelper-[0-9a-f]{32}\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 64;
+    stagingRoot = Path.GetDirectoryName(staging);
+    if (stagingRoot is null || Path.GetFileName(stagingRoot) != "staging") return 64;
+    if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(stagingRoot), runtimeRoot)) return 64;
+    UpdateInstallTransaction.EnsureNoReparsePoints(stagingProcessPath);
+    UpdateInstallTransaction.EnsureNoReparsePoints(staging);
+    stagingLock = UpdateHelperStaging.OpenActiveLock(staging);
 
-    string transaction = Path.GetDirectoryName(requestFile)!;
-    string package = Path.Combine(transaction, handoff.PackageFile);
-    if (Path.GetFileName(package) != handoff.PackageFile) return 64;
-    string install = Path.GetFullPath(handoff.InstallDirectory);
+    string package = Path.GetFullPath(Path.Combine(transaction, handoff.PackageFile));
+    string transactionPrefix = transaction + Path.DirectorySeparatorChar;
+    if (!package.StartsWith(transactionPrefix, StringComparison.OrdinalIgnoreCase)
+        || Path.GetFileName(package) != handoff.PackageFile) return 64;
     string parentExecutable = Path.Combine(install, "LauncherVI.exe");
-    if (!File.Exists(parentExecutable) || Path.GetFileName(install).Length == 0) return 64;
+    if (!Directory.Exists(install) || !File.Exists(parentExecutable)) return 64;
+    UpdateInstallTransaction.EnsureNoReparsePoints(install);
     UpdateInstallTransaction.EnsureNoReparsePoints(parentExecutable);
     using (Process parent = Process.GetProcessById(parentPid))
     {
@@ -58,15 +91,24 @@ try
 
     await UpdateInstallTransaction.ApplyZipAsync(release, package, install,
         (directory, token) => ConfirmNewVersionAsync(directory, release.Version, token), CancellationToken.None, preservedFiles);
-    try { Directory.Delete(transaction, recursive: true); } catch (IOException) { }
-    return 0;
+    exitCode = 0;
 }
-catch (OperationCanceledException) { return 70; }
+catch (OperationCanceledException) { exitCode = 70; }
 catch (Exception error)
 {
     Console.Error.WriteLine("Launcher VI update failed; the previous installation was restored when possible: " + error.GetType().Name);
-    return 1;
+    exitCode = 1;
 }
+finally
+{
+    stagingLock?.Dispose();
+    transactionLock?.Dispose();
+    if (transactionRoot is not null && transaction is not null)
+        UpdateHelperStaging.CleanupAfterUse(transactionRoot, transaction, "tx-");
+    if (stagingRoot is not null && staging is not null)
+        UpdateHelperStaging.CleanupAfterUse(stagingRoot, staging, "helper-");
+}
+return exitCode;
 
 static async Task<bool> ConfirmNewVersionAsync(string install, string version, CancellationToken cancellationToken)
 {

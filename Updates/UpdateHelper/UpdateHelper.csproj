@@ -7,11 +7,23 @@
     <RootNamespace>LauncherVI.UpdateHelper</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <!-- Keep the apphost self-contained, but share its loose runtime files with LauncherVI. -->
+    <PublishSingleFile>false</PublishSingleFile>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../LauncherVI.Updates.csproj" /></ItemGroup>
+  <Target Name="GetLauncherHelperPayload" DependsOnTargets="Build;ComputeFilesToPublish" Returns="@(_HelperPayload)">
+    <!-- Use the SDK's resolved file set, not a glob over a possibly stale bin/publish directory. -->
+    <ItemGroup>
+      <_HelperRuntime Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' != '.pdb' And '%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never'" />
+      <_HelperPrivate Include="@(_HelperRuntime)" Condition="$([System.String]::Copy('%(_HelperRuntime.RelativePath)').StartsWith('$(AssemblyName).'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)$(AssemblyName).files" Lines="@(_HelperRuntime->'%(RelativePath)')" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+    <ItemGroup>
+      <_HelperPayload Include="@(_HelperPrivate->'%(FullPath)')" />
+      <_HelperPayload Include="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(IntermediateOutputPath)$(AssemblyName).files'))" RelativePath="$(AssemblyName).files" />
+    </ItemGroup>
+  </Target>
 </Project>

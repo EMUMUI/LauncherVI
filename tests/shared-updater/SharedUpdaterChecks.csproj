@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseAppHost>true</UseAppHost>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;../../Updates/UpdateFeedClient.cs;../../Updates/UpdateVersion.cs;../../Updates/UpdateTrustConfiguration.cs;../../Updates/UpdateHealthReporter.cs;../../Updates/UpdateHelperStaging.cs" />
+  </ItemGroup>
+</Project>
