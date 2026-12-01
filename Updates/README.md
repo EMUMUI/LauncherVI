@@ -8,6 +8,8 @@
 4. 宿主把 ExportSignedManifest() 的字节、release.FeedUri、已下载 ZIP 路径传给**从安装目录外运行**的受信任更新辅助进程；辅助进程使用相同内置公钥、源与通道，调用 VerifyConfiguredEnvelope(bytes, feedUri)。主进程及 info-host 等占用安装目录的进程应先退出。辅助进程调用 ApplyZipAsync(release, zipPath, installDirectory, installedVersion, confirmNewVersionStartedAsync, ct)。参数 installedVersion 必须由可信宿主从原安装确定，不能由远端提供。
 5. 回调须启动新 exe，等待宿主自定义的有界健康握手（不要仅用 Process.Start 成功判断）。失败、异常或取消时，回调须先停止新进程并等待其释放 Windows 文件句柄，再返回 false 或抛出。事务返回旧版备份路径；不要在首次握手后立刻删除。若回滚被文件占用阻止，错误中保留原版目录；关闭占用进程后由运维恢复。仅对专用应用目录使用；账号、设置和用户数据不得存放在被替换的目录。
 
-当前不接 UI、不实现辅助进程/健康握手，不声称突然断电时自动恢复：两次目录移动之间可能短暂无安装目录，原版备份保留供恢复。测试通过隔离目录和模拟下载/健康握手验证故障路径，不启动真实 Launcher。用 .NET 9 SDK 运行：dotnet run --project test/UpdateChecks.csproj -- <项目内专用临时目录>。
+更新助手已接入设置页更新流程。发行包内只交付其 apphost、托管入口、依赖描述和 `LauncherVI.UpdateHelper.files`；.NET 文件与主程序位于同一目录。更新前按构建生成的清单把助手运行环境复制到安装目录以外的独立位置，不从远端另下助手。临时空间不足时停止，不先退出或删除当前安装。启动器健康确认和回滚逻辑保持独立于新包。仍不承诺停电时无缝恢复：目录切换之间存在很短的无安装目录窗口，旧版本备份保留以便恢复。
+
+专项验证：在 Windows 上对刚发布的 x64 包运行 `tests/shared-updater/Run-Checks.ps1 -Dist <包目录>`（不打开 Launcher UI）。原有更新清单/签名测试仍可用 .NET 9 SDK 运行 `dotnet run --project Updates/test/UpdateChecks.csproj -- <项目内专用临时目录>`。
 
 通过 127.0.0.1:7890 查阅 [Velopack](https://github.com/velopack/velopack) 的安装、更新和重启边界，并参考本机 Dafeiyu-Go 的 UpdateMetadataReader、UpdateSupport、InstallerUpdateService。未引入 Velopack 包，也未复用 Dafeiyu-Go 的未签名回退路径。

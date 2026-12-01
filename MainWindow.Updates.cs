@@ -18,6 +18,7 @@ public sealed partial class MainWindow
 
     private void InitializeUpdateSupport()
     {
+        _ = ReclaimPreviousUpdateFilesAsync(_lifetime.Token);
         try
         {
             if (!UpdateTrustConfiguration.Compiled.IsConfigured)
@@ -33,6 +34,17 @@ public sealed partial class MainWindow
         {
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed));
         }
+    }
+
+    private static async Task ReclaimPreviousUpdateFilesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Do not contend with the health handshake or make startup wait on disk I/O.
+            await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken).ConfigureAwait(false);
+            UpdateHelperLauncher.CleanupPreviousRuns();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private void DisposeUpdateSupport()

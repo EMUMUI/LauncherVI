@@ -1,10 +1,33 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 
 namespace LauncherVI.Updates;
 
 public static class UpdateHelperLauncher
 {
+    public static void CleanupPreviousRuns()
+    {
+        try
+        {
+            string executable = Environment.ProcessPath ?? string.Empty;
+            if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(executable), "LauncherVI.exe")) return;
+            executable = Path.GetFullPath(executable);
+            string install = Path.GetDirectoryName(executable) ?? string.Empty;
+            UpdateInstallTransaction.EnsureNoReparsePoints(executable);
+            if (!File.Exists(executable) || install.Length == 0) return;
+            string runtimeRoot = UpdateHelperStaging.GetRuntimeRoot(install);
+            string stagingRoot = Path.Combine(runtimeRoot, "staging");
+            string transactionRoot = Path.Combine(runtimeRoot, "transactions");
+            if (!Directory.Exists(runtimeRoot)) return;
+            UpdateInstallTransaction.EnsureNoReparsePoints(runtimeRoot);
+            UpdateHelperStaging.EnsureSameVolume(stagingRoot, transactionRoot);
+            if (Directory.Exists(stagingRoot)) UpdateHelperStaging.CleanupStale(stagingRoot, "helper-", TimeSpan.FromMinutes(1));
+            if (Directory.Exists(transactionRoot)) UpdateHelperStaging.CleanupStale(transactionRoot, "tx-", TimeSpan.FromMinutes(1));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Security.SecurityException)
+        {
+            // Cleanup is best effort; the marker remains for the next startup/update attempt.
+        }
+    }
     public static async Task<Process> LaunchAsync(UpdateRelease release, string verifiedPackagePath, string installedVersion,
         CancellationToken cancellationToken = default)
     {
@@ -18,48 +41,85 @@ public static class UpdateHelperLauncher
         UpdateInstallTransaction.EnsureNoReparsePoints(executable);
         if (!File.Exists(Path.Combine(install, "LauncherVI.exe"))) throw new DirectoryNotFoundException("Dedicated Launcher VI installation was not found.");
 
-        string helperSource = Path.Combine(install, "LauncherVI.UpdateHelper.exe");
-        UpdateInstallTransaction.EnsureNoReparsePoints(helperSource);
-        var helperInfo = new FileInfo(helperSource);
-        if (!helperInfo.Exists || helperInfo.Length is < 1 or > 150_000_000) throw new FileNotFoundException("Self-contained Update Helper is missing from the installation package.", helperSource);
-
         string packageSource = Path.GetFullPath(verifiedPackagePath);
         UpdateInstallTransaction.EnsureNoReparsePoints(packageSource);
-        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ramirinko", "LauncherVI", "Updates");
-        Directory.CreateDirectory(root);
-        UpdateInstallTransaction.EnsureNoReparsePoints(root);
-        await using var helperStream = File.OpenRead(helperSource);
-        string helperHash = Convert.ToHexString(await SHA256.HashDataAsync(helperStream, cancellationToken)).ToLowerInvariant();
-        string helperDirectory = Path.Combine(root, "helpers", helperHash);
-        Directory.CreateDirectory(helperDirectory);
-        string helper = Path.Combine(helperDirectory, "LauncherVI.UpdateHelper.exe");
-        if (!File.Exists(helper)) File.Copy(helperSource, helper, overwrite: false);
+        FileInfo packageInfo = new(packageSource);
+        if (!packageInfo.Exists || packageInfo.Length != release.SizeBytes)
+            throw new InvalidDataException("The verified update package is missing or has an unexpected size.");
+        string runtimeRoot = UpdateHelperStaging.GetRuntimeRoot(install);
+        string stagingRoot = Path.Combine(runtimeRoot, "staging");
+        string transactionRoot = Path.Combine(runtimeRoot, "transactions");
+        Directory.CreateDirectory(runtimeRoot);
+        Directory.CreateDirectory(stagingRoot);
+        Directory.CreateDirectory(transactionRoot);
+        UpdateInstallTransaction.EnsureNoReparsePoints(runtimeRoot);
+        UpdateInstallTransaction.EnsureNoReparsePoints(stagingRoot);
+        UpdateInstallTransaction.EnsureNoReparsePoints(transactionRoot);
+        UpdateHelperStaging.EnsureSameVolume(stagingRoot, transactionRoot);
+        UpdateHelperStaging.CleanupStale(stagingRoot, "helper-", TimeSpan.FromMinutes(10));
+        UpdateHelperStaging.CleanupStale(transactionRoot, "tx-", TimeSpan.FromMinutes(10));
+        UpdateHelperStaging.EnsureAvailableSpace(runtimeRoot,
+            checked(packageInfo.Length + UpdateHelperStaging.FreeSpaceReserveBytes));
 
-        string transaction = Path.Combine(root, "transactions", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(transaction);
-        string package = Path.Combine(transaction, release.PackageFile);
-        File.Copy(packageSource, package, overwrite: false);
-        Process parent = Process.GetCurrentProcess();
-        var request = new UpdateHelperRequest(1, install, installedVersion, release.FeedUri.AbsoluteUri,
-            Convert.ToBase64String(release.ExportSignedManifest()), release.PackageFile,
-            parent.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            parent.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        string requestPath = Path.Combine(transaction, "request.dpapi");
-        byte[] protectedRequest = UpdateHelperProtocol.Protect(request);
-        await using (var output = new FileStream(requestPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        UpdateHelperStaging? staged = null;
+        string? transaction = null;
+        try
         {
-            await output.WriteAsync(protectedRequest, cancellationToken);
-            await output.FlushAsync(cancellationToken);
+            staged = await UpdateHelperStaging.CreateAsync(install, stagingRoot, packageInfo.Length, cancellationToken);
+            transaction = UpdateHelperStaging.CreateUniqueDirectory(transactionRoot, "tx-");
+            using (UpdateHelperStaging.CreateActiveLockFile(transaction))
+            {
+                string package = Path.Combine(transaction, release.PackageFile);
+                if (!StringComparer.Ordinal.Equals(Path.GetFileName(package), release.PackageFile))
+                    throw new InvalidDataException("The trusted package filename is unsafe.");
+                await CopyFileAsync(packageSource, package, cancellationToken);
+
+                Process parent = Process.GetCurrentProcess();
+                var request = new UpdateHelperRequest(1, install, installedVersion, release.FeedUri.AbsoluteUri,
+                    Convert.ToBase64String(release.ExportSignedManifest()), release.PackageFile,
+                    parent.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    parent.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                string requestPath = Path.Combine(transaction, "request.dpapi");
+                byte[] protectedRequest = UpdateHelperProtocol.Protect(request);
+                await using (var output = new FileStream(requestPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    await output.WriteAsync(protectedRequest, cancellationToken);
+                    await output.FlushAsync(cancellationToken);
+                }
+
+                var start = new ProcessStartInfo(staged.HelperExecutablePath)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = staged.DirectoryPath,
+                    CreateNoWindow = true,
+                };
+                start.ArgumentList.Add("--request"); start.ArgumentList.Add(requestPath);
+                start.ArgumentList.Add("--parent-pid"); start.ArgumentList.Add(request.ParentPid);
+                start.ArgumentList.Add("--parent-start-utc-ticks"); start.ArgumentList.Add(request.ParentStartUtcTicks);
+                return Process.Start(start) ?? throw new InvalidOperationException("Update Helper did not start.");
+            }
         }
-        var start = new ProcessStartInfo(helper) { UseShellExecute = false, WorkingDirectory = root, CreateNoWindow = true };
-        start.ArgumentList.Add("--request"); start.ArgumentList.Add(requestPath);
-        start.ArgumentList.Add("--parent-pid"); start.ArgumentList.Add(request.ParentPid);
-        start.ArgumentList.Add("--parent-start-utc-ticks"); start.ArgumentList.Add(request.ParentStartUtcTicks);
-        try { return Process.Start(start) ?? throw new InvalidOperationException("Update Helper did not start."); }
         catch
         {
-            try { Directory.Delete(transaction, recursive: true); } catch (IOException) { }
+            if (transaction is not null) UpdateHelperStaging.CleanupAfterUse(transactionRoot, transaction, "tx-");
+            if (staged is not null) UpdateHelperStaging.CleanupAfterUse(stagingRoot, staged.DirectoryPath, "helper-");
             throw;
         }
+    }
+
+    private static async Task CopyFileAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken)
+    {
+        await using FileStream source = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream destination = new(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, FileOptions.Asynchronous | FileOptions.WriteThrough);
+        byte[] buffer = new byte[131072];
+        long copied = 0;
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken)) != 0)
+        {
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            copied = checked(copied + read);
+        }
+        await destination.FlushAsync(cancellationToken);
+        if (copied != source.Length) throw new IOException("The verified update package changed while it was being staged.");
     }
 }
