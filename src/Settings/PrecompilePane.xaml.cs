@@ -19,18 +19,8 @@ public sealed partial class PrecompilePane : UserControl
 {
     private Storyboard? _entranceStoryboard;
 
-    private static readonly (string Key, string Value)[] Modes =
-    [
-        ("precompileModeAuto", "auto"),
-        ("precompileModeFull", "full"),
-        ("precompileModeFast", "fast"),
-    ];
-
-    private static readonly (string Key, string Value)[] CacheModes =
-    [
-        ("precompileCacheShared", "shared"),
-        ("precompileCachePerPort", "perPort"),
-    ];
+    private static readonly (string Key, string Value)[] Modes = LauncherOptionSets.PrecompileModes;
+    private static readonly (string Key, string Value)[] CacheModes = LauncherOptionSets.PrecompileCacheModes;
 
     private Func<string, string> _loc = key => key;
     private bool _loading = true;
@@ -339,10 +329,12 @@ public sealed partial class PrecompilePane : UserControl
             RunStatus.Text = detail.Length > 0 ? $"{progress.Percent}% · {detail}" : _loc("precompileRunning");
         });
 
+        bool completed = false;
         try
         {
             var (ok, error, cacheDir) = await LauncherPrecompile.RunAsync(job, adapter, settings, installed,
                 LauncherRuntime.GameExePath(), _cancellation.Token).ConfigureAwait(true);
+            completed = ok;
             if (ReferenceEquals(_job, job))
             {
                 RunStatus.Text = ok ? string.Format(_loc("precompileDone"), cacheDir) : error;
@@ -368,7 +360,9 @@ public sealed partial class PrecompilePane : UserControl
         {
             if (ReferenceEquals(_job, job))
             {
-                job.Finish();
+                // 取消路径下 Cancel() 已把状态置为 Cancelled，Finish() 会静默返回；
+                // 这里按真实结果收尾，避免任务状态与界面提示不一致。
+                job.Finish(completed ? LauncherJobState.Done : LauncherJobState.Failed);
                 _job = null;
                 _cancellation?.Dispose();
                 _cancellation = null;
