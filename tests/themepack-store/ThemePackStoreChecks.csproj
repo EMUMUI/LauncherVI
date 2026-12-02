@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../LauncherThemePackStore.cs" Link="LauncherThemePackStore.cs" />
+    <Compile Include="../../src/Theme/LauncherThemePackStore.cs" Link="LauncherThemePackStore.cs" />
   </ItemGroup>
 </Project>
