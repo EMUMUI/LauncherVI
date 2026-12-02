@@ -1,12 +1,27 @@
 using System.Text.Json;
 using LauncherVI;
 
+// 入参必须显式检查：直接用 args.Single() 时，漏传参数会抛 "Sequence contains no
+// elements"，传错文件则抛 JSON 解析异常，两者都不告诉使用者正确用法。
+if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
+{
+    Console.Error.WriteLine("Usage: VersionDisplayChecks <path-to-launcher-strings.json>");
+    return 2;
+}
+
+string stringsPath = args[0];
+if (!File.Exists(stringsPath))
+{
+    Console.Error.WriteLine($"launcher-strings.json not found: {stringsPath}");
+    return 2;
+}
+
 if (LauncherBuildInfo.DisplayVersion != "0.1.0-alpha.1")
     throw new InvalidOperationException($"Expected informational display version, got {LauncherBuildInfo.DisplayVersion}.");
 if (LauncherBuildInfo.Version != "0.1.1.0")
     throw new InvalidOperationException($"Expected four-part update version, got {LauncherBuildInfo.Version}.");
 
-using JsonDocument strings = JsonDocument.Parse(await File.ReadAllTextAsync(args.Single()));
+using JsonDocument strings = ParseStrings(stringsPath);
 foreach (string language in new[] { "zh-CN", "en", "ja" })
 {
     if (!strings.RootElement.GetProperty(language).TryGetProperty("aboutVersion", out JsonElement label)
@@ -34,6 +49,21 @@ if (!LauncherProtocol.TryGetActivation(null, new[] { "LauncherVI.exe", "ramirink
     throw new InvalidOperationException("Protocol command-line activation was not recognized.");
 
 Console.WriteLine("PASS: display/update versions stay independent, About labels exist, and protocol routes enforce the allow-list.");
+return 0;
+
+static JsonDocument ParseStrings(string path)
+{
+    try
+    {
+        return JsonDocument.Parse(File.ReadAllText(path));
+    }
+    catch (JsonException error)
+    {
+        throw new InvalidOperationException(
+            $"Expected launcher-strings.json (a JSON object with zh-CN/en/ja/zh-Hant sections), but '{path}' is not valid JSON: {error.Message}",
+            error);
+    }
+}
 
 static void CheckActivation(string value, LauncherProtocolActivation? expected)
 {
