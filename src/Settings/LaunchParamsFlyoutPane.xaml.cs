@@ -1,5 +1,6 @@
 using System.Globalization;
 using LauncherVI.Engine;
+using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -8,6 +9,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Windows.UI;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace LauncherVI;
@@ -21,54 +23,13 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
 {
     private const double PaneWidthValue = 360;
 
-    private static readonly (string Key, string Value)[] Resolutions =
-    [
-        ("launchParamsRes1440", "1440"),
-        ("launchParamsRes1080", "1080"),
-        ("launchParamsRes900", "900"),
-        ("launchParamsRes720", "720"),
-        ("launchParamsResCustom", ""),
-    ];
-
-    private static readonly (string Key, string Value)[] DlssModes =
-    [
-        ("launchParamsDlssQuality", "quality"),
-        ("launchParamsDlssBalanced", "balanced"),
-        ("launchParamsDlssPerformance", "performance"),
-        ("launchParamsDlssOff", "off"),
-    ];
-
-    private static readonly (string Key, string Value)[] FgTypes =
-    [
-        ("launchParamsFgAuto", "auto"),
-        ("launchParamsFgDlss", "dlss"),
-        ("launchParamsFgFsr", "fsr"),
-        ("launchParamsFgOff", "off"),
-    ];
-
-    private static readonly (string Key, string Value)[] RayTracingModes =
-    [
-        ("launchParamsRtOff", "off"),
-        ("launchParamsRtLow", "low"),
-        ("launchParamsRtMedium", "medium"),
-        ("launchParamsRtHigh", "high"),
-        ("launchParamsRtUltra", "ultra"),
-    ];
-
-    private static readonly (string Key, string Value)[] TextureQualityModes =
-    [
-        ("launchParamsTexLow", "low"),
-        ("launchParamsTexMedium", "medium"),
-        ("launchParamsTexHigh", "high"),
-        ("launchParamsTexUltra", "ultra"),
-    ];
-
-    private static readonly (string Key, string Value)[] VSyncModes =
-    [
-        ("launchParamsVSyncOff", "off"),
-        ("launchParamsVSyncOn", "on"),
-        ("launchParamsVSyncAdaptive", "adaptive"),
-    ];
+    // 选项集统一来自 LauncherOptionSets：与 Normalize 白名单、adapters.json 契约同源。
+    private static readonly (string Key, string Value)[] Resolutions = LauncherOptionSets.Resolutions;
+    private static readonly (string Key, string Value)[] DlssModes = LauncherOptionSets.DlssModes;
+    private static readonly (string Key, string Value)[] FgTypes = LauncherOptionSets.FgTypes;
+    private static readonly (string Key, string Value)[] RayTracingModes = LauncherOptionSets.RayTracingModes;
+    private static readonly (string Key, string Value)[] TextureQualityModes = LauncherOptionSets.TextureQualityModes;
+    private static readonly (string Key, string Value)[] VSyncModes = LauncherOptionSets.VSyncModes;
 
     /// <summary>
     /// 帧生成倍率。0 = 关闭，2/3/4 = 多帧生成。
@@ -128,7 +89,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     }
 
     internal void ApplyPalette(Brush surface, Brush line, Brush title, Brush text, Brush muted,
-        Brush accent, Brush accentSoft)
+        Brush accent, Brush accentSoft, Brush accentText)
     {
         // 必须原地改 Color，不能替换 Resources 里的条目：
         // XAML 里的 {StaticResource} 在加载时就把 brush 对象抓走了，
@@ -141,6 +102,15 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         SetBrushColor("FpAccentBrush", accent);
         SetBrushColor("FpAccentSoftBrush", accentSoft);
 
+        // 滑块 / 开关跟随设置页的强调色。设置页用的是 palette.Accent 派生的
+        // DetailAccent 三态 + DetailOnAccent 圆点，这里取同一来源，两处组件颜色才对得上。
+        Color accentColor = (accent as SolidColorBrush)?.Color ?? Colors.Transparent;
+        Color elevated = (surface as SolidColorBrush)?.Color ?? Colors.Transparent;
+        SetBrushColor("FpControlAccent", accent);
+        SetBrushColor("FpControlAccentHover", new SolidColorBrush(LauncherPalette.Mix(accentColor, elevated, 0.10)));
+        SetBrushColor("FpControlAccentPressed", new SolidColorBrush(LauncherPalette.Mix(accentColor, elevated, 0.20)));
+        SetBrushColor("FpControlOnAccent", accentText);
+
         PaneSurface.Background = (Brush)Resources["FpSurfaceBrush"];
         PaneSurface.BorderBrush = (Brush)Resources["FpLineBrush"];
         PaneHeading.Foreground = (Brush)Resources["FpTitleBrush"];
@@ -150,10 +120,26 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         FpsValue.Foreground = (Brush)Resources["FpTextBrush"];
         FramegenHint.Foreground = (Brush)Resources["FpMutedBrush"];
         ApplyHint.Foreground = (Brush)Resources["FpMutedBrush"];
-        ApplyButton.Background = (Brush)Resources["FpAccentSoftBrush"];
-        ApplyButton.Foreground = (Brush)Resources["FpTitleBrush"];
-        ApplyButton.FocusVisualPrimaryBrush = (Brush)Resources["FpAccentBrush"];
-        ApplyButton.FocusVisualSecondaryBrush = (Brush)Resources["FpAccentSoftBrush"];
+
+        // 「完成」按钮：原来是 accentSoft 底 + title 前景，两者在深浅两个主题下都接近同色
+        // （暗色是 #4D283F 底 + #1B1620 字，约 1.6:1），文字几乎读不到。改为实心强调色底
+        // + 调色板算好的 AccentText 前景，与主页启动按钮同一套配色。
+        Color accentTextColor = (accentText as SolidColorBrush)?.Color ?? Colors.White;
+        // 悬停/按下的混色幅度：主页 LaunchButton 用的是 6% / 12%（对深色强调色几乎看不出），
+        // 这里取 22% / 38%，保证在强调色底上有明确的亮度变化，同时不改变色相。
+        Color hoverColor = LauncherPalette.Mix(accentColor, accentTextColor, 0.22);
+        Color pressedColor = LauncherPalette.Mix(accentColor, accentTextColor, 0.38);
+        ApplyButton.Background = (Brush)Resources["FpAccentBrush"];
+        ApplyButton.Foreground = accentText;
+        ApplyButton.FocusVisualPrimaryBrush = (Brush)Resources["FpAccentSoftBrush"];
+        ApplyButton.FocusVisualSecondaryBrush = (Brush)Resources["FpTitleBrush"];
+
+        // 悬停/按下底色交给自定义模板里的 FpApplyHoverBrush / FpApplyPressedBrush，
+        // 由这里的原地改色写入。之所以不用 <Button.Resources> 覆盖 ButtonBackgroundPointerOver：
+        // 默认模板的 VisualState 用的是 {ThemeResource ...}，ThemeResource 只查主题字典、
+        // 不查控件自己的 Resources，写在控件里完全不生效（主页启动按钮就是这种无效写法）。
+        SetBrushColor("FpApplyHoverBrush", new SolidColorBrush(hoverColor));
+        SetBrushColor("FpApplyPressedBrush", new SolidColorBrush(pressedColor));
     }
 
     /// <summary>把资源里的 SolidColorBrush 改成目标颜色（保持对象标识不变）。</summary>

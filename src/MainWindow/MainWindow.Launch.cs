@@ -81,22 +81,31 @@ public sealed partial class MainWindow
             return;
         }
 
-        var installed = LauncherRuntime.InstalledFor(repo);
-        if (installed is null)
-        {
-            SetLaunchHint(_text.Get("launchNotDeployed"));
-            return;
-        }
-
         if (settings.Launch.SingleInstance && _gameProcess is { HasExited: false })
         {
             SetLaunchHint(_text.Get("launchAlreadyRunning"));
             return;
         }
 
+        // 部署与启动共用同一个 in-flight 标志：自动部署可能持续几十秒，
+        // 期间重复点击不能再开一个部署任务。
+        _launchInFlight = true;
+        var installed = LauncherRuntime.InstalledFor(repo);
+        if (installed is null)
+        {
+            // 「仓库」设置分类已移除，用户没有任何页面可以完成部署；再提示「请先去仓库页
+            // 部署」就是死循环。这里直接把部署接在启动按钮后面：能部署就自动部署完再启动。
+            bool deployed = await TryDeployForLaunchAsync(repo, adapter);
+            installed = deployed ? LauncherRuntime.InstalledFor(repo) : null;
+            if (installed is null)
+            {
+                _launchInFlight = false;
+                return;
+            }
+        }
+
         string gameExe = LauncherRuntime.GameExePath();
         string cacheDir = LauncherPrecompile.PortCacheDir(settings, repo);
-        _launchInFlight = true;
         _seriesSRetryAttempted = false;
         _launchCancellation = new CancellationTokenSource();
         CancellationToken token = _launchCancellation.Token;
@@ -233,6 +242,62 @@ public sealed partial class MainWindow
         SetLaunchHint(null);
     }
 
+    /// <summary>
+    /// 启动前的自动部署。设置里的「仓库」分类已移除，仓库选择与部署都由主页承担，
+    /// 因此「未部署」不再是需要用户跳页处理的前置条件，而是启动流程的一部分。
+    /// 返回 false 表示无法继续启动（不可部署、用户取消或部署失败），此时提示已经给出。
+    /// </summary>
+    private async Task<bool> TryDeployForLaunchAsync(string repo, LauncherAdapter adapter)
+    {
+        if (!adapter.Deployable)
+        {
+            SetLaunchHint(adapter.SkipReason.Length > 0
+                ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchDeploySkippedFormat"), adapter.SkipReason)
+                : _text.Get("launchNoDeploySource"));
+            return false;
+        }
+
+        SetLaunchHint(_text.Get("launchDeploying"));
+        _launchCancellation = new CancellationTokenSource();
+        CancellationToken token = _launchCancellation.Token;
+        var job = LauncherRuntime.Jobs.Start("deploy", repo, repo);
+        try
+        {
+            var outcome = await LauncherDeploy.DeployAsync(job, adapter, LauncherRuntime.Catalog, true, token)
+                .ConfigureAwait(true);
+            if (outcome.Ok)
+            {
+                job.Finish(LauncherJobState.Done);
+                SetLaunchHint(_text.Get("launchDeployed"));
+                return true;
+            }
+            job.Finish(LauncherJobState.Failed, null, outcome.Error);
+            SetLaunchHint(string.Format(CultureInfo.CurrentCulture,
+                _text.Get(outcome.Skipped ? "launchDeploySkippedFormat" : "launchDeployFailedFormat"),
+                outcome.Error ?? string.Empty));
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            job.Finish(LauncherJobState.Cancelled);
+            SetLaunchHint(_text.Get("launchCancelled"));
+            return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
+                                          or HttpRequestException or InvalidDataException
+                                          or System.ComponentModel.Win32Exception)
+        {
+            job.Finish(LauncherJobState.Failed, null, error.Message);
+            SetLaunchHint(string.Format(CultureInfo.CurrentCulture, _text.Get("launchDeployFailedFormat"), error.Message));
+            return false;
+        }
+        finally
+        {
+            _launchCancellation?.Dispose();
+            _launchCancellation = null;
+        }
+    }
+
     /// <summary>Cancel a launch that is still in its precompile/startup phase.</summary>
     private void CancelPendingLaunch()
     {
@@ -243,8 +308,10 @@ public sealed partial class MainWindow
     {
         if (LaunchLabel is null)
             return;
-        bool ready = SelectedRepository is { Length: > 0 } repo && LauncherRuntime.InstalledFor(repo) is not null;
-        LaunchLabel.Text = _text.Get(ready ? "launch" : "launchDeployFirst");
+        // 未部署不再等于「先部署」：启动按钮现在会先自动部署再启动，所以按钮文案
+        // 始终是「启动」。没有选中仓库时按钮仍可点击——点击会打开仓库选择面板，
+        // 这是用户唯一的选仓入口，禁用反而把人困住。
+        LaunchLabel.Text = _text.Get("launch");
         AutomationProperties.SetName(LaunchButton, LaunchLabel.Text);
     }
 }

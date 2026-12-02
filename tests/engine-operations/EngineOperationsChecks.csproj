@@ -9,7 +9,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="EngineTestStubs.cs" />
-    <Compile Include="../../Engine/LauncherPaths.cs" Link="LauncherPaths.cs" />
-    <Compile Include="../../Engine/LauncherArchive.cs" Link="LauncherArchive.cs" />
+    <Compile Include="../../src/Engine/LauncherPaths.cs" Link="LauncherPaths.cs" />
+    <Compile Include="../../src/Engine/LauncherArchive.cs" Link="LauncherArchive.cs" />
   </ItemGroup>
 </Project>

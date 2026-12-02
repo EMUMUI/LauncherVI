@@ -395,6 +395,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
             currentRow.DemoStatus.Text = step.Length > 0 ? $"{percent:0}% · {step}" : Get("repositoryDemoStepPreparing");
         });
 
+        // 只有真正部署成功才允许在 finally 里报告「部署完成」。取消 / 失败 / 跳过都走
+        // 各自的提示，否则用户点取消后会同时看到「已取消」和「部署完成」两条矛盾信息。
+        bool deployed = false;
         try
         {
             var outcome = await LauncherDeploy.DeployAsync(job, adapter, LauncherRuntime.Catalog, true, _cancellation.Token)
@@ -404,6 +407,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
             if (outcome.Ok && outcome.Port is { } port)
             {
+                deployed = true;
                 job.SetProgress(100, "完成", port.PortDir);
                 DemoProgressStep.Text = string.Format(Get("repositoryDeployDone"), port.Version);
                 currentRow.DemoStatus.Text = string.Format(Get("repositoryInstalledFormat"), port.Version);
@@ -438,14 +442,17 @@ public sealed partial class LauncherRepositoryPane : UserControl
         {
             if (ReferenceEquals(_job, job))
             {
-                job.Finish();
+                // Cancel() 已把状态置为 Cancelled，Finish() 此时会静默返回，因此必须按
+                // 实际结果给出状态，而不是无条件走 Done。
+                job.Finish(deployed ? LauncherJobState.Done : LauncherJobState.Failed);
                 _job = null;
                 _cancellation?.Dispose();
                 _cancellation = null;
                 DemoCancelButton.Visibility = Visibility.Collapsed;
                 currentRow.InstallButton.IsEnabled = true;
                 BuildRepositoryRows();
-                ShowActionNotice("repositoryDeployRecorded");
+                if (deployed)
+                    ShowActionNotice("repositoryDeployRecorded");
             }
         }
     }

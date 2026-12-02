@@ -14,6 +14,31 @@
         <SolidColorBrush x:Key="FpMutedBrush" Color="Transparent" />
         <SolidColorBrush x:Key="FpAccentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="FpAccentSoftBrush" Color="Transparent" />
+        <!-- 「完成」按钮的悬停/按下底色：由 ApplyPalette 写入，供自定义模板的 VisualState 使用。 -->
+        <SolidColorBrush x:Key="FpApplyHoverBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="FpApplyPressedBrush" Color="Transparent" />
+        <!-- 滑块与开关的模板颜色：与设置页 DetailAccent 同源，由 ApplyPalette 写入，
+             不再回落到系统默认蓝。设置页在 SettingsPane.xaml 的 ContentArea.Resources
+             里做了同样的事，这里补齐浮层缺的那一半。 -->
+        <SolidColorBrush x:Key="FpControlAccent" Color="Transparent" />
+        <SolidColorBrush x:Key="FpControlAccentHover" Color="Transparent" />
+        <SolidColorBrush x:Key="FpControlAccentPressed" Color="Transparent" />
+        <SolidColorBrush x:Key="FpControlOnAccent" Color="Transparent" />
+        <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="FpControlAccent" />
+        <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="FpControlAccentHover" />
+        <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="FpControlAccentPressed" />
+        <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="FpControlAccent" />
+        <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="FpControlAccentHover" />
+        <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="FpControlAccentPressed" />
+        <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="FpControlOnAccent" />
+        <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="FpControlOnAccent" />
+        <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="FpControlOnAccent" />
+        <StaticResource x:Key="SliderThumbBackground" ResourceKey="FpControlAccent" />
+        <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="FpControlAccentHover" />
+        <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="FpControlAccentPressed" />
+        <StaticResource x:Key="SliderTrackValueFill" ResourceKey="FpControlAccent" />
+        <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="FpControlAccentHover" />
+        <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="FpControlAccentPressed" />
         <Style x:Key="FpLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -173,13 +198,65 @@
                 <!-- 底部：立即应用 + 说明 -->
                 <StackPanel Grid.Row="2" Spacing="8">
                     <TextBlock x:Name="ApplyHint" Style="{StaticResource FpHintStyle}" />
+                    <!-- 悬停/按下态必须显式接管：WinUI 默认 Button 模板会套用系统
+                         ButtonBackgroundPointerOver（浅色主题下是白色），把这里设的实心
+                         强调色盖掉，于是鼠标移上去整个按钮变白、文字也随之看不清。
+                         这里先声明画刷对象，真实颜色由 ApplyPalette 原地写入——
+                         与主页 LaunchButton 的处理方式一致（StaticResource 只解析一次，
+                         换字典条目不会生效）。 -->
+                    <!-- 悬停/按下态必须由模板自己决定：WinUI 默认 Button 模板在 VisualState 里用
+                         {ThemeResource ButtonBackgroundPointerOver} 取色，而 ThemeResource 只查
+                         主题字典、不查控件自己的 Resources，写在 <Button.Resources> 里无效——
+                         这就是「鼠标移上去整个按钮变白」的根因（主页启动按钮也有同样的问题）。
+                         这里给按钮一个自带 VisualState 的模板，三态背景直接绑定浮层画刷。 -->
                     <Button x:Name="ApplyButton" MinHeight="38" HorizontalAlignment="Stretch"
                             CornerRadius="6" BorderThickness="0" FontSize="13"
-                            Background="{StaticResource FpAccentSoftBrush}"
+                            Background="{StaticResource FpAccentBrush}"
                             Foreground="{StaticResource FpTitleBrush}"
                             FocusVisualPrimaryBrush="{StaticResource FpAccentBrush}"
                             FocusVisualSecondaryBrush="{StaticResource FpAccentSoftBrush}"
-                            AutomationProperties.AutomationId="ParamsApplyButton" Click="ApplyButton_Click" />
+                            AutomationProperties.AutomationId="ParamsApplyButton" Click="ApplyButton_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <ContentPresenter x:Name="ApplyPresenter"
+                                                  Background="{TemplateBinding Background}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  HorizontalContentAlignment="Center"
+                                                  VerticalContentAlignment="Center"
+                                                  Content="{TemplateBinding Content}">
+                                    <ContentPresenter.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.083" />
+                                    </ContentPresenter.BackgroundTransition>
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal" />
+                                            <VisualState x:Name="PointerOver">
+                                                <Storyboard>
+                                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ApplyPresenter"
+                                                                                   Storyboard.TargetProperty="Background">
+                                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource FpApplyHoverBrush}" />
+                                                    </ObjectAnimationUsingKeyFrames>
+                                                </Storyboard>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <Storyboard>
+                                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ApplyPresenter"
+                                                                                   Storyboard.TargetProperty="Background">
+                                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource FpApplyPressedBrush}" />
+                                                    </ObjectAnimationUsingKeyFrames>
+                                                </Storyboard>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled" />
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                </ContentPresenter>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>

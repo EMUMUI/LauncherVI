@@ -15,7 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Checks.cs.in" />
-    <Compile Include="../../LauncherBuildInfo.cs" Link="LauncherBuildInfo.cs" />
-    <Compile Include="../../LauncherProtocol.cs" Link="LauncherProtocol.cs" />
+    <Compile Include="../../src/Shared/LauncherBuildInfo.cs" Link="LauncherBuildInfo.cs" />
+    <Compile Include="../../src/Shared/LauncherProtocol.cs" Link="LauncherProtocol.cs" />
   </ItemGroup>
 </Project>
