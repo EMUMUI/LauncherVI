@@ -36,11 +36,21 @@ public sealed partial class SettingsPane : UserControl
     private bool _focusDetailAfterTransition;
     private bool _appearanceReady;
     private int _animationGeneration;
+    // 最近一次应用静态文案时使用的词表。文案只在首次打开或词表变化（语言切换）时重设，
+    // 后续 Open() 跳过这几百次属性赋值。用委托相等比较而不是引用比较：MainWindow 传进来的
+    // 是 `_text.Get` 方法组，每次转换都会新建委托实例，但 Equals 比较的是目标对象 + 方法。
+    private Func<string, string>? _categoryTextSource;
+    // 已经执行过内容填充的打开代次，避免延后队列与动画完成回调重复填充。
+    private int _openContentGeneration = -1;
     private int _selectedIndex = -1;
     private int _lastCategoryIndex;
     private Storyboard? _activeStoryboard;
     private Storyboard? _pageStoryboard;
     private Storyboard? _scaleFieldStoryboard;
+    private Storyboard? _aboutStoryboard;
+    private Storyboard? _accountStoryboard;
+    private Storyboard? _emptyStoryboard;
+    private Storyboard? _appearanceStoryboard;
     private Storyboard? _selectionStoryboard;
     private bool _scaleFieldShown;
     private string? _nickname;
@@ -70,28 +80,19 @@ public sealed partial class SettingsPane : UserControl
         InitializeComponent();
         DashboardCardsSettingsControl.OptionsChanged += (_, args) => DashboardCardsChanged?.Invoke(this, args);
         // Order mirrors the visual order in SettingsPane.xaml, grouped as
-        // basics / game / deploy / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
+        // basics / game / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
         // so the Up/Down and Tab order never disagrees with what the user sees.
-        _categories = [GeneralButton, AccountButton, ConnectionButton,
-            RepositoriesButton, GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton,
-            UpdatesButton, SourceBuildButton,
-            PersonalizationButton, AboutButton];
-        _categoryMarkers = [GeneralMarker, AccountMarker, ConnectionMarker,
-            RepositoriesMarker, GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker,
-            UpdatesMarker, SourceBuildMarker,
-            PersonalizationMarker, AboutMarker];
-        _categoryIcons = [GeneralIcon, AccountIcon, ConnectionIcon,
-            RepositoriesIcon, GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon,
-            UpdatesIcon, SourceBuildIcon,
-            PersonalizationIcon, AboutIcon];
-        _categoryTexts = [GeneralText, AccountText, ConnectionText,
-            RepositoriesText, GameDirectoryText, LaunchParamsText, SavesText, PrecompileText,
-            UpdatesText, SourceBuildText,
-            PersonalizationText, AboutText];
-        _categoryChevrons = [GeneralChevron, AccountChevron, ConnectionChevron,
-            RepositoriesChevron, GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron,
-            UpdatesChevron, SourceBuildChevron,
-            PersonalizationChevron, AboutChevron];
+        // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
+        _categories = [GeneralButton, AccountButton, PersonalizationButton, ConnectionButton,
+            GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton, UpdatesButton, AboutButton];
+        _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, ConnectionMarker,
+            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker, UpdatesMarker, AboutMarker];
+        _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, ConnectionIcon,
+            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon, UpdatesIcon, AboutIcon];
+        _categoryTexts = [GeneralText, AccountText, PersonalizationText, ConnectionText,
+            GameDirectoryText, LaunchParamsText, SavesText, PrecompileText, UpdatesText, AboutText];
+        _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, ConnectionChevron,
+            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron, UpdatesChevron, AboutChevron];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
         _focusFrost.Attach(BackButton);
@@ -115,11 +116,13 @@ public sealed partial class SettingsPane : UserControl
             ThemeStatusBarScaleSlider, UiScaleModeComboBox, UiScaleNumberBox];
         _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
         // 左侧快捷栏与窗口比例已移到通用页，这里只保留圆角与弹出层检测需要的引用。
+        // 端口更新的控件也在通用页，一并纳入 Tab 顺序与圆角处理。
         _generalAppearanceFields = [WindowRatioComboBox, SettingsRailToggle,
-            RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox, RailRepositoryCheckBox, RailGameDirectoryCheckBox,
-            RailLaunchParamsCheckBox, RailSavesCheckBox, RailPrecompileCheckBox, RailUpdatesCheckBox, RailSourceBuildCheckBox,
-            RailPersonalizationCheckBox, RailAboutCheckBox];
-        _generalAppearanceCards = [SettingsRailCard, WindowRatioCard];
+            RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox, RailGameDirectoryCheckBox,
+            RailLaunchParamsCheckBox, RailSavesCheckBox, RailPrecompileCheckBox,
+            RailPersonalizationCheckBox, RailAboutCheckBox,
+            PortAutoCheckToggle, PortAutoApplyToggle, PortIntervalComboBox, PortCheckNowButton, PortUpdateAllButton];
+        _generalAppearanceCards = [SettingsRailCard, WindowRatioCard, PortUpdateOptionsCard, PortUpdateListCard];
         _sliderRepeatTimer = DispatcherQueue.CreateTimer();
         _sliderRepeatTimer.Interval = TimeSpan.FromMilliseconds(50);
         _sliderRepeatTimer.Tick += (_, _) =>
@@ -133,6 +136,8 @@ public sealed partial class SettingsPane : UserControl
         ThemeStatusBarScaleSlider.LostFocus += (_, _) => StopSliderRepeatSound();
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
+        // 构造函数里 _text 还是恒等占位，先按占位词表填一遍避免控件空白；
+        // 首次 Open / ApplyAppearance 时词表不同，会再重设一次真实文案。
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
@@ -202,7 +207,6 @@ public sealed partial class SettingsPane : UserControl
         GameDirectoryControl.ApplyLocalization(text);
         LaunchParamsControl.ApplyLocalization(text);
         PrecompileControl.ApplyLocalization(text);
-        SourceBuildControl.ApplyLocalization(text);
         ApplyPortUpdateLocalization();
         SetPaletteResources(palette, highContrast);
         ApplyConnectionPalette();
@@ -216,9 +220,6 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         PrecompileControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
-            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
-            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
-        SourceBuildControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
@@ -249,6 +250,7 @@ public sealed partial class SettingsPane : UserControl
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
         DetailPane.BorderBrush = (Brush)Resources["LineBrush"];
         _focusFrost.UpdateTheme(palette, highContrast, _reduceMotion);
+        // 语言 / 调色板变化时文案必须重设，这里显式标记为已应用。
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
@@ -437,9 +439,14 @@ public sealed partial class SettingsPane : UserControl
             _selectedIndex = -1;
         else
             _lastCategoryIndex = _selectedIndex;
+        // ── 第一段：只做零 IO、零重建的轻量赋值，让面板立刻可见并开始滑入。
+        // 内容填充（分类页 Refresh、列表重建、响应式布局）放到第二段，否则用户
+        // 点开设置后要等整棵内容填完才看到面板，表现为「点了没反应，1~2 秒后突然出现」。
         PaneHeading.Text = _text("settings");
-        AutomationProperties.SetName(BackButton, _text("close"));
-        SetCategoryText();
+        AutomationProperties.SetName(BackButton, _text(_selectedIndex < 0 ? "close" : "back"));
+        // 词表没变就不重设这几十处静态文案（纯内存但量大，是打开延迟的一部分）。
+        if (!Equals(_categoryTextSource, text))
+            SetCategoryText();
         if (!_updateStateSet)
         {
             _updateStatus = _text("updateSourceNotConfigured");
@@ -449,12 +456,35 @@ public sealed partial class SettingsPane : UserControl
         }
         CategoryHeading.Text = _selectedIndex >= 0 ? _text((string)_categories[_selectedIndex].Tag) : string.Empty;
         DetailPane.Visibility = _selectedIndex >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        // 先只切可见性，让正确的分类页立刻出现（内容在第二段填充）。
+        UpdateCategoryVisibility();
+        // 响应式布局只做尺寸计算与属性赋值（无 IO、无集合重建），留在第一段
+        // 保证滑入距离用的是真实面板宽度。
+        UpdateResponsiveLayout();
+        if (!wasVisible) { Visibility = Visibility.Visible; OverlayRoot.Opacity = 0; PaneTranslation.X = -PaneWidth; }
+        int generation = _animationGeneration;
+        Animate(true, generation);
+        Opened?.Invoke(this, EventArgs.Empty);
+        // ── 第二段：滑入动画已经开始，再把内容填进队列末尾。
+        // 用 _animationGeneration 做代次校验，快速开关时旧回调不会写坏新状态。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => ApplyOpenContent(generation));
+    }
+
+    /// <summary>
+    /// 打开设置面板的第二段：填充分类内容、选中态与响应式布局。
+    /// 同一代次只执行一次，重复调用（延后队列 + 动画完成回调）是安全的。
+    /// </summary>
+    private void ApplyOpenContent(int generation)
+    {
+        if (generation != _animationGeneration || !_isOpen || _isClosing)
+            return;
+        if (_openContentGeneration == generation)
+            return;
+        _openContentGeneration = generation;
         UpdateCategoryContent();
         UpdateSelectionVisuals();
         UpdateResponsiveLayout();
-        if (!wasVisible) { Visibility = Visibility.Visible; OverlayRoot.Opacity = 0; PaneTranslation.X = -PaneWidth; }
-        Animate(true, _animationGeneration);
-        Opened?.Invoke(this, EventArgs.Empty);
     }
 
     internal Task DismissForThemePreviewAsync()
@@ -483,8 +513,7 @@ public sealed partial class SettingsPane : UserControl
         RepositorySettingsControl.ApplyLocalization(_text);
         CategoryGroupBasics.Text = _text("settingsGroupBasics");
         CategoryGroupGame.Text = _text("settingsGroupGame");
-        CategoryGroupDeploy.Text = _text("settingsGroupDeploy");
-        CategoryGroupLook.Text = _text("settingsGroupLook");
+        CategoryGroupDeploy.Text = _text("settingsGroupLauncher");
         for (var i = 0; i < _categories.Length; i++)
         {
             var label = _text((string)_categories[i].Tag);
@@ -507,13 +536,10 @@ public sealed partial class SettingsPane : UserControl
         RailGeneralCheckBox.Content = _text("general");
         RailAccountCheckBox.Content = _text("account");
         RailConnectionCheckBox.Content = _text("connection");
-        RailRepositoryCheckBox.Content = _text("repositorySection");
         RailGameDirectoryCheckBox.Content = _text("gameDirectory");
         RailLaunchParamsCheckBox.Content = _text("launchParams");
         RailSavesCheckBox.Content = _text("savesSection");
         RailPrecompileCheckBox.Content = _text("precompile");
-        RailUpdatesCheckBox.Content = _text("updates");
-        RailSourceBuildCheckBox.Content = _text("sourceBuild");
         RailPersonalizationCheckBox.Content = _text("personalization");
         RailAboutCheckBox.Content = _text("about");
         AutomationProperties.SetName(SettingsRailToggle, _text("settingsRailToggle"));
@@ -529,6 +555,7 @@ public sealed partial class SettingsPane : UserControl
         UpdateStatusValue.Text = _updateStatus;
         UpdateAvailableValue.Text = _availableVersion is null ? string.Empty : string.Format(_text("updateAvailableFormat"), _availableVersion);
         RefreshAccountContent();
+        _categoryTextSource = _text;
     }
 
     /// <summary>
@@ -619,10 +646,9 @@ public sealed partial class SettingsPane : UserControl
         }
     }
 
-    private CheckBox[] SettingsRailPageCheckBoxes() => [RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox,
-        RailRepositoryCheckBox, RailGameDirectoryCheckBox, RailLaunchParamsCheckBox, RailSavesCheckBox,
-        RailPrecompileCheckBox, RailUpdatesCheckBox, RailSourceBuildCheckBox,
-        RailPersonalizationCheckBox, RailAboutCheckBox];
+    private CheckBox[] SettingsRailPageCheckBoxes() => [RailGeneralCheckBox, RailAccountCheckBox, RailPersonalizationCheckBox,
+        RailConnectionCheckBox, RailGameDirectoryCheckBox, RailLaunchParamsCheckBox, RailSavesCheckBox,
+        RailPrecompileCheckBox, RailUpdatesCheckBox, RailAboutCheckBox];
 
     private void SettingsRailToggle_Toggled(object sender, RoutedEventArgs args)
     {
@@ -889,9 +915,9 @@ public sealed partial class SettingsPane : UserControl
         index == Array.IndexOf(_categories, PersonalizationButton) ? _appearanceFields.FirstOrDefault(control => control.IsEnabled)
             : index == Array.IndexOf(_categories, AccountButton) ? AccountPreferenceStops().FirstOrDefault() ?? AccountActionButton
             : index == Array.IndexOf(_categories, ConnectionButton) ? ConnectionFocusStops().FirstOrDefault() ?? BackButton
-            : index == Array.IndexOf(_categories, RepositoriesButton) || index == Array.IndexOf(_categories, SavesButton)
+            : index == Array.IndexOf(_categories, SavesButton)
                 ? RepositorySettingsControl.FocusStops().FirstOrDefault() ?? BackButton
-                : index == Array.IndexOf(_categories, UpdatesButton) ? CheckUpdatesButton
+                : index == Array.IndexOf(_categories, AboutButton) ? CheckUpdatesButton
                 : index == Array.IndexOf(_categories, GeneralButton) ? GeneralSettingsFocusStops().FirstOrDefault() ?? BackButton
                 : BackButton;
 
@@ -1069,43 +1095,63 @@ public sealed partial class SettingsPane : UserControl
         FocusControl(_categories[_lastCategoryIndex]);
     }
 
-    private void UpdateCategoryContent()
+    /// <summary>
+    /// 只切换分类页的可见性：纯属性赋值，零 IO、零重建。
+    /// 打开面板的第一段就调用它，让正确的分类页立刻可见，内容稍后由
+    /// <see cref="UpdateCategoryContent"/> 的第二段填充。
+    /// </summary>
+    private void UpdateCategoryVisibility()
     {
-        var account = _selectedIndex == Array.IndexOf(_categories, AccountButton);
-        var personalization = _selectedIndex == Array.IndexOf(_categories, PersonalizationButton);
-        var updates = _selectedIndex == Array.IndexOf(_categories, UpdatesButton);
-        var about = _selectedIndex == Array.IndexOf(_categories, AboutButton);
-        var general = _selectedIndex == Array.IndexOf(_categories, GeneralButton);
-        var connection = _selectedIndex == Array.IndexOf(_categories, ConnectionButton);
-        var repository = _selectedIndex == Array.IndexOf(_categories, RepositoriesButton);
-        var saves = _selectedIndex == Array.IndexOf(_categories, SavesButton);
-        var gameDirectory = _selectedIndex == Array.IndexOf(_categories, GameDirectoryButton);
-        var launchParams = _selectedIndex == Array.IndexOf(_categories, LaunchParamsButton);
-        var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
-        var sourceBuild = _selectedIndex == Array.IndexOf(_categories, SourceBuildButton);
+        bool Is(Button category) => _selectedIndex == Array.IndexOf(_categories, category);
+        bool account = Is(AccountButton);
+        bool general = Is(GeneralButton);
+        bool personalization = Is(PersonalizationButton);
+        bool about = Is(AboutButton);
+        bool connection = Is(ConnectionButton);
+        bool saves = Is(SavesButton);
+        bool gameDirectory = Is(GameDirectoryButton);
+        bool launchParams = Is(LaunchParamsButton);
+        bool precompile = Is(PrecompileButton);
+        bool updates = Is(UpdatesButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
         PersonalizationScrollViewer.Visibility = personalization ? Visibility.Visible : Visibility.Collapsed;
-        UpdatesScrollViewer.Visibility = updates ? Visibility.Visible : Visibility.Collapsed;
         AboutScrollViewer.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
         EmptyContent.Visibility = Visibility.Collapsed;
         ConnectionSettingsControl.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
-        RepositorySettingsControl.Visibility = repository || saves ? Visibility.Visible : Visibility.Collapsed;
+        // 仓库分类已移除，这个控件现在只服务「存档」页。
+        RepositorySettingsControl.Visibility = saves ? Visibility.Visible : Visibility.Collapsed;
         GameDirectoryControl.Visibility = gameDirectory ? Visibility.Visible : Visibility.Collapsed;
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
-        SourceBuildControl.Visibility = sourceBuild ? Visibility.Visible : Visibility.Collapsed;
-        if (repository || saves)
-            RepositorySettingsControl.ShowSection(saves, reduceMotion: true);
+        UpdatesScrollViewer.Visibility = updates ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateCategoryContent()
+    {
+        // 先切换各分类页的可见性（纯属性赋值，零 IO、零重建），再按分类填内容。
+        UpdateCategoryVisibility();
+        var account = _selectedIndex == Array.IndexOf(_categories, AccountButton);
+        var personalization = _selectedIndex == Array.IndexOf(_categories, PersonalizationButton);
+        var about = _selectedIndex == Array.IndexOf(_categories, AboutButton);
+        var general = _selectedIndex == Array.IndexOf(_categories, GeneralButton);
+        var connection = _selectedIndex == Array.IndexOf(_categories, ConnectionButton);
+        var saves = _selectedIndex == Array.IndexOf(_categories, SavesButton);
+        var gameDirectory = _selectedIndex == Array.IndexOf(_categories, GameDirectoryButton);
+        var launchParams = _selectedIndex == Array.IndexOf(_categories, LaunchParamsButton);
+        var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
+        var updates = _selectedIndex == Array.IndexOf(_categories, UpdatesButton);
+
+        // 仓库分类已移除：这个控件只剩「存档」一个入口，永远按存档段显示。
+        if (saves)
+            RepositorySettingsControl.ShowSection(true, _reduceMotion);
         EmptySectionMessage.Text = string.Empty;
         EmptySectionIcon.Glyph = "\uE839";
         if (!connection)
             ConnectionSettingsControl.CancelPendingProbe();
         if (!precompile)
             PrecompileControl.CancelPendingRun();
-        if (!sourceBuild)
-            SourceBuildControl.CancelPendingBuild();
 
         // Keep Stage 2 content settled horizontally so it glides cleanly with the single
         // Cubic Bezier slide without conflicting vertical card bounce.
@@ -1128,10 +1174,7 @@ public sealed partial class SettingsPane : UserControl
         if (personalization)
         {
             PersonalizationScrollViewer.ChangeView(null, 0, null, true);
-            PersonalizationContent.Opacity = 1;
-            PersonalizationTranslation.Y = 0;
-            foreach (var card in _appearanceCards)
-                card.Opacity = 1;
+            AnimateAppearanceCards();
         }
         if (updates)
         {
@@ -1142,31 +1185,120 @@ public sealed partial class SettingsPane : UserControl
         if (about)
         {
             AboutScrollViewer.ChangeView(null, 0, null, true);
-            AboutContent.Opacity = 1;
-            AboutTranslation.Y = 0;
+            AnimateAboutContent();
         }
         if (gameDirectory)
         {
             GameDirectoryControl.Refresh();
-            GameDirectoryControl.AnimateEntrance(reduceMotion: true);
+            GameDirectoryControl.AnimateEntrance(_reduceMotion);
         }
         if (launchParams)
         {
             LaunchParamsControl.Refresh();
-            LaunchParamsControl.AnimateEntrance(reduceMotion: true);
+            LaunchParamsControl.AnimateEntrance(_reduceMotion);
         }
         if (precompile)
         {
             PrecompileControl.Refresh();
-            PrecompileControl.AnimateEntrance(reduceMotion: true);
-        }
-        if (sourceBuild)
-        {
-            SourceBuildControl.Refresh();
-            SourceBuildControl.AnimateEntrance(reduceMotion: true);
+            PrecompileControl.AnimateEntrance(_reduceMotion);
         }
         if (!account && XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), AccountActionButton))
             AccountButton.Focus(FocusState.Programmatic);
+    }
+
+    private void AnimateAccountContent()
+    {
+        _accountStoryboard?.Stop();
+        if (_reduceMotion)
+        {
+            AccountContent.Opacity = 1;
+            AccountTranslation.Y = 0;
+            return;
+        }
+
+        AccountContent.Opacity = 0;
+        AccountTranslation.Y = 10;
+        var storyboard = CreateContentEntrance(AccountContent, AccountTranslation, 230, 290);
+        _accountStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    private void AnimateEmptyContent()
+    {
+        _emptyStoryboard?.Stop();
+        if (_reduceMotion)
+        {
+            EmptyContent.Opacity = 1;
+            EmptyTranslation.Y = 0;
+            return;
+        }
+
+        EmptyContent.Opacity = 0;
+        EmptyTranslation.Y = 8;
+        var storyboard = CreateContentEntrance(EmptyContent, EmptyTranslation, 220, 280);
+        _emptyStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    private static Storyboard CreateContentEntrance(FrameworkElement content, TranslateTransform translation,
+        int fadeMilliseconds, int moveMilliseconds)
+    {
+        var storyboard = new Storyboard();
+        var fade = new DoubleAnimation
+        {
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(fadeMilliseconds),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(fade, content);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        storyboard.Children.Add(fade);
+
+        var move = new DoubleAnimation
+        {
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(moveMilliseconds),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(move, translation);
+        Storyboard.SetTargetProperty(move, "Y");
+        storyboard.Children.Add(move);
+        return storyboard;
+    }
+    private void AnimateAboutContent()
+    {
+        _aboutStoryboard?.Stop();
+        if (_reduceMotion) { AboutContent.Opacity = 1; AboutTranslation.Y = 0; return; }
+        AboutContent.Opacity = 0; AboutTranslation.Y = 12;
+        var storyboard = new Storyboard();
+        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
+        Storyboard.SetTarget(fade, AboutContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
+        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(300), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
+        Storyboard.SetTarget(move, AboutTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
+        _aboutStoryboard = storyboard; storyboard.Begin();
+    }
+    private void AnimateAppearanceCards()
+    {
+        _appearanceStoryboard?.Stop();
+        _appearanceStoryboard = null;
+        if (_reduceMotion) { PersonalizationContent.Opacity = 1; PersonalizationTranslation.Y = 0; foreach (var card in _appearanceCards) card.Opacity = 1; return; }
+        PersonalizationContent.Opacity = 0; PersonalizationTranslation.Y = 12; var storyboard = new Storyboard();
+        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(fade, PersonalizationContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
+        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(move, PersonalizationTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
+        for (var i = 0; i < _appearanceCards.Length; i++) { var card = _appearanceCards[i]; card.Opacity = 0; var cardFade = new DoubleAnimation { To = 1, BeginTime = TimeSpan.FromMilliseconds(55 + i * 42), Duration = TimeSpan.FromMilliseconds(230), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(cardFade, card); Storyboard.SetTargetProperty(cardFade, "Opacity"); storyboard.Children.Add(cardFade); }
+        storyboard.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(_appearanceStoryboard, storyboard))
+                return;
+            _appearanceStoryboard = null;
+            PersonalizationContent.Opacity = 1;
+            PersonalizationTranslation.Y = 0;
+            foreach (var card in _appearanceCards)
+                card.Opacity = 1;
+        };
+        storyboard.Begin();
     }
 
     private void RefreshAccountContent()
@@ -1276,7 +1408,7 @@ public sealed partial class SettingsPane : UserControl
             .Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
         bool repositoryMenuOpen = _selectedIndex >= 0 &&
-            (_selectedIndex == Array.IndexOf(_categories, RepositoriesButton) || _selectedIndex == Array.IndexOf(_categories, SavesButton)) &&
+            _selectedIndex == Array.IndexOf(_categories, SavesButton) &&
             RepositorySettingsControl.IsMenuOpen;
         if (repositoryMenuOpen)
             return;
@@ -1349,8 +1481,7 @@ public sealed partial class SettingsPane : UserControl
             StartSliderRepeatSound(key);
 
         bool generalPage = _selectedIndex == Array.IndexOf(_categories, GeneralButton);
-        bool repositoryPage = ReferenceEquals(_categories[_selectedIndex], RepositoriesButton) ||
-                              ReferenceEquals(_categories[_selectedIndex], SavesButton);
+        bool repositoryPage = ReferenceEquals(_categories[_selectedIndex], SavesButton);
         if (repositoryPage && RepositorySettingsControl.IsMenuOpen)
             return; // The native popup owns arrows, Tab and Escape while open.
         var previewStops = generalPage ? GeneralSettingsFocusStops()
@@ -1417,7 +1548,7 @@ public sealed partial class SettingsPane : UserControl
                     return; // Let the native multi-select list move between tag choices.
             }
             args.Handled = true;
-            if (_selectedIndex == Array.IndexOf(_categories, UpdatesButton) && focused is Button updateButton &&
+            if (_selectedIndex == Array.IndexOf(_categories, AboutButton) && focused is Button updateButton &&
                 (ReferenceEquals(updateButton, CheckUpdatesButton) || ReferenceEquals(updateButton, InstallUpdateButton)))
             {
                 var updateStops = new Control[] { CheckUpdatesButton, InstallUpdateButton }
@@ -1557,7 +1688,7 @@ public sealed partial class SettingsPane : UserControl
         stops.AddRange(_categories.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         if (_selectedIndex == Array.IndexOf(_categories, GeneralButton))
             stops.AddRange(GeneralSettingsFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, RepositoriesButton) || _selectedIndex == Array.IndexOf(_categories, SavesButton))
+        else if (_selectedIndex == Array.IndexOf(_categories, SavesButton))
             stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
             stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
@@ -1571,7 +1702,7 @@ public sealed partial class SettingsPane : UserControl
             if (AccountActionButton.Visibility == Visibility.Visible && AccountActionButton.IsEnabled)
                 stops.Add(AccountActionButton);
         }
-        else if (_selectedIndex == Array.IndexOf(_categories, UpdatesButton))
+        else if (_selectedIndex == Array.IndexOf(_categories, AboutButton))
             stops.AddRange(new Control[] { CheckUpdatesButton, InstallUpdateButton }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
 
         int index = stops.IndexOf(field ?? focused as Control ?? BackButton);
@@ -1710,7 +1841,21 @@ public sealed partial class SettingsPane : UserControl
         {
             PaneTranslation.X = 0;
             OverlayRoot.Opacity = 1;
-            FocusSelectedCategory();
+            // 内容可能还没填：动画路径下第二段早已跑完，直接给焦点；
+            // 减少动画路径下 Animate 是同步走到这里的，必须把填充和焦点一起
+            // 交给队列，否则「先可见再填内容」就退化回在 Open() 里同步填充。
+            if (_openContentGeneration == generation)
+            {
+                FocusSelectedCategory();
+                return;
+            }
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (generation != _animationGeneration || !_isOpen || _isClosing)
+                    return;
+                ApplyOpenContent(generation);
+                FocusSelectedCategory();
+            });
             return;
         }
         PaneTranslation.X = -PaneWidth; PageTranslation.X = 0; DetailPane.Visibility = Visibility.Collapsed; OverlayRoot.Opacity = 0; Visibility = Visibility.Collapsed; _isOpen = false; _isClosing = false; _activeStoryboard = null; Dismissed?.Invoke(this, EventArgs.Empty); _returnFocus?.Focus(FocusState.Programmatic);

@@ -23,19 +23,19 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
 {
     internal const int MinimumUiScale = 75;
     internal const int MaximumUiScale = 125;
-    internal static readonly string[] DefaultPinnedSettingsPages = ["general", "account", "connection", "updates", "personalization", "about"];
+    internal static readonly string[] DefaultPinnedSettingsPages = ["general", "account", "personalization", "connection", "updates", "about"];
 
     /// <summary>
     /// Canonical order of the first-level settings pages: basics / game / deploy / look.
     /// The category menu, the rail list, the rail page check boxes and the keyboard order
     /// all read this one list so a reorder never drifts between them.
+    /// 「repositorySection」已移除（仓库选择回到主页）；「updates」保留，排在「关于」上方。
     /// </summary>
     internal static readonly string[] SettingsRailPageOrder =
     [
-        "general", "account", "connection",
-        "repositorySection", "gameDirectory", "launchParams", "savesSection", "precompile",
-        "updates", "sourceBuild",
-        "personalization", "about",
+        "general", "account", "personalization", "connection",
+        "gameDirectory", "launchParams", "savesSection", "precompile",
+        "updates", "about",
     ];
     internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
@@ -344,3 +344,5 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
         return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
     }
 }
+
+

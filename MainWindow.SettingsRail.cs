@@ -17,16 +17,14 @@ public sealed partial class MainWindow
     [
         ("general", "\uE9E9", ""),
         ("account", "\uE77B", ""),
+        ("personalization", "\uE790", ""),
         ("connection", "\uE839", ""),
-        ("repositorySection", "\uE7B8", "settingsGroupGame"),
         ("gameDirectory", "\uE8B7", "settingsGroupGame"),
         ("launchParams", "\uE9D9", "settingsGroupGame"),
         ("savesSection", "\uE74E", "settingsGroupGame"),
         ("precompile", "\uE945", "settingsGroupGame"),
-        ("updates", "\uE895", "settingsGroupDeploy"),
-        ("sourceBuild", "\uE756", "settingsGroupDeploy"),
-        ("personalization", "\uE790", "settingsGroupLook"),
-        ("about", "\uE946", "settingsGroupLook")
+        ("updates", "\uE895", "settingsGroupLauncher"),
+        ("about", "\uE946", "settingsGroupLauncher")
     ];
 
     private Storyboard? _settingsRailStoryboard;
