@@ -36,7 +36,18 @@ pwsh -File .\server\updates\test\deploy-plan.test.ps1
 
 ## 目录概览
 
-- `LauncherVI.csproj`、`*.xaml`、`*.cs`：桌面客户端。
+- `LauncherVI.csproj`、`launcher-strings.json`、`launcher-defaults.json`、`app.manifest`：桌面端工程与配置源文件（JSON 会被压成 `Resources/compiled/*.gz` 内嵌）。
+- `src/`：桌面客户端源码，按部件分组。
+  - `src/App/`：`App.xaml`、`Program.cs`。
+  - `src/MainWindow/`：主窗口及其分部（首页卡片、快捷入口、账号、通知、主题、更新）。
+  - `src/Settings/`：设置面板、各设置页控件、外观偏好与焦点霜化。
+  - `src/Repository/`：仓库页与仓库选择器。
+  - `src/Connection/`：连接源、代理与路由。
+  - `src/Console/`：应用内日志面板。
+  - `src/Theme/`：主题包、播放、键盘音效与等级徽章。
+  - `src/Engine/`：适配清单、目录、构建与网络等引擎层。
+  - `src/Shared/`：账号客户端、协议、窗口几何等公共部件。
+- `site/`：介绍页的静态资源（`index.html`、`styles.css`、`app.js`）。
 - `InfoHost/`：通知信息窗宿主。
 - `Updates/`：签名更新清单验证和更新辅助程序。
 - `server/`：Launcher 控制台、公开介绍页和只读更新服务。

@@ -22,7 +22,13 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Program.cs" />
+    <!-- The application XAML moved under src/, so it has to be declared explicitly:
+         the SDK only auto-detects ApplicationDefinition for App.xaml at the project root. -->
+    <ApplicationDefinition Include="src/App/App.xaml" />
+    <Page Remove="src/App/App.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="src/App/Program.cs" />
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="InfoHost/**/*.cs" />
     <Compile Remove="Updates/**/*.cs" />
@@ -106,3 +112,4 @@
     <Exec Command="&quot;$(LauncherBuildPowerShell)&quot; -NoLogo -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)bootstrap\Publish-Host.ps1&quot; -PublishDir &quot;$([MSBuild]::NormalizePath('$(PublishDir)', '.'))/.&quot; -OriginalHost &quot;$([MSBuild]::NormalizePath('$(OutDir)', 'LauncherVI.exe'))&quot; -WorkDir &quot;$([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'native-host'))&quot;" />
   </Target>
 </Project>
+
