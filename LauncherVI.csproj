@@ -83,11 +83,13 @@
   </Target>
   <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish" DependsOnTargets="PublishLauncherUpdateHelper">
     <ItemGroup>
-      <LauncherXamlResource Include="$(OutDir)*.xbf;$(OutDir)$(AssemblyName).pri" />
+      <!-- The compiled XAML sits next to its sources under src/, so the publish copy has to
+           mirror that tree instead of flattening everything into the publish root. -->
+      <LauncherXamlResource Include="$(OutDir)**/*.xbf;$(OutDir)$(AssemblyName).pri" />
       <LauncherInfoHostPublishFile Include="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/**/*"
                             Exclude="$(MSBuildThisFileDirectory)InfoHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/publish/**" />
     </ItemGroup>
-    <Copy SourceFiles="@(LauncherXamlResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(LauncherXamlResource)" DestinationFiles="@(LauncherXamlResource->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(PublishDir)%(RelativePath)')" SkipUnchangedFiles="true" />
     <ReadLinesFromFile File="$(PublishDir)LauncherVI.UpdateHelper.files">
       <Output TaskParameter="Lines" ItemName="_RequiredHelperFile" />
