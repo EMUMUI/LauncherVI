@@ -17,6 +17,7 @@ public sealed partial class MainWindow
     private void ApplyDashboardShortcutLocalization()
     {
         string settings = _text.Get("settings");
+        SettingsRailButtonLabel.Text = settings;
         AutomationProperties.SetName(SettingsRailButton, settings);
         ToolTipService.SetToolTip(SettingsRailButton, settings);
     }

@@ -93,6 +93,18 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         SummaryText.Foreground = muted;
         UpdatedText.Foreground = muted;
         BrandFilterLabel.Foreground = muted;
+        foreach (var brandButton in _brandButtons.Values)
+        {
+            brandButton.Resources["ToggleButtonBackgroundChecked"] = accentSoft;
+            brandButton.Resources["ToggleButtonBackgroundCheckedPointerOver"] = accentSoft;
+            brandButton.Resources["ToggleButtonBackgroundCheckedPressed"] = accentSoft;
+            brandButton.Resources["ToggleButtonBorderBrushChecked"] = accent;
+            brandButton.Resources["ToggleButtonBorderBrushCheckedPointerOver"] = accent;
+            brandButton.Resources["ToggleButtonBorderBrushCheckedPressed"] = accent;
+            brandButton.Resources["ToggleButtonForegroundChecked"] = accent;
+            brandButton.Resources["ToggleButtonForegroundCheckedPointerOver"] = accent;
+            brandButton.Resources["ToggleButtonForegroundCheckedPressed"] = accent;
+        }
         foreach (var row in RowsPanel.Children.OfType<LauncherRepositoryPickerRow>())
             row.ApplyPalette(surface, line, text, muted, accent, accentSoft);
     }

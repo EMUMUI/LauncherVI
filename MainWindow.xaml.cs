@@ -22,6 +22,7 @@ namespace LauncherVI;
 public sealed partial class MainWindow : Window
 {
     private readonly List<Control> _spatialControls = new();
+    private readonly LauncherFocusFrost _mainFocusFrost = new();
     private readonly LauncherText _text = new(CultureInfo.CurrentUICulture);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _greetingTimer;
@@ -260,6 +261,8 @@ public sealed partial class MainWindow : Window
         // WinUI already follows the monitor DPI. An explicit percentage replaces
         // that factor rather than multiplying it (125% on a 150% monitor is 125%).
         double scale = _appearance.UiScale is int percent ? percent / 100d : 1d;
+        // Enable crisp pixel snapping at 100% while preserving smooth Viewbox scaling at non-100% ratios.
+        ScaledContent.UseLayoutRounding = Math.Abs(scale - 1d) < 0.001;
         ScaledContent.Width = width / scale;
         ScaledContent.Height = height / scale;
         UpdateLayoutWidth(ScaledContent.Width);
@@ -304,7 +307,7 @@ public sealed partial class MainWindow : Window
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += ContentRoot_Changed;
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
-        LaunchButton.Focus(FocusState.Keyboard);
+        LaunchButton.Focus(FocusState.Programmatic);
         _greetingTimer.Start();
         _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
         _ = StartupStepAsync("configuration", RefreshConfigurationAsync(_lifetime.Token));
@@ -414,6 +417,7 @@ public sealed partial class MainWindow : Window
     {
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
+        RepositoryPickerPanel.Dismiss();
         SetMainInteractive(false);
         PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get);
     }
@@ -432,6 +436,12 @@ public sealed partial class MainWindow : Window
         {
             GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, MoreButton
         });
+        _mainFocusFrost.Attach(GreetingAvatarButton);
+        _mainFocusFrost.Attach(RepositoryPicker.FocusTargetButton);
+        _mainFocusFrost.Attach(SettingsButton);
+        _mainFocusFrost.Attach(LaunchButton, isPrimaryAccent: true);
+        _mainFocusFrost.Attach(MoreButton);
+        _mainFocusFrost.Attach(SettingsRailButton);
         Stage.PreviewKeyDown += SpatialControl_PreviewKeyDown;
         foreach (Control control in _spatialControls)
         {

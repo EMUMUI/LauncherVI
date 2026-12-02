@@ -16,8 +16,12 @@ public sealed partial class SettingsPane : UserControl
     private bool _accountPreferencesReady;
     private bool _accountPreferenceBusy;
     private bool _accountPreferenceLoadPending;
+    private readonly LauncherFocusFrost _focusFrost = new();
     private readonly Button[] _categories;
     private readonly Border[] _categoryMarkers;
+    private readonly FontIcon[] _categoryIcons;
+    private readonly TextBlock[] _categoryTexts;
+    private readonly FontIcon[] _categoryChevrons;
     private readonly Control[] _appearanceFields;
     private readonly Border[] _appearanceCards;
     private readonly Control[] _generalAppearanceFields;
@@ -36,12 +40,7 @@ public sealed partial class SettingsPane : UserControl
     private int _lastCategoryIndex;
     private Storyboard? _activeStoryboard;
     private Storyboard? _pageStoryboard;
-    private Storyboard? _appearanceStoryboard;
     private Storyboard? _scaleFieldStoryboard;
-    private Storyboard? _updatesStoryboard;
-    private Storyboard? _aboutStoryboard;
-    private Storyboard? _accountStoryboard;
-    private Storyboard? _emptyStoryboard;
     private Storyboard? _selectionStoryboard;
     private bool _scaleFieldShown;
     private string? _nickname;
@@ -81,14 +80,32 @@ public sealed partial class SettingsPane : UserControl
             RepositoriesMarker, GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker,
             UpdatesMarker, SourceBuildMarker,
             PersonalizationMarker, AboutMarker];
+        _categoryIcons = [GeneralIcon, AccountIcon, ConnectionIcon,
+            RepositoriesIcon, GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon,
+            UpdatesIcon, SourceBuildIcon,
+            PersonalizationIcon, AboutIcon];
+        _categoryTexts = [GeneralText, AccountText, ConnectionText,
+            RepositoriesText, GameDirectoryText, LaunchParamsText, SavesText, PrecompileText,
+            UpdatesText, SourceBuildText,
+            PersonalizationText, AboutText];
+        _categoryChevrons = [GeneralChevron, AccountChevron, ConnectionChevron,
+            RepositoriesChevron, GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron,
+            UpdatesChevron, SourceBuildChevron,
+            PersonalizationChevron, AboutChevron];
         foreach (var button in _categories)
-        {
-            if (button.Content is Grid { Children: { Count: > 2 } } item && item.Children[2] is TextBlock label)
-            {
-                item.ColumnSpacing = 6;
-                label.FontSize = 12;
-            }
-        }
+            _focusFrost.Attach(button);
+        _focusFrost.Attach(BackButton);
+        _focusFrost.Attach(AccountActionButton);
+        _focusFrost.Attach(OpenAuthorizationButton, isPrimaryAccent: true);
+        _focusFrost.Attach(AccountPreferencesSaveButton);
+        _focusFrost.Attach(CheckUpdatesButton);
+        _focusFrost.Attach(InstallUpdateButton, isPrimaryAccent: true);
+        _focusFrost.Attach(PortCheckNowButton);
+        _focusFrost.Attach(PortUpdateAllButton, isPrimaryAccent: true);
+        _focusFrost.Attach(ThemePackPreviewIntroButton);
+        _focusFrost.Attach(ThemePackPreviewLoadingButton);
+        _focusFrost.Attach(ThemePackInstallButton);
+        _focusFrost.Attach(ThemePackRemoveButton);
         // 个性化页的控件与卡片顺序必须和 SettingsPane.xaml 一致：
         // 主题色 → 外观模式 → 窗口风格 → 材质 → UI 音效 → 主题包 → 界面缩放。
         // Up/Down 与 Tab 都直接读这两个数组，任何一处顺序变化都要同步另一处。
@@ -213,17 +230,25 @@ public sealed partial class SettingsPane : UserControl
         SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
         Color backdropTint = palette.Background;
         Color paneTint = palette.Surface;
+        Color detailTint = LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.25 : 0.65);
         BackdropAcrylic.TintColor = backdropTint;
-        BackdropAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.58 : 0.46;
-        BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.62 : 0.78;
+        BackdropAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.56 : 0.44;
+        BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.60 : 0.74;
         BackdropAcrylic.FallbackColor = highContrast ? palette.Background : LauncherPalette.Mix(palette.Background, palette.Surface, 0.34);
         PaneAcrylic.TintColor = paneTint;
-        PaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.78 : 0.74;
-        PaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.76 : 0.92;
+        PaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.80 : 0.76;
+        PaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.80 : 0.92;
         PaneAcrylic.FallbackColor = highContrast ? palette.Surface : LauncherPalette.Mix(palette.Surface, palette.Background, 0.08);
+        DetailPaneAcrylic.TintColor = detailTint;
+        DetailPaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.88 : 0.86;
+        DetailPaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.92 : 0.95;
+        DetailPaneAcrylic.FallbackColor = highContrast ? palette.Background : detailTint;
         Backdrop.Background = highContrast ? Brush(palette.Background) : BackdropAcrylic;
         NavigationSurface.Background = highContrast ? Brush(palette.Surface) : PaneAcrylic;
+        DetailPane.Background = highContrast ? Brush(palette.Background) : DetailPaneAcrylic;
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
+        DetailPane.BorderBrush = (Brush)Resources["LineBrush"];
+        _focusFrost.UpdateTheme(palette, highContrast, _reduceMotion);
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
@@ -463,8 +488,7 @@ public sealed partial class SettingsPane : UserControl
         for (var i = 0; i < _categories.Length; i++)
         {
             var label = _text((string)_categories[i].Tag);
-            if (_categories[i].Content is Grid item && item.Children.Count > 2 && item.Children[2] is TextBlock textBlock)
-                textBlock.Text = label;
+            _categoryTexts[i].Text = label;
             AutomationProperties.SetName(_categories[i], label);
         }
         AutomationProperties.SetName(BackButton, _text(_selectedIndex < 0 ? "close" : "back"));
@@ -720,8 +744,11 @@ public sealed partial class SettingsPane : UserControl
         foreach (var card in _generalAppearanceCards)
             card.CornerRadius = surface;
         AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = surface;
-        BackButton.CornerRadius = AccountActionButton.CornerRadius = control;
+        BackButton.CornerRadius = AccountActionButton.CornerRadius = OpenAuthorizationButton.CornerRadius =
+            AccountPreferencesSaveButton.CornerRadius = CheckUpdatesButton.CornerRadius = InstallUpdateButton.CornerRadius =
+            PortCheckNowButton.CornerRadius = PortUpdateAllButton.CornerRadius = control;
         HeadingAccent.CornerRadius = new CornerRadius(radius == 0 ? 0 : 2);
+        _focusFrost.SyncAllCornerRadii();
     }
 
     private void SetScaleFieldVisibility(bool show)
@@ -772,17 +799,21 @@ public sealed partial class SettingsPane : UserControl
 
         bool navigationOnly = _selectedIndex < 0;
         double availableWidth = Math.Max(0, ActualWidth);
-        // Choose the navigation width from the window, never from whether a detail is open.
-        double navigationWidth = Math.Min(availableWidth, Math.Clamp(availableWidth - 300, 176, NavigationPaneWidth));
-        double width = navigationOnly ? navigationWidth : availableWidth;
+        // Keep the Stage 1 left drawer at a steady width; Stage 2 glides out from behind it
+        // and fills the full remaining right area seamlessly without a blank trailing margin.
+        double navigationWidth = Math.Min(availableWidth, Math.Clamp(availableWidth - 320, 210, NavigationPaneWidth));
+        double remaining = Math.Max(0, availableWidth - navigationWidth);
         PaneSurface.MaxWidth = availableWidth;
-        PaneSurface.Width = width;
-        NavigationColumn.Width = new GridLength(Math.Max(0, navigationWidth - 1));
-        PaneTranslation.X = Math.Clamp(PaneTranslation.X, -width, 0);
+        PaneSurface.Width = navigationWidth;
+        PaneTranslation.X = Math.Clamp(PaneTranslation.X, -navigationWidth, 0);
+        DetailHost.Margin = new Thickness(navigationWidth, 0, 0, 0);
+        DetailHost.Width = remaining;
+        DetailPane.Width = remaining;
+        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, remaining, Math.Max(0, ActualHeight));
         bool shortPane = ActualHeight is > 0 and < 445;
-        double detailWidth = Math.Max(0, width - navigationWidth - ContentArea.Margin.Left - ContentArea.Margin.Right);
+        double detailWidth = Math.Max(0, remaining - ContentArea.Margin.Left - ContentArea.Margin.Right);
         bool stackCards = !navigationOnly && detailWidth < 450;
-        PaneHeader.Margin = new Thickness(22, 18, 20, shortPane ? 7 : 14);
+        PaneHeader.Margin = new Thickness(16, shortPane ? 10 : 14, 14, shortPane ? 6 : 8);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
         // 通用页的两张外观卡片（左侧快捷栏、窗口比例）沿用同样的内边距与窄屏堆叠规则。
         foreach (var card in _appearanceCards.Concat(_generalAppearanceCards))
@@ -807,7 +838,7 @@ public sealed partial class SettingsPane : UserControl
         Grid.SetRow(ScaleValuePanel, stackCards ? 2 : 1);
     }
     private void Pane_SizeChanged(object sender, SizeChangedEventArgs args) => UpdateResponsiveLayout();
-    private void DetailPane_SizeChanged(object sender, SizeChangedEventArgs args) =>
+    private void DetailHost_SizeChanged(object sender, SizeChangedEventArgs args) =>
         DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
 
     private void CategoryButton_Click(object sender, RoutedEventArgs args)
@@ -943,7 +974,7 @@ public sealed partial class SettingsPane : UserControl
 
     private void AnimatePageTransition(bool show)
     {
-        double offset = Math.Max(0, PaneSurface.Width - NavigationColumn.Width.Value);
+        double offset = DetailWidth;
         PageTranslation.X = show ? -offset : 0;
         DetailPane.Opacity = show ? 0 : 1;
         if (_reduceMotion)
@@ -975,9 +1006,9 @@ public sealed partial class SettingsPane : UserControl
     private Storyboard CreatePageTransitionStoryboard(bool show)
     {
         var storyboard = new Storyboard();
-        double offset = Math.Max(0, PaneSurface.Width - NavigationColumn.Width.Value);
-        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 380 : 300);
-        AddAnimation(DetailPane, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 320 : 250);
+        double offset = DetailWidth;
+        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 360 : 260);
+        AddAnimation(DetailPane, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 260 : 200);
         return storyboard;
 
         void AddAnimation(DependencyObject target, string property, double from, double to, int durationMs)
@@ -992,11 +1023,12 @@ public sealed partial class SettingsPane : UserControl
             {
                 KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(durationMs)),
                 Value = to,
-                // WinUI requires a separate KeySpline for each key frame.
+                // Silky GTA 6 Cubic Bezier slide curve: fast launch with long crisp deceleration on enter,
+                // brisk tuck back behind the parent drawer on exit.
                 KeySpline = new KeySpline
                 {
-                    ControlPoint1 = show ? new(0, 0) : new(0.4, 0),
-                    ControlPoint2 = show ? new(0.2, 1) : new(1, 1)
+                    ControlPoint1 = show ? new(0.16, 1.0) : new(0.40, 0.0),
+                    ControlPoint2 = show ? new(0.30, 1.0) : new(0.20, 1.0)
                 }
             });
             Storyboard.SetTarget(animation, target);
@@ -1065,7 +1097,7 @@ public sealed partial class SettingsPane : UserControl
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
         SourceBuildControl.Visibility = sourceBuild ? Visibility.Visible : Visibility.Collapsed;
         if (repository || saves)
-            RepositorySettingsControl.ShowSection(saves, _reduceMotion);
+            RepositorySettingsControl.ShowSection(saves, reduceMotion: true);
         EmptySectionMessage.Text = string.Empty;
         EmptySectionIcon.Glyph = "\uE839";
         if (!connection)
@@ -1075,167 +1107,66 @@ public sealed partial class SettingsPane : UserControl
         if (!sourceBuild)
             SourceBuildControl.CancelPendingBuild();
 
+        // Keep Stage 2 content settled horizontally so it glides cleanly with the single
+        // Cubic Bezier slide without conflicting vertical card bounce.
         if (account)
         {
             RefreshAccountContent();
-            AnimateAccountContent();
+            AccountContent.Opacity = 1;
+            AccountTranslation.Y = 0;
         }
         if (general)
         {
             GeneralSettingsScrollViewer.ChangeView(null, 0, null, true);
-            DashboardCardsSettingsControl.AnimateEntrance(_reduceMotion);
+            DashboardCardsSettingsControl.AnimateEntrance(reduceMotion: true);
         }
         if (connection)
         {
             ConnectionSettingsControl.RefreshFromRuntime();
-            ConnectionSettingsControl.AnimateEntrance(_reduceMotion);
+            ConnectionSettingsControl.AnimateEntrance(reduceMotion: true);
         }
         if (personalization)
         {
             PersonalizationScrollViewer.ChangeView(null, 0, null, true);
-            AnimateAppearanceCards();
-        }
-        if (updates)
-        {
-            UpdatesScrollViewer.ChangeView(null, 0, null, true);
-            AnimateUpdatesContent();
-        }
-        if (about)
-        {
-            AboutScrollViewer.ChangeView(null, 0, null, true);
-            AnimateAboutContent();
-        }
-        if (gameDirectory)
-        {
-            GameDirectoryControl.Refresh();
-            GameDirectoryControl.AnimateEntrance(_reduceMotion);
-        }
-        if (launchParams)
-        {
-            LaunchParamsControl.Refresh();
-            LaunchParamsControl.AnimateEntrance(_reduceMotion);
-        }
-        if (precompile)
-        {
-            PrecompileControl.Refresh();
-            PrecompileControl.AnimateEntrance(_reduceMotion);
-        }
-        if (sourceBuild)
-        {
-            SourceBuildControl.Refresh();
-            SourceBuildControl.AnimateEntrance(_reduceMotion);
-        }
-        if (!account && XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), AccountActionButton))
-            AccountButton.Focus(FocusState.Programmatic);
-    }
-
-    private void AnimateAccountContent()
-    {
-        _accountStoryboard?.Stop();
-        if (_reduceMotion)
-        {
-            AccountContent.Opacity = 1;
-            AccountTranslation.Y = 0;
-            return;
-        }
-
-        AccountContent.Opacity = 0;
-        AccountTranslation.Y = 10;
-        var storyboard = CreateContentEntrance(AccountContent, AccountTranslation, 230, 290);
-        _accountStoryboard = storyboard;
-        storyboard.Begin();
-    }
-
-    private void AnimateEmptyContent()
-    {
-        _emptyStoryboard?.Stop();
-        if (_reduceMotion)
-        {
-            EmptyContent.Opacity = 1;
-            EmptyTranslation.Y = 0;
-            return;
-        }
-
-        EmptyContent.Opacity = 0;
-        EmptyTranslation.Y = 8;
-        var storyboard = CreateContentEntrance(EmptyContent, EmptyTranslation, 220, 280);
-        _emptyStoryboard = storyboard;
-        storyboard.Begin();
-    }
-
-    private static Storyboard CreateContentEntrance(FrameworkElement content, TranslateTransform translation,
-        int fadeMilliseconds, int moveMilliseconds)
-    {
-        var storyboard = new Storyboard();
-        var fade = new DoubleAnimation
-        {
-            To = 1,
-            Duration = TimeSpan.FromMilliseconds(fadeMilliseconds),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
-        };
-        Storyboard.SetTarget(fade, content);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        storyboard.Children.Add(fade);
-
-        var move = new DoubleAnimation
-        {
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(moveMilliseconds),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
-        };
-        Storyboard.SetTarget(move, translation);
-        Storyboard.SetTargetProperty(move, "Y");
-        storyboard.Children.Add(move);
-        return storyboard;
-    }
-    private void AnimateUpdatesContent()
-    {
-        _updatesStoryboard?.Stop();
-        if (_reduceMotion) { UpdatesContent.Opacity = 1; UpdatesTranslation.Y = 0; return; }
-        UpdatesContent.Opacity = 0; UpdatesTranslation.Y = 12;
-        var storyboard = new Storyboard();
-        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
-        Storyboard.SetTarget(fade, UpdatesContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
-        Storyboard.SetTarget(move, UpdatesTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
-        _updatesStoryboard = storyboard; storyboard.Begin();
-    }
-    private void AnimateAboutContent()
-    {
-        _aboutStoryboard?.Stop();
-        if (_reduceMotion) { AboutContent.Opacity = 1; AboutTranslation.Y = 0; return; }
-        AboutContent.Opacity = 0; AboutTranslation.Y = 12;
-        var storyboard = new Storyboard();
-        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
-        Storyboard.SetTarget(fade, AboutContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(300), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
-        Storyboard.SetTarget(move, AboutTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
-        _aboutStoryboard = storyboard; storyboard.Begin();
-    }
-    private void AnimateAppearanceCards()
-    {
-        _appearanceStoryboard?.Stop();
-        _appearanceStoryboard = null;
-        if (_reduceMotion) { PersonalizationContent.Opacity = 1; PersonalizationTranslation.Y = 0; foreach (var card in _appearanceCards) card.Opacity = 1; return; }
-        PersonalizationContent.Opacity = 0; PersonalizationTranslation.Y = 12; var storyboard = new Storyboard();
-        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(fade, PersonalizationContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(move, PersonalizationTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
-        for (var i = 0; i < _appearanceCards.Length; i++) { var card = _appearanceCards[i]; card.Opacity = 0; var cardFade = new DoubleAnimation { To = 1, BeginTime = TimeSpan.FromMilliseconds(55 + i * 42), Duration = TimeSpan.FromMilliseconds(230), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(cardFade, card); Storyboard.SetTargetProperty(cardFade, "Opacity"); storyboard.Children.Add(cardFade); }
-        storyboard.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(_appearanceStoryboard, storyboard))
-                return;
-            _appearanceStoryboard = null;
             PersonalizationContent.Opacity = 1;
             PersonalizationTranslation.Y = 0;
             foreach (var card in _appearanceCards)
                 card.Opacity = 1;
-            storyboard.Stop();
-        };
-        _appearanceStoryboard = storyboard;
-        storyboard.Begin();
+        }
+        if (updates)
+        {
+            UpdatesScrollViewer.ChangeView(null, 0, null, true);
+            UpdatesContent.Opacity = 1;
+            UpdatesTranslation.Y = 0;
+        }
+        if (about)
+        {
+            AboutScrollViewer.ChangeView(null, 0, null, true);
+            AboutContent.Opacity = 1;
+            AboutTranslation.Y = 0;
+        }
+        if (gameDirectory)
+        {
+            GameDirectoryControl.Refresh();
+            GameDirectoryControl.AnimateEntrance(reduceMotion: true);
+        }
+        if (launchParams)
+        {
+            LaunchParamsControl.Refresh();
+            LaunchParamsControl.AnimateEntrance(reduceMotion: true);
+        }
+        if (precompile)
+        {
+            PrecompileControl.Refresh();
+            PrecompileControl.AnimateEntrance(reduceMotion: true);
+        }
+        if (sourceBuild)
+        {
+            SourceBuildControl.Refresh();
+            SourceBuildControl.AnimateEntrance(reduceMotion: true);
+        }
+        if (!account && XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), AccountActionButton))
+            AccountButton.Focus(FocusState.Programmatic);
     }
 
     private void RefreshAccountContent()
@@ -1281,18 +1212,20 @@ public sealed partial class SettingsPane : UserControl
         _selectionStoryboard?.Stop();
         _selectionStoryboard = null;
         var storyboard = _reduceMotion ? null : new Storyboard();
+        var accentBrush = (Brush)Resources["AccentStrongBrush"];
         for (var i = 0; i < _categories.Length; i++)
         {
             bool selected = i == (_selectedIndex >= 0 ? _selectedIndex : _lastCategoryIndex);
-            _categories[i].Background = selected ? (Brush)Resources["SelectedCategoryBrush"] : (Brush)Resources["TransparentBrush"];
+            _categories[i].Background = _highContrast && selected
+                ? (Brush)Resources["SelectedCategoryBrush"]
+                : (Brush)Resources["TransparentBrush"];
+            _focusFrost.SetPinnedHighlight(_categories[i], selected);
             var foreground = (Brush)Resources[selected ? "SelectedCategoryTextBrush" : "CategoryTextBrush"];
             _categories[i].Foreground = foreground;
-            if (_categories[i].Content is Grid { Children: { Count: > 2 } } item &&
-                item.Children[1] is FontIcon icon && item.Children[2] is TextBlock label)
-            {
-                icon.Foreground = foreground;
-                label.Foreground = foreground;
-            }
+            _categoryIcons[i].Foreground = selected && !_highContrast ? accentBrush : foreground;
+            _categoryTexts[i].Foreground = foreground;
+            _categoryChevrons[i].Foreground = selected && !_highContrast ? accentBrush : foreground;
+            _categoryChevrons[i].Opacity = selected ? 0.92 : 0.42;
             var marker = _categoryMarkers[i];
             if (storyboard is null)
             {
@@ -1733,11 +1666,42 @@ public sealed partial class SettingsPane : UserControl
     private void Animate(bool opening, int generation)
     {
         _activeStoryboard?.Stop(); _activeStoryboard = null;
-        if (_reduceMotion) { OverlayRoot.Opacity = opening ? 1 : 0; PaneTranslation.X = opening ? 0 : -PaneWidth; CompleteAnimation(opening, generation); return; }
-        var duration = TimeSpan.FromMilliseconds(opening ? 360 : 270); var easing = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn }; var storyboard = new Storyboard();
-        var slide = new DoubleAnimation { From = PaneTranslation.X, To = opening ? 0 : -PaneWidth, Duration = duration, EasingFunction = easing, EnableDependentAnimation = true }; Storyboard.SetTarget(slide, PaneTranslation); Storyboard.SetTargetProperty(slide, "X"); storyboard.Children.Add(slide);
-        var fade = new DoubleAnimation { From = OverlayRoot.Opacity, To = opening ? 1 : 0, Duration = duration, EasingFunction = easing, EnableDependentAnimation = true }; Storyboard.SetTarget(fade, OverlayRoot); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        storyboard.Completed += (_, _) => CompleteAnimation(opening, generation); _activeStoryboard = storyboard; storyboard.Begin();
+        if (_reduceMotion)
+        {
+            OverlayRoot.Opacity = opening ? 1 : 0;
+            PaneTranslation.X = opening ? 0 : -PaneWidth;
+            PageTranslation.X = opening ? 0 : -DetailWidth;
+            CompleteAnimation(opening, generation);
+            return;
+        }
+        int durationMs = opening ? 340 : 250;
+        var storyboard = new Storyboard();
+        AddSpline(PaneTranslation, nameof(TranslateTransform.X), PaneTranslation.X, opening ? 0 : -PaneWidth, durationMs);
+        AddSpline(OverlayRoot, nameof(UIElement.Opacity), OverlayRoot.Opacity, opening ? 1 : 0, opening ? 280 : 220);
+        if (!opening && DetailPane.Visibility == Visibility.Visible)
+            AddSpline(PageTranslation, nameof(TranslateTransform.X), PageTranslation.X, -DetailWidth, durationMs);
+        storyboard.Completed += (_, _) => CompleteAnimation(opening, generation);
+        _activeStoryboard = storyboard;
+        storyboard.Begin();
+
+        void AddSpline(DependencyObject target, string property, double from, double to, int ms)
+        {
+            var anim = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+            anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = from });
+            anim.KeyFrames.Add(new SplineDoubleKeyFrame
+            {
+                KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms)),
+                Value = to,
+                KeySpline = new KeySpline
+                {
+                    ControlPoint1 = opening ? new(0.16, 1.0) : new(0.40, 0.0),
+                    ControlPoint2 = opening ? new(0.30, 1.0) : new(0.20, 1.0)
+                }
+            });
+            Storyboard.SetTarget(anim, target);
+            Storyboard.SetTargetProperty(anim, property);
+            storyboard.Children.Add(anim);
+        }
     }
     private void CompleteAnimation(bool opening, int generation)
     {
@@ -1749,8 +1713,9 @@ public sealed partial class SettingsPane : UserControl
             FocusSelectedCategory();
             return;
         }
-        PaneTranslation.X = -PaneWidth; OverlayRoot.Opacity = 0; Visibility = Visibility.Collapsed; _isOpen = false; _isClosing = false; _activeStoryboard = null; Dismissed?.Invoke(this, EventArgs.Empty); _returnFocus?.Focus(FocusState.Programmatic);
+        PaneTranslation.X = -PaneWidth; PageTranslation.X = 0; DetailPane.Visibility = Visibility.Collapsed; OverlayRoot.Opacity = 0; Visibility = Visibility.Collapsed; _isOpen = false; _isClosing = false; _activeStoryboard = null; Dismissed?.Invoke(this, EventArgs.Empty); _returnFocus?.Focus(FocusState.Programmatic);
     }
     private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : NavigationPaneWidth;
-    private const double NavigationPaneWidth = 268;
+    private double DetailWidth => DetailPane.Width > 0 ? DetailPane.Width : 680;
+    private const double NavigationPaneWidth = 264;
 }

@@ -23,6 +23,8 @@ public sealed partial class LauncherRepositoryPicker : UserControl
 
     internal string? SelectedRepository { get; private set; }
 
+    internal Button FocusTargetButton => PickerButton;
+
     internal bool IsOpen => _panel is { Visibility: Visibility.Visible };
 
     /// <summary>Raised when the panel closes after the user picked a different project.</summary>

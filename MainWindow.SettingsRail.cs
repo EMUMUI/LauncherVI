@@ -15,10 +15,10 @@ public sealed partial class MainWindow
     // that list drives the category menu, the rail page check boxes and the keyboard order.
     private static readonly (string Id, string Glyph, string Group)[] SettingsRailPages =
     [
-        ("general", "\uE713", ""),
+        ("general", "\uE9E9", ""),
         ("account", "\uE77B", ""),
         ("connection", "\uE839", ""),
-        ("repositorySection", "\uE8B7", "settingsGroupGame"),
+        ("repositorySection", "\uE7B8", "settingsGroupGame"),
         ("gameDirectory", "\uE8B7", "settingsGroupGame"),
         ("launchParams", "\uE9D9", "settingsGroupGame"),
         ("savesSection", "\uE74E", "settingsGroupGame"),
@@ -87,6 +87,11 @@ public sealed partial class MainWindow
         SettingsRailButton.Resources["ButtonForegroundPressed"] = SettingsRailButton.Resources["ButtonForegroundPointerOver"];
         if (ContentViewport.ActualWidth > 0)
             UpdateLayoutWidth(ScaledContent.Width);
+        foreach (var child in SettingsRailItems.Children)
+        {
+            if (child is Button existingButton)
+                _mainFocusFrost.Detach(existingButton);
+        }
         SettingsRailItems.Children.Clear();
 
         if (enabled)
@@ -103,9 +108,9 @@ public sealed partial class MainWindow
                 {
                     SettingsRailItems.Children.Add(new Border
                     {
-                        Width = 26,
+                        Width = 32,
                         Height = 1,
-                        Margin = new Thickness(0, 5, 0, 5),
+                        Margin = new Thickness(0, 4, 0, 4),
                         Background = (Brush)PreferencesPane.Resources["LineBrush"],
                         HorizontalAlignment = HorizontalAlignment.Center,
                         IsHitTestVisible = false,
@@ -115,22 +120,42 @@ public sealed partial class MainWindow
                     lastGroup = page.Group;
 
                 string label = _text.Get(page.Id);
+                var stack = new StackPanel
+                {
+                    Spacing = 2,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                stack.Children.Add(new FontIcon
+                {
+                    Glyph = page.Glyph,
+                    FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                    FontSize = 16,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                stack.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 10,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1,
+                    MaxWidth = 58
+                });
                 var button = new Button
                 {
-                    Width = 48,
+                    Width = 62,
                     Height = 48,
                     Padding = new Thickness(0),
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
                     Foreground = railForeground,
-                    CornerRadius = new CornerRadius(14),
+                    CornerRadius = new CornerRadius(10),
+                    UseSystemFocusVisuals = false,
                     Tag = page.Id,
-                    Content = new FontIcon
-                    {
-                        Glyph = page.Glyph,
-                        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                        FontSize = 19
-                    },
+                    Content = stack,
                     FocusVisualPrimaryBrush = SettingsRailButton.FocusVisualPrimaryBrush,
                     FocusVisualSecondaryBrush = SettingsRailButton.FocusVisualSecondaryBrush
                 };
@@ -143,6 +168,7 @@ public sealed partial class MainWindow
                 AutomationProperties.SetName(button, label);
                 AutomationProperties.SetAutomationId(button, $"SettingsRail_{page.Id}");
                 ToolTipService.SetToolTip(button, label);
+                _mainFocusFrost.Attach(button);
                 SettingsRailItems.Children.Add(button);
             }
         }
@@ -162,6 +188,7 @@ public sealed partial class MainWindow
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
 
+        RepositoryPickerPanel.Dismiss();
         SetMainInteractive(false);
         SetSettingsRailVisible(false, animate: false);
         PreferencesPane.Open(SettingsRailButton, _reduceMotion, _text.Get);
@@ -172,6 +199,7 @@ public sealed partial class MainWindow
         if (sender is not Button button || button.Tag is not string category || PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
 
+        RepositoryPickerPanel.Dismiss();
         SetMainInteractive(false);
         SetSettingsRailVisible(false, animate: false);
         PreferencesPane.Open(button, _reduceMotion, _text.Get, category);

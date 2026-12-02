@@ -219,7 +219,7 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
         ["gold"] = "#F4CB7D",
         ["orange"] = "#ED9E65",
         ["kotori-red"] = "#C83E5B",
-        ["vice-city-pink"] = "#F4A1C0"
+        ["vice-city-pink"] = "#FF5C9D"
     };
 
     internal static IReadOnlyList<string> AccentPresetIds { get; } = AccentPresets.Keys.ToArray();
@@ -256,35 +256,40 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
 
         // A local theme color controls emphasis only; keep the launcher surfaces neutral.
         var background = hasThemeAccent
-            ? (dark ? Rgb(0x191B1E) : Rgb(0xF6F7F8))
-            : (dark ? Rgb(0x1D171D) : Rgb(0xFFF7FA));
+            ? (dark ? Rgb(0x181A1E) : Rgb(0xF6F7F8))
+            : (dark ? Rgb(0x16121A) : Rgb(0xF8F5F8));
         var surface = hasThemeAccent
-            ? (dark ? Rgb(0x24272B) : Colors.White)
-            : (dark ? Rgb(0x2A222A) : Colors.White);
+            ? (dark ? Rgb(0x23262B) : Colors.White)
+            : (dark ? Rgb(0x211B27) : Colors.White);
         var title = hasThemeAccent
-            ? (dark ? Rgb(0x202327) : Rgb(0xFBFCFD))
-            : (dark ? Rgb(0x221B22) : Rgb(0xFFFDFE));
+            ? (dark ? Rgb(0x1D2025) : Rgb(0xFBFCFD))
+            : (dark ? Rgb(0x1B1620) : Rgb(0xFCF9FC));
         var text = hasThemeAccent
             ? (dark ? Rgb(0xF1F3F5) : Rgb(0x24272B))
-            : (dark ? Rgb(0xF9EDF3) : Rgb(0x30212D));
+            : (dark ? Rgb(0xFBF2F7) : Rgb(0x241822));
         var muted = hasThemeAccent
             ? (dark ? Rgb(0xB4BBC3) : Rgb(0x606872))
-            : (dark ? Rgb(0xC3ABB9) : Rgb(0x735869));
+            : (dark ? Rgb(0xBCA6B6) : Rgb(0x6C5566));
         var line = hasThemeAccent
-            ? (dark ? Rgb(0x41464E) : Rgb(0xDDE1E6))
-            : (dark ? Rgb(0x493843) : Rgb(0xE6CBD6));
+            ? (dark ? Rgb(0x3F454D) : Rgb(0xDDE1E6))
+            : (dark ? Rgb(0x3E3147) : Rgb(0xE8D6E1));
         bool hasLauncherAccent = TryGetAccentPresetColor(launcherAccentId, out var launcherAccent);
-        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : Rgb(0xD98AA8);
-        if (hasAccountAccent && !hasThemeAccent)
+        // Default accent: GTA Vice City Pink (vibrant rose-magenta with crisp white text in Light >=4.5:1, neon pink in Dark).
+        var defaultVicePink = dark ? Rgb(0xFF5C9D) : Rgb(0xD62B6C);
+        if (hasLauncherAccent && string.Equals(launcherAccentId, "vice-city-pink", StringComparison.Ordinal))
+            launcherAccent = defaultVicePink;
+        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : defaultVicePink;
+        if (hasAccountAccent && !hasThemeAccent && !hasLauncherAccent)
         {
-            background = Mix(background, accent, dark ? 0.06 : 0.11);
+            background = Mix(background, accent, dark ? 0.05 : 0.08);
             title = Mix(title, accent, 0.04);
-            line = Mix(line, accent, dark ? 0.09 : 0.20);
+            line = Mix(line, accent, dark ? 0.10 : 0.16);
         }
-        var soft = Mix(surface, accent, dark ? 0.19 : 0.23);
+        var soft = Mix(surface, accent, dark ? 0.20 : 0.14);
         var strong = Contrast(accent, surface) >= 4.5 ? accent : ReadableAccent(accent, surface, text);
-        var ink = Rgb(0x30212D);
-        var onAccent = Contrast(ink, accent) >= 4.5 ? ink
+        var ink = Rgb(0x210F1B);
+        var onAccent = Contrast(Colors.White, accent) >= 4.5 ? Colors.White
+            : Contrast(ink, accent) >= 4.5 ? ink
             : Contrast(Colors.Black, accent) > Contrast(Colors.White, accent) ? Colors.Black : Colors.White;
         return new(background, surface, title, text, muted, line, accent, onAccent, strong, soft,
             ReadableAccent(strong, soft, text), dark);

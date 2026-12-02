@@ -4,20 +4,20 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:LauncherVI"
     Title="Launcher VI">
-    <Grid x:Name="Root" Background="#FFF7FA" RequestedTheme="Light" Loaded="AvatarSampling_Loaded">
+    <Grid x:Name="Root" Background="#F8F5F8" RequestedTheme="Light" Loaded="AvatarSampling_Loaded">
         <Grid.Resources>
             <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="LineBrush" Color="#E6CBD6" />
-            <SolidColorBrush x:Key="TextBrush" Color="#30212D" />
-            <SolidColorBrush x:Key="MutedBrush" Color="#735869" />
-            <SolidColorBrush x:Key="AccentBrush" Color="#D98AA8" />
-            <SolidColorBrush x:Key="AccentLabelBrush" Color="#30212D" />
-            <SolidColorBrush x:Key="GreetingAccentBrush" Color="#A53D6B" />
+            <SolidColorBrush x:Key="LineBrush" Color="#E8D6E1" />
+            <SolidColorBrush x:Key="TextBrush" Color="#241822" />
+            <SolidColorBrush x:Key="MutedBrush" Color="#6C5566" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#D62B6C" />
+            <SolidColorBrush x:Key="AccentLabelBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="GreetingAccentBrush" Color="#D62B6C" />
             <SolidColorBrush x:Key="GreetingOnlineBrush" Color="#167447" />
-            <SolidColorBrush x:Key="FocusBrush" Color="#A53D6B" />
-            <SolidColorBrush x:Key="FocusHaloBrush" Color="#FFF7FA" />
-            <SolidColorBrush x:Key="BadgeBrush" Color="#F9E6EE" />
-            <SolidColorBrush x:Key="BadgeLabelBrush" Color="#813451" />
+            <SolidColorBrush x:Key="FocusBrush" Color="#D62B6C" />
+            <SolidColorBrush x:Key="FocusHaloBrush" Color="#F8F5F8" />
+            <SolidColorBrush x:Key="BadgeBrush" Color="#FCE4EE" />
+            <SolidColorBrush x:Key="BadgeLabelBrush" Color="#B1255C" />
             <Style x:Key="FallbackCaptionButtonStyle" TargetType="Button">
                 <Setter Property="Width" Value="48" />
                 <Setter Property="Height" Value="47" />
@@ -227,10 +227,10 @@
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="LaunchButton" Click="LaunchButton_Click" RenderTransformOrigin="0.5,0.5">
                         <Button.Resources>
-                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#F6B1CB" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#ED92B5" />
-                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#30212D" />
-                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#30212D" />
+                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#E0407E" />
+                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#BC245D" />
+                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFF" />
+                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
                         </Button.Resources>
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
                         <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -275,7 +275,7 @@
             </Grid>
               </Grid>
               <local:LauncherRepositoryPickerPanel x:Name="RepositoryPickerPanel" Canvas.ZIndex="8" />
-              <local:SettingsPane x:Name="PreferencesPane" />
+              <local:SettingsPane x:Name="PreferencesPane" Canvas.ZIndex="9" />
             </Grid>
           </Viewbox>
         </Grid>
@@ -287,19 +287,27 @@
             <Border x:Name="SettingsRailBorder" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <!-- Both stacks centre on the same 48px button column so the page
-                         icons, the group hairlines and the footer gear share one axis. -->
-                    <StackPanel x:Name="SettingsRailItems" Margin="12,16,12,0" Spacing="8"
-                                HorizontalAlignment="Center" XYFocusKeyboardNavigation="Enabled" />
-                    <StackPanel Grid.Row="1" Margin="12,0,12,14" Spacing="8" HorizontalAlignment="Center">
-                        <Border Height="1" Width="26" HorizontalAlignment="Center" Background="{StaticResource LineBrush}"
-                                Margin="0,0,0,5" />
-                        <Button x:Name="SettingsRailButton" Width="48" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
-                                Foreground="{StaticResource MutedBrush}" CornerRadius="14"
+                    <!-- Scrollable rail list keeps all pinned shortcuts reachable (even all 12)
+                         while sharing one centered 62px column axis with the group dividers and footer button. -->
+                    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  HorizontalScrollMode="Disabled" IsTabStop="False" Padding="0,12,0,4">
+                        <StackPanel x:Name="SettingsRailItems" Margin="6,0" Spacing="5"
+                                    HorizontalAlignment="Center" XYFocusKeyboardNavigation="Enabled" />
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="1" Margin="6,4,6,12" Spacing="6" HorizontalAlignment="Center">
+                        <Border Height="1" Width="32" HorizontalAlignment="Center" Background="{StaticResource LineBrush}"
+                                Margin="0,0,0,2" />
+                        <Button x:Name="SettingsRailButton" Width="62" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
+                                Foreground="{StaticResource MutedBrush}" CornerRadius="10"
+                                UseSystemFocusVisuals="False"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="SettingsRailButton"
                                 Click="SettingsRailButton_Click">
-                            <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="19" />
+                            <StackPanel Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="SettingsRailButtonLabel" Text="设置" FontSize="10" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                            </StackPanel>
                         </Button>
                     </StackPanel>
                 </Grid>

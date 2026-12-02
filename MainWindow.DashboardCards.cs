@@ -347,7 +347,7 @@ public sealed partial class MainWindow
                 var timelineIndex = timeline.Count == 0 ? 0 : Math.Clamp(_dashboardTimelinePageIndex, 0, timeline.Count - 1);
                 var timelineEvent = timeline.Count == 0 ? null : timeline[timelineIndex];
                 primary = timelineEvent?.Title ?? _text.Get("dashboardTimelineUnavailable");
-                detail = timelineEvent?.Date ?? string.Empty;
+                detail = FormatDashboardDate(timelineEvent?.Date);
                 if (timeline.Count > 1)
                 {
                     pageIndicator = $"{timelineIndex + 1} / {timeline.Count}";
@@ -450,6 +450,22 @@ public sealed partial class MainWindow
 
     private string FormatDashboard(string key, int value) =>
         string.Format(DashboardCulture, _text.Get(key), value.ToString("N0", DashboardCulture));
+
+    private string FormatDashboardDate(string? rawDate)
+    {
+        if (string.IsNullOrWhiteSpace(rawDate))
+            return string.Empty;
+
+        string trimmed = rawDate.Trim();
+        if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            var local = parsed.ToLocalTime();
+            return trimmed.Contains('T', StringComparison.OrdinalIgnoreCase)
+                ? local.ToString("yyyy-MM-dd HH:mm", DashboardCulture)
+                : local.ToString("yyyy-MM-dd", DashboardCulture);
+        }
+        return trimmed;
+    }
 
     private CultureInfo DashboardCulture => CultureInfo.GetCultureInfo(_text.Language switch
     {

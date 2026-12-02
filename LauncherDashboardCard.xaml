@@ -5,16 +5,16 @@
     IsTabStop="False"
     AutomationProperties.AccessibilityView="Content">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="DashboardSurfaceBrush" Color="#FFFFFBFD" />
-        <SolidColorBrush x:Key="DashboardLineBrush" Color="#FFE9D8E0" />
-        <SolidColorBrush x:Key="DashboardTextBrush" Color="#FF30212D" />
-        <SolidColorBrush x:Key="DashboardMutedBrush" Color="#FF735869" />
-        <SolidColorBrush x:Key="DashboardAccentBrush" Color="#FFA53D6B" />
-        <SolidColorBrush x:Key="DashboardAccentSoftBrush" Color="#FFF9E6EE" />
+        <SolidColorBrush x:Key="DashboardSurfaceBrush" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="DashboardLineBrush" Color="#FFE8D6E1" />
+        <SolidColorBrush x:Key="DashboardTextBrush" Color="#FF241822" />
+        <SolidColorBrush x:Key="DashboardMutedBrush" Color="#FF6C5566" />
+        <SolidColorBrush x:Key="DashboardAccentBrush" Color="#FFD62B6C" />
+        <SolidColorBrush x:Key="DashboardAccentSoftBrush" Color="#FFFCE4EE" />
     </UserControl.Resources>
     <Border x:Name="CardSurface" Height="96" Padding="11,8"
             Background="{StaticResource DashboardSurfaceBrush}"
-            BorderBrush="{StaticResource DashboardLineBrush}" BorderThickness="1" CornerRadius="7"
+            BorderBrush="{StaticResource DashboardLineBrush}" BorderThickness="1" CornerRadius="10"
             PointerWheelChanged="Card_PointerWheelChanged">
         <Grid ColumnSpacing="9" RowSpacing="2">
             <Grid.RowDefinitions>

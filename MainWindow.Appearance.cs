@@ -175,6 +175,7 @@ public sealed partial class MainWindow
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, _account is not null, accountStyle);
         ApplySettingsRail();
+        _mainFocusFrost.UpdateTheme(_palette, _highContrast, _reduceMotion);
         ApplyDashboardCardsPalette(_palette, _highContrast);
         ApplyRepositoryPickerPalette(_palette, _highContrast);
         RefreshNicknameRankBadges();
@@ -224,6 +225,8 @@ public sealed partial class MainWindow
             if (!ReferenceEquals(control, GreetingAvatarButton))
                 control.CornerRadius = controlRadius;
         }
+        RepositoryPicker.FocusTargetButton.CornerRadius = controlRadius;
+        _mainFocusFrost.SyncAllCornerRadii();
         VersionBadge.CornerRadius = badgeRadius;
         if (MoreButton.Flyout is Flyout flyout)
         {
