@@ -11,6 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\assets\launcher-vi.ico</ApplicationIcon>
     <AssemblyName>LauncherVI.InfoHost</AssemblyName>
     <RootNamespace>LauncherVI.InfoHost</RootNamespace>
     <DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants>
@@ -25,3 +26,4 @@
           SkipUnchangedFiles="true" />
   </Target>
 </Project>
+
