@@ -41,3 +41,7 @@ themepack/
 
 # Opt-in theme library for local preview builds
 .launcher-local/
+
+# Local scratch (dotnet CLI home, ad-hoc probes)
+.tmp/
+
