@@ -75,6 +75,9 @@ public sealed partial class MainWindow : Window
         PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         PreferencesPane.Dismissed += (_, _) =>
         {
+            // 关闭整个设置面板时分类切换回调不会再跑，连接页的延迟探测必须在这里收尾，
+            // 否则它会继续跑并向已经隐藏的控件写状态。
+            PreferencesPane.CancelPendingConnectionProbe();
             SetMainInteractive(true);
             ApplySettingsRail();
             RefreshRepositoryList();
