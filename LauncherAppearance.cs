@@ -23,17 +23,37 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
 {
     internal const int MinimumUiScale = 75;
     internal const int MaximumUiScale = 125;
-    internal static readonly string[] DefaultPinnedSettingsPages = ["general", "account", "connection", "personalization", "updates", "about"];
-    private static readonly string[] ValidSettingsRailPages = ["general", "account", "connection", "repositorySection", "gameDirectory", "launchParams", "savesSection", "precompile", "personalization", "updates", "sourceBuild", "cloudSources", "about"];
+    internal static readonly string[] DefaultPinnedSettingsPages = ["general", "account", "connection", "updates", "personalization", "about"];
+
+    /// <summary>
+    /// Canonical order of the first-level settings pages: basics / game / deploy / look.
+    /// The category menu, the rail list, the rail page check boxes and the keyboard order
+    /// all read this one list so a reorder never drifts between them.
+    /// </summary>
+    internal static readonly string[] SettingsRailPageOrder =
+    [
+        "general", "account", "connection",
+        "repositorySection", "gameDirectory", "launchParams", "savesSection", "precompile",
+        "updates", "sourceBuild",
+        "personalization", "about",
+    ];
     internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
         AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System,
         null, false, false, false, null, 100, false, DefaultPinnedSettingsPages, null);
 
-    internal static string[] NormalizePinnedSettingsPages(string[]? pages) => pages is null
-        ? DefaultPinnedSettingsPages
-        : pages.Where(page => ValidSettingsRailPages.Contains(page, StringComparer.Ordinal))
-            .Distinct(StringComparer.Ordinal).Take(ValidSettingsRailPages.Length).ToArray();
+    internal static string[] NormalizePinnedSettingsPages(string[]? pages)
+    {
+        if (pages is null)
+            return DefaultPinnedSettingsPages;
+
+        string[] known = pages.Where(page => SettingsRailPageOrder.Contains(page, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal).Take(SettingsRailPageOrder.Length).ToArray();
+        // A stored list can filter down to nothing: it may hold only ids this build no
+        // longer ships (the removed cloudSources page), or every page was unchecked.
+        // An empty rail removes the only settings entry point, so fall back to defaults.
+        return known.Length == 0 ? DefaultPinnedSettingsPages : known;
+    }
 
     internal int EffectiveScalePercent(double viewportWidth, double viewportHeight)
     {

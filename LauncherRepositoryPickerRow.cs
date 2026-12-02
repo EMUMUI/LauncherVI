@@ -1,4 +1,5 @@
 using System.Globalization;
+using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -18,6 +19,8 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
     private readonly TextBlock _summary;
     private readonly TextBlock _status;
     private readonly Border _selectedBar;
+    private readonly StackPanel _brandChips;
+    private readonly List<(Border Frame, TextBlock Label)> _chips = [];
     private Brush? _surfaceBrush;
     private Brush? _lineBrush;
     private Brush? _textBrush;
@@ -30,7 +33,7 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
     internal event EventHandler<string>? Selected;
 
     internal LauncherRepositoryPickerRow(string repo, string title, string summary, bool installed,
-        bool deployable, bool buildable, int stars)
+        bool deployable, bool buildable, int stars, IReadOnlyList<string> brands)
     {
         Repo = repo;
         Title = title;
@@ -39,6 +42,7 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
         Deployable = deployable;
         Buildable = buildable;
         Stars = stars;
+        Brands = brands;
 
         _selectedBar = new Border
         {
@@ -113,6 +117,34 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
         textStack.Children.Add(_title);
         textStack.Children.Add(_summary);
 
+        // 显卡品牌标签：显示名与项目一样照官网的 NVIDIA / AMD / Intel 写法。
+        _brandChips = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Margin = new Thickness(0, 2, 0, 0),
+        };
+        foreach (string brand in brands)
+        {
+            string label = LauncherRepositoryBrands.LabelOf(brand);
+            if (label.Length == 0)
+                continue;
+            var text = new TextBlock { Text = label, FontSize = 9 };
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 0, 4, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = text,
+            };
+            AutomationProperties.SetAccessibilityView(frame,
+                Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            _chips.Add((frame, text));
+            _brandChips.Children.Add(frame);
+        }
+        _brandChips.Visibility = _chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        textStack.Children.Add(_brandChips);
+
         var content = new Grid { ColumnSpacing = 9 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -156,6 +188,7 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
     internal bool Deployable { get; }
     internal bool Buildable { get; }
     internal int Stars { get; }
+    internal IReadOnlyList<string> Brands { get; }
 
     internal bool IsSelected
     {
@@ -172,7 +205,8 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
     internal void ApplyStatusText(string status)
     {
         _status.Text = status;
-        AutomationProperties.SetName(this, $"{Title} · {Repo} · {status}");
+        string brands = _chips.Count == 0 ? string.Empty : $" · {string.Join(" / ", _chips.Select(chip => chip.Label.Text))}";
+        AutomationProperties.SetName(this, $"{Title} · {Repo} · {status}{brands}");
     }
 
     internal void SetIcon(string path)
@@ -204,6 +238,11 @@ public sealed partial class LauncherRepositoryPickerRow : UserControl
         _iconFallback.Foreground = accent;
         _iconFrame.Background = accentSoft;
         _selectedBar.Background = accent;
+        foreach (var (frame, label) in _chips)
+        {
+            frame.Background = accentSoft;
+            label.Foreground = accent;
+        }
         ApplyVisual();
     }
 

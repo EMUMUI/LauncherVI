@@ -65,7 +65,8 @@ internal static class LauncherPrecompile
 
         var preload = adapter.Preload!;
         string portDir = installed?.PortDir ?? string.Empty;
-        string exe = Path.IsPathFullyQualified(preload.Exe) ? preload.Exe : Path.Combine(portDir, preload.Exe);
+        if (portDir.Length == 0 || !LauncherPaths.TryResolveFileInside(portDir, preload.Exe, out string exe))
+            throw new InvalidOperationException("预编译程序必须是已部署目录内的可执行文件");
         string target = cacheDir.Length > 0 ? cacheDir : PortCacheDir(settings, adapter.Repo);
 
         int jobCount = settings.Precompile.Jobs;

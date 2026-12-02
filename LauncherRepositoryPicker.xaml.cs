@@ -53,6 +53,18 @@ public sealed partial class LauncherRepositoryPicker : UserControl
         Resources["PickerMutedBrush"] = muted;
         Resources["PickerAccentBrush"] = accent;
         Resources["PickerAccentSoftBrush"] = accentSoft;
+
+        // XAML 里的 {StaticResource} 只在加载时解析一次，换掉资源字典不会重画已经赋值的属性；
+        // 这里把画刷直接写到元素上，暗色主题才不会继续显示加载时的默认白底。
+        PickerButton.Background = surface;
+        PickerButton.BorderBrush = line;
+        PickerButton.FocusVisualPrimaryBrush = accent;
+        PickerButton.FocusVisualSecondaryBrush = accentSoft;
+        TitleText.Foreground = text;
+        DetailText.Foreground = muted;
+        Chevron.Foreground = muted;
+        IconFallback.Background = accentSoft;
+        FallbackGlyph.Foreground = accent;
     }
 
     /// <summary>Render the chosen project, or the placeholder when nothing is selected.</summary>

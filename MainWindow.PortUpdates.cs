@@ -32,7 +32,6 @@ public sealed partial class MainWindow
         PreferencesPane.PortAutoCheckChanged += PortAutoCheckChanged;
         PreferencesPane.PortAutoApplyChanged += PortAutoApplyChanged;
         PreferencesPane.PortIntervalChanged += PortIntervalChanged;
-        PreferencesPane.WallpaperThemeChanged += WallpaperThemeChanged;
 
         RefreshPortUpdatePanel();
         ArmPortUpdateTimer();
@@ -108,7 +107,9 @@ public sealed partial class MainWindow
                 PreferencesPane.SetPortUpdateState(LauncherRuntime.Settings.Updates.LastResult,
                     LauncherRuntime.Settings.Updates, true, _text.Get("portUpdateChecking"), null);
 
-            var result = await LauncherUpdates.CheckAsync(action.Token, LogPortUpdate).ConfigureAwait(true);
+            bool includeSourceBuilds = !automatic || LauncherRuntime.Settings.Build.AutoUpdate;
+            var result = await LauncherUpdates.CheckAsync(action.Token, LogPortUpdate, includeSourceBuilds)
+                .ConfigureAwait(true);
             if (_closed || action.IsCancellationRequested)
                 return;
 
@@ -119,8 +120,8 @@ public sealed partial class MainWindow
 
             // Silent update: redeploy immediately, in the background, without focus changes.
             if (LauncherRuntime.Settings.Updates.AutoApply && result.Updates.Count > 0)
-                await ApplyPortUpdatesAsync(result.Updates.Select(update => update.Repo).ToList(), silent: true)
-                    .ConfigureAwait(true);
+                await ApplyPortUpdatesCoreAsync(result.Updates.Select(update => update.Repo).ToList(), silent: true,
+                    cancellation: action.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
         {
@@ -162,38 +163,9 @@ public sealed partial class MainWindow
         _portUpdateRunning = true;
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _portUpdateAction = action;
-        var registry = LauncherRuntime.Adapters;
-        var catalog = LauncherRuntime.Catalog;
-        int done = 0;
         try
         {
-            foreach (string repo in repos)
-            {
-                action.Token.ThrowIfCancellationRequested();
-                var adapter = registry.Get(repo);
-                if (adapter is null)
-                    continue;
-
-                string note = string.Format(_text.Get("portUpdateWorking"), done + 1, repos.Count, repo);
-                PreferencesPane.SetPortUpdateProgress(repos.Count, done, note);
-
-                var job = LauncherRuntime.Jobs.Start("update", repo, repo);
-                var outcome = await LauncherUpdates.ApplyAsync(job, repo, registry, catalog, action.Token)
-                    .ConfigureAwait(true);
-                if (!outcome.Ok)
-                    job.Log(string.Format(_text.Get("portUpdateFailed"), outcome.Error ?? string.Empty), "warn");
-                else
-                    done += 1;
-            }
-
-            if (_closed || action.IsCancellationRequested)
-                return;
-
-            // Re-check so the list reflects what actually changed.
-            var result = await LauncherUpdates.CheckAsync(action.Token, LogPortUpdate).ConfigureAwait(true);
-            UpdatePortUpdateChip(result);
-            if (!silent)
-                ShowLauncherNotice(_text.Get("portUpdateDone"), LauncherUpdates.FormatSummary(result.Updates));
+            await ApplyPortUpdatesCoreAsync(repos, silent, action.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
         {
@@ -215,6 +187,42 @@ public sealed partial class MainWindow
         }
     }
 
+    private async Task ApplyPortUpdatesCoreAsync(IReadOnlyList<string> repos, bool silent, CancellationToken cancellation)
+    {
+        var registry = LauncherRuntime.Adapters;
+        var catalog = LauncherRuntime.Catalog;
+        int done = 0;
+        foreach (string repo in repos)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var adapter = registry.Get(repo);
+            if (adapter is null)
+                continue;
+
+            string note = string.Format(_text.Get("portUpdateWorking"), done + 1, repos.Count, repo);
+            PreferencesPane.SetPortUpdateProgress(repos.Count, done, note);
+
+            var job = LauncherRuntime.Jobs.Start("update", repo, repo);
+            var outcome = await LauncherUpdates.ApplyAsync(job, repo, registry, catalog, cancellation)
+                .ConfigureAwait(true);
+            if (!outcome.Ok)
+                job.Log(string.Format(_text.Get("portUpdateFailed"), outcome.Error ?? string.Empty), "warn");
+            else
+                done += 1;
+        }
+
+        if (_closed || cancellation.IsCancellationRequested)
+            return;
+
+        // Re-check so the list reflects what actually changed.
+        bool includeSourceBuilds = !silent || LauncherRuntime.Settings.Build.AutoUpdate;
+        var result = await LauncherUpdates.CheckAsync(cancellation, LogPortUpdate, includeSourceBuilds)
+            .ConfigureAwait(true);
+        UpdatePortUpdateChip(result);
+        if (!silent)
+            ShowLauncherNotice(_text.Get("portUpdateDone"), LauncherUpdates.FormatSummary(result.Updates));
+    }
+
     private void PortAutoCheckChanged(bool enabled)
     {
         LauncherRuntime.Settings.Updates.AutoCheck = enabled;
@@ -234,8 +242,6 @@ public sealed partial class MainWindow
         LauncherRuntime.Save();
         ArmPortUpdateTimer();
     }
-
-    private void WallpaperThemeChanged(bool enabled) => _ = RefreshWallpaperThemeAsync(force: enabled);
 
     private void LogPortUpdate(string message) => Engine.LauncherLog.Write("updates", message);
 

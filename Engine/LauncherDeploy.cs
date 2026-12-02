@@ -286,13 +286,17 @@ internal static class LauncherDeploy
         bool singleExe = adapter.Deploy.Strategy == "single-exe" || assetKind == "installer";
         if (singleExe)
         {
+            string staging = portDir + ".staging";
+            LauncherPaths.DeleteTree(staging);
             try
             {
-                LauncherPaths.EnsureDir(portDir);
-                File.Copy(archive, Path.Combine(portDir, Path.GetFileName(archive)), overwrite: true);
+                LauncherPaths.EnsureDir(staging);
+                File.Copy(archive, Path.Combine(staging, Path.GetFileName(archive)), overwrite: true);
+                LauncherPaths.ReplaceDirectory(staging, portDir);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                LauncherPaths.DeleteTree(staging);
                 return new DeployOutcome { Error = $"写入部署目录失败：{error.Message}" };
             }
             job.Log($"已放置可执行文件：{Path.GetFileName(archive)}");
@@ -322,23 +326,13 @@ internal static class LauncherDeploy
                 job.Log(lift ? $"已跳过压缩包顶层目录：{wrapper}" : $"保留压缩包顶层目录：{wrapper}");
 
             job.SetProgress(84, "写入部署目录", portDir);
-            LauncherPaths.DeleteTree(portDir);
-            LauncherPaths.EnsureDir(Path.GetDirectoryName(portDir)!);
             try
             {
-                Directory.Move(sourceRoot, portDir);
+                LauncherPaths.ReplaceDirectory(sourceRoot, portDir);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                try
-                {
-                    LauncherPaths.CopyTree(sourceRoot, portDir);
-                }
-                catch (Exception copyError) when (copyError is IOException or UnauthorizedAccessException)
-                {
-                    LauncherPaths.DeleteTree(staging);
-                    return new DeployOutcome { Error = $"写入部署目录失败：{copyError.Message}" };
-                }
+                return new DeployOutcome { Error = $"写入部署目录失败：{error.Message}" };
             }
             finally
             {
@@ -365,7 +359,7 @@ internal static class LauncherDeploy
 
         if (exe.Length == 0)
             exe = LauncherExe.Find(portDir) ?? string.Empty;
-        if (exe.Length == 0 || !File.Exists(exe))
+        if (exe.Length == 0 || !LauncherPaths.TryResolveFileInside(portDir, exe, out exe))
             return new DeployOutcome { Error = "部署完成，但目录内没有找到可执行文件；请在设置中手动指定启动程序" };
 
         string relative = LauncherExe.RelativeExe(portDir, exe).Replace('\\', '/');
@@ -398,10 +392,10 @@ internal static class LauncherDeploy
         if (!Path.IsPathFullyQualified(dir) || !Directory.Exists(dir))
             return new DeployOutcome { Error = "目录不存在" };
 
-        string exe = exePath is { Length: > 0 } && File.Exists(exePath)
-            ? exePath
+        string exe = exePath is { Length: > 0 } && LauncherPaths.TryResolveFileInside(dir, exePath, out var selectedExe)
+            ? selectedExe
             : LauncherExe.Find(dir) ?? string.Empty;
-        if (exe.Length == 0 || !File.Exists(exe))
+        if (exe.Length == 0 || !LauncherPaths.TryResolveFileInside(dir, exe, out exe))
             return new DeployOutcome { Error = "该目录内没有找到可执行文件" };
 
         var settings = LauncherSettingsStore.Current;

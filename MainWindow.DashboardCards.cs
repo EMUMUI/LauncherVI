@@ -91,6 +91,9 @@ public sealed partial class MainWindow
         _dashboardCardsInitialized = true;
         ScaledContent.Loaded -= DashboardCards_Loaded;
         PreferencesPane.AppearanceChanged += DashboardCardsAppearanceChanged;
+        // The settings page saves the card switches itself; without this hook a toggle
+        // only showed up after a restart.
+        PreferencesPane.DashboardCardsChanged += DashboardCardsChanged;
         Closed += DashboardCardsWindow_Closed;
         ApplyDashboardCardsPaletteFromRoot();
         UpdateDashboardCards(LauncherDashboardCardsPreferences.Load());
@@ -134,7 +137,10 @@ public sealed partial class MainWindow
     {
         _dashboardCardOptions = options;
         if (options.AnyEnabled)
+        {
             DashboardCardsHost.Visibility = Visibility.Visible;
+            DashboardCardsHost.IsHitTestVisible = true;
+        }
 
         SyncDashboardCard(DashboardCardKind.Progress, options.ShowProjectProgress, 0);
         SyncDashboardCard(DashboardCardKind.Timeline, options.ShowNewsTimeline, 65);
@@ -144,6 +150,9 @@ public sealed partial class MainWindow
         long generation = CancelDashboardCardsRequest();
         if (!options.AnyEnabled)
         {
+            // The cards are still animating out. Drop hit-testing right away so the
+            // leftover card bodies cannot swallow clicks while they fade.
+            DashboardCardsHost.IsHitTestVisible = false;
             if (DashboardCardsPanel.Children.Count == 0)
                 DashboardCardsHost.Visibility = Visibility.Collapsed;
             return;
@@ -210,7 +219,10 @@ public sealed partial class MainWindow
         if (_dashboardCardOptions.AnyEnabled)
             LayoutDashboardCards();
         else if (DashboardCardsPanel.Children.Count == 0)
+        {
+            DashboardCardsHost.IsHitTestVisible = false;
             DashboardCardsHost.Visibility = Visibility.Collapsed;
+        }
     }
 
     private bool IsDashboardCardEnabled(DashboardCardKind kind) => kind switch
@@ -260,13 +272,13 @@ public sealed partial class MainWindow
         catch (OperationCanceledException)
         {
             if (IsCurrentDashboardRequest(options, generation, request))
-                ApplyDashboardSnapshot(OfflineDashboardSnapshot());
+                ApplyDashboardSnapshot(OfflineDashboardSnapshot(IsDashboardDataStale()));
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
                                       JsonException or InvalidOperationException or NotSupportedException or UriFormatException)
         {
             if (IsCurrentDashboardRequest(options, generation, request))
-                ApplyDashboardSnapshot(OfflineDashboardSnapshot());
+                ApplyDashboardSnapshot(OfflineDashboardSnapshot(IsDashboardDataStale()));
         }
         finally
         {

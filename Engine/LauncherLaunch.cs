@@ -371,17 +371,15 @@ internal static class LauncherLaunch
     {
         string declaredRelative = adapter.Launch?.Exe ?? string.Empty;
         if (installed is null || installed.PortDir.Length == 0)
-            return declaredRelative;
+            return string.Empty;
 
-        if (declaredRelative.Length > 0)
-        {
-            string declared = Path.GetFullPath(Path.Combine(installed.PortDir,
-                declaredRelative.Replace('\\', Path.DirectorySeparatorChar)
-                    .Replace('/', Path.DirectorySeparatorChar)));
-            if (LauncherPaths.IsInside(installed.PortDir, declared) && File.Exists(declared))
-                return declared;
-        }
-        return Path.GetFullPath(Path.Combine(installed.PortDir, installed.Exe));
+        if (declaredRelative.Length > 0 &&
+            LauncherPaths.TryResolveFileInside(installed.PortDir, declaredRelative, out string declared))
+            return declared;
+
+        return LauncherPaths.TryResolveFileInside(installed.PortDir, installed.Exe, out string recorded)
+            ? recorded
+            : string.Empty;
     }
 
     /// <summary>Locate the game's main executable.</summary>

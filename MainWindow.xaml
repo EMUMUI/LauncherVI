@@ -72,12 +72,11 @@
         </Border>
 
         <Grid x:Name="ContentViewport" Grid.Row="1">
-          <!-- The wallpaper lives outside the scaling Viewbox so UniformToFill works in real
-               pixels; inside it the non-uniform Stretch="Fill" squashed the image aspect. -->
+          <!-- 官网配置的背景图放在缩放 Viewbox 之外，UniformToFill 才按真实像素裁切；
+               放进 Viewbox 后非等比 Stretch="Fill" 会把图片比例压扁。 -->
           <Grid x:Name="BackdropLayer" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
               <Image x:Name="BackdropImage" Stretch="UniformToFill" />
           </Grid>
-          <Rectangle x:Name="BackdropWash" Visibility="Collapsed" IsHitTestVisible="False" />
           <!-- Collapsed until the window has been shown. Laying this tree out inside the
                very first layout pass intermittently faults the native render path
                (0xC000027B) before the window ever paints, which showed up as a white
@@ -101,12 +100,6 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
-            <Button x:Name="DashboardSavesButton" VerticalAlignment="Top" HorizontalAlignment="Left"
-                    Margin="31,354,0,0" MinHeight="30" Padding="11,4" FontSize="11" CornerRadius="6"
-                    BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource SurfaceBrush}"
-                    Foreground="{StaticResource TextBrush}" Visibility="Visible"
-                    AutomationProperties.AutomationId="DashboardSavesButton" />
-
             <Grid x:Name="BottomDock" VerticalAlignment="Bottom" Margin="31,0,22,22" ColumnSpacing="14" RowSpacing="18">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -294,15 +287,19 @@
             <Border x:Name="SettingsRailBorder" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel x:Name="SettingsRailItems" Margin="12,16,12,0" Spacing="8" XYFocusKeyboardNavigation="Enabled" />
+                    <!-- Both stacks centre on the same 48px button column so the page
+                         icons, the group hairlines and the footer gear share one axis. -->
+                    <StackPanel x:Name="SettingsRailItems" Margin="12,16,12,0" Spacing="8"
+                                HorizontalAlignment="Center" XYFocusKeyboardNavigation="Enabled" />
                     <StackPanel Grid.Row="1" Margin="12,0,12,14" Spacing="8" HorizontalAlignment="Center">
-                        <Border Height="1" Width="44" Background="{StaticResource LineBrush}" Margin="0,0,0,3" />
+                        <Border Height="1" Width="26" HorizontalAlignment="Center" Background="{StaticResource LineBrush}"
+                                Margin="0,0,0,5" />
                         <Button x:Name="SettingsRailButton" Width="48" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
                                 Foreground="{StaticResource MutedBrush}" CornerRadius="14"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
-                                AutomationProperties.AutomationId="SettingsRailButton" AutomationProperties.Name="设置"
+                                AutomationProperties.AutomationId="SettingsRailButton"
                                 Click="SettingsRailButton_Click">
-                            <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" />
+                            <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="19" />
                         </Button>
                     </StackPanel>
                 </Grid>

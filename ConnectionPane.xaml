@@ -54,7 +54,7 @@
                         <TextBlock x:Name="AutoTitle" Style="{StaticResource ConnectionLabelStyle}" />
                         <ToggleSwitch x:Name="AutomaticToggle" AutomationProperties.AutomationId="ConnectionAutomaticRoute" Toggled="Automatic_Toggled"
                                       FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}" />
-                        <TextBlock x:Name="EffectiveRoute" Style="{StaticResource ConnectionHintStyle}" />
+                        <TextBlock x:Name="AutoHint" Style="{StaticResource ConnectionHintStyle}" Visibility="Collapsed" />
                         <TextBlock x:Name="TestStatus" Style="{StaticResource ConnectionHintStyle}" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </StackPanel>

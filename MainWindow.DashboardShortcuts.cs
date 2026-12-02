@@ -1,34 +1,23 @@
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 
 namespace LauncherVI;
 
 /// <summary>
-/// Dashboard shortcut to the saves page. The source launcher surfaces saves from
-/// the home screen; this adds the same one-click jump.
+/// Home-screen shortcut labels.
+/// The home screen used to carry its own floating 存档 button under the archive cards.
+/// That was a second entry next to the designed one (the settings 存档 category and its
+/// left-rail pin), and it only became visible once the optional rail slid away, so it
+/// read as a stray control appearing out of nowhere; it is gone. What remains here is
+/// the accessible name for the rail's settings gear, which used to be a hard-coded
+/// Simplified Chinese string in XAML.
 /// </summary>
 public sealed partial class MainWindow
 {
-    private void InitializeDashboardShortcuts()
-    {
-        DashboardSavesButton.Click += DashboardSavesButton_Click;
-        ApplyDashboardShortcutLocalization();
-    }
-
-    private void DashboardSavesButton_Click(object sender, RoutedEventArgs args)
-    {
-        if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
-            return;
-        SetMainInteractive(false);
-        SetSettingsRailVisible(false, animate: false);
-        PreferencesPane.Open(DashboardSavesButton, _reduceMotion, _text.Get, "savesSection");
-    }
-
     private void ApplyDashboardShortcutLocalization()
     {
-        DashboardSavesButton.Content = _text.Get("dashboardSavesAction");
-        ToolTipService.SetToolTip(DashboardSavesButton, _text.Get("dashboardSavesTooltip"));
-        AutomationProperties.SetName(DashboardSavesButton, _text.Get("dashboardSavesTooltip"));
+        string settings = _text.Get("settings");
+        AutomationProperties.SetName(SettingsRailButton, settings);
+        ToolTipService.SetToolTip(SettingsRailButton, settings);
     }
 }

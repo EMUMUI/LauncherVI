@@ -68,8 +68,7 @@ public sealed partial class MainWindow
                 if (_closed)
                     return;
                 var image = await DecodeImageAsync(data, 1440);
-                // A user wallpaper outranks the operator backdrop.
-                if (!_closed && image is not null && !WallpaperActive)
+                if (!_closed && image is not null)
                 {
                     BackdropImage.Source = image;
                     ApplyStageAppearance();
@@ -77,8 +76,6 @@ public sealed partial class MainWindow
                         AnimateEntrance(BackdropLayer, TimeSpan.Zero);
                 }
             }
-            if (!WallpaperActive)
-                await ApplyWallpaperAsync();
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or OperationCanceledException)
         {

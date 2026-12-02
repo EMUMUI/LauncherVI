@@ -92,22 +92,43 @@ internal sealed class BuildSettings
     public bool AutoUpdate { get; set; } = true;
 }
 
+/// <summary>
+/// The cloud archive and the remote adapter manifest are fixed, read-only sources:
+/// the launcher no longer ships a cloud settings page, so the endpoints below are
+/// constants and any value an older build wrote under <c>cloud</c> is ignored on load.
+/// </summary>
 internal sealed class CloudSettings
 {
-    public string DashboardUrl { get; set; } = "https://vi.ramirinko.top/api/dashboard";
-    public string AdaptersUrl { get; set; } = string.Empty;
-    public int ManifestTtlMinutes { get; set; } = 360;
-    public bool AutoRefresh { get; set; } = true;
+    /// <summary>The site's dashboard document; the only archive endpoint in use.</summary>
+    private const string DashboardEndpoint = "https://vi.ramirinko.top/api/dashboard";
 
-    /// <summary>Optional proxy for git/cargo downloads; empty means system default.</summary>
-    public string Proxy { get; set; } = string.Empty;
+    /// <summary>How long a cached archive counts as current. Fixed policy, not user-editable.</summary>
+    private const int ArchiveTtlMinutes = 360;
+
+    [JsonIgnore]
+    public string DashboardUrl => DashboardEndpoint;
+
+    [JsonIgnore]
+    public int ManifestTtlMinutes => ArchiveTtlMinutes;
+
+    /// <summary>
+    /// Proxy for the git / cargo downloads a source build needs. It follows the 连接 page
+    /// (Download scope) instead of a cloud-only field, so there is one place to configure it.
+    /// </summary>
+    [JsonIgnore]
+    public string Proxy
+    {
+        get
+        {
+            var (mode, address) = LauncherConnectionRuntime.Settings.ProxyFor(LauncherNetworkScope.Download);
+            return mode == LauncherProxyMode.Custom && address is not null ? address.ToString() : string.Empty;
+        }
+    }
 }
 
 internal sealed class UiSettings
 {
     public string SelectedRepo { get; set; } = string.Empty;
-    public string ThemeMode { get; set; } = "auto";
-    public string ThemeAccent { get; set; } = string.Empty;
     public double Scale { get; set; } = 1;
 }
 
@@ -131,20 +152,6 @@ internal sealed class CloneEntry
     public string Marker { get; set; } = string.Empty;
     public string AddedAt { get; set; } = string.Empty;
     public string Source { get; set; } = string.Empty;
-}
-
-internal sealed class WallpaperSettings
-{
-    public bool Enabled { get; set; }
-    public string Source { get; set; } = "none";
-    public string File { get; set; } = string.Empty;
-    public string WeId { get; set; } = string.Empty;
-    public string WeFile { get; set; } = string.Empty;
-    public string WeTitle { get; set; } = string.Empty;
-    public string WeKind { get; set; } = string.Empty;
-    public int Dim { get; set; } = 38;
-    public int Blur { get; set; }
-    public bool Glass { get; set; } = true;
 }
 
 /// <summary>One repository that has a newer release than the deployed build.</summary>
@@ -216,7 +223,6 @@ internal sealed class LauncherSettings
     public CloudSettings Cloud { get; set; } = new();
     public UiSettings Ui { get; set; } = new();
     public LaunchSettings Launch { get; set; } = new();
-    public WallpaperSettings Wallpaper { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
     public SaveSettings Saves { get; set; } = new();
 
@@ -291,17 +297,13 @@ internal sealed class LauncherSettings
         Build.TargetDir = Clean(Build.TargetDir);
         Build.Rustflags = Clean(Build.Rustflags);
 
+        // Fixed read-only cloud sources: nothing to normalise, and a value written by an
+        // older build (dashboard address, adapter manifest URL, TTL, proxy) is dropped.
         Cloud ??= new CloudSettings();
-        Cloud.DashboardUrl = Clean(Cloud.DashboardUrl);
-        if (Cloud.DashboardUrl.Length == 0)
-            Cloud.DashboardUrl = "https://vi.ramirinko.top/api/dashboard";
-        Cloud.AdaptersUrl = Clean(Cloud.AdaptersUrl);
-        Cloud.ManifestTtlMinutes = Math.Clamp(Cloud.ManifestTtlMinutes, 5, 10080);
 
         Ui ??= new UiSettings();
         Ui.SelectedRepo = Clean(Ui.SelectedRepo);
-        Ui.ThemeMode = Ui.ThemeMode is "auto" or "custom" or "wallpaper" ? Ui.ThemeMode : "auto";
-        Ui.ThemeAccent = Clean(Ui.ThemeAccent);
+        // 旧的 themeMode / themeAccent（壁纸取色）已随壁纸功能删除；旧文件里的键会被忽略。
         Ui.Scale = double.IsFinite(Ui.Scale) ? Math.Clamp(Ui.Scale, 0.8, 1.25) : 1;
 
         Launch ??= new LaunchSettings();
@@ -313,18 +315,6 @@ internal sealed class LauncherSettings
             else
                 value.ArgsTemplate = (value.ArgsTemplate ?? []).Where(arg => !string.IsNullOrWhiteSpace(arg)).Take(32).ToList();
         }
-
-        Wallpaper ??= new WallpaperSettings();
-        Wallpaper.Source = Wallpaper.Source is "none" or "custom" or "engine" or "file" or "we"
-            ? Wallpaper.Source switch { "file" => "custom", "we" => "engine", _ => Wallpaper.Source }
-            : "none";
-        Wallpaper.File = Clean(Wallpaper.File);
-        Wallpaper.WeId = Clean(Wallpaper.WeId);
-        Wallpaper.WeFile = Clean(Wallpaper.WeFile);
-        Wallpaper.WeTitle = Clean(Wallpaper.WeTitle);
-        Wallpaper.WeKind = Wallpaper.WeKind is "video" or "image" ? Wallpaper.WeKind : string.Empty;
-        Wallpaper.Dim = Math.Clamp(Wallpaper.Dim, 0, 90);
-        Wallpaper.Blur = Math.Clamp(Wallpaper.Blur, 0, 24);
 
         Updates ??= new UpdateSettings();
         Updates.IntervalMinutes = Math.Clamp(Updates.IntervalMinutes, 5, 1440);

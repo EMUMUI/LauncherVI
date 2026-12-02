@@ -26,7 +26,6 @@ internal static class LauncherPaths
     internal static string IconCacheDir => Path.Combine(CacheDir, "icons");
     internal static string DownloadDir => Path.Combine(DataDir, "downloads");
     internal static string SaveBackupDir => Path.Combine(DataDir, "save-backups");
-    internal static string WallpaperDir => Path.Combine(DataDir, "wallpapers");
     internal static string DefaultPortsDir => Path.Combine(DataDir, "ports");
     internal static string SettingsFile => Path.Combine(DataDir, "settings.json");
     internal static string DashboardCacheFile => Path.Combine(CacheDir, "dashboard.json");
@@ -97,6 +96,31 @@ internal static class LauncherPaths
         return true;
     }
 
+    /// <summary>Resolve an existing regular file contained by <paramref name="root"/>.</summary>
+    internal static bool TryResolveFileInside(string root, string candidate, out string resolved)
+    {
+        resolved = string.Empty;
+        if (!TryResolveInside(root, candidate, out string fullPath))
+            return false;
+
+        string parent = Path.GetDirectoryName(fullPath) ?? string.Empty;
+        if (parent.Length == 0 || HasReparsePoint(root, parent))
+            return false;
+
+        try
+        {
+            if (!File.Exists(fullPath) || (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
+                return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+
+        resolved = fullPath;
+        return true;
+    }
+
     /// <summary>True when <paramref name="child"/> is <paramref name="parent"/> or below it.</summary>
     internal static bool IsInside(string parent, string child)
     {
@@ -117,6 +141,10 @@ internal static class LauncherPaths
             string full = Path.GetFullPath(path);
             string current = Path.GetFullPath(root);
             if (!IsInside(current, full))
+                return true;
+
+            var rootInfo = new DirectoryInfo(current);
+            if (rootInfo.Exists && rootInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 return true;
 
             while (current.Length < full.Length)
@@ -211,6 +239,32 @@ internal static class LauncherPaths
         {
             // Leaving a partially deleted folder is safer than throwing into a job.
         }
+    }
+
+    /// <summary>Replace a directory by renaming the old copy aside and rolling it back on failure.</summary>
+    internal static void ReplaceDirectory(string stagedDirectory, string destination)
+    {
+        if (!Directory.Exists(stagedDirectory))
+            throw new DirectoryNotFoundException($"替换暂存目录不存在：{stagedDirectory}");
+
+        string backup = destination + $".rollback-{Guid.NewGuid():N}";
+        bool hadDestination = Directory.Exists(destination);
+        if (hadDestination)
+            Directory.Move(destination, backup);
+
+        try
+        {
+            Directory.Move(stagedDirectory, destination);
+        }
+        catch
+        {
+            if (hadDestination && Directory.Exists(backup) && !Directory.Exists(destination))
+                Directory.Move(backup, destination);
+            throw;
+        }
+
+        if (hadDestination)
+            DeleteTree(backup);
     }
 
     internal static void CopyTree(string source, string destination)

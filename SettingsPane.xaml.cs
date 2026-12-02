@@ -20,6 +20,8 @@ public sealed partial class SettingsPane : UserControl
     private readonly Border[] _categoryMarkers;
     private readonly Control[] _appearanceFields;
     private readonly Border[] _appearanceCards;
+    private readonly Control[] _generalAppearanceFields;
+    private readonly Border[] _generalAppearanceCards;
     private Control? _returnFocus;
     private Func<string, string> _text = static key => key;
     private LauncherText? _launcherText;
@@ -69,14 +71,15 @@ public sealed partial class SettingsPane : UserControl
         InitializeComponent();
         DashboardCardsSettingsControl.OptionsChanged += (_, args) => DashboardCardsChanged?.Invoke(this, args);
         // Order mirrors the visual order in SettingsPane.xaml, grouped as
-        // basics / game / deploy / look.
+        // basics / game / deploy / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
+        // so the Up/Down and Tab order never disagrees with what the user sees.
         _categories = [GeneralButton, AccountButton, ConnectionButton,
             RepositoriesButton, GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton,
-            UpdatesButton, SourceBuildButton, CloudSourcesButton,
+            UpdatesButton, SourceBuildButton,
             PersonalizationButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, ConnectionMarker,
             RepositoriesMarker, GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker,
-            UpdatesMarker, SourceBuildMarker, CloudSourcesMarker,
+            UpdatesMarker, SourceBuildMarker,
             PersonalizationMarker, AboutMarker];
         foreach (var button in _categories)
         {
@@ -86,15 +89,20 @@ public sealed partial class SettingsPane : UserControl
                 label.FontSize = 12;
             }
         }
-        _appearanceFields = [ThemeComboBox, WindowStyleComboBox, AccountStyleComboBox, LauncherAccentComboBox, ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemePackInstallButton,
-            ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackRemoveButton, ThemeStatusBarScaleSlider, ThemeKeySoundComboBox,
-            MaterialComboBox, UiScaleModeComboBox, UiScaleNumberBox, WindowRatioComboBox, SettingsRailToggle, RailGeneralCheckBox, RailAccountCheckBox,
-            RailConnectionCheckBox, RailRepositoryCheckBox, RailGameDirectoryCheckBox, RailLaunchParamsCheckBox,
-            RailSavesCheckBox, RailPrecompileCheckBox, RailPersonalizationCheckBox, RailUpdatesCheckBox,
-            RailSourceBuildCheckBox, RailCloudSourcesCheckBox, RailAboutCheckBox,
-            WallpaperEnableToggle, WallpaperSourceComboBox, WallpaperPickButton, WallpaperClearButton, WallpaperDimSlider,
-            WallpaperBlurSlider, WallpaperEngineComboBox, WallpaperEngineRefreshButton, WallpaperEnginePlayButton];
-        _appearanceCards = [ThemeCard, WindowStyleCard, AccountStyleCard, LauncherAccentCard, ThemePacksCard, ThemeSoundCard, WallpaperCard, MaterialCard, ScaleCard, WindowRatioCard, SettingsRailCard];
+        // 个性化页的控件与卡片顺序必须和 SettingsPane.xaml 一致：
+        // 主题色 → 外观模式 → 窗口风格 → 材质 → UI 音效 → 主题包 → 界面缩放。
+        // Up/Down 与 Tab 都直接读这两个数组，任何一处顺序变化都要同步另一处。
+        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MaterialComboBox, ThemeKeySoundComboBox,
+            ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle,
+            ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackInstallButton, ThemePackRemoveButton,
+            ThemeStatusBarScaleSlider, UiScaleModeComboBox, UiScaleNumberBox];
+        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
+        // 左侧快捷栏与窗口比例已移到通用页，这里只保留圆角与弹出层检测需要的引用。
+        _generalAppearanceFields = [WindowRatioComboBox, SettingsRailToggle,
+            RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox, RailRepositoryCheckBox, RailGameDirectoryCheckBox,
+            RailLaunchParamsCheckBox, RailSavesCheckBox, RailPrecompileCheckBox, RailUpdatesCheckBox, RailSourceBuildCheckBox,
+            RailPersonalizationCheckBox, RailAboutCheckBox];
+        _generalAppearanceCards = [SettingsRailCard, WindowRatioCard];
         _sliderRepeatTimer = DispatcherQueue.CreateTimer();
         _sliderRepeatTimer.Interval = TimeSpan.FromMilliseconds(50);
         _sliderRepeatTimer.Tick += (_, _) =>
@@ -178,10 +186,7 @@ public sealed partial class SettingsPane : UserControl
         LaunchParamsControl.ApplyLocalization(text);
         PrecompileControl.ApplyLocalization(text);
         SourceBuildControl.ApplyLocalization(text);
-        CloudSourcesControl.ApplyLocalization(text);
         ApplyPortUpdateLocalization();
-        ApplyWallpaperThemeLocalization();
-        SyncWallpaperThemeToggle();
         SetPaletteResources(palette, highContrast);
         ApplyConnectionPalette();
         ApplyPortUpdatePalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
@@ -197,9 +202,6 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         SourceBuildControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
-            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
-            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
-        CloudSourcesControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
@@ -225,13 +227,7 @@ public sealed partial class SettingsPane : UserControl
         SetCategoryText();
         UpdateAppearanceLabels();
         UpdateAppearanceControls();
-        LimitedStyleLabel.Text = _text("styleLimited");
-        LimitedStyleLabel.Visibility = style?.Limited == true ? Visibility.Visible : Visibility.Collapsed;
-        AccountStyleSwatch.Fill = style is { } accountStyle && LauncherPalette.TryParseColor(accountStyle.Accent, out var accountAccent)
-            ? Brush(accountAccent) : Brush(palette.Accent);
-        RefreshWallpaper();
-        LauncherAccentSwatch.Fill = Brush(palette.Accent);
-        AccountStyleSwatch.Visibility = style is null ? Visibility.Collapsed : Visibility.Visible;
+        ThemeColorSwatch.Fill = Brush(palette.Accent);
         _accountDanmakuStyle = style;
         UpdateAccountDanmakuStyle();
     }
@@ -353,23 +349,12 @@ public sealed partial class SettingsPane : UserControl
     {
         _accountPreferenceBusy = saving;
         AccountPreferencesSaveButton.IsEnabled = !saving && _accountPreferencesReady;
-        AccountStyleComboBox.IsEnabled = !saving && _accountPreferencesReady && _accountPreferences is not null;
         AccountPreferencesStatus.Text = status ?? string.Empty;
     }
 
     private void AccountPreference_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_accountPreferencesReady && !_accountPreferenceBusy) AccountPreferencesSaveButton.IsEnabled = true;
-    }
-
-    private void AccountStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (!_accountPreferencesReady || _accountPreferenceBusy || AccountStyleComboBox.SelectedValue is not string color ||
-            _accountPreferences is not { } preferences || color == preferences.Preferences.Color)
-            return;
-
-        AccountPreferencesSaveRequested?.Invoke(this,
-            new LauncherAccountPreferenceSelection(color, preferences.Preferences.RankTags));
     }
 
     private void AccountTitleMode_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -503,10 +488,9 @@ public sealed partial class SettingsPane : UserControl
         RailLaunchParamsCheckBox.Content = _text("launchParams");
         RailSavesCheckBox.Content = _text("savesSection");
         RailPrecompileCheckBox.Content = _text("precompile");
-        RailPersonalizationCheckBox.Content = _text("personalization");
         RailUpdatesCheckBox.Content = _text("updates");
         RailSourceBuildCheckBox.Content = _text("sourceBuild");
-        RailCloudSourcesCheckBox.Content = _text("cloudSources");
+        RailPersonalizationCheckBox.Content = _text("personalization");
         RailAboutCheckBox.Content = _text("about");
         AutomationProperties.SetName(SettingsRailToggle, _text("settingsRailToggle"));
         foreach (var pageCheckBox in SettingsRailPageCheckBoxes())
@@ -523,9 +507,13 @@ public sealed partial class SettingsPane : UserControl
         RefreshAccountContent();
     }
 
+    /// <summary>
+    /// 账号主题色只在账号页展示：个性化页已把「启动器强调色」与「账号主题色」合并成一个主题色入口，
+    /// 账号偏好本身仍由账号页的弹幕颜色控件读写，这里的样式面板只负责如实显示官网给的样式与颜色。
+    /// </summary>
     private void UpdateAccountDanmakuStyle()
     {
-        if (AccountStyleComboBox is null)
+        if (AccountDanmakuStyleSwatch is null)
             return;
 
         AccountDanmakuStyleLimited.Text = _text("styleLimited");
@@ -533,52 +521,84 @@ public sealed partial class SettingsPane : UserControl
         AccountDanmakuStyleSwatch.Fill = _accountDanmakuStyle is { } style && LauncherPalette.TryParseColor(style.Accent, out var color)
             ? Brush(color) : (Brush)Resources["CardBrush"];
         AccountDanmakuStyleSwatch.Visibility = _accountDanmakuStyle is null ? Visibility.Collapsed : Visibility.Visible;
-        LauncherPreferenceOption[] options = _accountPreferences is { } preferences
-            ? preferences.Colors.Select(id => new LauncherPreferenceOption(id, _text(LauncherPreferenceLabels.Color(id)))).ToArray()
-            : _accountDanmakuStyle is { LabelKey: { } labelKey } current
-                ? [new LauncherPreferenceOption(current.Id, _text(labelKey))]
-                : [new LauncherPreferenceOption(string.Empty, _text(_nickname is null ? "styleSignIn" : "styleUnavailable"))];
-        AccountStyleComboBox.ItemsSource = options;
-        string? selectedId = _accountPreferences?.Preferences.Color ?? _accountDanmakuStyle?.Id;
-        AccountStyleComboBox.SelectedValue = options.Any(option => option.Id == selectedId) ? selectedId : options[0].Id;
-        AccountStyleComboBox.IsEnabled = _accountPreferencesReady && !_accountPreferenceBusy && _accountPreferences is not null;
-        AutomationProperties.SetName(AccountStyleComboBox, AccountStyleLabel.Text);
+        AccountDanmakuStyleValue.Text = _accountDanmakuStyle switch
+        {
+            null => _text(_nickname is null ? "styleSignIn" : "styleUnavailable"),
+            { LabelKey: { } labelKey } => _text(labelKey),
+            _ => _text("styleUnavailable"),
+        };
     }
 
     private void UpdateAppearanceLabels()
     {
+        ThemeColorLabel.Text = _text("appearanceAccountThemeColor");
         ThemeLabel.Text = _text("appearanceTheme");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
-        AccountStyleLabel.Text = _text("appearanceAccountThemeColor");
-        LauncherAccentLabel.Text = _text("launcherAccentLabel");
-        LauncherAccentDescription.Text = _text("launcherAccentDescription");
         MaterialLabel.Text = _text("appearanceMaterial");
         ScaleLabel.Text = _text("appearanceScale");
         WindowRatioLabel.Text = _text("appearanceWindowRatio");
-        ApplyWallpaperLabels();
+        AutomationProperties.SetLabeledBy(ThemeColorComboBox, ThemeColorLabel);
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
-        AutomationProperties.SetLabeledBy(AccountStyleComboBox, AccountStyleLabel);
-        AutomationProperties.SetLabeledBy(LauncherAccentComboBox, LauncherAccentLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
         AutomationProperties.SetLabeledBy(UiScaleModeComboBox, ScaleLabel);
         AutomationProperties.SetName(UiScaleNumberBox, _text("appearanceScalePercent"));
         AutomationProperties.SetLabeledBy(WindowRatioComboBox, WindowRatioLabel);
         SetItemText(ThemeComboBox, ["appearanceLight", "appearanceDark", "appearanceSystem"]);
-        SetItemText(LauncherAccentComboBox, ["launcherAccentFollowCurrent", "launcherAccentDefault", "launcherAccentMint",
-            "launcherAccentSky", "launcherAccentRose", "launcherAccentLemon", "launcherAccentStarScout", "launcherAccentOwnerRed",
-            "launcherAccentAdminTeal", "launcherAccentModeratorTeal", "launcherAccentHatsuneGreen", "launcherAccentGold",
-            "launcherAccentOrange", "launcherAccentKotoriRed", "launcherAccentViceCityPink"]);
+        ApplyThemeColorOptions();
+        ApplyPersonalizationDescription();
         SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
         ApplyThemePackLabels();
     }
 
+    /// <summary>
+    /// 页面说明只呈现官网文案（personalizationDescription）。词条还没落地时整行隐藏，
+    /// 免得把键名或本地自撰的描述当成偏好设置项显示出来。
+    /// </summary>
+    private void ApplyPersonalizationDescription()
+    {
+        if (PersonalizationDescription is null)
+            return;
+
+        string text = _text("personalizationDescription");
+        bool available = !string.IsNullOrEmpty(text) && !string.Equals(text, "personalizationDescription", StringComparison.Ordinal);
+        PersonalizationDescription.Text = available ? text : string.Empty;
+        PersonalizationDescription.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 主题色的候选项：第一项表示跟随账号主题色（清空本地覆盖），其余是启动器预设色。
+    /// 名称取自官网账号颜色的词条，两处入口合并后不再维护第二套本地叫法。
+    /// </summary>
+    private LauncherPreferenceOption[] ThemeColorOptions() =>
+        [new LauncherPreferenceOption(string.Empty, _text("launcherAccentFollowCurrent")),
+            .. LauncherPalette.AccentPresetIds.Select(id => new LauncherPreferenceOption(id, _text(LauncherPreferenceLabels.Color(id))))];
+
+    /// <summary>重建主题色列表并回显当前选择；重建期间屏蔽 SelectionChanged，避免把回显当成用户改动。</summary>
+    private void ApplyThemeColorOptions()
+    {
+        if (ThemeColorComboBox is null)
+            return;
+
+        bool ready = _appearanceReady;
+        _appearanceReady = false;
+        try
+        {
+            ThemeColorComboBox.ItemsSource = ThemeColorOptions();
+            ThemeColorComboBox.SelectedValue = _appearance.LauncherAccentId ?? string.Empty;
+        }
+        finally
+        {
+            _appearanceReady = ready;
+        }
+    }
+
     private CheckBox[] SettingsRailPageCheckBoxes() => [RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox,
         RailRepositoryCheckBox, RailGameDirectoryCheckBox, RailLaunchParamsCheckBox, RailSavesCheckBox,
-        RailPrecompileCheckBox, RailPersonalizationCheckBox, RailUpdatesCheckBox, RailSourceBuildCheckBox,
-        RailCloudSourcesCheckBox, RailAboutCheckBox];
+        RailPrecompileCheckBox, RailUpdatesCheckBox, RailSourceBuildCheckBox,
+        RailPersonalizationCheckBox, RailAboutCheckBox];
 
     private void SettingsRailToggle_Toggled(object sender, RoutedEventArgs args)
     {
@@ -595,6 +615,15 @@ public sealed partial class SettingsPane : UserControl
             .Where(checkBox => checkBox.IsChecked == true && checkBox.Tag is string)
             .Select(checkBox => (string)checkBox.Tag!)
             .ToArray();
+        // The rail is the only settings entry point while it is enabled, so the last
+        // pinned page stays pinned instead of leaving an empty rail behind.
+        if (pages.Length == 0 && sender is CheckBox lastUnpinned)
+        {
+            _appearanceReady = false;
+            lastUnpinned.IsChecked = true;
+            _appearanceReady = true;
+            return;
+        }
         if (_appearance.PinnedSettingsPages.SequenceEqual(pages, StringComparer.Ordinal))
             return;
         Commit(_appearance with { PinnedSettingsPages = pages });
@@ -611,14 +640,7 @@ public sealed partial class SettingsPane : UserControl
         _appearanceReady = false;
         ThemeComboBox.SelectedIndex = _appearance.Theme switch { AppearanceTheme.Light => 0, AppearanceTheme.Dark => 1, _ => 2 };
         WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle == AppearanceWindowStyle.Windows10 ? 0 : 1;
-        string selectedAccentId = _appearance.LauncherAccentId ?? string.Empty;
-        LauncherAccentComboBox.SelectedIndex = 0;
-        for (int i = 0; i < LauncherAccentComboBox.Items.Count; i++)
-            if (LauncherAccentComboBox.Items[i] is ComboBoxItem item && (item.Tag as string ?? string.Empty) == selectedAccentId)
-            {
-                LauncherAccentComboBox.SelectedIndex = i;
-                break;
-            }
+        ApplyThemeColorOptions();
         MaterialComboBox.SelectedIndex = _appearance.Material switch { AppearanceMaterial.Mica => 0, AppearanceMaterial.MicaAlt => 1, AppearanceMaterial.AcrylicThin => 2, AppearanceMaterial.AcrylicBase => 3, _ => 4 };
         WindowRatioComboBox.SelectedIndex = _appearance.WindowRatio == AppearanceAspectRatio.Ratio16x10 ? 1 : 0;
         SettingsRailToggle.IsOn = _appearance.EnableSettingsRail;
@@ -690,8 +712,12 @@ public sealed partial class SettingsPane : UserControl
             button.CornerRadius = control;
         foreach (var field in _appearanceFields)
             field.CornerRadius = control;
+        foreach (var field in _generalAppearanceFields)
+            field.CornerRadius = control;
         AccountColorComboBox.CornerRadius = AccountTitleModeComboBox.CornerRadius = control;
         foreach (var card in _appearanceCards)
+            card.CornerRadius = surface;
+        foreach (var card in _generalAppearanceCards)
             card.CornerRadius = surface;
         AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = surface;
         BackButton.CornerRadius = AccountActionButton.CornerRadius = control;
@@ -758,7 +784,8 @@ public sealed partial class SettingsPane : UserControl
         bool stackCards = !navigationOnly && detailWidth < 450;
         PaneHeader.Margin = new Thickness(22, 18, 20, shortPane ? 7 : 14);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
-        foreach (var card in _appearanceCards)
+        // 通用页的两张外观卡片（左侧快捷栏、窗口比例）沿用同样的内边距与窄屏堆叠规则。
+        foreach (var card in _appearanceCards.Concat(_generalAppearanceCards))
         {
             card.Padding = shortPane ? new Thickness(16, 9, 16, 9) : new Thickness(16, 13, 16, 13);
             card.MinHeight = shortPane ? 56 : 64;
@@ -867,7 +894,7 @@ public sealed partial class SettingsPane : UserControl
             RequestDismiss();
     }
 
-    internal bool HasOpenTransientPopup => _appearanceFields.OfType<ComboBox>()
+    internal bool HasOpenTransientPopup => _appearanceFields.Concat(_generalAppearanceFields).OfType<ComboBox>()
         .Append(AccountColorComboBox).Append(AccountTitleModeComboBox).Append(ConnectionSettingsControl.OpenComboBox)
         .Any(combo => combo?.IsDropDownOpen == true) || RepositorySettingsControl.IsMenuOpen;
 
@@ -1024,7 +1051,6 @@ public sealed partial class SettingsPane : UserControl
         var launchParams = _selectedIndex == Array.IndexOf(_categories, LaunchParamsButton);
         var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
         var sourceBuild = _selectedIndex == Array.IndexOf(_categories, SourceBuildButton);
-        var cloudSources = _selectedIndex == Array.IndexOf(_categories, CloudSourcesButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
@@ -1038,7 +1064,6 @@ public sealed partial class SettingsPane : UserControl
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
         SourceBuildControl.Visibility = sourceBuild ? Visibility.Visible : Visibility.Collapsed;
-        CloudSourcesControl.Visibility = cloudSources ? Visibility.Visible : Visibility.Collapsed;
         if (repository || saves)
             RepositorySettingsControl.ShowSection(saves, _reduceMotion);
         EmptySectionMessage.Text = string.Empty;
@@ -1049,8 +1074,6 @@ public sealed partial class SettingsPane : UserControl
             PrecompileControl.CancelPendingRun();
         if (!sourceBuild)
             SourceBuildControl.CancelPendingBuild();
-        if (!cloudSources)
-            CloudSourcesControl.CancelPendingRefresh();
 
         if (account)
         {
@@ -1101,11 +1124,6 @@ public sealed partial class SettingsPane : UserControl
         {
             SourceBuildControl.Refresh();
             SourceBuildControl.AnimateEntrance(_reduceMotion);
-        }
-        if (cloudSources)
-        {
-            CloudSourcesControl.Refresh();
-            CloudSourcesControl.AnimateEntrance(_reduceMotion);
         }
         if (!account && XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), AccountActionButton))
             AccountButton.Focus(FocusState.Programmatic);
@@ -1321,7 +1339,8 @@ public sealed partial class SettingsPane : UserControl
 
         var focused = FocusManager.GetFocusedElement(root);
         var key = args.Key;
-        var openCombo = _appearanceFields.OfType<ComboBox>().Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
+        var openCombo = _appearanceFields.Concat(_generalAppearanceFields).OfType<ComboBox>()
+            .Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
         bool repositoryMenuOpen = _selectedIndex >= 0 &&
             (_selectedIndex == Array.IndexOf(_categories, RepositoriesButton) || _selectedIndex == Array.IndexOf(_categories, SavesButton)) &&
@@ -1646,9 +1665,9 @@ public sealed partial class SettingsPane : UserControl
     private void InstallUpdateButton_Click(object sender, RoutedEventArgs args) => UpdateInstallRequested?.Invoke(this, EventArgs.Empty);
 
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(ThemeComboBox) is string tag && Enum.TryParse<AppearanceTheme>(tag, true, out var value)) Commit(_appearance with { Theme = value }); }
-    private void LauncherAccentComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    private void ThemeColorComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (!_appearanceReady || GetTag(LauncherAccentComboBox) is not { } id)
+        if (!_appearanceReady || ThemeColorComboBox.SelectedValue is not string id)
             return;
         Commit(_appearance with { LauncherAccentId = string.IsNullOrEmpty(id) ? null : id });
     }

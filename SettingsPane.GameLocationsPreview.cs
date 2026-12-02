@@ -8,12 +8,13 @@ public sealed partial class SettingsPane
 {
     /// <summary>
     /// Focus order for the general page. The path overview that used to sit above
-    /// the dashboard cards moved to the dedicated game directory page, so the
-    /// dashboard card toggles are the only stops left here.
+    /// the dashboard cards moved to the dedicated game directory page, so the general
+    /// page starts with the dashboard card toggles and then the two appearance cards
+    /// that were moved here from personalization (left quick-access rail, window ratio).
     /// </summary>
     private Control[] GeneralSettingsFocusStops()
     {
-        Control[] controls = [.. DashboardCardsSettingsControl.FocusStops()];
+        Control[] controls = [.. DashboardCardsSettingsControl.FocusStops(), SettingsRailToggle, .. SettingsRailPageCheckBoxes(), WindowRatioComboBox];
         return controls.Where(control => control.IsEnabled).ToArray();
     }
 

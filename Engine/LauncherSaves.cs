@@ -686,7 +686,8 @@ internal static class LauncherSaves
         if (Directory.Exists(target) && ListSlots(target).Count > 0)
             Backup(settings, target, "before-restore");
 
-        string work = Path.Combine(Path.GetTempPath(), "vi-launcher-saves", $"restore-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}");
+        string workRoot = Path.Combine(Path.GetDirectoryName(target) ?? LauncherPaths.DataDir, ".vi-launcher-saves");
+        string work = Path.Combine(workRoot, $"restore-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}");
         LauncherPaths.EnsureDir(work);
         try
         {
@@ -709,8 +710,14 @@ internal static class LauncherSaves
             if (slots.Count == 0)
                 return SaveOperationResult.Fail("备份里没有可识别的存档槽");
 
-            LauncherPaths.DeleteTree(target);
-            CopyTree(source, target);
+            try
+            {
+                LauncherPaths.ReplaceDirectory(source, target);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return SaveOperationResult.Fail($"恢复存档失败：{error.Message}");
+            }
             return new SaveOperationResult
             {
                 Ok = true,

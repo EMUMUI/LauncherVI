@@ -4,6 +4,7 @@ using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -12,9 +13,11 @@ namespace LauncherVI;
 
 /// <summary>
 /// The repository chooser overlay. It replaces the stock ComboBox drop-down with a
-/// sheet that shows each project's icon, name and archive summary, and adds search
-/// plus a deploy-state filter. Rows come from the vi.ramirinko.top engineering
-/// archive joined with the adapter registry, so the list works offline too.
+/// sheet that lists the deployable projects' icon, name, archive summary and GPU
+/// brand tags, with search plus NVIDIA / AMD / Intel brand chips on top.
+/// Rows come from the vi.ramirinko.top engineering archive joined with the adapter
+/// registry, so the list works offline too; only repos the adapter catalogue can
+/// actually deploy are listed.
 /// </summary>
 public sealed partial class LauncherRepositoryPickerPanel : UserControl
 {
@@ -27,23 +30,20 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         bool Deployable,
         bool Buildable,
         int Stars,
-        string Version);
-
-    private enum PickerFilter
-    {
-        All,
-        Deployed,
-        Available,
-        Buildable
-    }
-
-    private static readonly PickerFilter[] Filters =
-        [PickerFilter.All, PickerFilter.Deployed, PickerFilter.Available, PickerFilter.Buildable];
+        string Version,
+        IReadOnlyList<string> Brands);
 
     private readonly List<PickerItem> _items = [];
+    private readonly Dictionary<string, ToggleButton> _brandButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _brands = new(StringComparer.OrdinalIgnoreCase);
     private LauncherText _text = null!;
-    private PickerFilter _filter = PickerFilter.All;
     private bool _rebuilding;
+    private Brush _surfaceBrush = null!;
+    private Brush _lineBrush = null!;
+    private Brush _textBrush = null!;
+    private Brush _mutedBrush = null!;
+    private Brush _accentBrush = null!;
+    private Brush _accentSoftBrush = null!;
 
     internal event EventHandler<string>? RepositoryChosen;
     internal event EventHandler? Dismissed;
@@ -51,6 +51,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     public LauncherRepositoryPickerPanel()
     {
         InitializeComponent();
+        ReadPalette();
+        BuildBrandFilters();
+        LoadSavedBrands();
     }
 
     internal string SelectedRepo { get; private set; } = string.Empty;
@@ -60,22 +63,36 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         _text = text;
         SearchBox.PlaceholderText = _text.Get("repositoryPickerSearch");
         AutomationProperties.SetName(SearchBox, SearchBox.PlaceholderText);
-        RefreshFilterLabel();
+        BrandFilterLabel.Text = GetText("repositoryPickerFilterGpu", "显卡品牌");
+        AutomationProperties.SetName(BrandFilterPanel, BrandFilterLabel.Text);
         RebuildRows();
     }
 
     internal void ApplyPalette(Brush surface, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
+        _surfaceBrush = surface;
+        _lineBrush = line;
+        _textBrush = text;
+        _mutedBrush = muted;
+        _accentBrush = accent;
+        _accentSoftBrush = accentSoft;
         Resources["PanelSurfaceBrush"] = surface;
         Resources["PanelLineBrush"] = line;
         Resources["PanelTextBrush"] = text;
         Resources["PanelMutedBrush"] = muted;
         Resources["PanelAccentBrush"] = accent;
         Resources["PanelAccentSoftBrush"] = accentSoft;
+
+        // XAML 里的 {StaticResource} 只在加载时解析一次，改资源字典不会重画已有属性，
+        // 所以外壳按钮和面板都要在这里把画刷真正写到元素上。
         Sheet.Background = surface;
         Sheet.BorderBrush = line;
+        SearchBox.Background = surface;
+        SearchBox.BorderBrush = line;
+        SearchBox.Foreground = text;
         SummaryText.Foreground = muted;
         UpdatedText.Foreground = muted;
+        BrandFilterLabel.Foreground = muted;
         foreach (var row in RowsPanel.Children.OfType<LauncherRepositoryPickerRow>())
             row.ApplyPalette(surface, line, text, muted, accent, accentSoft);
     }
@@ -84,7 +101,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     internal void Load(string? preferredRepo)
     {
         var catalog = LauncherRuntime.Catalog;
-        var projects = catalog.Projects();
+        // 只列出可部署的仓库：适配清单声明了可直接部署的构建产物。
+        var projects = catalog.DeployableProjects();
         var summary = catalog.Summary();
 
         _items.Clear();
@@ -99,12 +117,17 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 project.Deployable,
                 project.Buildable,
                 project.Stars,
-                project.InstalledVersion));
+                project.InstalledVersion,
+                project.Brands));
         }
 
-        if (preferredRepo is { Length: > 0 } &&
-            _items.Any(item => Same(item.Repo, preferredRepo)))
-            SelectedRepo = preferredRepo;
+        // 当前选择即使不在可部署列表里（例如从源码编译部署的端口）也要保住，
+        // 否则会被悄悄换成别的仓库。
+        bool keepSelection = preferredRepo is { Length: > 0 } &&
+                             (_items.Any(item => Same(item.Repo, preferredRepo)) ||
+                              catalog.Find(preferredRepo) is not null);
+        if (keepSelection)
+            SelectedRepo = preferredRepo!;
         else if (SelectedRepo.Length == 0 || !_items.Any(item => Same(item.Repo, SelectedRepo)))
             SelectedRepo = FirstSelectable();
 
@@ -145,13 +168,13 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         return deployable?.Repo ?? _items.FirstOrDefault()?.Repo ?? string.Empty;
     }
 
-    private bool MatchesFilter(PickerItem item) => _filter switch
-    {
-        PickerFilter.Deployed => item.Installed,
-        PickerFilter.Available => item.Deployable && !item.Installed,
-        PickerFilter.Buildable => item.Buildable,
-        _ => item.Deployable || item.Installed || item.Buildable
-    };
+    /// <summary>
+    /// 品牌筛选：勾选的品牌之间是“或”，没打标的仓库按通用条目处理、始终显示。
+    /// 官网卡片默认不过滤，这里若按官网的严格同组匹配，未标品牌的仓库会在首次启动
+    /// 就被本机显卡默认勾选挡掉，所以未标品牌的仓库一律保留。
+    /// </summary>
+    private bool MatchesBrand(PickerItem item) =>
+        _brands.Count == 0 || item.Brands.Count == 0 || item.Brands.Any(_brands.Contains);
 
     private static bool MatchesSearch(PickerItem item, string query) =>
         query.Length == 0 ||
@@ -169,7 +192,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         string query = SearchBox.Text?.Trim() ?? string.Empty;
         var visible = _items
-            .Where(item => MatchesFilter(item) && MatchesSearch(item, query))
+            .Where(item => MatchesBrand(item) && MatchesSearch(item, query))
             .OrderByDescending(item => item.Installed)
             .ThenByDescending(item => item.Stars)
             .ThenBy(item => item.Repo, StringComparer.OrdinalIgnoreCase)
@@ -181,7 +204,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             {
                 Text = _text.Get("repositoryPickerEmpty"),
                 FontSize = 11,
-                Foreground = (Brush)Resources["PanelMutedBrush"],
+                Foreground = _mutedBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(6, 16, 6, 16),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -192,13 +215,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             foreach (var item in visible)
             {
                 var row = new LauncherRepositoryPickerRow(item.Repo, item.Title, item.Summary, item.Installed,
-                    item.Deployable, item.Buildable, item.Stars)
+                    item.Deployable, item.Buildable, item.Stars, item.Brands)
                 {
                     IsSelected = Same(item.Repo, SelectedRepo),
                 };
-                row.ApplyPalette((Brush)Resources["PanelSurfaceBrush"], (Brush)Resources["PanelLineBrush"],
-                    (Brush)Resources["PanelTextBrush"], (Brush)Resources["PanelMutedBrush"],
-                    (Brush)Resources["PanelAccentBrush"], (Brush)Resources["PanelAccentSoftBrush"]);
+                row.ApplyPalette(_surfaceBrush, _lineBrush, _textBrush, _mutedBrush, _accentBrush, _accentSoftBrush);
                 row.ApplyStatusText(DescribeStatus(item));
                 row.SetIcon(item.IconPath);
                 row.Selected += RepositoryRow_Selected;
@@ -264,6 +285,72 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         }
     }
 
+    /// <summary>带兜底的词条读取：字符串表里还没有这条时先用简中原文，不把 key 显示给用户。</summary>
+    private string GetText(string key, string fallback)
+    {
+        string localized = _text.Get(key);
+        return string.IsNullOrWhiteSpace(localized) || localized == key ? fallback : localized;
+    }
+
+    private void ReadPalette()
+    {
+        _surfaceBrush = (Brush)Resources["PanelSurfaceBrush"];
+        _lineBrush = (Brush)Resources["PanelLineBrush"];
+        _textBrush = (Brush)Resources["PanelTextBrush"];
+        _mutedBrush = (Brush)Resources["PanelMutedBrush"];
+        _accentBrush = (Brush)Resources["PanelAccentBrush"];
+        _accentSoftBrush = (Brush)Resources["PanelAccentSoftBrush"];
+    }
+
+    /// <summary>NVIDIA / AMD / Intel 三枚品牌筛选按钮，显示名与官网标签一致。</summary>
+    private void BuildBrandFilters()
+    {
+        foreach (string brand in LauncherRepositoryBrands.Order)
+        {
+            var button = new ToggleButton
+            {
+                Content = LauncherRepositoryBrands.LabelOf(brand),
+                Tag = brand,
+                FontSize = 11,
+                MinWidth = 0,
+                MinHeight = 26,
+                Padding = new Thickness(9, 0, 9, 0),
+                CornerRadius = new CornerRadius(6),
+            };
+            AutomationProperties.SetName(button, LauncherRepositoryBrands.LabelOf(brand));
+            button.Click += BrandFilter_Click;
+            _brandButtons[brand] = button;
+            BrandFilterPanel.Children.Add(button);
+        }
+    }
+
+    /// <summary>首次启动按本机显卡品牌勾选；之后一律用用户保存过的选择。</summary>
+    private void LoadSavedBrands()
+    {
+        _brands.Clear();
+        foreach (string brand in LauncherRepositoryFilterStore.SelectedBrands)
+            _brands.Add(brand);
+        SyncBrandButtons();
+    }
+
+    private void SyncBrandButtons()
+    {
+        foreach (var (brand, button) in _brandButtons)
+            button.IsChecked = _brands.Contains(brand);
+    }
+
+    private void BrandFilter_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not ToggleButton button || button.Tag is not string brand)
+            return;
+        if (button.IsChecked == true)
+            _brands.Add(brand);
+        else
+            _brands.Remove(brand);
+        LauncherRepositoryFilterStore.SaveUserBrands(_brands);
+        RebuildRows();
+    }
+
     private void Scrim_Tapped(object sender, TappedRoutedEventArgs args)
     {
         args.Handled = true;
@@ -275,27 +362,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (_rebuilding || _text is null)
             return;
         RebuildRows();
-    }
-
-    private void FilterButton_Click(object sender, RoutedEventArgs args)
-    {
-        int index = Array.IndexOf(Filters, _filter);
-        _filter = Filters[(index + 1) % Filters.Length];
-        RefreshFilterLabel();
-        RebuildRows();
-    }
-
-    private void RefreshFilterLabel()
-    {
-        string key = _filter switch
-        {
-            PickerFilter.Deployed => "repositoryPickerFilterDeployed",
-            PickerFilter.Available => "repositoryPickerFilterAvailable",
-            PickerFilter.Buildable => "repositoryPickerFilterBuildable",
-            _ => "repositoryPickerFilterAll"
-        };
-        FilterButton.Content = _text.Get(key);
-        AutomationProperties.SetName(FilterButton, FilterButton.Content as string ?? string.Empty);
     }
 
     /// <summary>Escape closes the sheet without changing the selection.</summary>

@@ -1,3 +1,4 @@
+using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -8,8 +9,10 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    // The rail is grouped so thirteen icons do not read as one undifferentiated
+    // The rail is grouped so twelve icons do not read as one undifferentiated
     // column. Group names match the source launcher's sidebar headings.
+    // The order must stay identical to LauncherAppearanceSettings.SettingsRailPageOrder:
+    // that list drives the category menu, the rail page check boxes and the keyboard order.
     private static readonly (string Id, string Glyph, string Group)[] SettingsRailPages =
     [
         ("general", "\uE713", ""),
@@ -22,13 +25,47 @@ public sealed partial class MainWindow
         ("precompile", "\uE945", "settingsGroupGame"),
         ("updates", "\uE895", "settingsGroupDeploy"),
         ("sourceBuild", "\uE756", "settingsGroupDeploy"),
-        ("cloudSources", "\uE753", "settingsGroupDeploy"),
         ("personalization", "\uE790", "settingsGroupLook"),
         ("about", "\uE946", "settingsGroupLook")
     ];
 
     private Storyboard? _settingsRailStoryboard;
     private bool _settingsRailShown;
+    private bool _cloudArchiveRefreshStarted;
+
+    /// <summary>
+    /// The cloud archive and the remote adapter manifest are fixed read-only sources:
+    /// their settings page is gone, so the archive is fetched once per launch instead of
+    /// on a user-facing refresh policy. The rail pass is the earliest settings-owned call
+    /// on the startup path, so the one-shot hangs off it; if the startup path ever gains
+    /// an explicit step for this, delete <see cref="StartCloudArchiveRefresh"/> from here.
+    /// </summary>
+    private void StartCloudArchiveRefresh()
+    {
+        if (_cloudArchiveRefreshStarted)
+            return;
+
+        _cloudArchiveRefreshStarted = true;
+        _ = RefreshCloudArchiveAsync();
+    }
+
+    private async Task RefreshCloudArchiveAsync()
+    {
+        try
+        {
+            // Never throws for a network fault: an offline launch keeps the cached or
+            // bundled snapshot, so a failure here must not surface as a startup error.
+            var result = await LauncherRuntime.Catalog.RefreshAsync(force: true, _lifetime.Token).ConfigureAwait(true);
+            // Show the fetched archive this session instead of on the next launch, but never
+            // rebuild the picker under the pointer while the user is choosing a repository.
+            if (result.Ok && !result.Cached && !_closed && !RepositoryPicker.IsOpen)
+                RefreshRepositoryList();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            LauncherLog.Write("catalog", $"启动时刷新云档案失败：{error.Message}");
+        }
+    }
 
     private void ApplySettingsRail(bool reconcileDismissFocus = true)
     {
@@ -116,6 +153,8 @@ public sealed partial class MainWindow
         bool show = enabled && !PreferencesPane.IsOpen && !_launchLoadingScreenOpen && !_themePlaybackHidesCaption;
         SetSettingsRailVisible(show, animate: !PreferencesPane.IsOpen);
         UpdateFocusTargets();
+        // Fixed cloud sources refresh once per launch (see StartCloudArchiveRefresh).
+        StartCloudArchiveRefresh();
     }
 
     private void SettingsRailButton_Click(object sender, RoutedEventArgs args)

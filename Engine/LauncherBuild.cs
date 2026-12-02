@@ -1112,16 +1112,14 @@ internal static class LauncherBuild
 
         // 8. swap into the port directory
         job.SetProgress(88, "写入端口目录");
-        if (Directory.Exists(portDir))
-            LauncherPaths.DeleteTree(portDir);
         try
         {
-            Directory.Move(staging, portDir);
+            LauncherPaths.ReplaceDirectory(staging, portDir);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            LauncherPaths.CopyTree(staging, portDir);
             LauncherPaths.DeleteTree(staging);
+            return new BuildOutcome { Error = $"替换端口目录失败：{error.Message}" };
         }
 
         // 9. clean the source (only the runtime files are kept by default)

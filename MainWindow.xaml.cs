@@ -57,9 +57,8 @@ public sealed partial class MainWindow : Window
         InitializeThemeSystem();
         ApplyConfiguration(_configuration);
         RefreshRepositoryList();
-        // The wallpaper is applied from Root_Loaded instead. Decoding and assigning a
-        // backdrop bitmap while the window is still being constructed races the first
-        // layout pass and contributes to the stowed-exception crash on startup.
+        // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
+        // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
         UpdateAccountDisplay();
         PreferencesPane.AccountActionRequested += AccountActionRequested;
         PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
@@ -69,20 +68,16 @@ public sealed partial class MainWindow : Window
         PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
         PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
         Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
-        PreferencesPane.WallpaperChanged += (_, _) => _ = ApplyWallpaperAsync();
         PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         PreferencesPane.Dismissed += (_, _) =>
         {
             SetMainInteractive(true);
             ApplySettingsRail();
-            _ = ApplyWallpaperAsync();
             RefreshRepositoryList();
         };
         InitializeUpdateSupport();
         InitializePortUpdates();
-        _ = StartupStepAsync("wallpaper-theme", RefreshWallpaperThemeAsync());
         StartIconPrefetch();
-        InitializeDashboardShortcuts();
         _greetingTimer = DispatcherQueue.CreateTimer();
         _greetingTimer.Interval = TimeSpan.FromSeconds(30);
         _greetingTimer.Tick += (_, _) =>
@@ -104,7 +99,6 @@ public sealed partial class MainWindow : Window
             ThemePlayback.DisposePlayback();
             DisposeUpdateSupport();
             DisposePortUpdates();
-            DisposeWallpaperTheme();
             DisposeIconPrefetch();
             _infoWindowClient.Dispose();
             _greetingTimer.Stop();
@@ -332,7 +326,6 @@ public sealed partial class MainWindow : Window
         UpdateFocusTargets();
         UpdateCaptionInset();
         _ = StartupStepAsync("theme-intro", PlayStartupThemeIntroAsync());
-        _ = StartupStepAsync("wallpaper", ApplyWallpaperAsync());
         RunUiProbe();
     }
 
@@ -464,7 +457,19 @@ public sealed partial class MainWindow : Window
             SetDirectionalTarget(source, FocusNavigationDirection.Up);
             SetDirectionalTarget(source, FocusNavigationDirection.Down);
         }
+
+        // The rail sits outside the scaled shell, so give the gear an explicit way back
+        // to the account entry instead of leaving the arrow to a window-wide search.
+        SettingsRailButton.XYFocusRight = IsSettingsRailReachable ? GreetingAvatarButton : null;
     }
+
+    /// <summary>
+    /// The rail can take focus only while it is on screen: the optional rail stays
+    /// collapsed whenever the feature is off, the settings pane is open, or a launch
+    /// screen covers the shell.
+    /// </summary>
+    private bool IsSettingsRailReachable =>
+        SettingsRail.Visibility == Visibility.Visible && SettingsRail.IsHitTestVisible;
 
     private void SetDirectionalTarget(Control source, FocusNavigationDirection direction)
     {
@@ -480,15 +485,18 @@ public sealed partial class MainWindow : Window
 
     private Control? FindSpatialNeighbor(Control source, FocusNavigationDirection direction)
     {
-        // The avatar is linked to the left edge of the launch controls without changing their vertical routes.
+        // Launch -> account entry -> left rail is the intended keyboard chain, so the
+        // avatar stays out of the geometric search and is linked explicitly on both ends.
         if (ReferenceEquals(source, GreetingAvatarButton))
         {
-            if (direction == FocusNavigationDirection.Left && _appearance.EnableSettingsRail)
-                return SettingsRailButton;
+            if (direction == FocusNavigationDirection.Left)
+                return IsSettingsRailReachable ? SettingsRailButton : null;
             if (direction == FocusNavigationDirection.Right)
                 return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
             return null;
         }
+        if (ReferenceEquals(source, LaunchButton) && direction == FocusNavigationDirection.Left)
+            return GreetingAvatarButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
         if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
             return SettingsButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
 

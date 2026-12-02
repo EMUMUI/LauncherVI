@@ -75,7 +75,7 @@ public sealed partial class ConnectionPane : UserControl
         if (SaveStatus.Visibility == Visibility.Visible)
             SetSaveStatus(Get("saveError"));
         RefreshSourceOptions();
-        UpdateRouteDescription();
+        UpdateTestStatus();
     }
 
     internal void ApplyPalette(Brush surface, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
@@ -104,7 +104,7 @@ public sealed partial class ConnectionPane : UserControl
         RefreshSourceOptions();
         UpdateCustomPanel(animated: false);
         _loading = false;
-        UpdateRouteDescription();
+        UpdateTestStatus();
     }
 
     internal void AnimateEntrance(bool reduceMotion)
@@ -160,7 +160,7 @@ public sealed partial class ConnectionPane : UserControl
             return _probeTask;
 
         _probeCancellation.Cancel();
-        UpdateRouteDescription();
+        UpdateTestStatus();
         return _probeTask;
     }
 
@@ -180,8 +180,12 @@ public sealed partial class ConnectionPane : UserControl
             return;
         bool wasLoading = _loading;
         _loading = true;
-        var selected = _settings.ManualSource;
+        var decision = LauncherConnectionRuntime.RouteDecision;
+        // The selector always shows the route that is actually in effect: the saved manual pick when
+        // automatic routing is off, the resolved best route when it is on. Automatic mode locks manual picks.
+        var displayed = decision.EffectiveSource;
         SourceSelector.Items.Clear();
+        ComboBoxItem? selected = null;
         foreach (var route in LauncherConnectionRoutes.All)
         {
             var status = FormatProbe(route.Source);
@@ -189,10 +193,15 @@ public sealed partial class ConnectionPane : UserControl
             var item = new ComboBoxItem { Content = label, Tag = route.Source };
             AutomationProperties.SetName(item, label);
             SourceSelector.Items.Add(item);
-            if (route.Source == selected)
-                SourceSelector.SelectedItem = item;
+            if (route.Source == displayed)
+                selected = item;
         }
-        SourceSelector.IsEnabled = true;
+        SourceSelector.SelectedItem = selected;
+        SourceSelector.IsEnabled = !decision.Automatic;
+        string hint = decision.Automatic ? Text(decision.Measured ? "autoLockedHint" : "autoFallbackHint") : string.Empty;
+        AutoHint.Text = hint;
+        AutoHint.Visibility = decision.Automatic ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(SourceSelector, hint);
         _loading = wasLoading;
     }
 
@@ -212,17 +221,10 @@ public sealed partial class ConnectionPane : UserControl
         };
     }
 
-    private void UpdateRouteDescription()
+    private void UpdateTestStatus()
     {
-        if (_text is null || EffectiveRoute is null)
+        if (_text is null || TestStatus is null)
             return;
-        var results = LauncherConnectionRuntime.LastProbeResults;
-        var active = LauncherConnectionRoutes.Select(_settings, results);
-        var label = LauncherConnectionRoutes.All.FirstOrDefault(route => route.Source == active)?.Label ?? "GitHub";
-        var key = _settings.AutomaticSource && (!LauncherConnectionRuntime.HasProbeResults ||
-            !results.TryGetValue(active, out var result) || result.State != LauncherProbeState.Reachable)
-            ? "routeFallback" : "routeActive";
-        EffectiveRoute.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture, Text(key), label);
         if (_probeCancellation is { IsCancellationRequested: false })
         {
             TestStatus.Text = Text("testInProgress");
@@ -235,7 +237,7 @@ public sealed partial class ConnectionPane : UserControl
         }
         else if (LauncherConnectionRuntime.HasProbeResults)
         {
-            var available = results.Values.Count(result => result.State == LauncherProbeState.Reachable);
+            var available = LauncherConnectionRuntime.LastProbeResults.Values.Count(result => result.State == LauncherProbeState.Reachable);
             TestStatus.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture, Text("testComplete"), available, LauncherConnectionRoutes.All.Count);
             TestStatus.Visibility = Visibility.Visible;
         }
@@ -335,12 +337,14 @@ public sealed partial class ConnectionPane : UserControl
             _ => LauncherProxyProtocol.Http
         };
         var current = LauncherConnectionRuntime.Settings;
-        var selectedSource = SourceSelector.SelectedItem is ComboBoxItem { Tag: LauncherConnectionSource source }
+        // Only a selector the user can actually operate writes the saved manual preference. While automatic
+        // routing is on the selector is locked and shows the resolved route, so it must not overwrite it.
+        var manualSource = SourceSelector.IsEnabled && SourceSelector.SelectedItem is ComboBoxItem { Tag: LauncherConnectionSource source }
             ? source
             : current.ManualSource;
         var candidate = current with
         {
-            ManualSource = selectedSource,
+            ManualSource = manualSource,
             AutomaticSource = AutomaticToggle.IsOn,
             ProxyMode = mode,
             ProxyProtocol = protocol,
@@ -396,8 +400,8 @@ public sealed partial class ConnectionPane : UserControl
             SetSaveStatus(string.Empty);
         }
         UpdateCustomPanel(animated: true);
-        UpdateRouteDescription();
         RefreshSourceOptions();
+        UpdateTestStatus();
     }
 
     private void SetSaveStatus(string value)
@@ -463,8 +467,7 @@ public sealed partial class ConnectionPane : UserControl
         _probeCancellation = cancellation;
         _probeFailed = false;
         LatencyButton.IsEnabled = false;
-        TestStatus.Text = Text("testInProgress");
-        TestStatus.Visibility = Visibility.Visible;
+        UpdateTestStatus();
         _probeTask = RunLatencyProbeAsync(cancellation, measuredSettings);
     }
 
@@ -478,7 +481,7 @@ public sealed partial class ConnectionPane : UserControl
                 return;
             LauncherConnectionRuntime.PublishProbeResults(currentSettings, results);
             RefreshSourceOptions();
-            UpdateRouteDescription();
+            UpdateTestStatus();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -488,8 +491,6 @@ public sealed partial class ConnectionPane : UserControl
             if (!cancellation.IsCancellationRequested && HasSameProbeTransport(LauncherConnectionRuntime.Settings, measuredSettings))
             {
                 _probeFailed = true;
-                TestStatus.Text = Text("testUnavailable");
-                TestStatus.Visibility = Visibility.Visible;
                 RefreshSourceOptions();
             }
         }
@@ -500,7 +501,7 @@ public sealed partial class ConnectionPane : UserControl
                 _probeCancellation = null;
                 _probeTask = Task.CompletedTask;
                 LatencyButton.IsEnabled = true;
-                UpdateRouteDescription();
+                UpdateTestStatus();
             }
             cancellation.Dispose();
         }

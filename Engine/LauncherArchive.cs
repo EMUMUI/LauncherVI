@@ -1,5 +1,7 @@
 using System.IO;
 using System.IO.Compression;
+using System.Diagnostics;
+using System.Text;
 
 namespace LauncherVI.Engine;
 
@@ -115,12 +117,14 @@ internal static class LauncherArchive
         Action<string>? log, CancellationToken cancellation)
     {
         string tar = LauncherProcess.SystemTool("tar.exe") ?? "tar";
-        var result = await LauncherProcess.RunAsync(tar, ["-xf", archive, "-C", destination],
-            TimeSpan.FromMinutes(10), destination, cancellation, onLine: log).ConfigureAwait(false);
+        var result = await RunBoundedTarAsync(tar, ["-xf", archive, "-C", destination],
+            destination, log, cancellation).ConfigureAwait(false);
         if (!result.Ok)
         {
-            var retry = await LauncherProcess.RunAsync(tar, ["-xf", archive, "-C", destination, "--force-local"],
-                TimeSpan.FromMinutes(10), destination, cancellation, onLine: log).ConfigureAwait(false);
+            LauncherPaths.DeleteTree(destination);
+            LauncherPaths.EnsureDir(destination);
+            var retry = await RunBoundedTarAsync(tar, ["-xf", archive, "-C", destination, "--force-local"],
+                destination, log, cancellation).ConfigureAwait(false);
             if (!retry.Ok)
                 throw new InvalidOperationException($"解压失败：{LauncherProcess.FirstLine(retry.Combined)}");
         }
@@ -153,6 +157,117 @@ internal static class LauncherArchive
         }
         log?.Invoke($"解压完成：{written.Count} 个文件");
         return written;
+    }
+
+    private static async Task<ProcessResult> RunBoundedTarAsync(string tar, IEnumerable<string> arguments,
+        string destination, Action<string>? log, CancellationToken cancellation)
+    {
+        using var process = new Process
+        {
+            StartInfo = LauncherProcess.StartInfo(tar, arguments, destination),
+            EnableRaisingEvents = true,
+        };
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        void Capture(StringBuilder target, string? line)
+        {
+            if (line is null)
+                return;
+            target.AppendLine(line);
+            log?.Invoke(line);
+        }
+
+        process.OutputDataReceived += (_, args) => Capture(output, args.Data);
+        process.ErrorDataReceived += (_, args) => Capture(error, args.Data);
+        try
+        {
+            if (!process.Start())
+                return new ProcessResult(-1, string.Empty, "无法启动解压程序");
+        }
+        catch (Exception startError) when (startError is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return new ProcessResult(-1, string.Empty, startError.Message);
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        attempt.CancelAfter(TimeSpan.FromMinutes(10));
+        var wait = process.WaitForExitAsync(attempt.Token);
+        try
+        {
+            while (!wait.IsCompleted)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), attempt.Token).ConfigureAwait(false);
+                if (!wait.IsCompleted)
+                    EnsureExtractedTreeWithinLimits(destination);
+            }
+            await wait.ConfigureAwait(false);
+            EnsureExtractedTreeWithinLimits(destination);
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            LauncherJob.KillTree(process);
+            throw new InvalidOperationException("解压超过 10 分钟，已停止");
+        }
+        catch
+        {
+            LauncherJob.KillTree(process);
+            throw;
+        }
+        finally
+        {
+            if (!process.HasExited)
+                LauncherJob.KillTree(process);
+        }
+
+        process.WaitForExit();
+        return new ProcessResult(process.ExitCode, output.ToString(), error.ToString());
+    }
+
+    private static void EnsureExtractedTreeWithinLimits(string root)
+    {
+        var (entries, bytes) = MeasureExtractedTree(root);
+        if (entries > MaxEntries)
+            throw new InvalidDataException($"压缩包条目超过上限（{MaxEntries}）");
+        if (bytes > MaxExpandedBytes)
+            throw new InvalidDataException($"解压后体积超过上限（{LauncherPaths.FormatBytes(MaxExpandedBytes)}）");
+    }
+
+    private static (int Entries, long Bytes) MeasureExtractedTree(string root)
+    {
+        int entries = 0;
+        long bytes = 0;
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string current = pending.Pop();
+            foreach (string file in Directory.EnumerateFiles(current))
+            {
+                entries += 1;
+                var info = new FileInfo(file);
+                if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"压缩包包含重解析文件：{file}");
+                if (info.Length > MaxExpandedBytes - bytes)
+                    return (entries, MaxExpandedBytes + 1);
+                bytes += info.Length;
+                if (entries > MaxEntries || bytes > MaxExpandedBytes)
+                    return (entries, bytes);
+            }
+
+            foreach (string directory in Directory.EnumerateDirectories(current))
+            {
+                entries += 1;
+                var info = new DirectoryInfo(directory);
+                if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"压缩包包含重解析目录：{directory}");
+                if (entries > MaxEntries)
+                    return (entries, bytes);
+                pending.Push(directory);
+            }
+        }
+        return (entries, bytes);
     }
 
     /// <summary>

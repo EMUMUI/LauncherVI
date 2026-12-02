@@ -123,7 +123,7 @@ public sealed partial class SettingsPane
                 ThemePackColorSwatch.Visibility = Visibility.Visible;
                 ThemePackColorValue.Text = string.Format(_launcherText?.Language == "en" ? System.Globalization.CultureInfo.GetCultureInfo("en-US") :
                     _launcherText?.Language == "ja" ? System.Globalization.CultureInfo.GetCultureInfo("ja-JP") : System.Globalization.CultureInfo.CurrentCulture,
-                    _text("themePackColorFormat"), ThemeColorLabel(selectedTheme.DanmakuColorId, selectedTheme.GameVariant), accent.ToUpperInvariant());
+                    _text("themePackColorFormat"), ThemePackColorLabel(selectedTheme.DanmakuColorId, selectedTheme.GameVariant), accent.ToUpperInvariant());
                 ThemePackColorValue.Visibility = Visibility.Visible;
             }
             else
@@ -224,7 +224,7 @@ public sealed partial class SettingsPane
             ThemePackUninstallRequested?.Invoke(theme.Id);
     }
 
-    private string ThemeColorLabel(string? colorId, string variant) => colorId switch
+    private string ThemePackColorLabel(string? colorId, string variant) => colorId switch
     {
         "liberty-city-yellow" => _text("styleLibertyCityYellow"),
         "los-santos-green" => _text("styleLosSantosGreen"),

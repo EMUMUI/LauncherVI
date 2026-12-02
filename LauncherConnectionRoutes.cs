@@ -9,6 +9,15 @@ internal enum LauncherProbeState { Reachable, TimedOut, Unavailable }
 internal readonly record struct LauncherProbeResult(LauncherProbeState State, int Milliseconds = 0);
 internal sealed record LauncherConnectionRoute(LauncherConnectionSource Source, string Label, Uri ProbeUri);
 
+// The user's saved manual preference and the route resolved for this run are two different values:
+// ManualSource only changes when the user picks a source by hand, EffectiveSource is what is in effect
+// right now. Never write EffectiveSource back into the saved preference.
+internal readonly record struct LauncherRouteDecision(
+    LauncherConnectionSource ManualSource,
+    LauncherConnectionSource EffectiveSource,
+    bool Automatic,
+    bool Measured);
+
 internal static class LauncherConnectionRoutes
 {
     // A 414-byte public file from our demo repository, pinned to an immutable revision.
@@ -33,10 +42,15 @@ internal static class LauncherConnectionRoutes
 
     // Route selection is intentionally not wired into game launch or the signed update feeds.
     internal static LauncherConnectionSource Select(LauncherConnectionSettings settings,
+        IReadOnlyDictionary<LauncherConnectionSource, LauncherProbeResult> results) =>
+        Resolve(settings, results).EffectiveSource;
+
+    internal static LauncherRouteDecision Resolve(LauncherConnectionSettings settings,
         IReadOnlyDictionary<LauncherConnectionSource, LauncherProbeResult> results)
     {
         if (!settings.AutomaticSource)
-            return settings.ManualSource;
+            return new(settings.ManualSource, settings.ManualSource, false, false);
+
         LauncherConnectionSource best = settings.ManualSource;
         int fastest = int.MaxValue;
         foreach (var route in All)
@@ -48,7 +62,7 @@ internal static class LauncherConnectionRoutes
                 fastest = result.Milliseconds;
             }
         }
-        return best;
+        return new(settings.ManualSource, best, true, fastest != int.MaxValue);
     }
 
     internal static async Task<IReadOnlyDictionary<LauncherConnectionSource, LauncherProbeResult>> ProbeAsync(

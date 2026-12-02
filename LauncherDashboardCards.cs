@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.IO;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using LauncherVI.Engine;
 using Microsoft.VisualBasic;
 
 namespace LauncherVI;
@@ -70,7 +72,8 @@ internal static class LauncherDashboardCardsPreferences
             Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
             temporaryPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
             using (var file = new FileStream(temporaryPath, FileMode.CreateNew))
-                JsonSerializer.Serialize(file, options, Json);
+                JsonSerializer.Serialize(file, new StoredOptions(options.ShowProjectProgress,
+                    options.ShowNewsTimeline, options.ShowEngineeringArchive), Json);
             File.Move(temporaryPath, targetPath, overwrite: true);
             temporaryPath = null;
             return true;
@@ -91,24 +94,81 @@ internal static class LauncherDashboardCardsPreferences
 
     private static string FilePath()
     {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(local) || !Path.IsPathFullyQualified(local))
-            throw new IOException("Local application data is unavailable.");
-        return Path.Combine(local, "Ramirinko", "LauncherVI", "dashboard-cards.json");
+        // Keep the card switches with the rest of the launcher's own files. They used to
+        // sit under %LocalAppData%\Ramirinko, so an isolated run (LAUNCHER_VI_DATA) or a
+        // relocated data folder forgot them on the next start.
+        string dataDir = LauncherPaths.DataDir;
+        if (string.IsNullOrWhiteSpace(dataDir) || !Path.IsPathFullyQualified(dataDir))
+            throw new IOException("The launcher data directory is unavailable.");
+        var path = Path.Combine(dataDir, "dashboard-cards.json");
+        MigrateLegacyPreferences(path);
+        return path;
+    }
+
+    /// <summary>One-time copy from the previous %LocalAppData%\Ramirinko location.</summary>
+    private static void MigrateLegacyPreferences(string destination)
+    {
+        try
+        {
+            if (File.Exists(destination))
+                return;
+
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(local) || !Path.IsPathFullyQualified(local))
+                return;
+
+            string legacy = Path.Combine(local, "Ramirinko", "LauncherVI", "dashboard-cards.json");
+            if (!File.Exists(legacy) ||
+                string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(legacy, destination, overwrite: false);
+        }
+        catch (Exception error) when (IsPathError(error))
+        {
+            // A failed migration only means defaults on first run; it must never
+            // block saving the user's new choice.
+        }
     }
 
     private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException
         or ArgumentException or NotSupportedException or System.Security.SecurityException;
 }
 
+/// <summary>
+/// Decides whether the "网站数据可能已过期" badge is warranted.
+/// The site's own <c>stale</c> flag is not that answer: it flips while the GitHub
+/// counters wait for the next rate-limited refresh, and the payload's own
+/// <c>warning</c> keeps saying that news and descriptions are current. Only the age of
+/// the document — its <c>generatedAt</c> — is evidence that what the cards show is old.
+/// </summary>
+internal static class LauncherDashboardFreshness
+{
+    internal static TimeSpan Ttl => TimeSpan.FromMinutes(
+        Math.Max(5, LauncherSettingsStore.Current.Cloud.ManifestTtlMinutes));
+
+    internal static bool IsStale(string? generatedAt)
+    {
+        if (string.IsNullOrWhiteSpace(generatedAt) ||
+            !DateTime.TryParse(generatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var generated))
+            return true;
+        return DateTime.UtcNow - generated.ToUniversalTime() >= Ttl;
+    }
+}
+
 internal static class LauncherDashboardCardsClient
 {
     private const int MaximumPayloadBytes = 1_048_576;
 
+    // The cards are drawn behind the shell, so a slow first request may wait longer
+    // than the old 8s budget instead of being replaced by the offline archive.
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+
     internal static async Task<LauncherDashboardCardsSnapshot> FetchAsync(string language, CancellationToken cancellation)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        attempt.CancelAfter(TimeSpan.FromSeconds(8));
+        attempt.CancelAfter(RequestTimeout);
         var origin = LauncherData.ServiceOrigin("LAUNCHER_SITE_ORIGIN", "https://vi.ramirinko.top");
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/dashboard"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -141,7 +201,7 @@ internal static class LauncherDashboardCardsClient
         int? activeThisWeek = TryInt(stats, "activeWeek", out var parsedActive) && parsedActive <= 100_000 &&
             (projectCount is null || parsedActive <= projectCount.Value) ? parsedActive : null;
 
-        bool isStale = TryProperty(root, "stale", out var staleValue) && staleValue.ValueKind == JsonValueKind.True;
+        bool isStale = LauncherDashboardFreshness.IsStale(ReadString(root, "generatedAt", language));
         var timeline = ReadTimeline(root, language);
         var projectsList = ReadProjects(root, language);
         return new LauncherDashboardCardsSnapshot(isStale, score, EmptyToNull(stage), rankedCount,

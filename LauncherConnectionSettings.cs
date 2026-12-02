@@ -13,6 +13,8 @@ internal enum LauncherProxyProtocol { Http, Https, Socks5 }
 internal enum LauncherNetworkScope { Download, PublicWebsite }
 
 internal sealed record LauncherConnectionSettings(
+    // The saved manual preference only. Automatic routing resolves its own effective route at runtime
+    // and never rewrites this value, so turning automatic mode off restores the user's last manual pick.
     LauncherConnectionSource ManualSource = LauncherConnectionSource.GitHub,
     bool AutomaticSource = false,
     LauncherProxyMode ProxyMode = LauncherProxyMode.Disabled,
@@ -91,6 +93,10 @@ internal static class LauncherConnectionRuntime
 
     internal static IReadOnlyDictionary<LauncherConnectionSource, LauncherProbeResult> LastProbeResults => Volatile.Read(ref _lastProbeResults);
     internal static bool HasProbeResults => Volatile.Read(ref _hasProbeResults);
+
+    // Resolved for this run only: the saved manual preference when automatic routing is off, otherwise the
+    // fastest validated route (falling back to the manual preference). This is never persisted.
+    internal static LauncherRouteDecision RouteDecision => LauncherConnectionRoutes.Resolve(Settings, LastProbeResults);
 
     internal static bool Apply(LauncherConnectionSettings settings)
     {

@@ -4,14 +4,17 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="PickerSurfaceBrush" Color="#FFFFFF" />
-        <SolidColorBrush x:Key="PickerLineBrush" Color="#E6CBD6" />
-        <SolidColorBrush x:Key="PickerTextBrush" Color="#30212D" />
-        <SolidColorBrush x:Key="PickerMutedBrush" Color="#735869" />
-        <SolidColorBrush x:Key="PickerAccentBrush" Color="#A53D6B" />
-        <SolidColorBrush x:Key="PickerAccentSoftBrush" Color="#F9E6EE" />
-        <SolidColorBrush x:Key="PickerFocusBrush" Color="#A53D6B" />
-        <SolidColorBrush x:Key="PickerFocusHaloBrush" Color="#FFF7FA" />
+        <!-- 默认全透明，真实颜色由 ApplyPalette 从外壳调色板写入元素本身。
+             {StaticResource} 只解析一次，所以不能靠换资源字典来重画；
+             这里也不再写死浅色值，暗色主题下不会留下白底。 -->
+        <SolidColorBrush x:Key="PickerSurfaceBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerAccentBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerAccentSoftBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerFocusBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerFocusHaloBrush" Color="Transparent" />
     </UserControl.Resources>
 
     <Button x:Name="PickerButton" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -33,8 +36,8 @@
 
             <Grid Width="22" Height="22" VerticalAlignment="Center">
                 <Border x:Name="IconFallback" CornerRadius="5" Background="{StaticResource PickerAccentSoftBrush}">
-                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12"
-                              Foreground="{StaticResource PickerAccentBrush}" />
+                    <FontIcon x:Name="FallbackGlyph" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                              FontSize="12" Foreground="{StaticResource PickerAccentBrush}" />
                 </Border>
                 <Image x:Name="IconImage" Stretch="UniformToFill" Visibility="Collapsed"
                        AutomationProperties.AccessibilityView="Raw" />

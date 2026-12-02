@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using LauncherVI.Engine;
 
 namespace LauncherVI;
@@ -11,7 +12,11 @@ public sealed partial class MainWindow
     /// fetch), so an offline launcher still shows real projects and news instead
     /// of empty placeholders.
     /// </summary>
-    private LauncherDashboardCardsSnapshot? OfflineDashboardSnapshot()
+    /// <param name="stale">
+    /// Whether the cached copy is demonstrably old. A failed request says nothing about
+    /// the archive's age, so the badge comes from <see cref="IsDashboardDataStale"/>.
+    /// </param>
+    private LauncherDashboardCardsSnapshot? OfflineDashboardSnapshot(bool stale)
     {
         try
         {
@@ -40,7 +45,7 @@ public sealed partial class MainWindow
             string detail = string.Format(CultureInfo.CurrentCulture, _text.Get("dashboardOfflineSummary"),
                 summary.Total, summary.Deployable, summary.Installed);
             return new LauncherDashboardCardsSnapshot(
-                IsStale: true,
+                IsStale: stale,
                 ProgressScore: null,
                 FurthestMilestone: detail,
                 RankedCount: summary.Total,
@@ -53,6 +58,25 @@ public sealed partial class MainWindow
                                           or System.Text.Json.JsonException or ArgumentException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Decides whether the "website data may be stale" badge has evidence behind it.
+    /// The offline cards are rebuilt from the on-disk archive, so what matters is how
+    /// old that document is — its own <c>generatedAt</c> — not the fact that a request
+    /// failed. A transient timeout on a two-minute-old archive therefore stays unlabelled.
+    /// </summary>
+    private bool IsDashboardDataStale()
+    {
+        try
+        {
+            return LauncherDashboardFreshness.IsStale(LauncherRuntime.Catalog.GeneratedAt);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                                          or FormatException or InvalidOperationException)
+        {
+            return true;
         }
     }
 }

@@ -202,7 +202,8 @@ internal static class LauncherUpdates
     /// Check every deployed port against GitHub and persist the result.
     /// Ports the user brought in locally ("adopt") are never part of cloud updates.
     /// </summary>
-    internal static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellation, Action<string>? log = null)
+    internal static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellation, Action<string>? log = null,
+        bool includeSourceBuilds = true)
     {
         var settings = LauncherSettingsStore.Current;
         var result = new UpdateCheckResult { CheckedAt = DateTime.UtcNow.ToString("o") };
@@ -213,10 +214,30 @@ internal static class LauncherUpdates
             cancellation.ThrowIfCancellationRequested();
             if (entry.IsAdopted)
                 continue;
+            if (entry.IsBuilt && !includeSourceBuilds)
+                continue;
 
             result.CheckedCount += 1;
             try
             {
+                if (entry.IsBuilt)
+                {
+                    var buildUpdate = await LauncherBuild.CheckBuildUpdateAsync(repo, entry, cancellation)
+                        .ConfigureAwait(false);
+                    if (buildUpdate.HasUpdate)
+                    {
+                        result.Updates.Add(new UpdateCandidate
+                        {
+                            Repo = repo,
+                            Title = repo,
+                            CurrentVersion = buildUpdate.Current,
+                            LatestVersion = buildUpdate.Latest,
+                            PublishedAt = buildUpdate.Date,
+                        });
+                    }
+                    continue;
+                }
+
                 var releases = await LauncherDeploy.FetchReleasesAsync(repo, cancellation).ConfigureAwait(false);
                 var diff = DiffRelease(entry, releases);
                 if (diff.Release is null)
@@ -286,12 +307,22 @@ internal static class LauncherUpdates
         if (adapter is null)
             return new DeployOutcome { Error = "没有该仓库的适配配置" };
 
-        // A repository that only ships source still updates, through the build path.
-        var outcome = await LauncherDeploy.DeployAsync(job, adapter, catalog, preferGithub: true, cancellation)
-            .ConfigureAwait(false);
+        var settings = LauncherSettingsStore.Current;
+        DeployOutcome outcome;
+        if (settings.FindInstalled(repo) is { IsBuilt: true })
+        {
+            var build = await LauncherBuild.BuildPortAsync(job, adapter, cancellation).ConfigureAwait(false);
+            outcome = new DeployOutcome { Port = build.Port, Error = build.Ok ? null : build.Error };
+        }
+        else
+        {
+            outcome = await LauncherDeploy.DeployAsync(job, adapter, catalog, preferGithub: true, cancellation)
+                .ConfigureAwait(false);
+        }
+
         if (outcome.Ok)
         {
-            var settings = LauncherSettingsStore.Current;
+            settings = LauncherSettingsStore.Current;
             if (settings.Precompile.ClearOnVersionChange && settings.SeenVersions.TryGetValue(repo, out var seen) &&
                 seen.Length > 0 && !string.Equals(seen, outcome.Port?.Version, StringComparison.Ordinal))
             {

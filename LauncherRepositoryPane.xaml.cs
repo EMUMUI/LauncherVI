@@ -14,7 +14,6 @@ public sealed partial class LauncherRepositoryPane : UserControl
 {
     private readonly List<RepositoryRow> _rows = [];
     private readonly List<Control> _focusStops = [];
-    private bool _isLocalMenuOpen;
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromMilliseconds(2600) };
     private Func<string, string> _text = FallbackText;
     private Storyboard? _sectionStoryboard;
@@ -46,11 +45,6 @@ public sealed partial class LauncherRepositoryPane : UserControl
         _accentSoftBrush = (Brush)Resources["RepositoryAccentSoftBrush"];
         _onAccentSoftBrush = (Brush)Resources["RepositoryOnAccentSoftBrush"];
         _focusStops.Add(DemoCancelButton);
-        LocalActionsPreviewUpdateButton.Click += (_, _) => ShowActionNotice("repositoryUpdatePreviewTooltip");
-        _focusStops.Add(LocalActionsPreviewUpdateButton);
-        _focusStops.Add(LocalActionsPreviewMoreButton);
-        LocalActionsPreviewMenu.Opening += (_, _) => _isLocalMenuOpen = true;
-        LocalActionsPreviewMenu.Closed += (_, _) => _isLocalMenuOpen = false;
         ApplyLocalization(FallbackText);
         _noticeTimer.Tick += NoticeTimer_Tick;
         InitSavesActions();
@@ -58,14 +52,14 @@ public sealed partial class LauncherRepositoryPane : UserControl
             _accentBrush, _accentSoftBrush, _onAccentSoftBrush);
     }
 
-    internal bool IsMenuOpen => _isLocalMenuOpen;
+    /// <summary>
+    /// 仓库页没有弹出菜单（原来那个“本地操作预览”菜单已移除），所以始终为 false。
+    /// SettingsPane 用它判断键盘导航是否要让位给打开中的菜单。
+    /// </summary>
+    internal bool IsMenuOpen => false;
 
     internal Control? FindHorizontalStop(Control focused, int direction)
     {
-        if (ReferenceEquals(focused, LocalActionsPreviewUpdateButton) && direction > 0)
-            return LocalActionsPreviewMoreButton;
-        if (ReferenceEquals(focused, LocalActionsPreviewMoreButton) && direction < 0)
-            return LocalActionsPreviewUpdateButton;
         foreach (var row in _rows)
         {
             if (row.UpdateButton is null)
@@ -165,16 +159,6 @@ public sealed partial class LauncherRepositoryPane : UserControl
         LocalRepositoryCount.Text = string.Format(Get("repositoryLocalCountFormat"), _rows.Count);
         LocalRepositoryEmptyTitle.Text = Get("repositoryLocalEmptyTitle");
         LocalRepositoryEmptyBody.Text = Get("repositoryLocalEmptyBody");
-        LocalActionsPreviewTitle.Text = Get("repositoryLocalActionsPreviewTitle");
-        LocalActionsPreviewBody.Text = Get("repositoryLocalActionsPreviewBody");
-        string menuLabel = Get("repositoryLocalActionsPreviewTooltip");
-        ToolTipService.SetToolTip(LocalActionsPreviewMoreButton, menuLabel);
-        AutomationProperties.SetName(LocalActionsPreviewMoreButton, menuLabel);
-        LocalActionsPreviewUpdateButton.Content = Get("repositoryUpdatePreviewAction");
-        ToolTipService.SetToolTip(LocalActionsPreviewUpdateButton, Get("repositoryUpdatePreviewTooltip"));
-        LocalPreviewMoveUpItem.Text = Get("repositoryMoveUpAction");
-        LocalPreviewMoveDownItem.Text = Get("repositoryMoveDownAction");
-        LocalPreviewUninstallItem.Text = Get("repositoryUninstallAction");
         CandidatesHeading.Text = Get("repositoryCandidatesHeading");
         CandidatesDescription.Text = Get("repositoryCandidatesDescription");
         DemoProgressTitle.Text = Get("repositoryDemoProgressTitle");
@@ -230,17 +214,19 @@ public sealed partial class LauncherRepositoryPane : UserControl
         DemoBannerTitle.Foreground = onAccentSoft;
         DemoBannerBody.Foreground = onAccentSoft;
         DemoBannerIcon.Foreground = onAccentSoft;
+        LocalRepositoryCard.Background = card;
+        LocalRepositoryCard.BorderBrush = line;
         LocalRepositoryHeading.Foreground = text;
         LocalRepositoryCount.Foreground = onAccentSoft;
         LocalRepositoryCountBadge.Background = accentSoft;
         LocalRepositoryEmptyTitle.Foreground = muted;
         LocalRepositoryEmptyBody.Foreground = muted;
         LocalRepositoryIcon.Foreground = accent;
-        LocalActionsPreviewCard.Background = card;
-        LocalActionsPreviewCard.BorderBrush = line;
-        LocalActionsPreviewTitle.Foreground = text;
-        LocalActionsPreviewBody.Foreground = muted;
-        foreach (var button in new[] { LocalActionsPreviewUpdateButton, LocalActionsPreviewMoreButton, SavesBrowseButton })
+        foreach (var button in new[]
+                 {
+                     SavesBrowseButton, SavesBackupButton, SavesRefreshButton,
+                     SavesImportButton, SavesExportButton, SavesRestoreButton,
+                 })
         {
             button.Background = accentSoft;
             button.Foreground = onAccentSoft;
@@ -279,6 +265,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             row.NameText.Foreground = text;
             row.Status.Foreground = muted;
             row.RepositoryIcon.Foreground = accent;
+            row.ApplyChipPalette(accentSoft, accent);
             row.InstallButton.Background = accentSoft;
             row.InstallIcon.Foreground = onAccentSoft;
             if (row.UpdateButton is not null)
@@ -309,15 +296,11 @@ public sealed partial class LauncherRepositoryPane : UserControl
     {
         RepositoryListPanel.Children.Clear();
         _rows.Clear();
-        _focusStops.RemoveAll(control => control is Button button && button != DemoCancelButton &&
-            !ReferenceEquals(button, LocalActionsPreviewUpdateButton) &&
-            !ReferenceEquals(button, LocalActionsPreviewMoreButton));
+        _focusStops.RemoveAll(control => control is Button button && button != DemoCancelButton);
 
         var catalog = LauncherRuntime.Catalog;
-        var projects = catalog.Projects()
-            .Where(project => project.Deployable || project.Installed || project.Adapter is not null)
-            .Take(24)
-            .ToList();
+        // 只列可部署的仓库（适配清单声明了可直接部署的构建产物），不再混入仅编译或未适配的档案条目。
+        var projects = catalog.DeployableProjects().Take(24).ToList();
         LocalRepositoryCount.Text = string.Format(Get("repositoryLocalCountFormat"), projects.Count);
         var emptyVisibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LocalRepositoryEmptyTitle.Visibility = emptyVisibility;
@@ -325,9 +308,10 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
         foreach (var project in projects)
         {
-            var row = new RepositoryRow(project.Repo, showUpdatePreview: false);
+            var row = new RepositoryRow(project.Repo, false, project.Brands);
             row.NameText.Text = project.Title.Length > 0 ? project.Title : project.Repo;
             row.Status.Text = DescribeProject(project);
+            row.ApplyChipPalette(_accentSoftBrush, _accentBrush);
             if (project.Installed)
             {
                 row.DemoStatus.Visibility = Visibility.Visible;
@@ -361,9 +345,6 @@ public sealed partial class LauncherRepositoryPane : UserControl
             ? string.Format(Get("repositoryRowAvailable"), project.Stars)
             : Get("repositoryRowAvailableNoStars");
     }
-
-    private void LocalPreviewAction_Click(object sender, RoutedEventArgs args) =>
-        ShowActionNotice("repositoryActionUnavailable");
 
     private static void ConfigureResponsiveRow(RepositoryRow row, double width)
     {
@@ -788,13 +769,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         "repositoryRowUnavailable" => "暂不可部署",
         "repositoryInstalledFormat" => "已部署 · {0}",
         "repositoryInstallTooltip" => "下载并部署该仓库",
-        "repositoryLocalActionsPreviewTitle" => "本地操作",
-        "repositoryLocalActionsPreviewBody" => "针对已部署仓库的操作。",
-        "repositoryLocalActionsPreviewTooltip" => "打开本地仓库操作菜单",
         "repositoryUpdatePreviewAction" => "更新",
-        "repositoryMoveUpAction" => "上移",
-        "repositoryMoveDownAction" => "下移",
-        "repositoryUninstallAction" => "卸载",
         "repositoryUpdatePreviewTooltip" => "检查并安装上游更新",
         "repositoryActionUnavailable" => "该仓库没有可用的适配定义。",
         "repositoryDeployRecorded" => "部署完成，已登记为本地端口。",
@@ -823,7 +798,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
     private sealed class RepositoryRow
     {
-        public RepositoryRow(string name, bool showUpdatePreview)
+        private readonly List<(Border Frame, TextBlock Label)> _chips = [];
+
+        public RepositoryRow(string name, bool showUpdatePreview, IReadOnlyList<string> brands)
         {
             Name = name;
             Card = new Border
@@ -864,6 +841,34 @@ public sealed partial class LauncherRepositoryPane : UserControl
             Main.Children.Add(NameText);
             Status = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
             Main.Children.Add(Status);
+
+            // 显卡品牌标签照官网的 NVIDIA / AMD / Intel 写法，标签判据来自档案 tags。
+            BrandChips = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Margin = new Thickness(0, 2, 0, 0),
+            };
+            foreach (string brand in brands)
+            {
+                string label = LauncherRepositoryBrands.LabelOf(brand);
+                if (label.Length == 0)
+                    continue;
+                var chipText = new TextBlock { Text = label, FontSize = 9 };
+                var frame = new Border
+                {
+                    CornerRadius = new CornerRadius(3),
+                    Padding = new Thickness(4, 0, 4, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = chipText,
+                };
+                AutomationProperties.SetAccessibilityView(frame,
+                    Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+                _chips.Add((frame, chipText));
+                BrandChips.Children.Add(frame);
+            }
+            BrandChips.Visibility = _chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Main.Children.Add(BrandChips);
             DemoStatus = new TextBlock { FontSize = 10, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             Main.Children.Add(DemoStatus);
             DemoBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4, Visibility = Visibility.Collapsed };
@@ -915,6 +920,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         public Border Card { get; }
         public Grid RootGrid { get; }
         public StackPanel Main { get; }
+        public StackPanel BrandChips { get; }
         public StackPanel Actions { get; }
         public FontIcon RepositoryIcon { get; }
         public TextBlock NameText { get; }
@@ -924,5 +930,14 @@ public sealed partial class LauncherRepositoryPane : UserControl
         public Button? UpdateButton { get; }
         public Button InstallButton { get; }
         public FontIcon InstallIcon { get; }
+
+        internal void ApplyChipPalette(Brush background, Brush foreground)
+        {
+            foreach (var (frame, label) in _chips)
+            {
+                frame.Background = background;
+                label.Foreground = foreground;
+            }
+        }
     }
 }
