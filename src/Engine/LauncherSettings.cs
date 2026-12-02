@@ -274,15 +274,19 @@ internal sealed class LauncherSettings
         // and LauncherLaunch.ReconcileParams adapts the stored choice to the selected
         // adapter before launching; keeping an unrelated value here is harmless as long
         // as it is not passed to a port that rejects it.
-        Params.Res = Clean(Params.Res).Length > 0 ? Clean(Params.Res) : "1440";
-        Params.Dlss = Params.Dlss is "off" or "dlaa" or "quality" or "balanced" or "performance" or "ultraperformance"
-            ? Params.Dlss
-            : "quality";
+        //
+        // 白名单与 UI 选项集统一由 LauncherOptionSets 提供：两处各写一份是「界面选了
+        // 却保存不上」这类静默改写的根源（例如 UI 的 off / full / fast 曾被这里抹回
+        // auto）。res 的旧值（1080/900/720/空串）也一并收敛到契约内的 1440。
+        Params.Res = LauncherOptionSets.ResValues.Contains(Clean(Params.Res), StringComparer.Ordinal)
+            ? Clean(Params.Res)
+            : "1440";
+        Params.Dlss = LauncherOptionSets.DlssValues.Contains(Params.Dlss, StringComparer.Ordinal) ? Params.Dlss : "quality";
         Params.Framegen = Math.Clamp(Params.Framegen, 0, 6);
-        Params.FgType = Params.FgType is "auto" or "fsr" or "fsr4" or "dlss" or "dlssg" or "none" ? Params.FgType : "auto";
-        Params.RayTracing = Params.RayTracing is "off" or "low" or "medium" or "high" or "ultra" ? Params.RayTracing : "off";
-        Params.TextureQuality = Params.TextureQuality is "low" or "medium" or "high" or "ultra" ? Params.TextureQuality : "high";
-        Params.VSync = Params.VSync is "off" or "on" or "adaptive" ? Params.VSync : "off";
+        Params.FgType = LauncherOptionSets.FgTypeValues.Contains(Params.FgType, StringComparer.Ordinal) ? Params.FgType : "auto";
+        Params.RayTracing = LauncherOptionSets.RayTracingValues.Contains(Params.RayTracing, StringComparer.Ordinal) ? Params.RayTracing : "off";
+        Params.TextureQuality = LauncherOptionSets.TextureQualityValues.Contains(Params.TextureQuality, StringComparer.Ordinal) ? Params.TextureQuality : "high";
+        Params.VSync = LauncherOptionSets.VSyncValues.Contains(Params.VSync, StringComparer.Ordinal) ? Params.VSync : "off";
         Params.Fps = Math.Clamp(Params.Fps <= 0 ? 1000 : Params.Fps, 30, 1000);
         Params.ExtraSets = (Params.ExtraSets ?? []).Where(entry => entry is not null && !string.IsNullOrWhiteSpace(entry.Name))
             .Take(64).ToList();
@@ -297,7 +301,9 @@ internal sealed class LauncherSettings
         Precompile.CacheMode = Precompile.CacheMode is "shared" or "perPort" ? Precompile.CacheMode : "shared";
         Precompile.CacheDir = Clean(Precompile.CacheDir);
         Precompile.Jobs = Math.Clamp(Precompile.Jobs, 0, 256);
-        Precompile.Mode = Precompile.Mode is "auto" or "used" or "all" ? Precompile.Mode : "auto";
+        Precompile.Mode = LauncherOptionSets.PrecompileModeValues.Contains(Precompile.Mode, StringComparer.Ordinal)
+            ? Precompile.Mode
+            : "auto";
         Precompile.ExtraArgs = (Precompile.ExtraArgs ?? []).Where(arg => !string.IsNullOrWhiteSpace(arg)).Take(64).ToList();
 
         Build ??= new BuildSettings();

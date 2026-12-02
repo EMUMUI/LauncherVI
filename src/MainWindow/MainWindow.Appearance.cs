@@ -217,7 +217,7 @@ public sealed partial class MainWindow
             new SolidColorBrush(_palette.Surface), new SolidColorBrush(_palette.Line),
             new SolidColorBrush(_palette.Title), new SolidColorBrush(_palette.Text),
             new SolidColorBrush(_palette.Muted), new SolidColorBrush(_palette.AccentStrong),
-            new SolidColorBrush(_palette.AccentSoft));
+            new SolidColorBrush(_palette.AccentSoft), new SolidColorBrush(_palette.AccentText));
         ParamsFlyout.SetReduceMotion(_reduceMotion);
     }
 

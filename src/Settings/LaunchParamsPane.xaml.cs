@@ -16,30 +16,11 @@ public sealed partial class LaunchParamsPane : UserControl
 {
     private Storyboard? _entranceStoryboard;
 
-    private static readonly (string Key, string Value)[] Resolutions =
-    [
-        ("launchParamsRes1440", "1440"),
-        ("launchParamsRes1080", "1080"),
-        ("launchParamsRes900", "900"),
-        ("launchParamsRes720", "720"),
-        ("launchParamsResCustom", ""),
-    ];
-
-    private static readonly (string Key, string Value)[] DlssModes =
-    [
-        ("launchParamsDlssQuality", "quality"),
-        ("launchParamsDlssBalanced", "balanced"),
-        ("launchParamsDlssPerformance", "performance"),
-        ("launchParamsDlssOff", "off"),
-    ];
-
-    private static readonly (string Key, string Value)[] FramegenModes =
-    [
-        ("launchParamsFgAuto", "auto"),
-        ("launchParamsFgDlss", "dlss"),
-        ("launchParamsFgFsr", "fsr"),
-        ("launchParamsFgOff", "off"),
-    ];
+    // 选项集统一来自 LauncherOptionSets：与 Normalize 白名单、adapters.json 契约同源，
+    // 不再由各 Pane 各写一份。
+    private static readonly (string Key, string Value)[] Resolutions = LauncherOptionSets.Resolutions;
+    private static readonly (string Key, string Value)[] DlssModes = LauncherOptionSets.DlssModes;
+    private static readonly (string Key, string Value)[] FramegenModes = LauncherOptionSets.FgTypes;
 
     private Func<string, string> _loc = key => key;
     private bool _loading = true;
@@ -201,6 +182,7 @@ public sealed partial class LaunchParamsPane : UserControl
     {
         if (_loading)
             return;
+        // 每个选项的 Tag 都是契约内的合法值，空值不再出现在列表里，所以无条件写入。
         if (ResSelector.SelectedItem is ComboBoxItem { Tag: string tag } && tag.Length > 0)
             LauncherRuntime.Settings.Params.Res = tag;
         LauncherRuntime.Save();
