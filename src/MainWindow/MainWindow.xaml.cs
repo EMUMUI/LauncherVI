@@ -116,6 +116,7 @@ public sealed partial class MainWindow : Window
         };
         ApplyWindowRatio();
         Root.Loaded += Root_Loaded;
+        StartActivationListener();
         Root.SizeChanged += (_, args) => VersionBadge.Visibility = args.NewSize.Width >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
         ControlPanel.Loaded += (_, _) => UpdateFocusTargets();

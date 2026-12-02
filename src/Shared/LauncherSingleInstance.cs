@@ -1,0 +1,208 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace LauncherVI;
+
+/// <summary>
+/// 把协议激活交给已经在运行的那个进程。
+///
+/// <see cref="LauncherProtocol.TryReturnToRunningWindow"/> 只能把窗口前置，无法告诉它
+/// 「这次是 account 激活」。因此第二个进程会先把激活意图通过命名管道发过去，再退出；
+/// 否则 <c>ramirinkovi://account</c> 会新开一个主窗口，而登录令牌是进程内静态字段，
+/// 两个进程各持一份，同一账号出现两套互相覆盖的状态。
+///
+/// 管道名按可执行文件完整路径派生，同一台机器上的不同安装目录不会互相串线；
+/// 服务端使用 <see cref="PipeOptions.CurrentUserOnly"/>，其它用户无法投递激活。
+///
+/// 一个命名互斥体把「谁拥有窗口」这件事定下来：只有拿到互斥体的进程才开窗口，
+/// 没拿到的进程即使管道还没就绪也只会重试投递，不会再开第二个窗口。
+/// </summary>
+internal static class LauncherSingleInstance
+{
+    private const string PayloadPrefix = "activate ";
+    private const int MaxPayloadBytes = 64;
+    private const int ConnectTimeoutMilliseconds = 500;
+    private const int DefaultDeliveryBudgetMilliseconds = 6000;
+    private const int RetryIntervalMilliseconds = 80;
+
+    private static readonly string s_pipeName = BuildPipeName();
+    private static Mutex? s_owner;
+
+    internal static string PipeName => s_pipeName;
+
+    /// <summary>
+    /// 声明本进程是唯一的窗口宿主。返回 false 表示已有实例持有它（可能还在启动中）。
+    /// </summary>
+    internal static bool TryBecomeOwner()
+    {
+        if (s_owner is not null)
+            return true;
+        try
+        {
+            var mutex = new Mutex(initiallyOwned: true, PipeName + ".owner", out bool createdNew);
+            if (createdNew)
+            {
+                s_owner = mutex;
+                return true;
+            }
+            // 已存在同名互斥体：如果上一个宿主是崩溃退出的，它会处于 abandoned 状态，
+            // 这里能立刻拿到所有权；否则说明确实有实例在跑。
+            bool acquired;
+            try
+            {
+                acquired = mutex.WaitOne(0);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
+            if (acquired)
+            {
+                s_owner = mutex;
+                return true;
+            }
+            mutex.Dispose();
+            return false;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+        {
+            // 无法创建互斥体（受限环境）时退回「能开就开」，不因此拒绝启动。
+            Trace.TraceWarning("Launcher instance mutex unavailable: {0}", error.Message);
+            return true;
+        }
+    }
+
+    private static string BuildPipeName()
+    {
+        string path = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "LauncherVI.exe");
+        string normalized = Path.GetFullPath(path).ToLowerInvariant();
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return "LauncherVI.Activation." + Convert.ToHexString(hash, 0, 8);
+    }
+
+    /// <summary>
+    /// 通知已运行的实例切换激活目标。返回 false 表示在预算内没有送达（对端未确认），
+    /// 调用方应记日志并退出，而不是再开一个窗口。
+    /// </summary>
+    internal static bool TrySendActivation(LauncherProtocolActivation activation,
+        int budgetMilliseconds = DefaultDeliveryBudgetMilliseconds)
+    {
+        byte[] payload = Encoding.ASCII.GetBytes(PayloadPrefix + WireName(activation) + "\n");
+        long deadline = Environment.TickCount64 + Math.Max(RetryIntervalMilliseconds, budgetMilliseconds);
+        while (true)
+        {
+            if (TrySendOnce(payload))
+                return true;
+            // 对端可能仍在启动：管道服务端要等主窗口构造完才会创建。
+            if (Environment.TickCount64 >= deadline)
+                return false;
+            Thread.Sleep(RetryIntervalMilliseconds);
+        }
+    }
+
+    private static bool TrySendOnce(byte[] payload)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", s_pipeName, PipeDirection.InOut, PipeOptions.None);
+            pipe.Connect(ConnectTimeoutMilliseconds);
+            pipe.Write(payload, 0, payload.Length);
+            pipe.Flush();
+
+            // 等服务端确认：只前置窗口而没打开设置页时，用户会以为协议链接没生效。
+            pipe.ReadTimeout = ConnectTimeoutMilliseconds * 4;
+            byte[] ack = new byte[3];
+            int read = 0;
+            while (read < ack.Length)
+            {
+                int count = pipe.Read(ack, read, ack.Length - read);
+                if (count <= 0)
+                    return false;
+                read += count;
+            }
+            return ack[0] == (byte)'O' && ack[1] == (byte)'K';
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException
+                                          or Win32Exception or InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 在拥有主窗口的进程里跑管道服务端。<paramref name="handler"/> 负责把激活投递到
+    /// UI 线程，返回是否接受；只有接受时才向客户端回 OK。
+    /// </summary>
+    internal static async Task RunServerAsync(Func<LauncherProtocolActivation, bool> handler,
+        CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try
+            {
+                await using var pipe = new NamedPipeServerStream(s_pipeName, PipeDirection.InOut, 1,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
+                await pipe.WaitForConnectionAsync(cancellation).ConfigureAwait(false);
+                string? payload = await ReadPayloadAsync(pipe, cancellation).ConfigureAwait(false);
+                bool accepted = TryParsePayload(payload, out var activation) && handler(activation);
+                byte[] reply = accepted ? "OK\n"u8.ToArray() : "NO\n"u8.ToArray();
+                await pipe.WriteAsync(reply, cancellation).ConfigureAwait(false);
+                await pipe.FlushAsync(cancellation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                              or InvalidOperationException or ObjectDisposedException)
+            {
+                // 客户端中途断开、或退出时管道被关闭；继续等下一个连接。
+                Trace.TraceWarning("Launcher activation pipe: {0}", error.Message);
+            }
+        }
+    }
+
+    private static async Task<string?> ReadPayloadAsync(Stream stream, CancellationToken cancellation)
+    {
+        var buffer = new List<byte>(MaxPayloadBytes);
+        byte[] one = new byte[1];
+        while (buffer.Count < MaxPayloadBytes)
+        {
+            int count = await stream.ReadAsync(one, cancellation).ConfigureAwait(false);
+            if (count == 0)
+                return null;
+            if (one[0] == (byte)'\n')
+                return Encoding.ASCII.GetString(buffer.ToArray());
+            if (one[0] is < 0x20 or > 0x7e)
+                return null;
+            buffer.Add(one[0]);
+        }
+        return null;
+    }
+
+    private static bool TryParsePayload(string? payload, out LauncherProtocolActivation activation)
+    {
+        activation = default;
+        if (payload is null || !payload.StartsWith(PayloadPrefix, StringComparison.Ordinal))
+            return false;
+        switch (payload[PayloadPrefix.Length..])
+        {
+            case "open":
+                activation = LauncherProtocolActivation.Open;
+                return true;
+            case "account":
+                activation = LauncherProtocolActivation.Account;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string WireName(LauncherProtocolActivation activation) =>
+        activation == LauncherProtocolActivation.Account ? "account" : "open";
+}
