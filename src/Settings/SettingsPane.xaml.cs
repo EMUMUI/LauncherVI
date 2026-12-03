@@ -81,6 +81,10 @@ public sealed partial class SettingsPane : UserControl
         DashboardCardsSettingsControl.OptionsChanged += (_, args) => DashboardCardsChanged?.Invoke(this, args);
         ThemeStoreControl.PackInstalled += () => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
         ThemeStoreControl.SetActiveRequested += ThemeStoreSetActiveRequested;
+        // 「仓库」页的卸载 / 切换版本与「前往选择仓库」都从这里转给外壳：
+        // 首页按钮的状态由外壳按真实登记重算，设置页不自己去改按钮。
+        RepositoryManageControl.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
+        RepositoryManageControl.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
         // Order mirrors the visual order in SettingsPane.xaml, grouped as
         // basics / game / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
         // so the Up/Down and Tab order never disagrees with what the user sees.
@@ -163,6 +167,12 @@ public sealed partial class SettingsPane : UserControl
     public event EventHandler? UpdateInstallRequested;
     public event EventHandler<LauncherDashboardCardsChangedEventArgs>? DashboardCardsChanged;
     internal event EventHandler<LauncherAppearanceSettings>? AppearanceChanged;
+
+    /// <summary>「仓库」页卸载 / 切换版本之后：首页按钮与仓库选择要跟着重算。</summary>
+    internal event EventHandler? RepositoryStateChanged;
+
+    /// <summary>「仓库」页空状态里的「前往选择仓库」：外壳收起本面板并打开首页仓库面板。</summary>
+    internal event EventHandler? RepositoryPickerRequested;
     public bool IsOpen => _isOpen;
 
     public void SetUpdateState(string status, string? version = null, bool isWorking = false, double? progress = null, bool canInstall = false)
@@ -228,6 +238,10 @@ public sealed partial class SettingsPane : UserControl
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
+        // 仓库管理页：卡片 / 描边 / 正文 / 次要文字 / 强调 / 强调淡底，与「目录」「预编译」同一套入参。
+        RepositoryManageControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         DashboardCardsSettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
@@ -235,6 +249,8 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
+        // 资源里的 ControlCornerRadius 刚写完，行 / 状态标签的圆角要按新值再刷一次。
+        RepositoryManageControl.ApplyCornerStyle(settings.WindowStyle == AppearanceWindowStyle.Windows11);
         Color backdropTint = palette.Background;
         Color paneTint = palette.Surface;
         Color detailTint = LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.25 : 0.65);
@@ -493,6 +509,12 @@ public sealed partial class SettingsPane : UserControl
         UpdateResponsiveLayout();
     }
 
+    /// <summary>
+    /// 收起面板并等收尾动画结束。仓库页的「前往选择仓库」要用它：首页仓库面板在设置页下面，
+    /// 不先关掉这一层，面板就会被挡住。
+    /// </summary>
+    internal Task DismissAsync() => DismissForThemePreviewAsync();
+
     internal Task DismissForThemePreviewAsync()
     {
         if (!_isOpen)
@@ -519,6 +541,8 @@ public sealed partial class SettingsPane : UserControl
         if (_launcherText is not null)
             RepositorySettingsControl.ApplyLanguage(_launcherText.Language);
         RepositorySettingsControl.ApplyLocalization(_text);
+        if (_launcherText is not null)
+            RepositoryManageControl.ApplyLocalization(_launcherText);
         CategoryGroupBasics.Text = _text("settingsGroupBasics");
         CategoryGroupGame.Text = _text("settingsGroupGame");
         CategoryGroupDeploy.Text = _text("settingsGroupLauncher");
@@ -925,6 +949,8 @@ public sealed partial class SettingsPane : UserControl
             : index == Array.IndexOf(_categories, ConnectionButton) ? ConnectionFocusStops().FirstOrDefault() ?? BackButton
             : index == Array.IndexOf(_categories, SavesButton)
                 ? RepositorySettingsControl.FocusStops().FirstOrDefault() ?? BackButton
+                : index == Array.IndexOf(_categories, RepositoryButton)
+                    ? RepositoryManageControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, AboutButton) ? CheckUpdatesButton
                 : index == Array.IndexOf(_categories, GeneralButton) ? GeneralSettingsFocusStops().FirstOrDefault() ?? BackButton
                 : BackButton;
@@ -1129,8 +1155,9 @@ public sealed partial class SettingsPane : UserControl
         AboutScrollViewer.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
         EmptyContent.Visibility = Visibility.Collapsed;
         ConnectionSettingsControl.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
-        // 「仓库」显示本站目录，「存档」显示存档段；两个分类共用这一个控件。
-        RepositorySettingsControl.Visibility = saves || repository ? Visibility.Visible : Visibility.Collapsed;
+        // 「存档」仍走旧控件；「仓库」改由本地仓库管理页承载。
+        RepositorySettingsControl.Visibility = saves ? Visibility.Visible : Visibility.Collapsed;
+        RepositoryManageControl.Visibility = repository ? Visibility.Visible : Visibility.Collapsed;
         GameDirectoryControl.Visibility = gameDirectory ? Visibility.Visible : Visibility.Collapsed;
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
@@ -1153,11 +1180,11 @@ public sealed partial class SettingsPane : UserControl
         var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
         var updates = _selectedIndex == Array.IndexOf(_categories, UpdatesButton);
 
-        // 「仓库」显示本站目录；「存档」显示存档段。
+        // 「存档」显示存档段；「仓库」显示本地仓库管理（重扫占用 + 播进场动画）。
         if (saves)
             RepositorySettingsControl.ShowSection(true, _reduceMotion);
         else if (repository)
-            RepositorySettingsControl.ShowSection(false, _reduceMotion);
+            RepositoryManageControl.Activate(_reduceMotion);
         EmptySectionMessage.Text = string.Empty;
         EmptySectionIcon.Glyph = "\uE839";
         if (!connection)
@@ -1416,6 +1443,12 @@ public sealed partial class SettingsPane : UserControl
 
         var focused = FocusManager.GetFocusedElement(root);
         var key = args.Key;
+        // 「仓库」页是两级列表：ListView 自己处理 ↑↓ / Enter，「本页」处理 → 进入、← / Esc 返回。
+        // 先问它一句，别让分类导航把方向键抢走（否则列表里按一下↓就跳到下一个分类）。
+        if (_selectedIndex == Array.IndexOf(_categories, RepositoryButton) &&
+            IsWithin(focused as DependencyObject, RepositoryManageControl) &&
+            RepositoryManageControl.WantsKey(key))
+            return;
         var openCombo = _appearanceFields.Concat(_generalAppearanceFields).OfType<ComboBox>()
             .Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
@@ -1702,6 +1735,8 @@ public sealed partial class SettingsPane : UserControl
             stops.AddRange(GeneralSettingsFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, SavesButton))
             stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, RepositoryButton))
+            stops.AddRange(RepositoryManageControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
             stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, ConnectionButton))
@@ -1718,6 +1753,9 @@ public sealed partial class SettingsPane : UserControl
             stops.AddRange(new Control[] { CheckUpdatesButton, InstallUpdateButton }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
 
         int index = stops.IndexOf(field ?? focused as Control ?? BackButton);
+        // 焦点落在仓库列表的某一行上时，行本身不是一个焦点站：按它所在的列表算。
+        if (index < 0 && focused is DependencyObject node)
+            index = stops.FindIndex(stop => IsWithin(node, stop));
         int next = (index + (shift ? -1 : 1) + stops.Count) % stops.Count;
         int categoryIndex = Array.IndexOf(_categories, stops[next] as Button);
         if (_selectedIndex < 0 && categoryIndex >= 0)

@@ -8,10 +8,19 @@ using System.Text.Json.Nodes;
 using LauncherVI;
 using LauncherVI.Engine;
 
-// 启动器侧「分构建 + 下载」的契约检查：
+// 启动器侧「分构建 + 下载 + 卸载」的契约检查：
 //   1. repos.json 的 builds[] 解析（含旧版单 executable 回落与坏条目跳过）；
 //   2. 显卡匹配只按 model > architecture > vendor > 通用，未知硬件不硬猜；
-//   3. 下载端点的 Range 续传、429 额度、401 授权、SHA-256 校验与复用。
+//   3. 下载端点的 Range 续传、429 额度、401 授权、SHA-256 校验与复用；
+//   4. 卸载：目录安全判定、着色器开关、"删不掉就不清登记"的顺序。
+//
+// 卸载检查要跑真实的文件操作，所以先用 LAUNCHER_VI_DATA 把数据目录指到临时区
+// （必须在任何代码第一次读 LauncherPaths.DataDir 之前设置）。
+string removalRoot = Path.Combine(Path.GetTempPath(), "launcher-removal-checks-" + Guid.NewGuid().ToString("N"));
+string removalDataDir = Path.Combine(removalRoot, "data");
+Directory.CreateDirectory(removalDataDir);
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", removalDataDir);
+
 int passed = 0;
 int failures = 0;
 
@@ -639,6 +648,101 @@ static byte[] BuildThemePackage(string id)
 
     return memory.ToArray();
 }
+// ---- 本地仓库卸载：目录安全判定、着色器开关、删不掉就不清登记 ----
+// 卸载的顺序是"先删文件、确认删干净、再清登记"，所以这里不但验判定，也验真实删除与失败分支。
+string removalGameDir = Path.Combine(removalRoot, "game");
+Directory.CreateDirectory(removalGameDir);
+Check(LauncherPaths.DataDir == removalDataDir, "the check data dir points at the temp area");
+
+string installDir = Path.Combine(removalGameDir, "repo", "owner_name", "20261203_1", "universal");
+string shaderDir = Path.Combine(removalDataDir, "cache", "per-port", "owner-name");
+Directory.CreateDirectory(installDir);
+Directory.CreateDirectory(shaderDir);
+File.WriteAllText(Path.Combine(installDir, "victory.exe"), "binary");
+File.WriteAllText(Path.Combine(shaderDir, "pipeline.bin"), new string('x', 128));
+
+Check(LauncherRepositoryRemoval.SafetyRefusal("", removalDataDir, removalGameDir).Length > 0,
+    "an empty folder is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(@"relative\port", removalDataDir, removalGameDir).Length > 0,
+    "a relative folder is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(@"C:\", removalDataDir, removalGameDir).Length > 0,
+    "a drive root is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(removalDataDir, removalDataDir, removalGameDir).Length > 0,
+    "the data dir itself is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(Path.Combine(removalDataDir, "cache"), removalDataDir, removalGameDir).Length > 0,
+    "a direct child of the data dir is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(shaderDir, removalDataDir, removalGameDir).Length == 0,
+    "a cache folder deep inside the data dir is allowed (that is where shader caches live)");
+Check(LauncherRepositoryRemoval.SafetyRefusal(removalRoot, removalDataDir, removalGameDir).Length > 0,
+    "an ancestor of the data dir is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(removalGameDir, removalDataDir, removalGameDir).Length > 0,
+    "the game dir itself is refused");
+Check(LauncherRepositoryRemoval.SafetyRefusal(installDir, removalDataDir, removalGameDir).Length == 0,
+    "an install folder under the game dir is allowed");
+
+var keepShaders = LauncherRepositoryRemoval.Plan("owner/name", [installDir], [shaderDir],
+    deleteFiles: true, deleteShaders: false, removalDataDir, removalGameDir);
+Check(keepShaders.Folders.Count == 1 && keepShaders.Folders[0] == installDir,
+    "the shader cache stays out of the plan when the toggle is off");
+
+var withShaders = LauncherRepositoryRemoval.Plan("owner/name", [installDir, installDir], [shaderDir],
+    deleteFiles: true, deleteShaders: true, removalDataDir, removalGameDir);
+Check(withShaders.Folders.Count == 2, "install and shader folders are both planned, duplicates dropped");
+Check(withShaders.Refused.Count == 0, "no valid folder is refused");
+
+var mixedPlan = LauncherRepositoryRemoval.Plan("owner/name", [removalDataDir, installDir], [],
+    deleteFiles: true, deleteShaders: false, removalDataDir, removalGameDir);
+Check(mixedPlan.Folders.Count == 1 && mixedPlan.Refused.Count == 1,
+    "a folder inside the data dir is refused while the safe one still goes");
+Check(mixedPlan.Refused[0].Reason.Length > 0, "a refused folder carries its reason");
+
+var unregisterPlan = LauncherRepositoryRemoval.Plan("owner/name", [installDir], [shaderDir],
+    deleteFiles: false, deleteShaders: false, removalDataDir, removalGameDir);
+Check(unregisterPlan.Folders.Count == 0, "removing from the list only touches no folder");
+
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = "owner/name",
+    Version = "20261203_1",
+    BuildId = "universal",
+    Directory = installDir,
+    FileName = "victory.exe",
+    SizeBytes = 6,
+    Sha256 = "deadbeef",
+    InstalledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+});
+Check(LauncherInstalledBuilds.IsVersionInstalled("owner/name", "20261203_1"),
+    "the recorded build reads as installed while the exe is there");
+
+var outcome = LauncherRepositoryRemoval.Execute(withShaders);
+Check(outcome.Ok && outcome.Leftover.Count == 0, "execute deletes every planned folder");
+Check(!Directory.Exists(installDir), "the install folder is gone after execute");
+Check(!Directory.Exists(shaderDir), "the shader cache is gone after execute");
+
+LauncherRepositoryRemoval.PruneEmptyParents(installDir, Path.Combine(removalGameDir, "repo"));
+Check(!Directory.Exists(Path.Combine(removalGameDir, "repo", "owner_name")),
+    "empty repository folders are pruned");
+Check(Directory.Exists(Path.Combine(removalGameDir, "repo")), "pruning stops at the ports root");
+
+LauncherInstalledBuilds.Forget("owner/name", "20261203_1", "universal");
+Check(LauncherInstalledBuilds.Load().All(entry => entry.Repo != "owner/name"),
+    "the build record is cleared once the files are gone");
+
+// 删不掉的时候必须报失败：调用方据此保留登记，用户还能重试。
+string lockedDir = Path.Combine(removalGameDir, "repo", "locked_repo", "20261203_1");
+Directory.CreateDirectory(lockedDir);
+string lockedFile = Path.Combine(lockedDir, "locked.exe");
+File.WriteAllText(lockedFile, "still open");
+using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
+{
+    var lockedPlan = LauncherRepositoryRemoval.Plan("locked/repo", [lockedDir], [],
+        deleteFiles: true, deleteShaders: false, removalDataDir, removalGameDir);
+    var lockedOutcome = LauncherRepositoryRemoval.Execute(lockedPlan);
+    Check(!lockedOutcome.Ok, "a locked install folder reports failure instead of pretending to be gone");
+    Check(lockedOutcome.Leftover.Contains(lockedDir), "the still-present folder is reported as leftover");
+}
+Check(Directory.Exists(lockedDir), "the folder survives, so the registration can be kept for a retry");
+Directory.Delete(removalRoot, recursive: true);
 
 Console.WriteLine($"PASS: {passed} repository build checks");
 if (failures > 0)

@@ -16,6 +16,8 @@ public sealed partial class SettingsPane
             // 清掉 memo 后 ReloadRepositoryRows 重建行时 Resolve 会重新扫缓存目录读到新图标。
             LauncherIcons.ResetMemo();
             RepositorySettingsControl.ReloadRepositoryRows();
+            // 「仓库」页（本地仓库管理）的行也带图标，一起重建。
+            RepositoryManageControl.ReloadRows();
         }
         catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                                           or InvalidOperationException or ArgumentException)

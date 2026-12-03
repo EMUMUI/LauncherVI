@@ -77,6 +77,24 @@ public sealed partial class MainWindow : Window
         PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
         PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
         PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
+        // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
+        // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
+        // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
+        PreferencesPane.RepositoryStateChanged += (_, _) =>
+        {
+            var settings = LauncherRuntime.Settings;
+            RepositoryPickerPanel.AdoptSelection(settings.Ui.SelectedRepo, settings.Ui.SelectedVersion);
+            RefreshRepositoryList();
+        };
+        // 「仓库」页空状态里的「前往选择仓库」：收起设置面板再打开首页仓库面板
+        // （面板在设置页下面，不先关掉这一层就会被挡住）。
+        PreferencesPane.RepositoryPickerRequested += async (_, _) =>
+        {
+            if (PreferencesPane.IsOpen)
+                await PreferencesPane.DismissAsync();
+            if (!_closed && !_launchLoadingScreenOpen)
+                OpenRepositoryPicker();
+        };
         Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
         Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
         PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);

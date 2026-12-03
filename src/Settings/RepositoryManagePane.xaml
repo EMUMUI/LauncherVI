@@ -1,0 +1,236 @@
+<UserControl x:Class="LauncherVI.RepositoryManagePane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LauncherVI"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <!-- 与「目录」「预编译」页同一套卡片键；默认全透明，真实颜色由 ApplyPalette 写进来。 -->
+        <SolidColorBrush x:Key="PaneCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneAccentBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneAccentSoftBrush" Color="Transparent" />
+
+        <Style x:Key="PaneCardStyle" TargetType="Border">
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource PaneLineBrush}" />
+            <Setter Property="Background" Value="{StaticResource PaneCardBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style x:Key="PaneLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource PaneTextBrush}" />
+        </Style>
+        <Style x:Key="PaneHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource PaneMutedBrush}" />
+        </Style>
+
+        <!-- 行内外观逐项对齐首页仓库面板（LauncherRepositoryPickerPanel 的 PickerItem* 样式）：
+             标题 12/SemiBold、副标题 10、状态 10、品牌 9、图标 12，图标底 26×26。 -->
+        <Style x:Key="RepoRowTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource PaneTextBrush}" />
+        </Style>
+        <Style x:Key="RepoRowSummary" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource PaneMutedBrush}" />
+        </Style>
+        <Style x:Key="RepoRowStatus" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+        </Style>
+        <Style x:Key="RepoRowBrand" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="Foreground" Value="{StaticResource PaneAccentBrush}" />
+        </Style>
+        <Style x:Key="RepoRowIcon" TargetType="FontIcon">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource PaneAccentBrush}" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" AutomationProperties.AutomationId="RepositoryManageScrollViewer"
+                  VerticalScrollBarVisibility="Auto" VerticalScrollMode="Enabled"
+                  HorizontalScrollBarVisibility="Disabled" IsTabStop="False" Padding="0,0,8,3">
+        <StackPanel x:Name="PaneBody" Spacing="10" Margin="2,2,2,8">
+            <StackPanel.RenderTransform><TranslateTransform x:Name="PaneMotion" /></StackPanel.RenderTransform>
+
+            <Border x:Name="OverviewCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="9">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="HeadingText" Style="{StaticResource PaneLabelStyle}"
+                                   AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="DescriptionText" Style="{StaticResource PaneHintStyle}" />
+                    </StackPanel>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBox x:Name="SearchBox" MinHeight="34" Padding="10,7,10,7"
+                                 XYFocusKeyboardNavigation="Disabled" TextChanged="SearchBox_TextChanged"
+                                 AutomationProperties.AutomationId="RepositoryManageSearch" />
+                        <Button x:Name="RefreshButton" Grid.Column="1" Width="34" Height="34" Padding="0"
+                                MinHeight="34" Click="Refresh_Click"
+                                AutomationProperties.AutomationId="RepositoryManageRefresh">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{StaticResource PaneMutedBrush}" />
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="SummaryText" Style="{StaticResource PaneHintStyle}"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="ListCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="7">
+                    <!-- 面包屑：只在版本列表出现；鼠标用户的返回入口，键盘走 ← / Backspace / Esc。 -->
+                    <Button x:Name="BackButton" Visibility="Collapsed" Click="BackButton_Click"
+                            HorizontalAlignment="Left" MinHeight="24" Padding="2,0,10,0"
+                            Background="Transparent" BorderThickness="0"
+                            AutomationProperties.AutomationId="RepositoryManageBack">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE72B;" FontSize="10" Foreground="{StaticResource PaneMutedBrush}" />
+                            <TextBlock x:Name="BackLabel" FontSize="11" MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource PaneMutedBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <ListView x:Name="List" MaxHeight="360" SelectionMode="Single" IsItemClickEnabled="True"
+                              ItemClick="List_ItemClick" SelectionChanged="List_SelectionChanged"
+                              ContainerContentChanging="List_ContainerContentChanging"
+                              AutomationProperties.AutomationId="RepositoryManageList">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="Padding" Value="8,6,8,6" />
+                                <Setter Property="Margin" Value="0,0,0,3" />
+                                <Setter Property="CornerRadius" Value="6" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:LauncherRepositoryPickerItem">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Width="26" Height="26"
+                                            CornerRadius="{x:Bind IconCornerRadius, Mode=OneTime}"
+                                            VerticalAlignment="Center"
+                                            Background="{StaticResource PaneAccentSoftBrush}">
+                                        <Grid>
+                                            <Image Source="{x:Bind Icon, Mode=OneTime}" Stretch="UniformToFill"
+                                                   Visibility="{x:Bind IconVisibility, Mode=OneTime}" />
+                                            <FontIcon Glyph="&#xE8B7;" Style="{StaticResource RepoRowIcon}"
+                                                      Visibility="{x:Bind FallbackVisibility, Mode=OneTime}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Title, Mode=OneTime}" Style="{StaticResource RepoRowTitle}" />
+                                        <TextBlock Text="{x:Bind Summary, Mode=OneTime}" Style="{StaticResource RepoRowSummary}" />
+                                        <Border Visibility="{x:Bind BrandsVisibility, Mode=OneTime}" HorizontalAlignment="Left"
+                                                CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                                Padding="4,0,4,1" Margin="0,1,0,0"
+                                                Background="{StaticResource PaneAccentSoftBrush}">
+                                            <TextBlock Text="{x:Bind Brands, Mode=OneTime}" Style="{StaticResource RepoRowBrand}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- 状态标签与首页同一套写法：1px 外框 + 同色淡底，浅色主题下才分得清。 -->
+                                    <Border Grid.Column="2" VerticalAlignment="Center"
+                                            CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                            Padding="6,1,6,2" BorderThickness="1"
+                                            BorderBrush="{x:Bind StatusBrush, Mode=OneTime}"
+                                            Background="{x:Bind StatusBackground, Mode=OneTime}">
+                                        <TextBlock Text="{x:Bind Status, Mode=OneTime}"
+                                                   Foreground="{x:Bind StatusBrush, Mode=OneTime}"
+                                                   Style="{StaticResource RepoRowStatus}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- 空状态：一句说明 + 去首页面板挑一个，不留空白。 -->
+                    <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" Spacing="8" Padding="2,4,2,2">
+                        <TextBlock x:Name="EmptyTitle" Style="{StaticResource PaneLabelStyle}" FontSize="13" />
+                        <TextBlock x:Name="EmptyBody" Style="{StaticResource PaneHintStyle}" />
+                        <Button x:Name="ChooseRepositoryButton" MinHeight="34" Padding="12,6"
+                                HorizontalAlignment="Left" Click="ChooseRepository_Click"
+                                AutomationProperties.AutomationId="RepositoryManageChoose" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="DetailCard" Style="{StaticResource PaneCardStyle}" Visibility="Collapsed">
+                <StackPanel Spacing="9">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="DetailTitle" Style="{StaticResource PaneLabelStyle}"
+                                   AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="DetailHint" Style="{StaticResource PaneHintStyle}" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="16" RowSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="VersionLabel" Style="{StaticResource PaneHintStyle}" />
+                            <TextBlock x:Name="VersionValue" Style="{StaticResource PaneHintStyle}"
+                                       Foreground="{StaticResource PaneTextBrush}" FontWeight="SemiBold"
+                                       AutomationProperties.AutomationId="RepositoryManageVersionValue" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock x:Name="InstalledAtLabel" Style="{StaticResource PaneHintStyle}" />
+                            <TextBlock x:Name="InstalledAtValue" Style="{StaticResource PaneHintStyle}"
+                                       Foreground="{StaticResource PaneTextBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Spacing="2">
+                            <TextBlock x:Name="InstallSizeLabel" Style="{StaticResource PaneHintStyle}" />
+                            <TextBlock x:Name="InstallSizeValue" Style="{StaticResource PaneHintStyle}"
+                                       Foreground="{StaticResource PaneTextBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                            <TextBlock x:Name="ShaderSizeLabel" Style="{StaticResource PaneHintStyle}" />
+                            <TextBlock x:Name="ShaderSizeValue" Style="{StaticResource PaneHintStyle}"
+                                       Foreground="{StaticResource PaneTextBrush}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="PathValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas"
+                               IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="2"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <CheckBox x:Name="DeleteShadersCheckBox" MinHeight="0"
+                              AutomationProperties.AutomationId="RepositoryManageDeleteShaders" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="OpenFolderButton" MinHeight="34" Padding="12,6" Click="OpenFolder_Click"
+                                AutomationProperties.AutomationId="RepositoryManageOpenFolder" />
+                        <Button x:Name="SwitchVersionButton" MinHeight="34" Padding="12,6" Click="SwitchVersion_Click"
+                                AutomationProperties.AutomationId="RepositoryManageSwitchVersion" />
+                        <Button x:Name="UninstallButton" MinHeight="34" Padding="12,6" Click="Uninstall_Click"
+                                AutomationProperties.AutomationId="RepositoryManageUninstall" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="NoticeText" Style="{StaticResource PaneHintStyle}"
+                               Foreground="{StaticResource PaneAccentBrush}" Visibility="Collapsed"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

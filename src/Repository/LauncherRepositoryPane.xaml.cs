@@ -105,6 +105,14 @@ public sealed partial class LauncherRepositoryPane : UserControl
             (previousSaves ? SavesHeaderMotion : RepositoryHeaderMotion).Y = 0;
             (previousSaves ? RepositoryHeaderMotion : SavesHeaderMotion).Y = 0;
         }
+        else
+        {
+            // 首次进来时另一段还停在 XAML 的默认可见状态，必须先收起来，否则会叠在要显示的那一段上
+            // （「仓库」分类改由 RepositoryManagePane 承载之后，这个控件第一次被调永远只显示存档段）。
+            var other = showSaves ? RepositoriesSection : SavesSection;
+            other.Visibility = Visibility.Collapsed;
+            other.Opacity = 1;
+        }
         var incoming = showSaves ? SavesSection : RepositoriesSection;
         var incomingMotion = showSaves ? SavesHeaderMotion : RepositoryHeaderMotion;
         var outgoing = first ? null : previousSaves ? SavesSection : RepositoriesSection;
