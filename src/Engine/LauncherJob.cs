@@ -93,6 +93,18 @@ internal sealed class LauncherJobSnapshot
 internal sealed class LauncherJob
 {
     private const int MaxLogLines = 4000;
+
+    /// <summary>
+    /// 端口（着色器编译器 / 游戏自己）每帧能刷几万行 debug 输出。以前这些全都写进
+    /// launcher.log，日志按大小轮转，结果是启动器自己的诊断行几分钟就被挤掉 ——
+    /// 群友发来的日志两份加起来 3 MB，一条预编译记录都没有，没法查问题。
+    /// 这里给 debug 行设上限，超出部分只留在内存环形缓冲和命令行窗口里，末尾记一句汇总。
+    /// </summary>
+    private const int MaxDebugLinesToFile = 400;
+
+    private int _debugLinesWritten;
+    private int _debugLinesSkipped;
+
     private readonly object _gate = new();
     private readonly List<LauncherJobLogEntry> _logs = [];
     private readonly List<System.Diagnostics.Process> _children = [];
@@ -139,9 +151,38 @@ internal sealed class LauncherJob
                 if (_logs.Count > MaxLogLines)
                     _logs.RemoveRange(0, _logs.Count - MaxLogLines);
             }
-            LauncherLog.Write($"job/{Kind}", part);
+
+            bool toFile;
+            lock (_gate)
+            {
+                if (string.Equals(level, "debug", StringComparison.OrdinalIgnoreCase))
+                {
+                    toFile = _debugLinesWritten < MaxDebugLinesToFile;
+                    if (toFile)
+                        _debugLinesWritten++;
+                    else
+                        _debugLinesSkipped++;
+                }
+                else
+                {
+                    toFile = true;
+                }
+            }
+
+            if (toFile)
+                LauncherLog.Write($"job/{Kind}", part);
             Changed?.Invoke(this);
         }
+    }
+
+    /// <summary>把「有多少行端口输出没写进日志」记一句，免得以后看到日志断了还以为出了别的事。</summary>
+    private void ReportSkippedDebugLines()
+    {
+        int skipped;
+        lock (_gate)
+            skipped = _debugLinesSkipped;
+        if (skipped > 0)
+            LauncherLog.Write($"job/{Kind}", $"另有 {skipped} 行端口输出没有写进日志（debug 行上限 {MaxDebugLinesToFile}；完整内容见命令行窗口或运行日志面板）");
     }
 
     internal void SetProgress(double percent, string? phase = null, string detail = "")
@@ -214,6 +255,7 @@ internal sealed class LauncherJob
         }
         if (error is not null)
             Log(error, "error");
+        ReportSkippedDebugLines();
         Changed?.Invoke(this);
     }
 
