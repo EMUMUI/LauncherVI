@@ -171,7 +171,11 @@ public sealed partial class SettingsPane
             ThemeStatusBarScaleSlider.Value = Math.Clamp(_appearance.LoadingStatusBarScalePercent, 75, 140);
             ThemeStatusBarScaleValue.Text = string.Format(_text("themeStatusBarScaleFormat"), (int)ThemeStatusBarScaleSlider.Value);
             if (_themePacks.Count == 0 && string.IsNullOrEmpty(ThemePackStatus.Text))
+            {
+                // 首帧可能在本地化之前就跑过一次，记下占位 key，等拿到真 localizer 再翻一遍。
+                ThemePackStatus.Tag = "themePackEmpty";
                 ThemePackStatus.Text = _text("themePackEmpty");
+            }
             if (!ThemePackStatus.Visibility.Equals(Visibility.Visible))
                 ThemePackStatus.Visibility = Visibility.Visible;
             ThemeStoreControl.SetInstalled(_themePacks, _appearance.ActiveThemePackId);

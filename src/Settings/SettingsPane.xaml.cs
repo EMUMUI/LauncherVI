@@ -190,6 +190,9 @@ public sealed partial class SettingsPane : UserControl
         PrecompileControl.ApplyLocalization(text);
         ThemeStoreControl.ApplyLocalization(text);
         UpdateControl.ApplyLocalization(text);
+        // 主题包状态栏的占位文案可能在本地化之前就写进 UI，这里补翻一次（否则会露出 key）。
+        if (ThemePackStatus.Tag is string themeStatusKey && themeStatusKey.Length > 0)
+            ThemePackStatus.Text = text.Get(themeStatusKey);
         ApplyPortUpdateLocalization();
         SetPaletteResources(palette, highContrast);
         ApplyConnectionPalette();

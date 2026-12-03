@@ -207,7 +207,11 @@ public sealed partial class ThemePackStorePane : UserControl
         bool failed = !loading && _catalogError is not null;
         StoreErrorPanel.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         if (failed)
-            StoreErrorText.Text = string.Format(CultureInfo.CurrentCulture, _loc("themeStoreFailedFormat"), _catalogError);
+        {
+            // 后端消息自带句点，模板末尾也有标点，先削掉再拼，免得出现「404.。」
+            string storeError = (_catalogError ?? string.Empty).TrimEnd('.', '。', ' ');
+            StoreErrorText.Text = string.Format(CultureInfo.CurrentCulture, _loc("themeStoreFailedFormat"), storeError);
+        }
 
         bool empty = !loading && !failed && _catalog is not null && _catalog.Packs.Count == 0;
         StoreEmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
