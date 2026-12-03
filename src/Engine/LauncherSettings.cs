@@ -86,7 +86,13 @@ internal sealed class PrecompileSettings
     public int Jobs { get; set; }
     public string Mode { get; set; } = "auto";
     public List<string> ExtraArgs { get; set; } = [];
-    public bool ClearOnVersionChange { get; set; } = true;
+    /// <summary>
+    /// 端口版本变化时是否顺手把着色器缓存整个删掉。
+    /// 默认关：缓存是按内容寻址的（文件名就是着色器字节的哈希），该不该失效由端口
+    /// 自己按它的翻译器版本判断。启动器按版本号一把清掉，会把本可以复用的几万条
+    /// 着色器和管线记录一起删了，表现就是「每次换版本都从零重译」。
+    /// </summary>
+    public bool ClearOnVersionChange { get; set; }
 
     /// <summary>默认值迁移标记：升到"预编译默认开启"之后置 1，老配置只迁一次。</summary>
     public int DefaultsVersion { get; set; }
@@ -427,6 +433,14 @@ internal sealed class LauncherSettings
         {
             Precompile.OnLaunch = true;
             Precompile.DefaultsVersion = 1;
+        }
+        // v2：换版本不再清着色器缓存。老配置里这个值存的是旧默认 true，没法区分
+        // 「用户特意开的」和「默认值」，所以这里一并改成 false —— 想清的用户还有旁边的
+        // 「清理缓存」按钮，也不至于丢功能。
+        if (Precompile.DefaultsVersion < 2)
+        {
+            Precompile.ClearOnVersionChange = false;
+            Precompile.DefaultsVersion = 2;
         }
         Precompile.Compiled ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in Precompile.Compiled.ToArray())
