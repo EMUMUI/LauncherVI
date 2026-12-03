@@ -15,6 +15,8 @@ internal sealed class VersionContractContext
     internal string GameDir { get; init; } = string.Empty;
     internal string GameExe { get; init; } = string.Empty;
     internal string CacheDir { get; init; } = string.Empty;
+    /// <summary>本次缓存选择的一行说明（索引在不在、旧目录要不要重译），预编译时写进日志。</summary>
+    internal string CacheNote { get; init; } = string.Empty;
     internal string DataDir { get; init; } = string.Empty;
     internal string UserCacheDir { get; init; } = string.Empty;
     internal string RepoSlug { get; init; } = string.Empty;
@@ -323,12 +325,7 @@ internal static class LauncherVersionContract
 
         // 着色器缓存目录：设置表里有就用手表的，否则用 shaderCache.defaultPath。
         string cacheDir = ResolveShaderCacheDir(version, context, settings);
-        if (cacheDir.Length > 0)
-        {
-            string variable = version.ShaderCache.EnvironmentVariable;
-            if (variable.Length > 0 && !env.ContainsKey(variable))
-                env[variable] = cacheDir;
-        }
+        ApplyShaderCacheEnvironment(version, env, cacheDir, exe);
 
         return new LaunchPlan
         {
@@ -378,9 +375,13 @@ internal static class LauncherVersionContract
         ApplySettings(version, context, settings, env, out _);
 
         string cacheDir = ResolveShaderCacheDir(version, context, settings);
-        string variable = version.ShaderCache.EnvironmentVariable;
-        if (variable.Length > 0 && !env.ContainsKey(variable) && cacheDir.Length > 0)
-            env[variable] = cacheDir;
+        if (cacheDir.Length == 0)
+            cacheDir = context.CacheDir;
+        ApplyShaderCacheEnvironment(version, env, cacheDir, exe);
+
+        var notes = new List<string> { $"契约：version.json shaderCache.precompile（{entryPoint}）" };
+        if (context.CacheNote.Length > 0)
+            notes.Add(context.CacheNote);
 
         return new PrecompilePlan
         {
@@ -388,9 +389,48 @@ internal static class LauncherVersionContract
             Args = [.. ExpandAll(precompile.Arguments, context, settings)],
             Workdir = workdir,
             Env = env,
-            CacheDir = cacheDir.Length > 0 ? cacheDir : context.CacheDir,
-            Notes = $"契约：version.json shaderCache.precompile（{entryPoint}）",
+            CacheDir = cacheDir,
+            Notes = string.Join("\n", notes),
         };
+    }
+
+    /// <summary>
+    /// 端口 HOME 那个旋钮的名字（<c>DARNER_HOME</c> / <c>LEONIDA_HOME</c> …）。
+    /// HOME 同时决定 cache、data（存档）和端口自己的设置文件放在哪；契约没写时就按 exe 名补一个，
+    /// 免得端口回落到全局 <c>%LOCALAPPDATA%\&lt;端口名&gt;</c> —— 那是别的启动器的地盘。
+    /// 注意它只用来钉死"端口的数据与设置文件归谁"，缓存根仍由缓存键单独指定：
+    /// 把 HOME 挪到缓存根下会连存档一起搬走，那是另一件事，不该被一次缓存修复顺手做掉。
+    /// </summary>
+    internal static string HomeEnvKey(string portExe)
+    {
+        string name = Path.GetFileNameWithoutExtension(portExe.Length > 0 ? portExe : "port").ToUpperInvariant();
+        var cleaned = new char[name.Length];
+        int length = 0;
+        foreach (char c in name)
+        {
+            if (char.IsLetterOrDigit(c) || c == '_')
+                cleaned[length++] = c;
+        }
+        return length == 0 ? "DARNER_HOME" : new string(cleaned, 0, length) + "_HOME";
+    }
+
+    /// <summary>
+    /// 把缓存根交给端口。契约声明的那个变量优先（Darner 是 <c>DARNER_CACHE_DIR</c>），
+    /// 并且必须压过契约里可能自带的取值：缓存根要跟着启动器的私有目录走，
+    /// 否则端口会退到它自己的全局缓存去，索引和产物又分到两个目录。
+    /// HOME 是另一套旋钮（它同时决定存档与端口设置文件的位置），契约没写时补一个，
+    /// 免得端口回落到全局 <c>%LOCALAPPDATA%\&lt;端口名&gt;</c>。
+    /// </summary>
+    private static void ApplyShaderCacheEnvironment(RepositoryVersion version, Dictionary<string, string> env,
+        string cacheDir, string portExe)
+    {
+        string variable = version.ShaderCache.EnvironmentVariable;
+        if (variable.Length > 0 && cacheDir.Length > 0)
+            env[variable] = cacheDir;
+
+        string homeKey = HomeEnvKey(portExe);
+        if (homeKey.Length > 0 && !env.ContainsKey(homeKey))
+            env[homeKey] = LauncherPaths.DataDir;
     }
 
     /// <summary>着色器缓存目录：设置表里的 path 值优先，其次 shaderCache.defaultPath，最后回落到缓存目录。</summary>

@@ -288,6 +288,9 @@ internal sealed class LauncherSettings
         : !string.IsNullOrWhiteSpace(GameDir) ? Path.Combine(GameDir, "repo") : LauncherPaths.DefaultPortsDir;
 
     // 着色器位置：留空时默认放在游戏位置下的 cache 子目录。
+    // 注意这只是「用户填了什么/沿用的老位置」这一个层面的值：端口真正读写的缓存根由
+    // LauncherPrecompile.PortCacheDir 决定（留空时是启动器数据目录下的私有根）。
+    // 这里保留旧语义，是因为仓库管理页还要用它把老目录列出来给用户清。
     [JsonIgnore]
     internal string EffectiveShaderDir => !string.IsNullOrWhiteSpace(ShaderRoot)
         ? ShaderRoot
@@ -443,6 +446,13 @@ internal sealed class LauncherSettings
     /// </summary>
     internal const int PipelineWarmAttemptLimit = 2;
 
+    /// <summary>
+    /// 下一趟「管线预热」记录尝试次数时不计这一趟。由预编译引擎在"缓存目录里没有索引、
+    /// 端口因此报 0 pipelines known"时置位，<see cref="RecordPipelineWarmAttempt"/> 读一次就清。
+    /// 放在设置这边是为了让记账不必反过来依赖预编译引擎（有几个测试项目只编 Engine 的个别文件）。
+    /// </summary>
+    internal static bool SkipNextWarmAttemptCredit { get; set; }
+
     /// <summary>一条预热记录解出来的三件事：属于哪个版本、自动试过几次、是否真的产出过。</summary>
     private readonly record struct PipelineWarmMark(string Version, int Attempts, bool Warmed);
 
@@ -494,11 +504,25 @@ internal sealed class LauncherSettings
     /// <summary>
     /// 记一次尝试并返回累计次数。产出与否都要记：只记成功的话，"清单不存在 → 0 条 →
     /// 下次再跑"就是每次启动都空跑一遍几万着色器。
+    /// <para>
+    /// 例外：上一趟预编译开局时缓存目录里根本没有 <c>known-pipelines.bin</c>，端口因此报
+    /// <c>0 pipelines known</c> —— 那是"我们把缓存指到了没有索引的目录"，属于环境问题，
+    /// 不是"端口跑了一遍没产出"。额度是有限的（2 次），被环境问题吃掉之后，用户把目录
+    /// 修好也不会再自动预热了，所以这种一趟不计数。
+    /// </para>
     /// </summary>
     internal int RecordPipelineWarmAttempt(string repo, string version)
     {
         if (repo.Length == 0 || version.Length == 0)
             return 0;
+
+        if (SkipNextWarmAttemptCredit)
+        {
+            // 一次性信号：读完就清掉，别让下一次真正的空跑也白得一次免计。
+            SkipNextWarmAttemptCredit = false;
+            return PipelineWarmAttempts(repo, version);
+        }
+
         bool warmed = false;
         int attempts = 0;
         if (Precompile.PipelineWarm.TryGetValue(repo, out string? raw)

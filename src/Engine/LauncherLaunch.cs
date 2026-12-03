@@ -71,12 +71,16 @@ internal static class LauncherLaunch
             ["vsync"] = settings.Params.VSync,
             ["seriesS"] = settings.Params.SeriesS ? "true" : "false",
         };
+        string cacheDir = LauncherPrecompile.PortCacheDir(settings, installed.Repo);
         return new VersionContractContext
         {
             InstallDir = installed.PortDir,
             GameDir = settings.GameDir,
             GameExe = LauncherRuntime.GameExePath(),
-            CacheDir = LauncherPrecompile.PortCacheDir(settings, installed.Repo),
+            CacheDir = cacheDir,
+            // 缓存根的选择决定了端口读不读得到索引；启动和预编译必须用同一个，
+            // 否则预编译写一处、play 读另一处，等于又分了一次流。
+            CacheNote = LauncherPrecompile.DescribeCacheChoice(settings, cacheDir, installed.Repo),
             DataDir = LauncherPaths.DataDir,
             UserCacheDir = LauncherPaths.CacheDir,
             RepoSlug = LauncherPaths.RepoSegment(installed.Repo),

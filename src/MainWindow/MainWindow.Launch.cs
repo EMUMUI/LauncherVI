@@ -247,11 +247,14 @@ public sealed partial class MainWindow
     /// </summary>
     private static IEnumerable<string> PipelineWarmupDirs(LauncherSettings settings, string repo)
     {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(settings.GameDir))
-            candidates.Add(Path.Combine(settings.GameDir, "cache", "pipelines"));
-        candidates.Add(Path.Combine(settings.EffectiveShaderDir, "pipelines"));
-        candidates.Add(Path.Combine(LauncherPrecompile.PortCacheDir(settings, repo), "pipelines"));
+        // 只认端口真正的缓存根。
+        // 这里曾经把 <游戏目录>\cache\pipelines 放在最前面，结果别的启动器留下的
+        // warm-done.txt（2.1 MB）会被当成「我们已经预热完了」，直接跳过预热。
+        // 现在端口有自己的私有缓存根，索引与台账都在那里，别处的台账不算数。
+        var candidates = new List<string>
+        {
+            Path.Combine(LauncherPrecompile.PortCacheDir(settings, repo), "pipelines"),
+        };
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string candidate in candidates)
