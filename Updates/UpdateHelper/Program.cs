@@ -63,11 +63,31 @@ try
     if (!Directory.Exists(install) || !File.Exists(parentExecutable)) return 64;
     UpdateInstallTransaction.EnsureNoReparsePoints(install);
     UpdateInstallTransaction.EnsureNoReparsePoints(parentExecutable);
-    using (Process parent = Process.GetProcessById(parentPid))
+    // 父进程可能已经退出了：启动器是「先 Process.Start(助手) 再 Close()」，助手这边
+    // 光 dotnet 宿主启动就要一两百毫秒。以前这里直接 GetProcessById，父进程一没就抛
+    // ArgumentException 回滚 —— 用户看到的就是「正在启动安装程序 → 程序消失 → 什么都没发生」。
+    // 真正确认身份靠的是下面「磁盘上 exe 的 FileVersion == handoff.InstalledVersion」，
+    // 所以父进程没了就跳过等待，继续往下走。
+    Process? parent = null;
+    try
     {
-        if (parent.StartTime.ToUniversalTime().Ticks != parentTicks || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(parent.MainModule?.FileName ?? string.Empty), parentExecutable)) return 64;
-        using var exit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await parent.WaitForExitAsync(exit.Token);
+        parent = Process.GetProcessById(parentPid);
+    }
+    catch (ArgumentException)
+    {
+        Console.Error.WriteLine("Launcher VI update: the previous launcher process already exited; continuing with the on-disk version check.");
+    }
+
+    if (parent is not null)
+    {
+        using (parent)
+        {
+            if (parent.StartTime.ToUniversalTime().Ticks != parentTicks
+                || !StringComparer.OrdinalIgnoreCase.Equals(
+                    Path.GetFullPath(parent.MainModule?.FileName ?? string.Empty), parentExecutable)) return 64;
+            using var exit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            await parent.WaitForExitAsync(exit.Token);
+        }
     }
 
     string? oldFileVersion = FileVersionInfo.GetVersionInfo(parentExecutable).FileVersion;
@@ -102,7 +122,10 @@ try
 catch (OperationCanceledException) { exitCode = 70; }
 catch (Exception error)
 {
-    Console.Error.WriteLine("Launcher VI update failed; the previous installation was restored when possible: " + error.GetType().Name);
+    // 只打类型名根本没法排查（现场遇到过：只留下一个 ArgumentException）。消息和栈一起打。
+    Console.Error.WriteLine("Launcher VI update failed; the previous installation was restored when possible: "
+        + error.GetType().Name + ": " + error.Message);
+    Console.Error.WriteLine(error.ToString());
     exitCode = 1;
 }
 finally
