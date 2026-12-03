@@ -314,20 +314,20 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (_level == Level.Versions)
         {
             var repository = _repositories.FirstOrDefault(repo => Same(repo.Repo, _versionRepo));
-            // 已部署的排最上面，其余按构建日期倒序（同一天按当日第几次）。
+            // 最新的排最上面。已部署的只在同一天时优先，免得刚发布的新构建被旧版本压下去。
             foreach (var version in (repository?.Versions ?? [])
-                         .OrderByDescending(version =>
-                             LauncherInstalledBuilds.IsVersionInstalled(_versionRepo, version.Name))
-                         .ThenByDescending(VersionOrder))
+                         .OrderByDescending(VersionOrder)
+                         .ThenByDescending(version =>
+                             LauncherInstalledBuilds.IsVersionInstalled(_versionRepo, version.Name)))
                 _items.Add(CreateVersionItem(version));
         }
         else
         {
-            // 已部署的排最上面，其余按最近一次构建的时间倒序。
+            // 最近有构建的排最上面；已部署只在同一天有构建时优先。
             foreach (var repository in _repositories
                          .Where(MatchesBrand)
-                         .OrderByDescending(HasInstalledVersion)
-                         .ThenByDescending(LatestBuildDate)
+                         .OrderByDescending(LatestBuildDate)
+                         .ThenByDescending(HasInstalledVersion)
                          .ThenBy(repo => repo.Repo, StringComparer.OrdinalIgnoreCase))
                 _items.Add(CreateRepositoryItem(repository));
         }

@@ -397,15 +397,19 @@ public sealed partial class RepositoryManagePane : UserControl
         if (_level == Level.Versions)
         {
             var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _versionRepo));
+            // 最新的排最上面；「当前」只在同一天时优先，免得刚发布的新构建沉到下面。
             foreach (var version in (repository?.Versions ?? [])
-                         .OrderByDescending(version => version.Current)
-                         .ThenByDescending(VersionOrder))
+                         .OrderByDescending(VersionOrder)
+                         .ThenByDescending(version => version.Current))
                 _items.Add(CreateVersionItem(repository!, version));
         }
         else
         {
+            // 这里以前只按"是否部署"和标题字母序排，最近更新的仓库会沉到最底下；改成按最近构建时间优先。
             foreach (var repository in _repositories
-                         .OrderByDescending(repo => repo.CurrentVersion.Length > 0)
+                         .OrderByDescending(repo => repo.Versions.Select(VersionOrder)
+                             .DefaultIfEmpty((DateTime.MinValue, 0)).Max())
+                         .ThenByDescending(repo => repo.CurrentVersion.Length > 0)
                          .ThenBy(repo => repo.Title, StringComparer.CurrentCultureIgnoreCase))
                 _items.Add(CreateRepositoryItem(repository));
         }
