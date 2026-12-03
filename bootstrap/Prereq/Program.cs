@@ -22,8 +22,16 @@ internal static class Program
     private const string DesktopRuntimeUrl =
         "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.11/windowsdesktop-runtime-8.0.11-win-x64.exe";
 
+    /// <summary>
+    /// 必须用按 SDK 版本区分的链接，<b>不能用 /latest</b>。
+    /// 实测 2026-12：<c>aka.ms/windowsappsdk/1.8/latest</c> 至今仍指向 7 月的 1.8.260710
+    /// （106,920,248 字节，last-modified 2026-07-14），它装出来的 Main / DDLM 只有
+    /// 8000.921.1539.0，低于本工程引用的 1.8.260804001 要求的 8000.946.1701.0；
+    /// 于是「装了一遍还是弹运行时缺失」，死循环。
+    /// 按版本区的链接（106,925,880 字节，2026-08-13）才带得上对应的 Main / DDLM。
+    /// </summary>
     private const string AppRuntimeUrl =
-        "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe";
+        "https://aka.ms/windowsappsdk/1.8/1.8.260804001/windowsappruntimeinstall-x64.exe";
 
     private const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
@@ -68,8 +76,15 @@ internal static class Program
                     "/install /quiet /norestart", ".NET 8 桌面运行时", quiet).ConfigureAwait(false);
 
             if (missing.Contains("appruntime"))
+            {
                 failures += await EnsureAsync(AppRuntimeUrl, Path.Combine(work, "WindowsAppRuntimeInstall-x64.exe"),
                     "--quiet", "Windows App Runtime 1.8", quiet).ConfigureAwait(false);
+                // 装完再验一次：以前装上但版本仍不够时会当成功放过去，用户下次启动又弹窗。
+                if (HasAppRuntime(out string after))
+                    Write("安装后复验：" + after);
+                else
+                    Write("安装后复验仍未满足：" + after);
+            }
 
             if (missing.Contains("vc"))
                 failures += await EnsureAsync(VcRedistUrl, Path.Combine(work, "vc_redist.x64.exe"),

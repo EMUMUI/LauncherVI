@@ -22,8 +22,12 @@ public static class Program
     /// 低于它的包 WinAppSDK 的 bootstrapper 会直接拦下来。
     /// </summary>
     private static readonly Version RuntimeMinimumVersion = new(8000, 946, 1701, 0);
+    /// <summary>
+    /// 按 SDK 版本取（不是 /latest）：/latest 至今仍指向 1.8.260710，
+    /// 它装的 Main / DDLM 只有 8000.921.1539.0，不够本工程需要的 8000.946.1701.0。
+    /// </summary>
     private const string RuntimeDownloadUrl =
-        "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe";
+        "https://aka.ms/windowsappsdk/1.8/1.8.260804001/windowsappruntimeinstall-x64.exe";
 
     [STAThread]
     private static int Main(string[] args)
