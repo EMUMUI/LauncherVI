@@ -442,6 +442,14 @@ internal sealed class LauncherSettings
             Precompile.ClearOnVersionChange = false;
             Precompile.DefaultsVersion = 2;
         }
+        // v3：以前「拿不到预编译契约」也会被打上「已编译」的标记，导致那台机器之后再也不预热。
+        // 标记本身分不清真假，只能一次性全清，让每台机器下次启动重新判一次
+        // （已经预热过的机器重判时缓存是全的，很快就过）。
+        if (Precompile.DefaultsVersion < 3)
+        {
+            Precompile.Compiled?.Clear();
+            Precompile.DefaultsVersion = 3;
+        }
         Precompile.Compiled ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in Precompile.Compiled.ToArray())
         {

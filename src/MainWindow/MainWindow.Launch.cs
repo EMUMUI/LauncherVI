@@ -586,17 +586,21 @@ public sealed partial class MainWindow
         {
             if (adapter is null)
             {
-                // 两条路都没有预编译契约：按已完成处理，别让按钮卡在「编译着色器」。
-                job.Log("warn", "该仓库没有预编译契约，跳过着色器编译");
-                settings.MarkShaderCompiled(repo, installed.Version);
-                LauncherRuntime.Save();
+                // 注意：这里不能标记「已编译」。
+                // 拿不到契约通常不是因为「这个仓库本来就没有预热」，而是仓库目录还没拉到、
+                // 或者刚发布的版本还不在目录快照里。以前在这里 MarkShaderCompiled，
+                // 结果是一次临时的目录/网络问题会把预热永久关掉 —— 群友遇到的就是
+                // 第一次启动没预热直接进游戏，之后再也没补。
+                job.Log("warn", version is null
+                    ? $"仓库目录里还查不到 {repo} {installed.Version} 的契约，本次跳过着色器预热（下次启动会重试）"
+                    : "该仓库这一个版本没有声明 shaderCache.precompile，本次跳过着色器预热（下次启动会重试）");
                 return true;
             }
 
             var support = LauncherPrecompile.Support(adapter);
             if (!support.Supported)
             {
-                job.Log("warn", support.Reason);
+                job.Log("warn", support.Reason + "（本次跳过着色器预热）");
                 return true;
             }
         }
