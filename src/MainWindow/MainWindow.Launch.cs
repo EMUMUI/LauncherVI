@@ -125,7 +125,8 @@ public sealed partial class MainWindow
             if (!line.Contains(marker, StringComparison.OrdinalIgnoreCase))
                 continue;
             string caption = line.Length > 90 ? line[..90] + "…" : line;
-            SetGameLaunchLoadingStatus(caption, GateProgress(caption, ShaderBandEnd + 1));
+            double? shownPercent = GateProgress(caption, ShaderBandEnd + 1);
+            DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(caption, shownPercent));
             return;
         }
 
@@ -138,8 +139,8 @@ public sealed partial class MainWindow
             if (pipeline.MinutesLeft is { } minutes)
                 caption += $"（约剩 {minutes} 分钟）";
             double pipelinePercent = ShaderBandEnd + Math.Clamp(pipeline.Percent, 0, 100) * (99 - ShaderBandEnd) / 100;
-            SetGameLaunchLoadingStatus(caption,
-                GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent));
+            double? shownPipeline = GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent);
+            DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(caption, shownPipeline));
             return;
         }
 
@@ -155,7 +156,7 @@ public sealed partial class MainWindow
             ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), counter.Current, counter.Total)
             : _text.Get("launchStarting");
         double? shown = GateProgress(counts is { } gate ? $"{gate.Current}/{gate.Total}" : text, percent);
-        SetGameLaunchLoadingStatus(text, shown);
+        DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(text, shown));
     }
 
     /// <summary>等游戏窗口出现（最久 120 秒）；进程先退出就直接返回，交给退出监控处理。</summary>
@@ -770,13 +771,28 @@ public sealed partial class MainWindow
     /// <summary>用户在本次会话里对这个 optional 文件的选择（存进这个仓库的配置档）。</summary>
     private static string ExtraStateKey(string id) => "extra." + id;
 
-    private static bool IsExtraSettled(LauncherSettings settings, string repo, string id, string version) =>
+    private static bool IsExtraSkipped(LauncherSettings settings, string repo, string id) =>
         settings.LaunchProfileFor(repo).TryGetValue(ExtraStateKey(id), out string? state)
-        && (string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(state, "done", StringComparison.OrdinalIgnoreCase)
-            // 失败也记一笔，但要带版本：同一版本里失败过就别再每次启动都问，
-            // 换了版本才值得再试一次。
-            || string.Equals(state, "failed:" + version, StringComparison.OrdinalIgnoreCase));
+        && string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsExtraMarkerPresent(string target, string marker)
+    {
+        if (marker.Length == 0 || target.Length == 0)
+            return false;
+        try
+        {
+            if (File.Exists(Path.Combine(target, marker)))
+                return true;
+            if (!Directory.Exists(target))
+                return false;
+            // Darner 等端口会把 Streamline 解压到 target/Streamline/bin/x64/<marker> 这类子目录里。
+            return Directory.EnumerateFiles(target, marker, SearchOption.AllDirectories).Any();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state)
     {
@@ -790,7 +806,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// 端口的 <c>extras[]</c>：首次启动缺文件时用自己的弹窗问，再跑端口自己的下载子命令。
-    /// 返回 false 表示用户取消了整次启动。
+    /// 返回 false 表示用户取消或下载失败。
     /// </summary>
     private async Task<bool> RunExtrasAsync(LauncherJob job, InstalledPort installed, LauncherSettings settings,
         string repo, CancellationToken token)
@@ -800,7 +816,7 @@ public sealed partial class MainWindow
 
         var context = BuildContractContext(installed);
         var resolved = LauncherVersionContract.ResolveSettings(version, context);
-        bool asked = false;
+        bool loadingHidden = false;
 
         foreach (RepositoryExtra extra in version.Extras)
         {
@@ -812,15 +828,15 @@ public sealed partial class MainWindow
             string target = LauncherVersionContract.Expand(extra.Target, context);
             if (target.Length == 0)
                 continue;
-            if (extra.Marker.Length > 0 && File.Exists(Path.Combine(target, extra.Marker)))
+            if (IsExtraMarkerPresent(target, extra.Marker))
                 continue;
-            if (IsExtraSettled(settings, repo, extra.Id, installed.Version))
+            if (IsExtraSkipped(settings, repo, extra.Id))
                 continue;
 
-            if (!asked)
+            if (!loadingHidden)
             {
                 await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-                asked = true;
+                loadingHidden = true;
             }
 
             int choice = await AskExtraAsync(extra).ConfigureAwait(true);
@@ -832,12 +848,24 @@ public sealed partial class MainWindow
                 continue;
             }
 
-            bool ok = await FetchExtraAsync(job, installed, extra, token).ConfigureAwait(true);
-            // 失败也记，但带上版本号，这样同一版本不会再问第二遍。
-            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed:" + installed.Version);
+            // 先切回加载态再跑下载子命令，让用户能实时看到下载文案、进度条和「强行停止」按钮。
+            if (loadingHidden)
+            {
+                await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
+                loadingHidden = false;
+            }
+
+            bool ok = await FetchExtraAsync(job, installed, version, extra, context, resolved, token).ConfigureAwait(true);
+            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed");
+            if (!ok)
+            {
+                token.ThrowIfCancellationRequested();
+                await FailAsync(_text.Get("launchFailedTitle"), _text.Get("extraDownloadFailed")).ConfigureAwait(true);
+                return false;
+            }
         }
 
-        if (asked)
+        if (loadingHidden)
             await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
         return true;
     }
@@ -866,20 +894,29 @@ public sealed partial class MainWindow
         };
     }
 
-    /// <summary>跑端口自己的下载子命令（例如 <c>get-dlss</c>），输出进任务日志。</summary>
-    private async Task<bool> FetchExtraAsync(LauncherJob job, InstalledPort installed, RepositoryExtra extra,
+    /// <summary>跑端口自己的下载子命令（例如 <c>get-dlss</c>），传入契约环境变量并同步显示进度与日志。</summary>
+    private async Task<bool> FetchExtraAsync(LauncherJob job, InstalledPort installed, RepositoryVersion version,
+        RepositoryExtra extra, VersionContractContext context, IReadOnlyDictionary<string, string> resolved,
         CancellationToken token)
     {
         string exe = Path.Combine(installed.PortDir, installed.Exe);
         if (!File.Exists(exe))
             return false;
 
-        SetGameLaunchLoadingStatus(Localized(extra.Downloading, _text.Get("extraDownloading")), ShaderBandEnd + 1);
+        string baseCaption = Localized(extra.Downloading, _text.Get("extraDownloading"));
+        StartStage(baseCaption);
+        SetGameLaunchLoadingStatus(baseCaption, null);
         job.Log($"下载可选文件：{extra.Id}（{string.Join(' ', extra.Command)}）");
+
+        var env = LauncherVersionContract.BuildLaunchEnvironment(version, context, resolved);
+        Process? process = null;
         try
         {
-            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line),
-                LauncherRuntime.Settings.Ui.LogMode);
+            process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, env, line =>
+            {
+                job.Log(line);
+                ApplyExtraProgressLine(line, baseCaption);
+            }, LauncherRuntime.Settings.Ui.LogMode);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
@@ -891,6 +928,8 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            if (process is { HasExited: false })
+                LauncherJob.KillTree(process);
             return false;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException
@@ -899,6 +938,38 @@ public sealed partial class MainWindow
             job.Log("error", error.Message);
             return false;
         }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
+    private void ApplyExtraProgressLine(string line, string baseCaption)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        var parsed = LauncherPrecompile.ParseProgress(line);
+        if (parsed is { } progress)
+        {
+            double percent = Math.Clamp(progress.Percent, 0, 100);
+            string caption = $"{baseCaption} ({percent:0}%)";
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_inlineLaunchLoading || _launchLoadingScreenOpen)
+                    SetGameLaunchLoadingStatus(caption, percent);
+            });
+            return;
+        }
+
+        string trimmed = line.Trim();
+        if (trimmed.Length > 60)
+            trimmed = trimmed[..60] + "…";
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_inlineLaunchLoading || _launchLoadingScreenOpen)
+                UpdateStageCaption($"{baseCaption} · {trimmed}");
+        });
     }
 
     /// <summary>四语文案：按当前语言，退回简中，再退回给定兜底。</summary>
