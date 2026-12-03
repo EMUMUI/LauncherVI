@@ -4,9 +4,11 @@ using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Storage.Pickers;
+using Windows.System;
 using WinRT.Interop;
 
 namespace LauncherVI;
@@ -353,6 +355,18 @@ public sealed partial class GameDirectoryPane : UserControl
     }
 
     private void GameDirBox_LostFocus(object sender, RoutedEventArgs args) => ApplyGameDir(GameDirBox.Text);
+
+    /// <summary>
+    /// 回车就落盘。以前只有 LostFocus 一个时机，输入路径后按回车不会保存，
+    /// 重启后又被读回「未设置」，看着像是「明明设过」。
+    /// </summary>
+    private void GameDirBox_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is not (VirtualKey.Enter or VirtualKey.GamepadA))
+            return;
+        args.Handled = true;
+        ApplyGameDir(GameDirBox.Text);
+    }
 
     private void ApplyGameDir(string value)
     {

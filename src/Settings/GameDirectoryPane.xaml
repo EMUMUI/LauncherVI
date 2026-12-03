@@ -44,7 +44,7 @@
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <TextBox x:Name="GameDirBox" AutomationProperties.AutomationId="GameDirectoryPathBox"
                                  PlaceholderText="C:\Games\GTA VI" XYFocusKeyboardNavigation="Disabled"
-                                 LostFocus="GameDirBox_LostFocus" />
+                                 LostFocus="GameDirBox_LostFocus" KeyDown="GameDirBox_KeyDown" />
                         <Button x:Name="BrowseButton" Grid.Column="1" MinHeight="34" Padding="12,6"
                                 Click="Browse_Click" AutomationProperties.AutomationId="GameDirectoryBrowseButton" />
                     </Grid>
