@@ -65,8 +65,7 @@ public sealed partial class MainWindow : Window
         InitializeThemeSystem();
         // 仓库面板的圆角跟窗口风格走；ApplyWindowStyle 只在外观变化时才跑，启动这里要先对一次。
         RepositoryPickerPanel.ApplyCornerStyle(_appearance.WindowStyle == AppearanceWindowStyle.Windows11);
-        ApplyConfiguration(_configuration);
-        RefreshRepositoryList();
+        ApplyConfiguration(_configuration, deferPanelLoad: true);
         // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
         // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
         UpdateAccountDisplay();
@@ -112,9 +111,6 @@ public sealed partial class MainWindow : Window
         // 画面参数浮层是轻量覆盖层，关闭后只恢复交互，不需要刷新整页。
         ParamsFlyout.Dismissed += (_, _) => SetMainInteractive(true);
         ParamsFlyout.ParamsChanged += (_, _) => UpdateLaunchHint();
-        InitializeUpdateSupport();
-        InitializePortUpdates();
-        StartIconPrefetch();
         _greetingTimer = DispatcherQueue.CreateTimer();
         _greetingTimer.Interval = TimeSpan.FromSeconds(30);
         _greetingTimer.Tick += (_, _) =>
@@ -341,39 +337,39 @@ public sealed partial class MainWindow : Window
     private void Root_Loaded(object sender, RoutedEventArgs args)
     {
         Root.Loaded -= Root_Loaded;
-        // Reveal the scaled content only now that the window has committed its first
-        // frame. Laying the full tree out inside that first pass intermittently faulted
-        // the native render path (0xC000027B), which surfaced as a white window that
-        // disappeared after a few seconds.
-        ScaledViewport.Visibility = Visibility.Visible;
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += ContentRoot_Changed;
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         LaunchButton.Focus(FocusState.Programmatic);
         _greetingTimer.Start();
-        _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
-        _ = StartupStepAsync("account-session", RestoreAccountAsync());
-        _ = StartupStepAsync("configuration", RefreshConfigurationAsync(_lifetime.Token));
-        _ = StartupStepAsync("health", ReportUpdateHealthIfRequestedAsync());
-        _ = StartupStepAsync("dashboard-cards", RefreshDashboardCardsAsync());
 
-        if (_reduceMotion)
+        if (!_reduceMotion)
         {
-            TitleBarContent.Opacity = 1;
-            GreetingPanel.Opacity = 1;
-            ControlPanel.Opacity = 1;
-        }
-        else
-        {
-            AnimateEntrance(TitleBarContent, TimeSpan.Zero);
-            AnimateEntrance(GreetingPanel, TimeSpan.FromMilliseconds(80));
-            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(140));
+            AnimateEntrance(TitleBarContent, TimeSpan.Zero, fadeFrom: 1);
+            AnimateEntrance(GreetingPanel, TimeSpan.Zero, fadeFrom: 0.75);
+            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(40), fadeFrom: 0.75);
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
         WireRenderSuspension();
-        _ = StartupStepAsync("theme-intro", PlayStartupThemeIntroAsync());
-        RunUiProbe();
+
+        // 非首屏所需的网络/更新检查与图标预热放到首帧绘制之后，避免抢占启动首屏渲染。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_closed)
+                return;
+            RefreshRepositoryList();
+            InitializeUpdateSupport();
+            InitializePortUpdates();
+            StartIconPrefetch();
+            _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
+            _ = StartupStepAsync("account-session", RestoreAccountAsync());
+            _ = StartupStepAsync("configuration", RefreshConfigurationAsync(_lifetime.Token));
+            _ = StartupStepAsync("health", ReportUpdateHealthIfRequestedAsync());
+            _ = StartupStepAsync("dashboard-cards", RefreshDashboardCardsAsync());
+            _ = StartupStepAsync("theme-intro", PlayStartupThemeIntroAsync());
+            RunUiProbe();
+        });
     }
 
     /// <summary>
@@ -425,16 +421,19 @@ public sealed partial class MainWindow : Window
         UpdateCaptionInset();
     }
 
-    private static void AnimateEntrance(FrameworkElement element, TimeSpan delay)
+    private static void AnimateEntrance(FrameworkElement element, TimeSpan delay, double fadeFrom = 0)
     {
-        var translation = new TranslateTransform { Y = 9 };
+        var translation = new TranslateTransform { Y = 6 };
         element.RenderTransform = translation;
         var storyboard = new Storyboard();
-        var opacity = new DoubleAnimation { From = 0, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(380), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-        Storyboard.SetTarget(opacity, element);
-        Storyboard.SetTargetProperty(opacity, "Opacity");
-        storyboard.Children.Add(opacity);
-        var movement = new DoubleAnimation { From = 9, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(460), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        if (fadeFrom < 1)
+        {
+            var opacity = new DoubleAnimation { From = fadeFrom, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(220), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            Storyboard.SetTarget(opacity, element);
+            Storyboard.SetTargetProperty(opacity, "Opacity");
+            storyboard.Children.Add(opacity);
+        }
+        var movement = new DoubleAnimation { From = 6, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         Storyboard.SetTarget(movement, translation);
         Storyboard.SetTargetProperty(movement, "Y");
         storyboard.Children.Add(movement);

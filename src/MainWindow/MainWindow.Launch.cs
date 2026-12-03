@@ -33,7 +33,9 @@ public sealed partial class MainWindow
     /// project's icon, name and status on the shell button. The list itself lives in
     /// <see cref="LauncherRepositoryPickerPanel"/>, which draws the archive content.
     /// </summary>
-    private void RefreshRepositoryList()
+    private void RefreshRepositoryList() => RefreshRepositoryList(deferPanelLoad: false);
+
+    private void RefreshRepositoryList(bool deferPanelLoad)
     {
         var settings = LauncherRuntime.Settings;
         string? priorId = RepositoryPicker.SelectedRepository;
@@ -44,7 +46,10 @@ public sealed partial class MainWindow
         if (priorVersion.Length == 0)
             priorVersion = settings.Ui.SelectedVersion;
 
-        RepositoryPickerPanel.Load(priorId, priorVersion);
+        if (deferPanelLoad)
+            RepositoryPickerPanel.AdoptSelection(priorId ?? string.Empty, priorVersion);
+        else
+            RepositoryPickerPanel.Load(priorId, priorVersion);
         string repo = RepositoryPickerPanel.SelectedRepo;
         RepositoryPicker.ShowSelection(repo, string.Empty, string.Empty, string.Empty, _text.Get("repository"));
 

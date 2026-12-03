@@ -32,10 +32,10 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(ConsoleButton, consoleLabel);
     }
 
-    private void ApplyConfiguration(LauncherConfiguration config)
+    private void ApplyConfiguration(LauncherConfiguration config, bool deferPanelLoad = false)
     {
         _configuration = config;
-        RefreshRepositoryList();
+        RefreshRepositoryList(deferPanelLoad);
         ApplyStageAppearance();
         UpdateGreeting();
         UpdateLaunchHint();
