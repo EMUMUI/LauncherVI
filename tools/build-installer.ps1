@@ -73,3 +73,7 @@ Write-Host ("清单    : " + (Join-Path $feedDir 'manifest.json'))
 Write-Host ""
 Write-Host "上传到 R2（读 tools\secrets\cloudflare-r2.token）："
 Write-Host "  pwsh -NoProfile -File tools\publish-update.ps1 -Version $Version -Channel $Channel -Proxy http://127.0.0.1:7890"
+Write-Host ""
+Write-Host "同步到 gtahub（读 tools\secrets\gtahub.token，发版时必做）："
+Write-Host "  pwsh -NoProfile -File tools\sync-gtahub.ps1 -Action mirror -Proxy http://127.0.0.1:7890"
+Write-Host "  pwsh -NoProfile -File tools\sync-gtahub.ps1 -Action release -Version $Version -Prerelease -ChangelogFile <发布说明.md> -Proxy http://127.0.0.1:7890"
