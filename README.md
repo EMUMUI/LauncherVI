@@ -66,4 +66,6 @@ Expected output, in order: `PASS: 139 repository build checks`, `PASS: 55 adapte
 
 ## Licensing and third-party resources
 
-This repository has not granted a general open-source license; all rights are reserved except for the third-party licenses explicitly listed. `InfoHost/THIRD-PARTY-NOTICES.txt` records the third-party code notices used by the info window. Game-related media and sound effects are not included in the GitHub release because redistribution rights could not be confirmed before this release.
+This repository is licensed under the **PolyForm Noncommercial License 1.0.0** — see [`LICENSE.md`](LICENSE.md). In short: you may read, run, modify and share the code for any noncommercial purpose; you may not use it commercially.
+
+Third-party components keep their own licenses and are not covered by the license above; `InfoHost/THIRD-PARTY-NOTICES.txt` records the notices for the info window. Game-related media and sound effects are not included in the release because redistribution rights could not be confirmed.
