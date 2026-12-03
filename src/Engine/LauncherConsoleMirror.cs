@@ -7,12 +7,13 @@ namespace LauncherVI.Engine;
 /// 日志模式的「镜像控制台」。
 /// <para>
 /// 子进程的 stdout/stderr 必须重定向，启动器才能解析着色器/游戏自己的进度行；
-/// 一旦重定向，子进程自己就没有控制台窗口可看。所以这里另起一个带控制台窗口的
-/// 轻量进程，把启动器读到的每一行原样转发过去 —— 窗口里能实时看到输出，
-/// 启动器那边的进度解析也不受影响。
+/// 一旦重定向，子进程自己就没有控制台窗口可看。所以这里另起一个带控制台窗口的进程，
+/// 把启动器读到的每一行原样转发过去 —— 窗口里能实时看到输出，启动器那边的进度解析也不受影响。
 /// </para>
 /// <para>
 /// 独立进程还有个好处：用户关掉这个窗口只会结束镜像进程，启动器本身不会被带走。
+/// 控制台窗口由系统托管：Win11 把 Windows Terminal 设成默认终端时就是 Terminal 标签页，
+/// 否则就是普通控制台窗口。
 /// </para>
 /// </summary>
 internal sealed class LauncherConsoleMirror : IDisposable
@@ -26,31 +27,49 @@ internal sealed class LauncherConsoleMirror : IDisposable
     /// <summary>启动镜像控制台；拿不到就返回 null（调用方按「没有窗口」继续跑）。</summary>
     internal static LauncherConsoleMirror? Start(string title)
     {
-        try
+        // 首选自带的小回显程序：逐行 Flush，Terminal 托管下也是实时的。
+        // 退路是 cmd 内置的 findstr：窗口外观没问题，但它走 C 运行库缓冲，
+        // 控制台被 Terminal 托管时可能攒一块才刷一次 —— 能显示，只是不一定逐行。
+        foreach (var (fileName, arguments) in Candidates(title))
         {
-            var info = new ProcessStartInfo("powershell.exe")
+            try
             {
-                UseShellExecute = false,
-                // false = 给它自己一个控制台窗口；stdout/stderr 不重定向，输出才看得见。
-                CreateNoWindow = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = false,
-                RedirectStandardError = false,
-                StandardInputEncoding = new UTF8Encoding(false),
-            };
-            info.ArgumentList.Add("-NoLogo");
-            info.ArgumentList.Add("-NoProfile");
-            info.ArgumentList.Add("-NonInteractive");
-            info.ArgumentList.Add("-Command");
-            info.ArgumentList.Add(MirrorScript(title));
-            Process? process = Process.Start(info);
-            return process is null ? null : new LauncherConsoleMirror(process);
+                var info = new ProcessStartInfo(fileName)
+                {
+                    UseShellExecute = false,
+                    // false = 给它自己一个控制台窗口；stdout/stderr 不重定向，输出才看得见。
+                    CreateNoWindow = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false,
+                    StandardInputEncoding = new UTF8Encoding(false),
+                };
+                foreach (string argument in arguments)
+                    info.ArgumentList.Add(argument);
+                Process? process = Process.Start(info);
+                if (process is not null)
+                    return new LauncherConsoleMirror(process);
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                                              or PlatformNotSupportedException or UnauthorizedAccessException)
+            {
+                LauncherLog.Write("theme", $"镜像控制台 {Path.GetFileName(fileName)} 起不来：{error.Message}");
+            }
         }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
-                                          or PlatformNotSupportedException or UnauthorizedAccessException)
+
+        return null;
+    }
+
+    private static IEnumerable<(string FileName, string[] Arguments)> Candidates(string title)
+    {
+        string host = Path.Combine(AppContext.BaseDirectory, "LauncherVI.ConsoleHost.exe");
+        if (File.Exists(host))
+            yield return (host, [title]);
+
+        string? cmd = LauncherProcess.SystemTool("cmd.exe");
+        if (cmd is not null)
         {
-            LauncherLog.Write("theme", $"镜像控制台起不来：{error.Message}");
-            return null;
+            yield return (cmd, ["/c", "chcp 65001>nul & findstr \".*\""]);
         }
     }
 
@@ -93,25 +112,5 @@ internal sealed class LauncherConsoleMirror : IDisposable
                 _process.Dispose();
             }
         }
-    }
-
-    /// <summary>
-    /// 逐行阻塞读 + 立刻 Flush：走管道时 PowerShell 的默认输出是会攒缓冲的，
-    /// 那样窗口里要等很久才刷一次，就失去「实时」的意义了。
-    /// </summary>
-    private static string MirrorScript(string title)
-    {
-        string safeTitle = title.Replace("'", "''");
-        return string.Join('\n',
-            "$ErrorActionPreference='Continue'",
-            $"try {{ $host.UI.RawUI.WindowTitle='{safeTitle}' }} catch {{}}",
-            "[Console]::InputEncoding=[Text.Encoding]::UTF8",
-            "$log=[Environment]::GetEnvironmentVariable('LAUNCHER_VI_MIRROR_LOG')",
-            "$out=[Console]::Out",
-            "while(($line=[Console]::In.ReadLine()) -ne $null){",
-            "  $out.WriteLine($line)",
-            "  $out.Flush()",
-            "  if($log){ try { [IO.File]::AppendAllText($log,((Get-Date).ToString('HH:mm:ss.fff')+' '+$line+[Environment]::NewLine)) } catch {} }",
-            "}");
     }
 }

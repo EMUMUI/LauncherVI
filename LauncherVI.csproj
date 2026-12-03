@@ -151,6 +151,28 @@
           SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64Publish)' != ''" />
   </Target>
 
+  <!--
+    镜像控制台（日志模式用）：一个自带控制台窗口的小回显程序。
+    Windows 自带的 findstr/more 在 Terminal 托管下是块缓冲的，做不到逐行实时，
+    所以自己带一个；这里把它产出到构建/发布目录。
+  -->
+  <Target Name="BuildLauncherConsoleHost" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/LauncherVI.ConsoleHost.csproj"
+             Targets="Restore;Build" Properties="Configuration=$(Configuration)" />
+  </Target>
+  <Target Name="CopyLauncherConsoleHost" AfterTargets="BuildLauncherConsoleHost">
+    <ItemGroup>
+      <LauncherConsoleHostFile Include="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/LauncherVI.ConsoleHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherConsoleHostFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyLauncherConsoleHostToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <LauncherConsoleHostPublishFile Include="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/LauncherVI.ConsoleHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherConsoleHostPublishFile)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
   <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
     <PropertyGroup>
       <LauncherBuildPowerShell Condition="'$(LauncherBuildPowerShell)' == ''">pwsh</LauncherBuildPowerShell>
