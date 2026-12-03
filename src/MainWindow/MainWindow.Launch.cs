@@ -747,9 +747,13 @@ public sealed partial class MainWindow
     /// <summary>用户在本次会话里对这个 optional 文件的选择（存进这个仓库的配置档）。</summary>
     private static string ExtraStateKey(string id) => "extra." + id;
 
-    private static bool IsExtraSkipped(LauncherSettings settings, string repo, string id) =>
+    private static bool IsExtraSettled(LauncherSettings settings, string repo, string id, string version) =>
         settings.LaunchProfileFor(repo).TryGetValue(ExtraStateKey(id), out string? state)
-        && string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase);
+        && (string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(state, "done", StringComparison.OrdinalIgnoreCase)
+            // 失败也记一笔，但要带版本：同一版本里失败过就别再每次启动都问，
+            // 换了版本才值得再试一次。
+            || string.Equals(state, "failed:" + version, StringComparison.OrdinalIgnoreCase));
 
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state)
     {
@@ -787,7 +791,7 @@ public sealed partial class MainWindow
                 continue;
             if (extra.Marker.Length > 0 && File.Exists(Path.Combine(target, extra.Marker)))
                 continue;
-            if (IsExtraSkipped(settings, repo, extra.Id))
+            if (IsExtraSettled(settings, repo, extra.Id, installed.Version))
                 continue;
 
             if (!asked)
@@ -806,7 +810,8 @@ public sealed partial class MainWindow
             }
 
             bool ok = await FetchExtraAsync(job, installed, extra, token).ConfigureAwait(true);
-            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed");
+            // 失败也记，但带上版本号，这样同一版本不会再问第二遍。
+            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed:" + installed.Version);
         }
 
         if (asked)
@@ -855,6 +860,10 @@ public sealed partial class MainWindow
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
+            // 端口自己的下载子命令失败时，它只打自己的输出；把退出码也记下来，免得全靠猜。
+            job.Log(process.ExitCode == 0
+                ? $"可选文件 {extra.Id} 下载完成"
+                : $"可选文件 {extra.Id} 下载失败（退出码 {process.ExitCode}）", process.ExitCode == 0 ? "info" : "error");
             return process.ExitCode == 0;
         }
         catch (OperationCanceledException)
