@@ -135,7 +135,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             return false;
 
         SetLoadingScale(statusBarScalePercent);
-        SetLoadingStatus(_text("themeLoadingModuleUnavailable"), percentage: null);
         try
         {
             if (theme is not null && !reduceMotion && !_highContrast)
@@ -176,6 +175,17 @@ public sealed partial class LauncherThemePlayback : UserControl
         // Readiness or a real fallback can present; cancellation retires the run instead.
         if (IsActive(run))
             await OpenSurfaceAsync(run);
+        // 首帧未就绪时 PublishLoadingStatus 会丢掉状态，主题页就会一直停在「正在准备」；
+        // 这里等它就绪（最多 5 秒）再补推一次当前值。
+        for (int attempt = 0; attempt < 50 && IsActive(run); attempt++)
+        {
+            if (run.FirstFrame.Task.IsCompletedSuccessfully)
+            {
+                PublishLoadingStatus(run);
+                break;
+            }
+            await Task.Delay(100);
+        }
         return true;
     }
 

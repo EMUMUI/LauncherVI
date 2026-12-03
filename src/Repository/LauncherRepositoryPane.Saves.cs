@@ -167,15 +167,12 @@ public sealed partial class LauncherRepositoryPane
     private async Task DeleteSlotAsync(string slotId)
     {
         var settings = LauncherRuntime.Settings;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = Get("savesDeleteTitle"),
-            Content = string.Format(Get("savesDeleteBody"), slotId),
-            PrimaryButtonText = Get("savesDeleteConfirm"),
-            CloseButtonText = Get("cancel"),
-            DefaultButton = ContentDialogButton.Close,
-        };
+        var theme = DialogTheme();
+        var dialog = LauncherDialog.Create(XamlRoot, theme, Get("savesDeleteTitle"),
+            LauncherDialog.Text(string.Format(Get("savesDeleteBody"), slotId), theme),
+            primaryButtonText: Get("savesDeleteConfirm"),
+            closeButtonText: Get("cancel"),
+            defaultButton: ContentDialogButton.Close);
         var answer = await dialog.ShowAsync();
         if (answer != ContentDialogResult.Primary)
             return;

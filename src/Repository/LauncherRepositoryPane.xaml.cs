@@ -15,6 +15,15 @@ public sealed partial class LauncherRepositoryPane : UserControl
 {
     private readonly List<RepositoryRow> _rows = [];
     private readonly List<Control> _focusStops = [];
+    // 本站仓库目录（api.ramirinko.top）：与云档案分开加载，失败时只在列表位置提示。
+    private IReadOnlyList<RepositoryRecord> _apiRepositories = [];
+    private string _apiError = string.Empty;
+    private bool _apiLoading;
+    private bool _apiRequested;
+    private string _language = "zh-CN";
+    private RepositoryDownloader? _downloader;
+    private Brush _installedBrush = null!;
+    private Brush _availableBrush = null!;
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromMilliseconds(2600) };
     private Func<string, string> _text = FallbackText;
     private Storyboard? _sectionStoryboard;
@@ -46,6 +55,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         _accentSoftBrush = (Brush)Resources["RepositoryAccentSoftBrush"];
         _onAccentSoftBrush = (Brush)Resources["RepositoryOnAccentSoftBrush"];
         _focusStops.Add(DemoCancelButton);
+        _installedBrush = StateBrush("SystemFillColorSuccessBrush");
+        _availableBrush = StateBrush("SystemFillColorCautionBrush");
         ApplyLocalization(FallbackText);
         _noticeTimer.Tick += NoticeTimer_Tick;
         InitSavesActions();
@@ -57,7 +68,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
     /// 仓库页没有弹出菜单（原来那个“本地操作预览”菜单已移除），所以始终为 false。
     /// SettingsPane 用它判断键盘导航是否要让位给打开中的菜单。
     /// </summary>
-    internal bool IsMenuOpen => false;
+    internal bool IsMenuOpen => _rows.Any(row => row.VersionBox.IsDropDownOpen || row.BuildBox.IsDropDownOpen);
 
     internal Control? FindHorizontalStop(Control focused, int direction)
     {
@@ -149,6 +160,13 @@ public sealed partial class LauncherRepositoryPane : UserControl
         storyboard.Begin();
     }
 
+    /// <summary>界面语言（zh-CN / zh-Hant / en / ja），仓库标题与说明按它取四语文案。</summary>
+    internal void ApplyLanguage(string language)
+    {
+        if (!string.IsNullOrWhiteSpace(language))
+            _language = language;
+    }
+
     internal void ApplyLocalization(Func<string, string> text)
     {
         _text = text ?? FallbackText;
@@ -193,6 +211,10 @@ public sealed partial class LauncherRepositoryPane : UserControl
         if (_actionNoticeKey is not null)
             ActionNoticeText.Text = Get(_actionNoticeKey);
     }
+
+    /// <summary>本页的弹窗配色：跟这里已经应用过的画刷与窗口圆角保持一致。</summary>
+    private LauncherDialogTheme DialogTheme() => LauncherDialogTheme.FromBrushes(_cardBrush, _lineBrush,
+        _titleBrush, _textBrush, _mutedBrush, _accentBrush, LauncherDialogTheme.RoundedFromResources());
 
     internal void ApplyPalette(Brush card, Brush line, Brush title, Brush text, Brush muted,
         Brush accent, Brush accentSoft, Brush onAccentSoft)
@@ -290,49 +312,192 @@ public sealed partial class LauncherRepositoryPane : UserControl
         _rows.Clear();
         _focusStops.RemoveAll(control => control is Button button && button != DemoCancelButton);
 
-        var catalog = LauncherRuntime.Catalog;
-        // 只列可部署的仓库（适配清单声明了可直接部署的构建产物），不再混入仅编译或未适配的档案条目。
-        var projects = catalog.DeployableProjects().Take(24).ToList();
-        // “可用仓库”卡片已删除：没有可部署项目时只在列表位置留一行轻提示。
-        RepositoryEmptyText.Visibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        foreach (var project in projects)
+        if (_apiLoading)
         {
-            var row = new RepositoryRow(project.Repo, false, project.Brands, project.IconPath);
-            row.NameText.Text = project.Title.Length > 0 ? project.Title : project.Repo;
-            row.Status.Text = DescribeProject(project);
-            row.ApplyIconPalette(_accentSoftBrush, _accentBrush);
-            row.ApplyChipPalette(_accentSoftBrush, _accentBrush);
-            if (project.Installed)
+            ShowRepositoryEmpty(Get("repositoryApiLoading"));
+            return;
+        }
+        if (_apiError.Length > 0)
+        {
+            ShowRepositoryEmpty(_apiError);
+            return;
+        }
+        if (_apiRepositories.Count == 0)
+        {
+            ShowRepositoryEmpty(Get("repositoryApiEmpty"));
+            return;
+        }
+        RepositoryEmptyText.Visibility = Visibility.Collapsed;
+        foreach (var repository in _apiRepositories)
+            RepositoryListPanel.Children.Add(BuildRepositoryRow(repository).Card);
+    }
+
+    private void ShowRepositoryEmpty(string text)
+    {
+        RepositoryEmptyText.Text = text;
+        RepositoryEmptyText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 一个仓库一张卡：版本下拉框（已部署=成功色，可部署=警示色）+ 多构建时才出现的构建下拉框。
+    /// 版本与构建都只从本站目录取，不再走档案里的 GitHub Release 部署。
+    /// </summary>
+    private RepositoryRow BuildRepositoryRow(RepositoryRecord repository)
+    {
+        var row = new RepositoryRow(repository.Repo, false, BrandsOf(repository),
+            LauncherIcons.Resolve(repository.Repo, repository.Icon));
+        row.NameText.Text = repository.Title(TitleLocale);
+        row.Status.Text = repository.Description(TitleLocale);
+        row.ApplyIconPalette(_accentSoftBrush, _accentBrush);
+        row.ApplyChipPalette(_accentSoftBrush, _accentBrush);
+
+        foreach (var version in repository.Versions)
+        {
+            bool installed = LauncherInstalledBuilds.IsVersionInstalled(repository.Repo, version.Name);
+            var item = new ComboBoxItem
             {
-                row.DemoStatus.Visibility = Visibility.Visible;
-                row.DemoStatus.Text = string.Format(Get("repositoryInstalledFormat"), project.InstalledVersion);
+                Content = $"{version.Name} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
+                Tag = version,
+                FontSize = 11,
+                Foreground = installed ? _installedBrush : _availableBrush,
+            };
+            row.VersionBox.Items.Add(item);
+        }
+        row.VersionBox.SelectionChanged += (_, _) =>
+        {
+            if (row.VersionBox.SelectedItem is ComboBoxItem { Tag: RepositoryVersion version })
+                PopulateBuildBox(row, repository, version);
+        };
+        if (repository.Versions.Count > 0)
+            row.VersionBox.SelectedIndex = 0;
+
+        row.InstallButton.Click += (_, _) =>
+        {
+            if (SelectedVersion(row) is { } version && SelectedBuild(row) is { } build)
+                StartApiInstall(repository, version, build, row);
+            else
+                ShowActionNotice("repositoryActionUnavailable");
+        };
+        ToolTipService.SetToolTip(row.InstallButton, Get("repositoryDownloadAction"));
+        AutomationProperties.SetName(row.InstallButton, $"{Get("repositoryDownloadAction")} · {row.NameText.Text}");
+        AutomationProperties.SetName(row.VersionBox, $"{row.NameText.Text} · {Get("repositoryVersionLabel")}");
+        AutomationProperties.SetName(row.BuildBox, $"{row.NameText.Text} · {Get("repositoryBuildLabel")}");
+        row.RootGrid.SizeChanged += (_, args) => ConfigureResponsiveRow(row, args.NewSize.Width);
+        _rows.Add(row);
+        _focusStops.Add(row.VersionBox);
+        _focusStops.Add(row.BuildBox);
+        _focusStops.Add(row.InstallButton);
+        return row;
+    }
+
+    private static RepositoryVersion? SelectedVersion(RepositoryRow row) =>
+        (row.VersionBox.SelectedItem as ComboBoxItem)?.Tag as RepositoryVersion;
+
+    private static RepositoryBuild? SelectedBuild(RepositoryRow row) =>
+        (row.BuildBox.SelectedItem as ComboBoxItem)?.Tag as RepositoryBuild;
+
+    /// <summary>多构建版本展开第二个下拉框；单构建隐藏，并把自动匹配结果写进状态行。</summary>
+    private void PopulateBuildBox(RepositoryRow row, RepositoryRecord repository, RepositoryVersion version)
+    {
+        row.BuildBox.Items.Clear();
+        var builds = version.Builds;
+        RepositoryBuildMatch? match = builds.Count > 1 ? RepositoryBuildMatcher.Select(builds, LauncherGpuInventory.Detect()) : null;
+        if (builds.Count <= 1)
+        {
+            row.BuildBox.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            row.BuildBox.Visibility = Visibility.Visible;
+            foreach (var build in builds)
+            {
+                bool installed = LauncherInstalledBuilds.Find(repository.Repo, version.Name, build.Id) is not null;
+                var item = new ComboBoxItem
+                {
+                    Content = $"{build.Label(TitleLocale)} · {VendorsOf(build)} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
+                    Tag = build,
+                    FontSize = 11,
+                    Foreground = installed ? _installedBrush : _availableBrush,
+                };
+                row.BuildBox.Items.Add(item);
             }
-            ToolTipService.SetToolTip(row.InstallButton, Get("repositoryInstallTooltip"));
-            AutomationProperties.SetName(row.InstallButton, $"{Get("repositoryInstallTooltip")} · {row.NameText.Text}");
-            var captured = project;
-            row.InstallButton.Click += (_, _) => StartInstall(captured, row);
-            if (project.Installed)
-                AddUninstallButton(row, captured);
-            row.RootGrid.SizeChanged += (_, args) => ConfigureResponsiveRow(row, args.NewSize.Width);
-            RepositoryListPanel.Children.Add(row.Card);
-            _rows.Add(row);
-            _focusStops.Add(row.InstallButton);
+            var list = builds.ToList();
+            row.BuildBox.SelectedIndex = match is null ? 0 : Math.Max(0, list.IndexOf(match.Build));
+        }
+
+        bool anyInstalled = LauncherInstalledBuilds.IsVersionInstalled(repository.Repo, version.Name);
+        row.InstallIcon.Glyph = anyInstalled ? "\uE72C" : "\uE896";
+        ToolTipService.SetToolTip(row.InstallButton,
+            anyInstalled ? Get("repositoryReinstallAction") : Get("repositoryDownloadAction"));
+        if (builds.Count > 1)
+        {
+            row.DemoStatus.Visibility = Visibility.Visible;
+            row.DemoStatus.Text = match is null
+                ? Get("repositoryBuildNoMatch")
+                : string.Format(Get("repositoryBuildMatchedFormat"), match.Build.Label(TitleLocale));
+        }
+        else
+        {
+            row.DemoStatus.Visibility = Visibility.Collapsed;
         }
     }
 
-    private string DescribeProject(CatalogProject project)
+    private static string VendorsOf(RepositoryBuild build) =>
+        build.Vendors.Count == 0 ? "NVIDIA / AMD" : string.Join(" + ", build.Vendors);
+
+    private static IReadOnlyList<string> BrandsOf(RepositoryRecord repository) =>
+        repository.Category switch
+        {
+            "Nvidia" => ["nvidia"],
+            "AMD" => ["amd"],
+            "Intel" => ["intel"],
+            _ => [],
+        };
+
+    private string TitleLocale => _language switch
     {
-        if (project.Installed)
-            return string.Format(Get("repositoryRowInstalled"), project.InstalledVersion);
-        var adapter = LauncherRuntime.AdapterFor(project.Repo);
-        if (adapter is null)
-            return Get("repositoryStatusUnknown");
-        if (!adapter.Deployable)
-            return adapter.SkipReason.Length > 0 ? adapter.SkipReason : Get("repositoryRowUnavailable");
-        return project.Stars > 0
-            ? string.Format(Get("repositoryRowAvailable"), project.Stars)
-            : Get("repositoryRowAvailableNoStars");
+        "zh-Hant" => "zh-TW",
+        "en" => "en",
+        "ja" => "ja",
+        _ => "zh-CN",
+    };
+
+    private Brush StateBrush(string key)
+    {
+        // 已部署 / 可部署取系统语义色刷，跟随浅色、深色与高对比度；取不到时退回强调色。
+        try
+        {
+            if (Application.Current?.Resources?.TryGetValue(key, out object? value) == true && value is Brush brush)
+                return brush;
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+            LauncherLog.Write("repository", $"读取状态色失败：{error.Message}");
+        }
+        return _accentBrush;
+    }
+
+    private async Task LoadApiRepositoriesAsync()
+    {
+        _downloader ??= new RepositoryDownloader(LauncherHttpAccess.Client);
+        _apiLoading = true;
+        _apiError = string.Empty;
+        BuildRepositoryRows();
+        try
+        {
+            var catalog = await _downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            _apiRepositories = catalog.Repositories;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          or TaskCanceledException or UnauthorizedAccessException)
+        {
+            _apiError = string.Format(Get("repositoryApiErrorFormat"), error.Message);
+        }
+        finally
+        {
+            _apiLoading = false;
+            BuildRepositoryRows();
+        }
     }
 
     private static void ConfigureResponsiveRow(RepositoryRow row, double width)
@@ -345,25 +510,29 @@ public sealed partial class LauncherRepositoryPane : UserControl
         Grid.SetColumnSpan(row.Main, narrow ? 2 : 1);
     }
 
-    /// <summary>Deploy a repository for real: fetch the release, extract, switch, record.</summary>
-    private async void StartInstall(CatalogProject project, RepositoryRow row)
+    /// <summary>
+    /// 下载所选版本的所选构建：目录按 repo / version / build 隔离，校验通过后才登记，
+    /// 所以切换版本或构建不会把另一个 EXE 当成本次的安装结果。
+    /// </summary>
+    private async void StartApiInstall(RepositoryRecord repository, RepositoryVersion version, RepositoryBuild build,
+        RepositoryRow row)
     {
         if (_job is not null)
             return;
-
-        var adapter = LauncherRuntime.AdapterFor(project.Repo);
-        if (adapter is null)
+        if (!build.Asset.IsUsable)
         {
             ShowActionNotice("repositoryActionUnavailable");
             return;
         }
 
-        var settings = LauncherRuntime.Settings;
-        settings.Ui.SelectedRepo = project.Repo;
+        _downloader ??= new RepositoryDownloader(LauncherHttpAccess.Client);
+        LauncherRuntime.Settings.Ui.SelectedRepo = repository.Repo;
         LauncherRuntime.Save();
 
+        string directory = LauncherRuntime.Settings.RepoDirFor(repository.Repo, version.Name, build.Id);
         _cancellation = new CancellationTokenSource();
-        _job = LauncherRuntime.Jobs.Start("deploy", project.Repo, project.Repo);
+        var job = LauncherRuntime.Jobs.Start("download", repository.Repo, $"{repository.Repo} {version.Name} {build.Id}");
+        _job = job;
         DemoProgressCard.Visibility = Visibility.Visible;
         DemoProgressCard.Opacity = 1;
         DemoProgressMotion.Y = 0;
@@ -375,88 +544,87 @@ public sealed partial class LauncherRepositoryPane : UserControl
         row.DemoStatus.Visibility = Visibility.Visible;
         row.DemoBar.Visibility = Visibility.Visible;
         row.DemoBar.Value = 0;
-        row.DemoStatus.Text = Get("repositoryDemoStepPreparing");
         row.InstallButton.IsEnabled = false;
 
-        var job = _job;
-        var currentRow = row;
-        job.Changed += changed => DispatcherQueue.TryEnqueue(() =>
+        var progress = new Progress<(long Received, long Total)>(value =>
         {
-            if (!ReferenceEquals(_job, changed))
-                return;
-            var progress = changed.Snapshot().Progress;
-            double percent = Math.Clamp(progress.Percent, 0, 100);
-            string step = progress.Detail.Length > 0 ? progress.Detail : progress.Phase;
-            DemoProgressBar.Value = percent;
-            DemoProgressPercent.Text = $"{(int)percent}%";
-            DemoProgressStep.Text = step.Length > 0 ? step : Get("repositoryDemoStepPreparing");
-            AutomationProperties.SetName(DemoProgressBar, string.Format(Get("repositoryDemoProgressAutomationFormat"), (int)percent));
-            currentRow.DemoBar.Value = percent;
-            currentRow.DemoStatus.Text = step.Length > 0 ? $"{percent:0}% · {step}" : Get("repositoryDemoStepPreparing");
-        });
-
-        // 只有真正部署成功才允许在 finally 里报告「部署完成」。取消 / 失败 / 跳过都走
-        // 各自的提示，否则用户点取消后会同时看到「已取消」和「部署完成」两条矛盾信息。
-        bool deployed = false;
-        try
-        {
-            var outcome = await LauncherDeploy.DeployAsync(job, adapter, LauncherRuntime.Catalog, true, _cancellation.Token)
-                .ConfigureAwait(true);
             if (!ReferenceEquals(_job, job))
                 return;
+            double percent = value.Total > 0 ? Math.Clamp(value.Received * 100.0 / value.Total, 0, 100) : 0;
+            string text = string.Format(Get("repositoryDownloadingFormat"), (int)percent,
+                LauncherPaths.FormatBytes(value.Received));
+            row.DemoBar.Value = percent;
+            row.DemoStatus.Text = text;
+            DemoProgressBar.Value = percent;
+            DemoProgressPercent.Text = $"{(int)percent}%";
+            DemoProgressStep.Text = text;
+            AutomationProperties.SetName(DemoProgressBar,
+                string.Format(Get("repositoryDemoProgressAutomationFormat"), (int)percent));
+            job.SetProgress(percent, text);
+        });
 
-            if (outcome.Ok && outcome.Port is { } port)
+        bool installed = false;
+        try
+        {
+            var outcome = await _downloader.DownloadAsync(build.Asset, directory, AccessToken(), progress,
+                _cancellation.Token).ConfigureAwait(true);
+            if (!ReferenceEquals(_job, job))
+                return;
+            LauncherInstalledBuilds.Record(new InstalledBuild
             {
-                deployed = true;
-                job.SetProgress(100, "完成", port.PortDir);
-                DemoProgressStep.Text = string.Format(Get("repositoryDeployDone"), port.Version);
-                currentRow.DemoStatus.Text = string.Format(Get("repositoryInstalledFormat"), port.Version);
-                currentRow.InstallIcon.Glyph = "\uE73E";
-            }
-            else
-            {
-                DemoProgressStep.Text = outcome.Skipped
-                    ? string.Format(Get("repositoryDeploySkipped"), outcome.Error ?? string.Empty)
-                    : string.Format(Get("repositoryDeployFailed"), outcome.Error ?? string.Empty);
-                currentRow.DemoStatus.Text = DemoProgressStep.Text;
-            }
+                Repo = repository.Repo,
+                Version = version.Name,
+                BuildId = build.Id,
+                Directory = directory,
+                FileName = build.Asset.FileName,
+                SizeBytes = build.Asset.SizeBytes,
+                Sha256 = build.Asset.Sha256,
+                InstalledAt = DateTime.UtcNow.ToString("o"),
+            });
+            installed = true;
+            job.SetProgress(100, "完成", outcome.File);
+            row.DemoStatus.Text = string.Format(Get("repositoryDownloadDoneFormat"), version.Name);
+            row.InstallIcon.Glyph = "\uE73C";
+        }
+        catch (RepositoryQuotaException error)
+        {
+            string quota = string.Format(Get("repositoryQuotaFormat"), error.RetryAfterSeconds);
+            // 游客额度用尽时顺带提示登录：登录后走账号额度，而不是等一小时。
+            row.DemoStatus.Text = LauncherAuth.IsSignedIn
+                ? quota
+                : $"{quota} {Get("repositoryQuotaGuestHint")}";
+            DemoProgressStep.Text = row.DemoStatus.Text;
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(_job, job))
-            {
-                DemoProgressStep.Text = Get("repositoryDemoStepStopped");
-                currentRow.DemoStatus.Text = Get("repositoryDemoStepStopped");
-            }
+            row.DemoStatus.Text = Get("repositoryDemoStepStopped");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
-                                          or HttpRequestException or InvalidDataException)
+        catch (Exception error) when (error is IOException or HttpRequestException or InvalidDataException
+                                          or UnauthorizedAccessException)
         {
-            if (ReferenceEquals(_job, job))
-            {
-                DemoProgressStep.Text = string.Format(Get("repositoryDeployFailed"), error.Message);
-                currentRow.DemoStatus.Text = DemoProgressStep.Text;
-            }
+            row.DemoStatus.Text = string.Format(Get("repositoryDownloadFailedFormat"), error.Message);
+            DemoProgressStep.Text = row.DemoStatus.Text;
         }
         finally
         {
             if (ReferenceEquals(_job, job))
             {
-                // Cancel() 已把状态置为 Cancelled，Finish() 此时会静默返回，因此必须按
-                // 实际结果给出状态，而不是无条件走 Done。
-                job.Finish(deployed ? LauncherJobState.Done : LauncherJobState.Failed);
+                job.Finish(installed ? LauncherJobState.Done : LauncherJobState.Failed);
                 _job = null;
                 _cancellation?.Dispose();
                 _cancellation = null;
                 DemoCancelButton.Visibility = Visibility.Collapsed;
-                currentRow.InstallButton.IsEnabled = true;
+                row.InstallButton.IsEnabled = true;
+                row.DemoBar.Visibility = Visibility.Collapsed;
                 BuildRepositoryRows();
-                if (deployed)
+                if (installed)
                     ShowActionNotice("repositoryDeployRecorded");
             }
         }
     }
 
+    /// <summary>账号令牌：登录系统接入后由 LauncherAuth 提供，未登录按游客下载。</summary>
+    private static string? AccessToken() => LauncherAuth.AccessToken;
     private void DemoCancelButton_Click(object sender, RoutedEventArgs args)
     {
         if (_job is null)
@@ -697,6 +865,11 @@ public sealed partial class LauncherRepositoryPane : UserControl
         if (!_hasSelectedSection)
             ShowSection(false, _reduceMotion);
         BuildRepositoryRows();
+        if (!_apiRequested)
+        {
+            _apiRequested = true;
+            _ = LoadApiRepositoriesAsync();
+        }
         if (_showSaves)
             RefreshSaves();
     }
@@ -787,6 +960,22 @@ public sealed partial class LauncherRepositoryPane : UserControl
         "savesRefreshAction" => "刷新",
         "savesRevealAction" => "打开",
         "savesBrowseDone" => "已更新存档目录。",
+        "repositoryApiLoading" => "正在读取本站仓库…",
+        "repositoryApiEmpty" => "本站仓库目录为空。",
+        "repositoryApiErrorFormat" => "仓库目录读取失败：{0}",
+        "repositoryVersionInstalled" => "已部署",
+        "repositoryVersionAvailable" => "可部署",
+        "repositoryVersionLabel" => "版本",
+        "repositoryBuildLabel" => "构建",
+        "repositoryDownloadAction" => "下载并安装",
+        "repositoryReinstallAction" => "重新安装",
+        "repositoryDownloadingFormat" => "下载中 {0}% · {1}",
+        "repositoryDownloadDoneFormat" => "已部署 {0}",
+        "repositoryDownloadFailedFormat" => "下载失败：{0}",
+        "repositoryQuotaFormat" => "下载额度已用尽，约 {0} 秒后再试",
+        "repositoryAuthExpired" => "启动器授权已失效，请重新登录",
+        "repositoryBuildMatchedFormat" => "已自动匹配：{0}",
+        "repositoryBuildNoMatch" => "没有匹配本机显卡的构建，请手动选择",
         "savesBackupDone" => "备份完成。",
         _ => key
     };
@@ -889,6 +1078,24 @@ public sealed partial class LauncherRepositoryPane : UserControl
             }
             BrandChips.Visibility = _chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Main.Children.Add(BrandChips);
+            // 版本下拉框：一项一个版本，文字前缀是“已部署/可部署”，颜色用系统语义色。
+            VersionBox = new ComboBox
+            {
+                MinWidth = 128,
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 2, 0, 0),
+            };
+            Main.Children.Add(VersionBox);
+            // 只有多构建版本才显示；单构建时保持折叠，避免多余的下拉框。
+            BuildBox = new ComboBox
+            {
+                MinWidth = 128,
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Visibility = Visibility.Collapsed,
+            };
+            Main.Children.Add(BuildBox);
             DemoStatus = new TextBlock { FontSize = 10, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             Main.Children.Add(DemoStatus);
             DemoBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4, Visibility = Visibility.Collapsed };
@@ -944,6 +1151,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         public Grid RootGrid { get; }
         public StackPanel Main { get; }
         public StackPanel BrandChips { get; }
+        public ComboBox VersionBox { get; }
+        public ComboBox BuildBox { get; }
         public StackPanel Actions { get; }
         public TextBlock NameText { get; }
         public TextBlock Status { get; }

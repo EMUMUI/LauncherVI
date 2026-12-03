@@ -6,16 +6,6 @@ using System.Text.RegularExpressions;
 
 namespace LauncherVI.Engine;
 
-internal sealed class LaunchPlan
-{
-    internal string Exe { get; init; } = string.Empty;
-    internal List<string> Args { get; init; } = [];
-    internal Dictionary<string, string> Env { get; init; } = new(StringComparer.Ordinal);
-    internal Dictionary<string, string> Context { get; init; } = new(StringComparer.Ordinal);
-    internal List<string> Notes { get; init; } = [];
-    internal string Workdir { get; init; } = string.Empty;
-}
-
 internal sealed class ExitDiagnosis
 {
     internal uint Code { get; init; }

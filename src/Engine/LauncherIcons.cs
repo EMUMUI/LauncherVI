@@ -14,7 +14,8 @@ internal static class LauncherIcons
     private const long MaxBytes = 2 * 1024 * 1024;
     private static readonly TimeSpan Ttl = TimeSpan.FromDays(7);
     private static readonly string[] Extensions = [".png", ".jpg", ".webp", ".svg"];
-    private static readonly Regex LogoPath = new(@"^/assets/logos/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$",
+    // 站点现在同时用 /assets/logos/* 和 /assets/repo-icons/*（仓库目录里的 icon 字段），两种都要接受。
+    private static readonly Regex LogoPath = new(@"^/assets/(?:logos|repo-icons)/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RepoPattern = new(
         @"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}$", RegexOptions.Compiled);
@@ -153,8 +154,15 @@ internal static class LauncherIcons
     private static string? IconUrl(string repo, string logo)
     {
         string origin = SiteOrigin(LauncherSettingsStore.Current.Cloud.DashboardUrl);
-        if (!string.IsNullOrWhiteSpace(logo) && LogoPath.IsMatch(logo))
-            return origin + logo;
+        if (!string.IsNullOrWhiteSpace(logo))
+        {
+            // 目录里的 icon 是完整 URL：只取路径部分，再按白名单校验。
+            string path = logo;
+            if (Uri.TryCreate(logo, UriKind.Absolute, out Uri? absolute) && absolute.Scheme == Uri.UriSchemeHttps)
+                path = absolute.AbsolutePath;
+            if (LogoPath.IsMatch(path))
+                return origin + path;
+        }
         if (RepoPattern.IsMatch(repo))
             return $"{origin}/assets/repository-avatars/{repo.Split('/')[0].ToLowerInvariant()}";
         return null;

@@ -44,16 +44,13 @@ public sealed partial class LauncherRepositoryPane
         if (installed is null)
             return;
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = Get("repositoryRemoveTitle"),
-            Content = string.Format(Get("repositoryRemoveBody"), title, installed.PortDir),
-            PrimaryButtonText = Get("repositoryRemoveFilesAction"),
-            SecondaryButtonText = Get("repositoryRemoveKeepAction"),
-            CloseButtonText = Get("cancel"),
-            DefaultButton = ContentDialogButton.Close,
-        };
+        var theme = DialogTheme();
+        var dialog = LauncherDialog.Create(XamlRoot, theme, Get("repositoryRemoveTitle"),
+            LauncherDialog.Text(string.Format(Get("repositoryRemoveBody"), title, installed.PortDir), theme),
+            primaryButtonText: Get("repositoryRemoveFilesAction"),
+            secondaryButtonText: Get("repositoryRemoveKeepAction"),
+            closeButtonText: Get("cancel"),
+            defaultButton: ContentDialogButton.Close);
         var answer = await dialog.ShowAsync();
         if (answer is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
             return;

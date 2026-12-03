@@ -31,7 +31,10 @@ internal static class LauncherProcess
         {
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardInput = false,
+            // 端口（Darner 等）用 stdin().is_terminal() 判断能不能弹交互式提问；
+            // 继承启动器的终端句柄会让它以为有人可问，然后在 read_line 上永久阻塞。
+            // 统一重定向并在启动后立刻关闭，让它走非交互分支。
+            RedirectStandardInput = redirect,
             RedirectStandardOutput = redirect,
             RedirectStandardError = redirect,
         };

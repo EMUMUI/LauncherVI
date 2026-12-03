@@ -18,8 +18,22 @@ internal static class LauncherPaths
     private static readonly Regex SlugNoise = new(@"[^a-z0-9._-]+", RegexOptions.Compiled);
     private static readonly Regex SlugTrim = new(@"^-+|-+$", RegexOptions.Compiled);
 
-    /// <summary>Root of every launcher-owned file. Overridable for isolated runs.</summary>
-    internal static string DataDir { get; } = ResolveDataDir();
+    /// <summary>
+    /// 数据根目录：启动器自己管理的一切文件都在这里。可在「目录」页改到别的盘，
+    /// 改完把指针写进固定位置的 data-root.txt，下次启动按指针解析。
+    /// </summary>
+    private static string? _dataDir;
+    internal static string DataDir
+    {
+        get => _dataDir ??= ResolveDataDir();
+        private set => _dataDir = value;
+    }
+
+    /// <summary>免管理员的默认数据目录（%LOCALAPPDATA%\LauncherVI）。</summary>
+    internal static string DefaultDataDir { get; } = ResolveDefaultDataDir();
+
+    /// <summary>指向自定义数据目录的固定指针文件；它永远留在默认目录里。</summary>
+    internal static string DataRootAnchorFile => Path.Combine(DefaultDataDir, "data-root.txt");
 
     internal static string LogDir => Path.Combine(DataDir, "logs");
     internal static string CacheDir => Path.Combine(DataDir, "cache");
@@ -33,16 +47,94 @@ internal static class LauncherPaths
     internal static string RemoteAdaptersFile => Path.Combine(CacheDir, "adapters.remote.json");
     internal static string LogFile => Path.Combine(LogDir, "launcher.log");
 
+    private static string ResolveDefaultDataDir()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local) || !Path.IsPathFullyQualified(local))
+            local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
+        return Path.Combine(local, "LauncherVI");
+    }
+
     private static string ResolveDataDir()
     {
         string? overridden = Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA");
         if (!string.IsNullOrWhiteSpace(overridden) && Path.IsPathFullyQualified(overridden.Trim()))
             return Path.GetFullPath(overridden.Trim());
 
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(local) || !Path.IsPathFullyQualified(local))
-            local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
-        return Path.Combine(local, "LauncherVI");
+        try
+        {
+            if (File.Exists(DataRootAnchorFile))
+            {
+                string saved = File.ReadAllText(DataRootAnchorFile).Trim();
+                if (saved.Length > 0 && Path.IsPathFullyQualified(saved))
+                    return Path.GetFullPath(saved);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // 指针坏了就回落到默认目录，不让启动失败。
+        }
+        return DefaultDataDir;
+    }
+
+    /// <summary>
+    /// 把当前数据目录整棵树复制到 <paramref name="target"/>，然后写指针。
+    /// 被占用的单个文件跳过并计数，不让整次迁移失败；旧目录保留作备份。
+    /// 返回复制的文件数。多数缓存已按旧路径加载，界面上要提示重启才生效。
+    /// </summary>
+    internal static int MigrateData(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            throw new ArgumentException("数据目录不能为空", nameof(target));
+        string root = Path.GetFullPath(target.Trim());
+        string current = DataDir;
+        if (string.Equals(root.TrimEnd(Path.DirectorySeparatorChar), current.TrimEnd(Path.DirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+            return 0;
+        if (root.StartsWith(current + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("不能迁移到当前数据目录的子目录");
+        if (root.StartsWith(DefaultDataDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            current != DefaultDataDir)
+            throw new InvalidOperationException("不能迁移到默认数据目录的子目录");
+
+        Directory.CreateDirectory(root);
+        int copied = 0;
+        if (Directory.Exists(current))
+        {
+            string[] sources;
+            try
+            {
+                sources = Directory.GetFileSystemEntries(current, "*", SearchOption.AllDirectories);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                sources = [];
+            }
+            foreach (string source in sources)
+            {
+                string destination = Path.Combine(root, Path.GetRelativePath(current, source));
+                try
+                {
+                    if (Directory.Exists(source))
+                    {
+                        Directory.CreateDirectory(destination);
+                        continue;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination) ?? root);
+                    File.Copy(source, destination, overwrite: true);
+                    copied++;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // 正在写的日志、被占用的缓存：跳过，用户重启后仍可用旧目录里的那份。
+                }
+            }
+        }
+
+        Directory.CreateDirectory(DefaultDataDir);
+        File.WriteAllText(DataRootAnchorFile, root);
+        DataDir = root;
+        return copied;
     }
 
     internal static string EnsureDir(string dir)

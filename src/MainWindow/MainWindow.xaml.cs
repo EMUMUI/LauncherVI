@@ -51,6 +51,10 @@ public sealed partial class MainWindow : Window
         InitializeLabels();
         RepositoryPicker.AttachPanel(RepositoryPickerPanel);
         RepositoryPicker.OpenRequested += (_, _) => RepositoryPickerPanel.Show(SelectedRepository);
+        // 面板里的进入/返回走主题音效，和键盘导航保持一致。
+        RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
+        // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
+        RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
         RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
         // 面板与按钮的过渡都尊重系统“减少动画”设置。
         RepositoryPicker.ReduceMotion = _reduceMotion;
@@ -59,6 +63,8 @@ public sealed partial class MainWindow : Window
         ShowGreetingPresence(null, loading: true);
         InitializeAppearance();
         InitializeThemeSystem();
+        // 仓库面板的圆角跟窗口风格走；ApplyWindowStyle 只在外观变化时才跑，启动这里要先对一次。
+        RepositoryPickerPanel.ApplyCornerStyle(_appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         ApplyConfiguration(_configuration);
         RefreshRepositoryList();
         // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
@@ -72,6 +78,7 @@ public sealed partial class MainWindow : Window
         PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
         PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
         Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
+        Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
         PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         PreferencesPane.Dismissed += (_, _) =>
         {
@@ -100,6 +107,9 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            // 关窗口时把端口进程树一起带走：Darner 会自己再拉起 preload 子进程，
+            // 不收拾就会在任务管理器里越堆越多。
+            CancelPendingLaunch();
             PreferencesPane.CancelPendingConnectionProbe();
             _ = LauncherAccountClient.RevokeAsync();
             if (Root.XamlRoot is { } root)
@@ -427,8 +437,25 @@ public sealed partial class MainWindow : Window
         PreferencesPane.HandleEscapeFromOutside();
     }
 
-    private void SettingsButton_Click(object sender, RoutedEventArgs args)
+    /// <summary>
+    /// 仓库面板是覆盖层：正常情况下键盘焦点在面板里，Esc 由面板自己处理。
+    /// 一旦焦点被空间导航漏到外壳上（例如列表到边界后按 ↑），这里兜住 Esc / Back，
+    /// 免得面板开着却关不掉。
+    /// </summary>
+    private void RepositoryPanel_GlobalPreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
+        if (args.Handled || !RepositoryPicker.IsOpen || Root.XamlRoot is not { } root)
+            return;
+        if (args.Key is not (VirtualKey.Escape or VirtualKey.Back))
+            return;
+        if (RepositoryPickerPanel.IsFocusWithin(FocusManager.GetFocusedElement(root)))
+            return;
+
+        args.Handled = true;
+        RepositoryPickerPanel.Dismiss();
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs args)    {
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
         RepositoryPickerPanel.Dismiss();
@@ -632,13 +659,19 @@ public sealed partial class MainWindow : Window
         storyboard.Begin();
     }
 
-    /// <summary>Remember the chosen project so the shell reopens on it next launch.</summary>
+    /// <summary>Remember the chosen project and build date so the shell reopens on them next launch.</summary>
     private void PersistSelectedRepository()
     {
         string repo = RepositoryPickerPanel.SelectedRepo;
-        if (repo.Length == 0 || string.Equals(LauncherRuntime.Settings.Ui.SelectedRepo, repo, StringComparison.Ordinal))
+        if (repo.Length == 0)
             return;
-        LauncherRuntime.Settings.Ui.SelectedRepo = repo;
+        string version = RepositoryPickerPanel.SelectedVersion;
+        var ui = LauncherRuntime.Settings.Ui;
+        if (string.Equals(ui.SelectedRepo, repo, StringComparison.Ordinal)
+            && string.Equals(ui.SelectedVersion, version, StringComparison.Ordinal))
+            return;
+        ui.SelectedRepo = repo;
+        ui.SelectedVersion = version;
         LauncherRuntime.Save();
     }
 
@@ -648,7 +681,7 @@ public sealed partial class MainWindow : Window
         if (repo.Length > 0)
             RepositoryPicker.ShowSelection(repo,
                 LauncherRuntime.Catalog.Find(repo)?.Title ?? repo,
-                DescribeRepositoryStatus(repo),
+                DescribeRepositoryDetail(repo),
                 LauncherRuntime.Catalog.Find(repo)?.IconPath ?? string.Empty,
                 _text.Get("repository"));
         UpdateLaunchHint();
@@ -661,14 +694,6 @@ public sealed partial class MainWindow : Window
         if (PreferencesPane.IsOpen)
             return;
         PlayThemeSound("selected");
-        if (SelectedRepository is null)
-        {
-            RepositoryPicker.Focus(FocusState.Keyboard);
-            SuppressNextRepositoryPickerOpenSound();
-            RepositoryPickerPanel.Show(SelectedRepository);
-            return;
-        }
-
-        await LaunchSelectedAsync();
+        await RunLaunchFlowAsync();
     }
 }

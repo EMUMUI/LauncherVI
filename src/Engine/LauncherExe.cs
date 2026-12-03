@@ -186,6 +186,8 @@ internal static class LauncherExe
         var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: false);
         var process = new Process { StartInfo = info };
         process.Start();
+            // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
+            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
         return process;
     }
 

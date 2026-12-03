@@ -287,7 +287,8 @@ public sealed partial class LauncherConsolePane : UserControl
         var queue = DispatcherQueue;
         _fileTimer ??= CreateTimer(queue, TimeSpan.FromMilliseconds(700), PumpFile);
         // 轻量轮询：即使错过事件也能保持视图正确（任务在页面打开后才启动等）。
-        _pollTimer ??= CreateTimer(queue, TimeSpan.FromMilliseconds(600), PollJob);
+        // 300ms 是"看起来实时"和"不重建风暴"之间的折中。
+        _pollTimer ??= CreateTimer(queue, TimeSpan.FromMilliseconds(300), PollJob);
         if (_isOpen && !_pollTimer.IsRunning)
             _pollTimer.Start();
         ApplySourceTimer();
@@ -360,8 +361,9 @@ public sealed partial class LauncherConsolePane : UserControl
     {
         if (!_isOpen || _isClosing)
             return;
-        // 任务事件来自工作线程；XAML 读取必须回到 UI 线程。
-        DispatcherQueue?.TryEnqueue(() => ApplyJobChange(job));
+        // 不要在这里直接渲染：某些端口（Darner 的着色器回执）每秒能打上千行，
+        // 每个事件重建一次日志面板会把 UI 线程拖死，实测直接 0xC000027B（CoreMessagingXP）崩溃。
+        // 渲染统一交给 StartTimers 里那个轮询定时器合并处理。
     }
 
     private void ApplyJobChange(LauncherJob job)

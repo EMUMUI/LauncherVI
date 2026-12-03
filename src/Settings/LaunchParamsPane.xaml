@@ -35,6 +35,22 @@
         <StackPanel x:Name="PaneBody" Spacing="10" Margin="2,2,2,8">
             <StackPanel.RenderTransform><TranslateTransform x:Name="PaneMotion" /></StackPanel.RenderTransform>
 
+            <!-- 每个仓库一份配置：选项来自 version.json 的 settings[]；没选仓库时整块禁用。 -->
+            <Border x:Name="RepositoryOptionsCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="9">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="RepositoryOptionsTitle" Style="{StaticResource PaneLabelStyle}"
+                                   AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="RepositoryOptionsHint" Style="{StaticResource PaneHintStyle}" />
+                    </StackPanel>
+                    <TextBlock x:Name="RepositoryOptionsStatus" Style="{StaticResource PaneHintStyle}"
+                               AutomationProperties.AutomationId="RepositoryOptionsStatus" />
+                    <Button x:Name="RepositoryOptionsButton" MinHeight="34" Padding="12,6"
+                            Click="RepositoryOptions_Click"
+                            AutomationProperties.AutomationId="RepositoryOptionsButton" />
+                </StackPanel>
+            </Border>
+
             <Border x:Name="PictureCard" Style="{StaticResource PaneCardStyle}">
                 <StackPanel Spacing="10">
                     <StackPanel Spacing="3">

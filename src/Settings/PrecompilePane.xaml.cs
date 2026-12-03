@@ -6,34 +6,28 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
 
 namespace LauncherVI;
 
 /// <summary>
-/// Precompile settings: run the shader/pipeline warm-up the selected port ships,
-/// choose the cache layout, and watch the job it starts.
+/// Precompile settings：运行端口自带的着色器 / 管线预热，并查看它启动的任务。
+/// 缓存位置与清理策略已经合并到「目录」页，这里只显示缓存路径，避免两处各配一份。
 /// </summary>
 public sealed partial class PrecompilePane : UserControl
 {
     private Storyboard? _entranceStoryboard;
 
     private static readonly (string Key, string Value)[] Modes = LauncherOptionSets.PrecompileModes;
-    private static readonly (string Key, string Value)[] CacheModes = LauncherOptionSets.PrecompileCacheModes;
 
     private Func<string, string> _loc = key => key;
     private bool _loading = true;
     private LauncherJob? _job;
     private CancellationTokenSource? _cancellation;
-    // 缓存目录统计的代际号：每次刷新自增，过期的后台结果据此丢弃。
-    private int _cacheSizeGeneration;
 
     public PrecompilePane()
     {
         InitializeComponent();
         Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => CancelPendingCacheSize();
     }
 
     internal void ApplyLocalization(LauncherText text)
@@ -43,15 +37,9 @@ public sealed partial class PrecompilePane : UserControl
         ModeHint.Text = _loc("precompileModeHint");
         ModeLabel.Text = _loc("precompileModeLabel");
         JobsLabel.Text = _loc("precompileJobsLabel");
-        CacheTitle.Text = _loc("precompileCacheTitle");
-        CacheHint.Text = _loc("precompileCacheHint");
-        CacheModeLabel.Text = _loc("precompileCacheModeLabel");
-        CacheBrowseButton.Content = _loc("gameDirBrowse");
-        ClearToggle.Header = _loc("precompileClearOnVersion");
         RunTitle.Text = _loc("precompileRunTitle");
         RunHint.Text = _loc("precompileRunHint");
         RunButton.Content = _loc("precompileRun");
-        ClearButton.Content = _loc("precompileClearCache");
         ArgsTitle.Text = _loc("precompileArgsTitle");
         ArgsHint.Text = _loc("precompileArgsHint");
         FillSelectors();
@@ -64,9 +52,6 @@ public sealed partial class PrecompilePane : UserControl
         ModeSelector.Items.Clear();
         foreach (var (key, value) in Modes)
             ModeSelector.Items.Add(new ComboBoxItem { Content = _loc(key), Tag = value });
-        CacheModeSelector.Items.Clear();
-        foreach (var (key, value) in CacheModes)
-            CacheModeSelector.Items.Add(new ComboBoxItem { Content = _loc(key), Tag = value });
         _loading = false;
     }
 
@@ -82,8 +67,7 @@ public sealed partial class PrecompilePane : UserControl
 
     internal Control[] FocusStops()
     {
-        Control[] stops = [OnLaunchToggle, ModeSelector, JobsBox, CacheModeSelector, CacheDirBox,
-            CacheBrowseButton, ClearToggle, RunButton, ClearButton, ArgsBox];
+        Control[] stops = [OnLaunchToggle, ModeSelector, JobsBox, RunButton, ArgsBox];
         return stops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible).ToArray();
     }
 
@@ -95,12 +79,9 @@ public sealed partial class PrecompilePane : UserControl
         OnLaunchToggle.IsOn = precompile.OnLaunch;
         SelectByValue(ModeSelector, precompile.Mode);
         JobsBox.Value = precompile.Jobs;
-        SelectByValue(CacheModeSelector, precompile.CacheMode);
-        CacheDirBox.Text = precompile.CacheDir;
-        ClearToggle.IsOn = precompile.ClearOnVersionChange;
         ArgsBox.Text = string.Join(Environment.NewLine, precompile.ExtraArgs);
         _loading = false;
-        UpdateCacheSize();
+        CacheLocationHint.Text = $"{_loc("gameDirShaderLabel")} · {LauncherPrecompile.ResolveCacheDir(settings)}";
         UpdateSupport();
     }
 
@@ -118,49 +99,6 @@ public sealed partial class PrecompilePane : UserControl
         selector.SelectedIndex = 0;
     }
 
-    /// <summary>
-    /// 刷新缓存目录与占用大小。
-    /// UI 线程上只做零 IO 的赋值（先显示目录路径），目录遍历放到后台线程，
-    /// 否则切到本页时会同步递归遍历最多 20 万个文件，卡住界面约 1 秒。
-    /// </summary>
-    private void UpdateCacheSize()
-    {
-        string dir = LauncherPrecompile.ResolveCacheDir(LauncherRuntime.Settings);
-        int generation = ++_cacheSizeGeneration;
-        // 统计期间先只显示路径，避免把上一次的大小留在界面上误导用户。
-        CacheSizeValue.Text = $"{dir} · …";
-        // 控件还没进可视树（启动阶段 ApplyLocalization 就会调到这里）时不启动遍历：
-        // Loaded 之后还会再 Refresh 一次，那时才真正统计，避免启动时白跑一遍磁盘。
-        if (!IsLoaded)
-            return;
-        _ = MeasureCacheSizeAsync(dir, generation);
-    }
-
-    private async Task MeasureCacheSizeAsync(string dir, int generation)
-    {
-        long bytes;
-        try
-        {
-            // DirSize 是同步递归遍历，必须离开 UI 线程执行。
-            bytes = await Task.Run(() => Directory.Exists(dir) ? LauncherPaths.DirSize(dir) : 0)
-                .ConfigureAwait(true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            if (generation == _cacheSizeGeneration)
-                CacheSizeValue.Text = dir;
-            return;
-        }
-
-        // 页面已切走、控件已卸载（Unloaded 会自增代次）或又发起了新的统计时，丢弃这次结果。
-        if (generation != _cacheSizeGeneration)
-            return;
-        CacheSizeValue.Text = $"{dir} · {LauncherPaths.FormatBytes(bytes)}";
-    }
-
-    /// <summary>丢弃尚未完成的缓存统计结果（切页 / 卸载时调用）。</summary>
-    private void CancelPendingCacheSize() => _cacheSizeGeneration++;
-
     private void UpdateSupport()
     {
         var settings = LauncherRuntime.Settings;
@@ -170,7 +108,6 @@ public sealed partial class PrecompilePane : UserControl
         {
             SupportStatus.Text = _loc("precompileNoRepo");
             RunButton.IsEnabled = false;
-            ClearButton.IsEnabled = false;
             return;
         }
 
@@ -178,7 +115,6 @@ public sealed partial class PrecompilePane : UserControl
         SupportStatus.Text = supported ? string.Format(_loc("precompileSupported"), repo) : reason;
         bool installed = LauncherRuntime.InstalledFor(repo) is not null;
         RunButton.IsEnabled = supported && installed && _job is null;
-        ClearButton.IsEnabled = Directory.Exists(LauncherPrecompile.ResolveCacheDir(settings));
     }
 
     private void OnLaunch_Toggled(object sender, RoutedEventArgs args)
@@ -198,76 +134,12 @@ public sealed partial class PrecompilePane : UserControl
         LauncherRuntime.Save();
     }
 
-    private void CacheMode_Changed(object sender, SelectionChangedEventArgs args)
-    {
-        if (_loading)
-            return;
-        if (CacheModeSelector.SelectedItem is ComboBoxItem { Tag: string tag })
-            LauncherRuntime.Settings.Precompile.CacheMode = tag;
-        LauncherRuntime.Save();
-        UpdateCacheSize();
-        UpdateSupport();
-    }
-
     private void Jobs_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_loading || double.IsNaN(args.NewValue))
             return;
         LauncherRuntime.Settings.Precompile.Jobs = (int)Math.Clamp(args.NewValue, 0, 128);
         LauncherRuntime.Save();
-    }
-
-    private void Clear_Toggled(object sender, RoutedEventArgs args)
-    {
-        if (_loading)
-            return;
-        LauncherRuntime.Settings.Precompile.ClearOnVersionChange = ClearToggle.IsOn;
-        LauncherRuntime.Save();
-    }
-
-    private void CacheDir_LostFocus(object sender, RoutedEventArgs args)
-    {
-        if (_loading)
-            return;
-        string cleaned = (CacheDirBox.Text ?? string.Empty).Trim();
-        if (cleaned.Length > 0)
-        {
-            try
-            {
-                LauncherPaths.EnsureDir(cleaned);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
-                                              or NotSupportedException)
-            {
-                RunStatus.Text = error.Message;
-                return;
-            }
-        }
-        LauncherRuntime.Settings.Precompile.CacheDir = cleaned;
-        LauncherRuntime.Save();
-        RunStatus.Text = string.Empty;
-        UpdateCacheSize();
-    }
-
-    private async void CacheBrowse_Click(object sender, RoutedEventArgs args)
-    {
-        try
-        {
-            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
-            picker.FileTypeFilter.Add("*");
-            if (App.MainWindowHandle() is { } handle && handle != IntPtr.Zero)
-                InitializeWithWindow.Initialize(picker, handle);
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder is null)
-                return;
-            CacheDirBox.Text = folder.Path;
-            CacheDir_LostFocus(CacheDirBox, new RoutedEventArgs());
-        }
-        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException
-                                          or UnauthorizedAccessException)
-        {
-            RunStatus.Text = error.Message;
-        }
     }
 
     private void Args_LostFocus(object sender, RoutedEventArgs args)
@@ -278,25 +150,6 @@ public sealed partial class PrecompilePane : UserControl
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
         LauncherRuntime.Save();
-    }
-
-    private void Clear_Click(object sender, RoutedEventArgs args)
-    {
-        var settings = LauncherRuntime.Settings;
-        string repo = settings.Ui.SelectedRepo;
-        if (repo.Length == 0)
-            return;
-        try
-        {
-            LauncherPrecompile.ClearCache(settings, repo);
-            RunStatus.Text = _loc("precompileCleared");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            RunStatus.Text = error.Message;
-        }
-        UpdateCacheSize();
-        UpdateSupport();
     }
 
     private async void Run_Click(object sender, RoutedEventArgs args)
@@ -367,18 +220,12 @@ public sealed partial class PrecompilePane : UserControl
                 _cancellation?.Dispose();
                 _cancellation = null;
                 RunProgress.Visibility = Visibility.Collapsed;
-                UpdateCacheSize();
                 UpdateSupport();
             }
         }
     }
 
-    internal void CancelPendingRun()
-    {
-        _cancellation?.Cancel();
-        // 切走预编译页时，尚未完成的缓存统计也没有意义了。
-        CancelPendingCacheSize();
-    }
+    internal void CancelPendingRun() => _cancellation?.Cancel();
 
     internal void AnimateEntrance(bool reduceMotion)
     {

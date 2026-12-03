@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AssemblyName>RepositoryBuildChecks</AssemblyName>
+    <RootNamespace>LauncherVI.RepositoryBuildChecks</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="LauncherLogShim.cs" />
+    <Compile Include="../../src/Engine/LauncherRepositories.cs" Link="LauncherRepositories.cs" />
+    <Compile Include="../../src/Engine/LauncherGpuInventory.cs" Link="LauncherGpuInventory.cs" />
+    <Compile Include="../../src/Engine/LauncherContractPlans.cs" Link="LauncherContractPlans.cs" />
+    <Compile Include="../../src/Engine/LauncherBlake3.cs" Link="LauncherBlake3.cs" />
+    <Compile Include="../../src/Engine/LauncherVersionContract.cs" Link="LauncherVersionContract.cs" />
+  </ItemGroup>
+</Project>

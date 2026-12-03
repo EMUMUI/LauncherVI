@@ -84,15 +84,15 @@ public sealed partial class SettingsPane : UserControl
         // so the Up/Down and Tab order never disagrees with what the user sees.
         // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
         _categories = [GeneralButton, AccountButton, PersonalizationButton, ConnectionButton,
-            GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton, UpdatesButton, AboutButton];
+            GameDirectoryButton, LaunchParamsButton, SavesButton, RepositoryButton, PrecompileButton, UpdatesButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, ConnectionMarker,
-            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker, UpdatesMarker, AboutMarker];
+            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, RepositoryMarker, PrecompileMarker, UpdatesMarker, AboutMarker];
         _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, ConnectionIcon,
-            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon, UpdatesIcon, AboutIcon];
+            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, RepositoryIcon, PrecompileIcon, UpdatesIcon, AboutIcon];
         _categoryTexts = [GeneralText, AccountText, PersonalizationText, ConnectionText,
-            GameDirectoryText, LaunchParamsText, SavesText, PrecompileText, UpdatesText, AboutText];
+            GameDirectoryText, LaunchParamsText, SavesText, RepositoryText, PrecompileText, UpdatesText, AboutText];
         _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, ConnectionChevron,
-            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron, UpdatesChevron, AboutChevron];
+            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, RepositoryChevron, PrecompileChevron, UpdatesChevron, AboutChevron];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
         _focusFrost.Attach(BackButton);
@@ -510,6 +510,8 @@ public sealed partial class SettingsPane : UserControl
         DashboardCardsSettingsControl.ApplyLocalization(_text);
         if (_launcherText is not null)
             ConnectionSettingsControl.ApplyLocalization(_launcherText);
+        if (_launcherText is not null)
+            RepositorySettingsControl.ApplyLanguage(_launcherText.Language);
         RepositorySettingsControl.ApplyLocalization(_text);
         CategoryGroupBasics.Text = _text("settingsGroupBasics");
         CategoryGroupGame.Text = _text("settingsGroupGame");
@@ -1108,6 +1110,7 @@ public sealed partial class SettingsPane : UserControl
         bool personalization = Is(PersonalizationButton);
         bool about = Is(AboutButton);
         bool connection = Is(ConnectionButton);
+        bool repository = Is(RepositoryButton);
         bool saves = Is(SavesButton);
         bool gameDirectory = Is(GameDirectoryButton);
         bool launchParams = Is(LaunchParamsButton);
@@ -1120,8 +1123,8 @@ public sealed partial class SettingsPane : UserControl
         AboutScrollViewer.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
         EmptyContent.Visibility = Visibility.Collapsed;
         ConnectionSettingsControl.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
-        // 仓库分类已移除，这个控件现在只服务「存档」页。
-        RepositorySettingsControl.Visibility = saves ? Visibility.Visible : Visibility.Collapsed;
+        // 「仓库」显示本站目录，「存档」显示存档段；两个分类共用这一个控件。
+        RepositorySettingsControl.Visibility = saves || repository ? Visibility.Visible : Visibility.Collapsed;
         GameDirectoryControl.Visibility = gameDirectory ? Visibility.Visible : Visibility.Collapsed;
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
@@ -1138,14 +1141,17 @@ public sealed partial class SettingsPane : UserControl
         var general = _selectedIndex == Array.IndexOf(_categories, GeneralButton);
         var connection = _selectedIndex == Array.IndexOf(_categories, ConnectionButton);
         var saves = _selectedIndex == Array.IndexOf(_categories, SavesButton);
+        var repository = _selectedIndex == Array.IndexOf(_categories, RepositoryButton);
         var gameDirectory = _selectedIndex == Array.IndexOf(_categories, GameDirectoryButton);
         var launchParams = _selectedIndex == Array.IndexOf(_categories, LaunchParamsButton);
         var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
         var updates = _selectedIndex == Array.IndexOf(_categories, UpdatesButton);
 
-        // 仓库分类已移除：这个控件只剩「存档」一个入口，永远按存档段显示。
+        // 「仓库」显示本站目录；「存档」显示存档段。
         if (saves)
             RepositorySettingsControl.ShowSection(true, _reduceMotion);
+        else if (repository)
+            RepositorySettingsControl.ShowSection(false, _reduceMotion);
         EmptySectionMessage.Text = string.Empty;
         EmptySectionIcon.Glyph = "\uE839";
         if (!connection)

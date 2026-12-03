@@ -217,9 +217,15 @@ public sealed partial class MainWindow
         LaunchProgressBar.Value = 0;
         LaunchProgressBar.Visibility = Visibility.Collapsed;
         if (starting)
+        {
             SetLaunchHint(null);
+        }
         else
+        {
             UpdateLaunchHint();
+            // 取消 / 失败 / 正常结束都按真实状态重算文案，避免停在「启动游戏」。
+            UpdateLaunchAvailability();
+        }
     }
 
     private async Task ShowGameLoadingPreviewAsync()
@@ -256,17 +262,13 @@ public sealed partial class MainWindow
 
     private async Task UninstallThemePackAsync(string id)
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Root.XamlRoot,
-            RequestedTheme = Root.RequestedTheme,
-            CornerRadius = new CornerRadius(_appearance.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0),
-            Title = _text.Get("themePackConfirmRemoveTitle"),
-            Content = _text.Get("themePackConfirmRemoveBody"),
-            PrimaryButtonText = _text.Get("themePackRemove"),
-            CloseButtonText = _text.Get("close"),
-            DefaultButton = ContentDialogButton.Close
-        };
+        var theme = LauncherDialogTheme.FromPalette(_palette,
+            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+        var dialog = LauncherDialog.Create(Root.XamlRoot, theme, _text.Get("themePackConfirmRemoveTitle"),
+            LauncherDialog.Text(_text.Get("themePackConfirmRemoveBody"), theme),
+            primaryButtonText: _text.Get("themePackRemove"),
+            closeButtonText: _text.Get("close"),
+            defaultButton: ContentDialogButton.Close);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || _closed)
             return;
 
@@ -332,7 +334,9 @@ public sealed partial class MainWindow
     }
     private void InlineLaunch_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (!_inlineLaunchLoading || args.Handled || args.Key is not (VirtualKey.Escape or VirtualKey.Back))
+        // 装了主题时走的是主题加载页（_launchLoadingScreenOpen），Esc 也要能取消。
+        if ((!_inlineLaunchLoading && !_launchLoadingScreenOpen) || args.Handled
+            || args.Key is not (VirtualKey.Escape or VirtualKey.Back))
             return;
         args.Handled = true;
         if (!args.KeyStatus.WasKeyDown)
@@ -598,9 +602,16 @@ public sealed partial class MainWindow
         _themePreviewCancellation?.Cancel();
         _themePreviewCancellation?.Dispose();
         _themePreviewCancellation = null;
-        await ThemePlayback.HideAsync();
-        _launchLoadingScreenOpen = false;
-        _returningFromLaunchLoading = false;
+        try
+        {
+            await ThemePlayback.HideAsync();
+        }
+        finally
+        {
+            // 隐藏动画失败也必须把状态清掉：留在 true 会让按钮永久禁用、后续启动直接返回。
+            _launchLoadingScreenOpen = false;
+            _returningFromLaunchLoading = false;
+        }
         ApplySettingsRail();
         if (_closed)
             return;
