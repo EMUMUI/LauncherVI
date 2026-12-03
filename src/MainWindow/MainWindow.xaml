@@ -7,6 +7,9 @@
     <Grid x:Name="Root" Background="#F8F5F8" RequestedTheme="Light" Loaded="AvatarSampling_Loaded">
         <Grid.Resources>
             <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#FCF3F7" />
+            <SolidColorBrush x:Key="SurfacePressedBrush" Color="#F7E4EC" />
+            <SolidColorBrush x:Key="SurfaceHoverBorderBrush" Color="#DFA6BE" />
             <SolidColorBrush x:Key="LineBrush" Color="#E8D6E1" />
             <SolidColorBrush x:Key="TextBrush" Color="#241822" />
             <SolidColorBrush x:Key="MutedBrush" Color="#6C5566" />
@@ -28,6 +31,48 @@
                 <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
                 <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource FocusBrush}" />
             </Style>
+            <!-- Opaque hover/pressed template for solid surface shell pills so WinUI's default
+                 semi-transparent PointerOver brush never leaks window Acrylic through the button. -->
+            <ControlTemplate x:Key="SolidSurfaceButtonTemplate" TargetType="Button">
+                <ContentPresenter x:Name="ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  Padding="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}">
+                    <VisualStateManager.VisualStateGroups>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SurfaceHoverBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SurfaceHoverBorderBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Pressed">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SurfacePressedBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SurfaceHoverBorderBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Disabled" />
+                        </VisualStateGroup>
+                    </VisualStateManager.VisualStateGroups>
+                </ContentPresenter>
+            </ControlTemplate>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -155,6 +200,7 @@
                         <Button x:Name="GreetingAvatarButton" MinWidth="0" MinHeight="58" MaxWidth="360"
                                 Padding="8,6,14,6" Background="{StaticResource SurfaceBrush}"
                                 BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="32"
+                                Template="{StaticResource SolidSurfaceButtonTemplate}"
                                 HorizontalAlignment="Left" VerticalAlignment="Center"
                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" RenderTransformOrigin="0.5,0.5"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
@@ -241,6 +287,7 @@
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                             Foreground="{StaticResource TextBrush}" CornerRadius="7" RenderTransformOrigin="0.5,0.5"
+                            Template="{StaticResource SolidSurfaceButtonTemplate}"
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="ParamsButton" Click="ParamsButton_Click"
                             ToolTipService.ToolTip="画面参数">
