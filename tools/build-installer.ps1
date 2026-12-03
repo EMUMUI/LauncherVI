@@ -67,7 +67,7 @@ $envelope = [ordered]@{
 Copy-Item (Join-Path $feedDir 'manifest.json') (Join-Path $feedDir 'manifest-mirror.json') -Force
 
 Write-Host ""
-Write-Host ("安装包  : " + (Get-ChildItem $setupDir -Filter '*.exe' | Select-Object -First 1).FullName)
+Write-Host ("安装包  : " + (Get-ChildItem $setupDir -Filter "LauncherVI-Setup-$Version.exe" | Select-Object -First 1).FullName)
 Write-Host ("更新包  : $zip  ($([math]::Round($size/1MB,1)) MB)")
 Write-Host ("清单    : " + (Join-Path $feedDir 'manifest.json'))
 Write-Host ""
