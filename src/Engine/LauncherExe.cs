@@ -183,10 +183,9 @@ internal static class LauncherExe
         // redirect: false keeps the game attached to the desktop handles it expects and
         // stops the launcher from buffering its output. The encoding fields are omitted by
         // StartInfo in that mode because Process.Start rejects an encoding without redirection.
-        // showConsole 让游戏/端口自己开控制台窗口，日志模式就靠它。
-        // 该模式下仍然重定向 stdin：窗口里的 stdin 是真终端，端口会以为能提问然后永久阻塞。
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: showConsole,
-            showConsole: showConsole);
+        // 这条路径不解析输出，所以日志模式直接给它一个原生控制台窗口就够了。
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: false,
+            nativeConsole: showConsole);
         var process = new Process { StartInfo = info };
         process.Start();
             // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
@@ -203,30 +202,29 @@ internal static class LauncherExe
     internal static Process StartTracked(string fileName, IEnumerable<string> arguments, string workdir,
         IReadOnlyDictionary<string, string>? environment, Action<string> sink, bool showConsole = false)
     {
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true,
-            showConsole: showConsole);
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        // 日志模式下 stdout/stderr 归子进程的控制台窗口，这里读不到也没有管道可读；
-        // 硬接 BeginOutputReadLine 会抛"未重定向"的异常。
-        if (!showConsole)
+
+        // 日志模式：输出照旧重定向（进度解析靠它），同时每行再转发一份到镜像控制台窗口，
+        // 这样窗口里能实时看到，启动器里的进度也不会断。
+        LauncherConsoleMirror? mirror = showConsole ? LauncherConsoleMirror.Start(Path.GetFileName(fileName)) : null;
+
+        void Relay(string? line)
         {
-            process.OutputDataReceived += (_, args) =>
-            {
-                if (!string.IsNullOrWhiteSpace(args.Data))
-                    sink(args.Data);
-            };
-            process.ErrorDataReceived += (_, args) =>
-            {
-                if (!string.IsNullOrWhiteSpace(args.Data))
-                    sink(args.Data);
-            };
+            if (string.IsNullOrWhiteSpace(line))
+                return;
+            mirror?.Write(line);
+            sink(line);
+        }
+
+        process.OutputDataReceived += (_, args) => Relay(args.Data);
+        process.ErrorDataReceived += (_, args) => Relay(args.Data);
+        if (mirror is not null)
+        {
+            mirror.Write($"── {Path.GetFileName(fileName)} ──");
+            process.Exited += (_, _) => mirror.Dispose();
         }
         process.Start();
-        if (showConsole)
-        {
-            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
-            return process;
-        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;

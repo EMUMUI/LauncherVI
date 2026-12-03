@@ -371,6 +371,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
+        WireRenderSuspension();
         _ = StartupStepAsync("theme-intro", PlayStartupThemeIntroAsync());
         RunUiProbe();
     }

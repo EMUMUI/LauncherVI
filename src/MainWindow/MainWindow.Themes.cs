@@ -52,6 +52,10 @@ public sealed partial class MainWindow
         }
 
         _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
+        Engine.LauncherLog.Write("theme",
+            $"主题包已装={_installedThemePacks.Count}[{string.Join(", ", _installedThemePacks.Select(pack => pack.Id))}] " +
+            $"activeId={_appearance.ActiveThemePackId ?? "(空)"} 生效={_activeThemePack?.Id ?? "(无)"} " +
+            $"storeUnavailable={_themeStoreUnavailable}");
         PreferencesPane.SetThemePacks(_installedThemePacks);
         if (_themeStoreUnavailable)
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInvalidInstalled"), error: true);
@@ -638,7 +642,14 @@ public sealed partial class MainWindow
         if (_closed || _hasProtocolActivation || PreferencesPane.IsOpen || !_appearance.UseLauncherIntro ||
             _activeThemePack is not { } theme ||
             (theme.LauncherIntroFrames.Count == 0 && theme.LauncherIntroVideo is null && !theme.SupportsLayeredScenePlayback))
+        {
+            Engine.LauncherLog.Write("theme",
+                $"跳过开场动画：closed={_closed} protocol={_hasProtocolActivation} paneOpen={PreferencesPane.IsOpen} " +
+                $"useIntro={_appearance.UseLauncherIntro} pack={_activeThemePack?.Id ?? "(无)"} " +
+                $"frames={_activeThemePack?.LauncherIntroFrames.Count} video={(_activeThemePack?.LauncherIntroVideo is not null)} " +
+                $"layered={_activeThemePack?.SupportsLayeredScenePlayback}");
             return;
+        }
 
         SetMainInteractive(false);
         try

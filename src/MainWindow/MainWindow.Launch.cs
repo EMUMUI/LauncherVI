@@ -370,11 +370,10 @@ public sealed partial class MainWindow
                 ? "环境：继承启动器进程"
                 : "环境：" + string.Join("; ", plan.Env.Select(pair => pair.Key + "=" + pair.Value)));
             job.Log($"工作目录：{plan.Workdir}");
-            // 日志模式：游戏/端口自己带一个命令行窗口跑（java 而不是 javaw），
-            // 这时候输出归那个窗口，起点是拿不到行的。
+            // 日志模式：输出照样回显到这里，同时多开一个命令行窗口显示同一份内容。
             bool showConsole = settings.Ui.LogMode;
             if (showConsole)
-                job.Log("日志模式：命令行窗口已随进程打开，输出显示在那里");
+                job.Log("日志模式：命令行窗口已打开，输出会同时显示在那里");
             _gameProcess = LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir, plan.Env,
                 line =>
                 {

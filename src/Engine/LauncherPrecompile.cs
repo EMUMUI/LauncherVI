@@ -312,10 +312,13 @@ internal static class LauncherPrecompile
             job.Log(plan.Notes);
         job.SetProgress(2, "预编译着色器与管线", Path.GetFileName(plan.Exe));
 
-        if (showConsole)
-            job.Log("日志模式：预编译输出显示在它自己的命令行窗口中，进度条只按耗时估算");
-        var startInfo = LauncherProcess.StartInfo(plan.Exe, plan.Args, plan.Workdir, plan.Env, redirect: true,
-            showConsole: showConsole);
+        // 日志模式：输出仍然重定向（进度解析靠它），同时每行转发一份到镜像控制台窗口。
+        using var mirror = showConsole
+            ? LauncherConsoleMirror.Start(Path.GetFileName(plan.Exe))
+            : null;
+        if (mirror is not null)
+            job.Log("日志模式：预编译输出同时显示在命令行窗口中");
+        var startInfo = LauncherProcess.StartInfo(plan.Exe, plan.Args, plan.Workdir, plan.Env);
         using var process = new System.Diagnostics.Process { StartInfo = startInfo, EnableRaisingEvents = true };
         job.Attach(process);
 
@@ -331,6 +334,7 @@ internal static class LauncherPrecompile
             string text = raw.TrimEnd();
             if (text.Length == 0)
                 return;
+            mirror?.Write(text);
             job.Log(text, "debug");
             lines += 1;
 
@@ -365,23 +369,17 @@ internal static class LauncherPrecompile
             progress?.Report(new PrecompileProgress(lastPercent, 0, 0, text));
         }
 
-        // 日志模式下 stdout/stderr 归子进程的控制台窗口，接 ReadLine 会抛"未重定向"。
-        if (!showConsole)
-        {
-            process.OutputDataReceived += (_, args) => OnLine(args.Data);
-            process.ErrorDataReceived += (_, args) => OnLine(args.Data);
-        }
+        // 日志模式把同一份输出也发给镜像窗口；重定向本身一直是开着的。
+        process.OutputDataReceived += (_, args) => OnLine(args.Data);
+        process.ErrorDataReceived += (_, args) => OnLine(args.Data);
 
         try
         {
             process.Start();
             // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
             try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
-            if (!showConsole)
-            {
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-            }
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
