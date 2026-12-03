@@ -1,0 +1,24 @@
+{
+  "builds": [
+    {
+      "id": "universal",
+      "label": {
+        "zh-CN": "通用构建",
+        "zh-TW": "通用建置",
+        "en": "Universal build",
+        "ja": "ユニバーサルビルド"
+      },
+      "gpuCompatibility": {
+        "vendors": [
+          "Nvidia",
+          "AMD"
+        ],
+        "architectures": [],
+        "models": []
+      },
+      "file": "darner.exe",
+      "fileName": "darner.exe",
+      "assetId": "darner-20261202_3-exe"
+    }
+  ]
+}
