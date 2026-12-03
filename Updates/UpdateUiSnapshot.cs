@@ -18,7 +18,11 @@ public sealed record UpdateUiSnapshot(
     double? Progress = null,
     bool IsWorking = false,
     bool CanInstall = false,
-    bool SourceConfigured = false)
+    bool SourceConfigured = false,
+    // Release 日志原文（markdown）。设置页按纯文本预览，弹窗按富文本渲染，两处共用一次抓取。
+    string? Notes = null,
+    // 用户点过「该版本不再提醒」时记下的版本号；面板据此显示「已忽略 + 仍然安装」。
+    string? SkippedTag = null)
 {
     public double? ProgressPercent => Progress is { } value && double.IsFinite(value)
         ? Math.Clamp(value, 0, 100)
