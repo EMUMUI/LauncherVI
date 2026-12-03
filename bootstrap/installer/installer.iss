@@ -126,19 +126,14 @@ begin
     Exit;
 
   logPath := ExpandConstant('{localappdata}\LauncherVI\prereq.log');
-  StatusLabel := '正在检查并补齐运行环境…';
-  try
-    Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--quiet', ExpandConstant('{app}'),
-         SW_HIDE, ewWaitUntilTerminated, resultCode);
-    if Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--check --quiet', ExpandConstant('{app}'),
-            SW_HIDE, ewWaitUntilTerminated, resultCode) and (resultCode = 0) then
-      Exit;
+  Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--quiet', ExpandConstant('{app}'),
+       SW_HIDE, ewWaitUntilTerminated, resultCode);
+  if Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--check --quiet', ExpandConstant('{app}'),
+          SW_HIDE, ewWaitUntilTerminated, resultCode) and (resultCode = 0) then
+    Exit;
 
-    if not WizardSilent then
-      MsgBox('运行环境没有补齐，启动器可能会提示缺少 Windows App Runtime。' + #13#10#13#10 +
-             '可以重新运行一次安装包，或手动安装后再启动。' + #13#10 +
-             '诊断日志：' + logPath, mbError, MB_OK);
-  finally
-    StatusLabel := '';
-  end;
+  if not WizardSilent then
+    MsgBox('运行环境没有补齐，启动器可能会提示缺少 Windows App Runtime。' + #13#10#13#10 +
+           '可以重新运行一次安装包，或手动安装后再启动。' + #13#10 +
+           '诊断日志：' + logPath, mbError, MB_OK);
 end;

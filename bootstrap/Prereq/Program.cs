@@ -23,18 +23,18 @@ internal static class Program
         "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.11/windowsdesktop-runtime-8.0.11-win-x64.exe";
 
     /// <summary>
-    /// 按优先级尝试的下载地址。
+    /// 按优先级尝试的下载地址，指向 1.8.260710 的运行库（2026-07-14，106,920,248 字节）。
     /// <para>
-    /// 第一个是直链：指向 2026-08-13 那版（106,925,880 字节），带得上 8000.946.1701.0 的
-    /// DDLM / Main。走 aka.ms 虽然也能拿到同一个，但它按地区/CDN 解析，实测
-    /// <c>/latest</c> 至今仍指向 7 月的 1.8.260710（装出来只有 8000.921.1539.0），
-    /// 所以直链优先、带版本区的短链兜底。
+    /// 为什么不去追更新的包：官方 WindowsAppRuntimeInstall 看到框架包已经是更高版本
+    /// （946 / 994）就直接跳过，Main 与 DDLM 留在 8000.921.1539.0 —— 于是「补了个寂寞，
+    /// 装完照样弹窗」。SDK 已降到 1.8.260710003，下限就是这份安装包能装上的 921，
+    /// 这条链才闭合。直链优先，<c>/latest</c> 兜底（它现在正好就指向这一版）。
     /// </para>
     /// </summary>
     private static readonly string[] AppRuntimeUrls =
     {
-        "https://download.microsoft.com/download/11c5f368-18ed-4bc7-9421-a876b9923460/WindowsAppRuntimeInstall-x64.exe",
-        "https://aka.ms/windowsappsdk/1.8/1.8.260804001/windowsappruntimeinstall-x64.exe",
+        "https://download.microsoft.com/download/712421b4-6f72-47fc-acb8-2ebf030b2260/WindowsAppRuntimeInstall-x64.exe",
+        "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe",
     };
 
     private const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
@@ -44,7 +44,7 @@ internal static class Program
     /// 这个数字来自 WinAppSDK 自己弹的那个窗（"MSIX package version &gt;= 8000.946.1701.0"），
     /// 低于它的机器一定会被 bootstrapper 拦下。
     /// </summary>
-    private static readonly Version AppRuntimeMinimum = new(8000, 946, 1701, 0);
+    private static readonly Version AppRuntimeMinimum = new(8000, 921, 1539, 0);
 
     private const int Connections = 4;
 
