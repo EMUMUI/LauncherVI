@@ -52,31 +52,8 @@
                         <NumberBox x:Name="JobsBox" Minimum="0" Maximum="128" SpinButtonPlacementMode="Compact"
                                    ValueChanged="Jobs_Changed" AutomationProperties.AutomationId="PrecompileJobs" />
                     </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="CacheCard" Style="{StaticResource PaneCardStyle}">
-                <StackPanel Spacing="9">
-                    <StackPanel Spacing="3">
-                        <TextBlock x:Name="CacheTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
-                        <TextBlock x:Name="CacheHint" Style="{StaticResource PaneHintStyle}" />
-                    </StackPanel>
-                    <StackPanel Spacing="4">
-                        <TextBlock x:Name="CacheModeLabel" Style="{StaticResource PaneHintStyle}" />
-                        <ComboBox x:Name="CacheModeSelector" HorizontalAlignment="Stretch" SelectionChanged="CacheMode_Changed"
-                                  AutomationProperties.AutomationId="PrecompileCacheMode" />
-                    </StackPanel>
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBox x:Name="CacheDirBox" PlaceholderText="%LOCALAPPDATA%\LauncherVI\cache"
-                                 XYFocusKeyboardNavigation="Disabled" LostFocus="CacheDir_LostFocus"
-                                 AutomationProperties.AutomationId="PrecompileCacheDir" />
-                        <Button x:Name="CacheBrowseButton" Grid.Column="1" MinHeight="34" Padding="12,6"
-                                Click="CacheBrowse_Click" AutomationProperties.AutomationId="PrecompileCacheBrowse" />
-                    </Grid>
-                    <TextBlock x:Name="CacheSizeValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas" />
-                    <ToggleSwitch x:Name="ClearToggle" Toggled="Clear_Toggled"
-                                  AutomationProperties.AutomationId="PrecompileClearOnVersionToggle" />
+                    <TextBlock x:Name="CacheLocationHint" Style="{StaticResource PaneHintStyle}"
+                               AutomationProperties.AutomationId="PrecompileCacheLocationHint" />
                 </StackPanel>
             </Border>
 
@@ -91,8 +68,6 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="RunButton" MinHeight="34" Padding="12,6" Click="Run_Click"
                                 AutomationProperties.AutomationId="PrecompileRunButton" />
-                        <Button x:Name="ClearButton" MinHeight="34" Padding="12,6" Click="Clear_Click"
-                                AutomationProperties.AutomationId="PrecompileClearButton" />
                     </StackPanel>
                     <ProgressBar x:Name="RunProgress" Minimum="0" Maximum="100" Visibility="Collapsed" Height="4" />
                     <TextBlock x:Name="RunStatus" Style="{StaticResource PaneHintStyle}" AutomationProperties.LiveSetting="Polite" />

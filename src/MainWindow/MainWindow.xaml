@@ -309,7 +309,12 @@
                         </Button.Resources>
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
                         <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <!-- 闪电 = 这一步包含着色器编译（部署/切换看开关，启动看缓存是否已编译完） -->
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <FontIcon x:Name="LaunchGlyph" Glyph="&#xE945;" FontSize="15" Visibility="Collapsed"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </StackPanel>
                             <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                             <ProgressBar x:Name="LaunchProgressBar" Height="3" MinHeight="2" MaxHeight="3" MinWidth="160"

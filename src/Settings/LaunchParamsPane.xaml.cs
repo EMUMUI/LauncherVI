@@ -24,6 +24,8 @@ public sealed partial class LaunchParamsPane : UserControl
 
     private Func<string, string> _loc = key => key;
     private bool _loading = true;
+    private LauncherText? _text;
+    private RepositoryCatalog? _optionCatalog;
 
     public LaunchParamsPane()
     {
@@ -33,7 +35,12 @@ public sealed partial class LaunchParamsPane : UserControl
 
     internal void ApplyLocalization(LauncherText text)
     {
+        _text = text;
         _loc = text.Get;
+        RepositoryOptionsTitle.Text = _loc("repositoryOptionsTitle");
+        RepositoryOptionsHint.Text = _loc("repositoryOptionsHint");
+        RepositoryOptionsButton.Content = _loc("repositoryOptionsEdit");
+        UpdateRepositoryOptionsState();
         PictureTitle.Text = _loc("launchParamsPictureTitle");
         PictureHint.Text = _loc("launchParamsPictureHint");
         ResLabel.Text = _loc("launchParamsResolution");
@@ -82,7 +89,8 @@ public sealed partial class LaunchParamsPane : UserControl
 
     internal Control[] FocusStops()
     {
-        Control[] stops = [ResSelector, DlssSelector, FramegenSelector, FpsBox, SeriesSToggle, SeriesSRetryToggle,
+        Control[] stops = [RepositoryOptionsButton, ResSelector, DlssSelector, FramegenSelector, FpsBox,
+            SeriesSToggle, SeriesSRetryToggle,
             SilentToggle, SilentDetectButton, SilentPickButton, SilentResetButton,
             NewSetName, NewSetValue, AddSetButton, ExtraArgsBox];
         return stops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible).ToArray();
@@ -90,6 +98,7 @@ public sealed partial class LaunchParamsPane : UserControl
 
     internal void Refresh()
     {
+        UpdateRepositoryOptionsState();
         var settings = LauncherRuntime.Settings;
         var parameters = settings.Params;
         _loading = true;
@@ -334,5 +343,60 @@ public sealed partial class LaunchParamsPane : UserControl
         storyboard.Children.Add(move);
         _entranceStoryboard = storyboard;
         storyboard.Begin();
+    }
+    // ---------------------------------------------------------------- 本仓库配置
+
+    /// <summary>没选仓库时整块禁用；选了就显示仓库与版本，编辑入口打开同一个配置弹窗。</summary>
+    internal void UpdateRepositoryOptionsState()
+    {
+        var settings = LauncherRuntime.Settings;
+        string repo = settings.Ui.SelectedRepo;
+        bool hasRepo = repo.Length > 0;
+        RepositoryOptionsButton.IsEnabled = hasRepo;
+        string version = settings.Ui.SelectedVersion;
+        RepositoryOptionsStatus.Text = hasRepo
+            ? (version.Length > 0 ? $"{repo} · {version}" : repo)
+            : _loc("repositoryOptionsNoRepo");
+    }
+
+    private async void RepositoryOptions_Click(object sender, RoutedEventArgs args)
+    {
+        var settings = LauncherRuntime.Settings;
+        string repo = settings.Ui.SelectedRepo;
+        if (repo.Length == 0 || _text is null || XamlRoot is not { } root)
+            return;
+
+        try
+        {
+            _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
+                .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          or TaskCanceledException or UnauthorizedAccessException)
+        {
+            RepositoryOptionsStatus.Text = _loc("repositoryOptionsUnavailable");
+            return;
+        }
+
+        var record = _optionCatalog.Find(repo);
+        var version = record?.Versions.FirstOrDefault(item =>
+                          string.Equals(item.Name, settings.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase))
+                      ?? record?.Versions.FirstOrDefault();
+        if (version is null)
+        {
+            RepositoryOptionsStatus.Text = _loc("repositoryOptionsUnavailable");
+            return;
+        }
+
+        var optionsTheme = LauncherDialogTheme.FromBrushes(
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneCardBrush"],
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneLineBrush"],
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneMutedBrush"],
+                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneAccentBrush"],
+                LauncherDialogTheme.RoundedFromResources());
+        if (await RepositoryOptionDialog.ShowAsync(root, repo, version, _text, optionsTheme).ConfigureAwait(true))
+            UpdateRepositoryOptionsState();
     }
 }

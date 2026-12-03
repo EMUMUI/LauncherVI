@@ -79,16 +79,50 @@
                         <TextBlock x:Name="StorageTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
                         <TextBlock x:Name="StorageHint" Style="{StaticResource PaneHintStyle}" />
                     </StackPanel>
+                    <TextBlock x:Name="RepoDirLabel" Style="{StaticResource PaneHintStyle}" />
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <TextBox x:Name="PortsDirBox" AutomationProperties.AutomationId="GameDirectoryPortsBox"
-                                 PlaceholderText="%LOCALAPPDATA%\LauncherVI\ports" XYFocusKeyboardNavigation="Disabled"
-                                 LostFocus="PortsDirBox_LostFocus" />
+                                 XYFocusKeyboardNavigation="Disabled" LostFocus="PortsDirBox_LostFocus" />
                         <Button x:Name="PortsBrowseButton" Grid.Column="1" MinHeight="34" Padding="12,6"
                                 Click="PortsBrowse_Click" AutomationProperties.AutomationId="GameDirectoryPortsBrowseButton" />
                     </Grid>
-                    <TextBlock x:Name="DataDirValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas"
-                               IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ShaderDirLabel" Style="{StaticResource PaneHintStyle}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ShaderDirBox" AutomationProperties.AutomationId="GameDirectoryShaderBox"
+                                 XYFocusKeyboardNavigation="Disabled" LostFocus="ShaderDirBox_LostFocus" />
+                        <Button x:Name="ShaderBrowseButton" Grid.Column="1" MinHeight="34" Padding="12,6"
+                                Click="ShaderBrowse_Click" AutomationProperties.AutomationId="GameDirectoryShaderBrowseButton" />
+                    </Grid>
+
+                    <!-- 着色器缓存：模式 / 占用 / 清理策略都归这里，预编译页不再重复一套。 -->
+                    <TextBlock x:Name="CacheModeLabel" Style="{StaticResource PaneHintStyle}" />
+                    <ComboBox x:Name="CacheModeSelector" HorizontalAlignment="Stretch"
+                              SelectionChanged="CacheMode_Changed"
+                              AutomationProperties.AutomationId="GameDirectoryCacheMode" />
+                    <TextBlock x:Name="CacheHint" Style="{StaticResource PaneHintStyle}" />
+                    <TextBlock x:Name="CacheSizeValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas" />
+                    <ToggleSwitch x:Name="ClearOnVersionToggle" Toggled="ClearOnVersion_Toggled"
+                                  AutomationProperties.AutomationId="GameDirectoryClearOnVersionToggle" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="ClearCacheButton" MinHeight="34" Padding="12,6" Click="ClearCache_Click"
+                                AutomationProperties.AutomationId="GameDirectoryClearCacheButton" />
+                        <TextBlock x:Name="CacheStatus" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <TextBlock x:Name="DataDirLabel" Style="{StaticResource PaneHintStyle}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBox x:Name="DataDirBox" AutomationProperties.AutomationId="GameDirectoryDataDirBox"
+                                 XYFocusKeyboardNavigation="Disabled" />
+                        <Button x:Name="DataDirBrowseButton" Grid.Column="1" MinHeight="34" Padding="12,6"
+                                Click="DataDirBrowse_Click" AutomationProperties.AutomationId="GameDirectoryDataDirBrowseButton" />
+                    </Grid>
+                    <Button x:Name="DataDirApplyButton" MinHeight="34" Padding="12,6" Click="DataDirApply_Click"
+                            AutomationProperties.AutomationId="GameDirectoryDataDirApplyButton" />
+                    <TextBlock x:Name="DataDirHint" Style="{StaticResource PaneHintStyle}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
                     <Button x:Name="OpenDataButton" MinHeight="34" Padding="12,6" Click="OpenData_Click"
                             AutomationProperties.AutomationId="GameDirectoryOpenDataButton" />
                 </StackPanel>

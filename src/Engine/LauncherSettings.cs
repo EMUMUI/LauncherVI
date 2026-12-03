@@ -79,13 +79,20 @@ internal sealed class LaunchParamsSettings
 
 internal sealed class PrecompileSettings
 {
-    public bool OnLaunch { get; set; }
-    public string CacheMode { get; set; } = "shared";
+    public bool OnLaunch { get; set; } = true;
+    public string CacheMode { get; set; } = "perPort";
+    /// <summary>旧字段：曾被当成第二套缓存目录，读取时并入 ShaderRoot 后清空。</summary>
     public string CacheDir { get; set; } = string.Empty;
     public int Jobs { get; set; }
     public string Mode { get; set; } = "auto";
     public List<string> ExtraArgs { get; set; } = [];
     public bool ClearOnVersionChange { get; set; } = true;
+
+    /// <summary>默认值迁移标记：升到"预编译默认开启"之后置 1，老配置只迁一次。</summary>
+    public int DefaultsVersion { get; set; }
+
+    /// <summary>着色器已经编译完成的标记：仓库 → "版本|UTC 时间"。启动按钮的小闪电看这里。</summary>
+    public Dictionary<string, string> Compiled { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class BuildSettings
@@ -135,6 +142,17 @@ internal sealed class CloudSettings
 internal sealed class UiSettings
 {
     public string SelectedRepo { get; set; } = string.Empty;
+
+    /// <summary>上次在仓库面板里选中的构建日期（版本名，例如 <c>20261203_1</c>）。</summary>
+    public string SelectedVersion { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 每个仓库一份启动配置：仓库 → (version.json 的 settings key → 用户选的值)。
+    /// 键名与版本契约里的 <c>settings[].key</c> 一致；没有覆盖的项用契约默认值。
+    /// </summary>
+    public Dictionary<string, Dictionary<string, string>> LaunchProfiles { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public double Scale { get; set; } = 1;
 }
 
@@ -187,6 +205,12 @@ internal sealed class UpdateSettings
     public bool AutoCheck { get; set; } = true;
     public int IntervalMinutes { get; set; } = 60;
     public bool AutoApply { get; set; }
+
+    /// <summary>用户点了「稍后」的版本号；同一版本不再自动弹窗，设置页手动检查仍能看到。</summary>
+    public string SkippedTag { get; set; } = string.Empty;
+
+    /// <summary>更新日志从哪个 GitHub 仓库取；默认是启动器自己的发布仓库。</summary>
+    public string NotesRepo { get; set; } = "YunxiRamito/LauncherVI";
     public string LastCheckAt { get; set; } = string.Empty;
     public UpdateCheckResult? LastResult { get; set; }
 }
@@ -222,6 +246,7 @@ internal sealed class LauncherSettings
     public string GameDir { get; set; } = string.Empty;
     public string GameExe { get; set; } = string.Empty;
     public string DeployRoot { get; set; } = string.Empty;
+    public string ShaderRoot { get; set; } = string.Empty;
 
     public LaunchParamsSettings Params { get; set; } = new();
     public PrecompileSettings Precompile { get; set; } = new();
@@ -237,11 +262,91 @@ internal sealed class LauncherSettings
     public Dictionary<string, string> SeenVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public LaunchStats Stats { get; set; } = new();
 
+    // 仓库位置：留空时默认放在游戏位置下的 repo 子目录；每个项目、每个版本再各自建子目录。
     [JsonIgnore]
-    internal string EffectivePortsDir => string.IsNullOrWhiteSpace(DeployRoot) ? LauncherPaths.DefaultPortsDir : DeployRoot;
+    internal string EffectivePortsDir => !string.IsNullOrWhiteSpace(DeployRoot)
+        ? DeployRoot
+        : !string.IsNullOrWhiteSpace(GameDir) ? Path.Combine(GameDir, "repo") : LauncherPaths.DefaultPortsDir;
 
+    // 着色器位置：留空时默认放在游戏位置下的 cache 子目录。
     [JsonIgnore]
-    internal string EffectiveCacheDir => string.IsNullOrWhiteSpace(Precompile.CacheDir) ? LauncherPaths.CacheDir : Precompile.CacheDir;
+    internal string EffectiveShaderDir => !string.IsNullOrWhiteSpace(ShaderRoot)
+        ? ShaderRoot
+        : !string.IsNullOrWhiteSpace(GameDir) ? Path.Combine(GameDir, "cache") : LauncherPaths.CacheDir;
+
+    /// <summary>某个项目某个版本的仓库子目录（下载与安装都写在这里）。</summary>
+    internal string RepoDirFor(string repo, string version, string buildId) =>
+        Path.Combine(EffectivePortsDir, LauncherPaths.RepoSegment(repo), version, buildId);
+
+    /// <summary>某个项目某个版本的着色器子目录。</summary>
+    internal string ShaderDirFor(string repo, string version) =>
+        Path.Combine(EffectiveShaderDir, LauncherPaths.RepoSegment(repo), version);
+
+    /// <summary>某个仓库的启动配置；没存过就返回空表，全部走 version.json 的默认值。</summary>
+    internal IReadOnlyDictionary<string, string> LaunchProfileFor(string repo) =>
+        repo.Length > 0 && Ui.LaunchProfiles.TryGetValue(repo, out var profile)
+            ? profile
+            : EmptyLaunchProfile;
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyLaunchProfile =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>这个仓库是否已经选过配置（首次启动前要弹窗让人选）。</summary>
+    internal bool HasLaunchProfile(string repo) =>
+        repo.Length > 0 && Ui.LaunchProfiles.TryGetValue(repo, out var profile) && profile.Count > 0;
+
+    internal void SaveLaunchProfile(string repo, IReadOnlyDictionary<string, string> values)
+    {
+        if (repo.Length == 0)
+            return;
+        var cleaned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in values)
+        {
+            if (entry.Key.Length > 0 && !string.IsNullOrWhiteSpace(entry.Value))
+                cleaned[entry.Key] = entry.Value;
+        }
+        if (cleaned.Count == 0)
+            Ui.LaunchProfiles.Remove(repo);
+        else
+            Ui.LaunchProfiles[repo] = cleaned;
+    }
+
+    internal void ClearLaunchProfile(string repo)
+    {
+        if (repo.Length > 0)
+            Ui.LaunchProfiles.Remove(repo);
+    }
+
+    /// <summary>这个仓库的这个版本，着色器是不是已经完整编译过（启动按钮的小闪电看它）。</summary>
+    internal bool IsShaderCompiled(string repo, string version) =>
+        repo.Length > 0 && version.Length > 0
+        && Precompile.Compiled.TryGetValue(repo, out string? marked)
+        && marked.StartsWith(version + "|", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>预编译成功时打标，供启动按钮与后续启动判断。</summary>
+    internal void MarkShaderCompiled(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return;
+        Precompile.Compiled[repo] = $"{version}|{DateTime.UtcNow:o}";
+    }
+
+    /// <summary>切换版本 / 卸载后抹掉标记，避免旧标记冒充新版本的编译结果。</summary>
+    internal void ForgetShaderCompiled(string repo, string version = "")
+    {
+        if (repo.Length == 0)
+            return;
+        if (version.Length == 0)
+        {
+            Precompile.Compiled.Remove(repo);
+            return;
+        }
+        if (IsShaderCompiled(repo, version))
+            Precompile.Compiled.Remove(repo);
+    }
+
+
+    // 旧的 EffectiveCacheDir 已删除：预编译缓存与「着色器位置」合并成同一份设置（EffectiveShaderDir）。
 
     internal InstalledPort? FindInstalled(string? repo)
     {
@@ -268,6 +373,7 @@ internal sealed class LauncherSettings
         GameDir = Clean(GameDir);
         GameExe = Clean(GameExe);
         DeployRoot = Clean(DeployRoot);
+        ShaderRoot = Clean(ShaderRoot);
 
         Params ??= new LaunchParamsSettings();
         // These are the shared defaults only. Each port declares its own accepted values
@@ -298,13 +404,33 @@ internal sealed class LauncherSettings
         Params.ExtraArgs = (Params.ExtraArgs ?? []).Where(arg => !string.IsNullOrWhiteSpace(arg)).Take(64).ToList();
 
         Precompile ??= new PrecompileSettings();
-        Precompile.CacheMode = Precompile.CacheMode is "shared" or "perPort" ? Precompile.CacheMode : "shared";
-        Precompile.CacheDir = Clean(Precompile.CacheDir);
+        Precompile.CacheMode = Precompile.CacheMode is "shared" or "perPort" ? Precompile.CacheMode : "perPort";
+        // 旧版的预编译缓存目录是第二套设置；合并进「目录 → 着色器位置」后，
+        // 着色器位置为空就沿用旧值，然后把旧字段清掉，之后只写 ShaderRoot。
+        string legacyCacheDir = Clean(Precompile.CacheDir);
+        if (legacyCacheDir.Length > 0)
+        {
+            if (string.IsNullOrWhiteSpace(ShaderRoot))
+                ShaderRoot = legacyCacheDir;
+            Precompile.CacheDir = string.Empty;
+        }
         Precompile.Jobs = Math.Clamp(Precompile.Jobs, 0, 256);
         Precompile.Mode = LauncherOptionSets.PrecompileModeValues.Contains(Precompile.Mode, StringComparer.Ordinal)
             ? Precompile.Mode
             : "auto";
         Precompile.ExtraArgs = (Precompile.ExtraArgs ?? []).Where(arg => !string.IsNullOrWhiteSpace(arg)).Take(64).ToList();
+        // 老配置里预编译是默认关闭的；只迁一次，之后用户自己的开关说了算。
+        if (Precompile.DefaultsVersion < 1)
+        {
+            Precompile.OnLaunch = true;
+            Precompile.DefaultsVersion = 1;
+        }
+        Precompile.Compiled ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Precompile.Compiled.ToArray())
+        {
+            if (string.IsNullOrWhiteSpace(entry.Value))
+                Precompile.Compiled.Remove(entry.Key);
+        }
 
         Build ??= new BuildSettings();
         Build.SourceMode = Build.SourceMode is "auto" or "git" or "zip" ? Build.SourceMode : "auto";
@@ -318,6 +444,29 @@ internal sealed class LauncherSettings
 
         Ui ??= new UiSettings();
         Ui.SelectedRepo = Clean(Ui.SelectedRepo);
+        Ui.SelectedVersion = Clean(Ui.SelectedVersion);
+        // 启动配置：仓库键与设置键都做一次清洗，空值/空仓库整条丢掉。
+        Ui.LaunchProfiles ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in Ui.LaunchProfiles.ToArray())
+        {
+            string repoKey = Clean(profile.Key);
+            if (repoKey.Length == 0 || profile.Value is null || profile.Value.Count == 0)
+            {
+                Ui.LaunchProfiles.Remove(profile.Key);
+                continue;
+            }
+            var cleaned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in profile.Value.Take(64))
+            {
+                string key = Clean(entry.Key);
+                string value = Clean(entry.Value);
+                if (key.Length > 0 && value.Length > 0)
+                    cleaned[key] = value;
+            }
+            Ui.LaunchProfiles.Remove(profile.Key);
+            if (cleaned.Count > 0)
+                Ui.LaunchProfiles[repoKey] = cleaned;
+        }
         // 旧的 themeMode / themeAccent（壁纸取色）已随壁纸功能删除；旧文件里的键会被忽略。
         Ui.Scale = double.IsFinite(Ui.Scale) ? Math.Clamp(Ui.Scale, 0.8, 1.25) : 1;
 
@@ -334,6 +483,8 @@ internal sealed class LauncherSettings
         Updates ??= new UpdateSettings();
         Updates.IntervalMinutes = Math.Clamp(Updates.IntervalMinutes, 5, 1440);
         Updates.LastCheckAt = Clean(Updates.LastCheckAt);
+        Updates.SkippedTag = Clean(Updates.SkippedTag);
+        Updates.NotesRepo = GithubApi.IsValidRepo(Updates.NotesRepo) ? Updates.NotesRepo : "YunxiRamito/LauncherVI";
 
         Saves ??= new SaveSettings();
         Saves.Dir = Clean(Saves.Dir);

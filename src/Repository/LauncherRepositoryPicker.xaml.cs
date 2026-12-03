@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 
@@ -38,8 +39,28 @@ public sealed partial class LauncherRepositoryPicker : UserControl
     internal void AttachPanel(LauncherRepositoryPickerPanel panel)
     {
         _panel = panel;
-        panel.Dismissed += (_, _) => Focus(FocusState.Programmatic);
+        panel.OwnerFocusTarget = PickerButton;
+        panel.Dismissed += (_, _) => RestoreButtonFocus();
         panel.RepositoryChosen += (_, _) => NotifySelectionChanged();
+    }
+
+    /// <summary>
+    /// 面板关闭时，里面被销毁的列表项会把焦点丢给窗口根节点（UIA 上是一个匿名 Pane），
+    /// 那时回车、空格都没人接，面板就再也打不开了。排到布局之后再收回按钮上。
+    /// </summary>
+    private void RestoreButtonFocus()
+    {
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                // 关面板之后又被设置面板之类抢走了焦点，就别再抢回来。
+                if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is Control focused
+                    && !ReferenceEquals(focused, PickerButton))
+                    return;
+                PickerButton.Focus(FocusState.Programmatic);
+            }))
+        {
+            PickerButton.Focus(FocusState.Programmatic);
+        }
     }
 
     internal static Microsoft.UI.Xaml.Media.ImageSource? LoadIcon(string path) =>

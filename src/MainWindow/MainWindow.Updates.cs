@@ -1,3 +1,6 @@
+using System.Globalization;
+using Microsoft.UI.Xaml.Media;
+using LauncherVI.Engine;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +9,8 @@ using System.Security;
 using System.Security.Cryptography;
 using System.Text.Json;
 using LauncherVI.Updates;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace LauncherVI;
 
@@ -15,10 +20,15 @@ public sealed partial class MainWindow
     private UpdateRelease? _availableUpdate;
     private string? _verifiedUpdatePackage;
     private CancellationTokenSource? _updateAction;
+    private bool _updateDialogOpen;
 
     private void InitializeUpdateSupport()
     {
         _ = ReclaimPreviousUpdateFilesAsync(_lifetime.Token);
+#if DEBUG
+        // 只有 Debug 构建才有这个演示入口（见 MainWindow.UpdateDemo.cs）。
+        _ = RunUpdateDialogDemoIfRequestedAsync();
+#endif
         try
         {
             if (!UpdateTrustConfiguration.Compiled.IsConfigured)
@@ -29,11 +39,28 @@ public sealed partial class MainWindow
 
             _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
+            if (LauncherRuntime.Settings.Updates.AutoCheck)
+                _ = ScheduleStartupUpdateCheckAsync();
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
         {
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed));
         }
+    }
+
+    /// <summary>
+    /// 启动后延迟几秒静默检查一次：失败不打扰用户，只有在真的发现新版本（且没被「稍后」忽略）时才弹窗。
+    /// </summary>
+    private async Task ScheduleStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), _lifetime.Token).ConfigureAwait(true);
+            if (_closed || _updateAction is not null)
+                return;
+            await CheckForUpdatesAsync(interactive: false).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
     private static async Task ReclaimPreviousUpdateFilesAsync(CancellationToken cancellationToken)
@@ -56,17 +83,26 @@ public sealed partial class MainWindow
         _updateFeed = null;
     }
 
-    private async void UpdateCheckRequested(object? sender, EventArgs args)
+    private async void UpdateCheckRequested(object? sender, EventArgs args) =>
+        await CheckForUpdatesAsync(interactive: true).ConfigureAwait(true);
+
+    /// <summary>
+    /// 检查更新。手动（设置页按钮）会把失败原因说清楚；静默检查只在发现新版本时弹窗。
+    /// 被「稍后」忽略的版本不会在静默检查里弹，但手动检查仍然弹。
+    /// </summary>
+    private async Task CheckForUpdatesAsync(bool interactive)
     {
         if (_closed || _updateAction is not null)
             return;
 
         if (_updateFeed is null || !UpdateTrustConfiguration.Compiled.IsConfigured)
         {
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
+            if (interactive)
+                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
             return;
         }
 
+        string? previousSkip = LauncherRuntime.Settings.Updates.SkippedTag;
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _updateAction = action;
         _availableUpdate = null;
@@ -88,7 +124,10 @@ public sealed partial class MainWindow
             }
 
             resultActivity = UpdateUiActivity.Available;
-            ShowLauncherNotice(_text.Get("updateAvailable"), string.Format(_text.Get("updateAvailableFormat"), release.Version));
+            bool skipped = !interactive
+                           && string.Equals(previousSkip, release.Version, StringComparison.OrdinalIgnoreCase);
+            if (!skipped)
+                await ShowUpdateDialogAsync(release.Version, action).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
         {
@@ -96,7 +135,7 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
             or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException)
         {
-            if (!_closed)
+            if (!_closed && interactive)
             {
                 resultActivity = UpdateUiActivity.Failed;
                 ShowLauncherNotice(_text.Get("updates"), _text.Get("updateFailed"));
@@ -115,14 +154,243 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// 发现新版本时的弹窗：标题带版本号，正文是可滚动的更新日志，
+    /// 「立即安装」走现有下载 + 校验 + helper 流程，「稍后」把这个版本记进 SkippedTag。
+    /// </summary>
+    /// <summary>
+    /// 发现新版本时的弹窗：大标题「更新」，第二行「当前版本 → 新版本」，
+    /// 第三行只读富文本（Markdown 渲染，可滚动翻页），下面是
+    /// 「立即安装 / 稍后 / 该版本不再提醒」。只有「该版本不再提醒」会写 SkippedTag。
+    /// </summary>
+    /// <summary>
+    /// 发现新版本时的弹窗：大标题「更新」，第二行「当前版本 → 新版本」，
+    /// 第三行只读富文本（Markdown 渲染，可滚动翻页），下面是
+    /// 「立即安装 / 稍后 / 该版本不再提醒」。
+    /// 点「立即安装」后弹窗不关闭：正文盖一层进度遮罩，主按钮变成「(33%) 正在下载」，
+    /// 右侧只剩一个小的「取消」；取消后停止下载并恢复三个按钮。
+    /// </summary>
+    private async Task ShowUpdateDialogAsync(string version, CancellationTokenSource action, string? notesOverride = null)
+    {
+        if (_closed || _updateDialogOpen || Root.XamlRoot is not { } xamlRoot)
+            return;
+
+        string notes = notesOverride ?? await FetchUpdateNotesAsync(version, action.Token).ConfigureAwait(true);
+        if (_closed || action.IsCancellationRequested)
+            return;
+
+        var theme = LauncherDialogTheme.FromPalette(_palette,
+            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+
+        var versionLine = new TextBlock
+        {
+            Text = string.Format(CultureInfo.CurrentCulture, _text.Get("updateDialogVersionsFormat"),
+                LauncherBuildInfo.DisplayVersion, version),
+            FontSize = 13,
+            Margin = new Thickness(0, 0, 0, 8),
+            Foreground = new SolidColorBrush(theme.Muted),
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        ScrollViewer body = LauncherDialog.Scroll(
+            LauncherDialog.Text(LauncherMarkdown.ToPlainText(notes), theme), maxHeight: 320);
+
+        var progressText = new TextBlock
+        {
+            Text = string.Empty,
+            FontSize = 13,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = new SolidColorBrush(theme.Text),
+        };
+        var progressBar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = true, Width = 220 };
+        var progressStack = new StackPanel
+        {
+            Spacing = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        progressStack.Children.Add(progressText);
+        progressStack.Children.Add(progressBar);
+
+        // 遮罩盖在日志正文上：半透明同色底 + 居中的进度，下载期间正文不再可读。
+        var overlay = new Grid
+        {
+            Background = new SolidColorBrush(theme.Surface) { Opacity = 0.92 },
+            Visibility = Visibility.Collapsed,
+        };
+        overlay.Children.Add(progressStack);
+
+        var host = new Grid();
+        host.Children.Add(body);
+        host.Children.Add(overlay);
+
+        var content = new StackPanel { Spacing = 4 };
+        content.Children.Add(versionLine);
+        content.Children.Add(host);
+
+        var dialog = LauncherDialog.Create(xamlRoot, theme, _text.Get("updateDialogHeading"), content,
+            primaryButtonText: _text.Get("updateDialogInstall"),
+            secondaryButtonText: _text.Get("updateDialogLater"),
+            closeButtonText: _text.Get("updateDialogIgnore"),
+            defaultButton: ContentDialogButton.Primary);
+
+
+        CancellationTokenSource? download = null;
+        bool installing = false;
+
+        void ShowIdleState()
+        {
+            installing = false;
+            overlay.Visibility = Visibility.Collapsed;
+            progressBar.IsIndeterminate = true;
+            progressText.Text = string.Empty;
+            dialog.PrimaryButtonText = _text.Get("updateDialogInstall");
+            dialog.SecondaryButtonText = _text.Get("updateDialogLater");
+            dialog.CloseButtonText = _text.Get("updateDialogIgnore");
+            dialog.IsPrimaryButtonEnabled = true;
+            dialog.IsSecondaryButtonEnabled = true;
+        }
+
+        async Task StartDownloadAsync()
+        {
+            if (installing || _availableUpdate is not { } release)
+                return;
+
+            installing = true;
+            download = CancellationTokenSource.CreateLinkedTokenSource(action.Token);
+            overlay.Visibility = Visibility.Visible;
+            progressBar.IsIndeterminate = true;
+            progressText.Text = string.Format(CultureInfo.CurrentCulture,
+                _text.Get("updateDialogDownloadingFormat"), 0);
+            dialog.PrimaryButtonText = string.Format(CultureInfo.CurrentCulture,
+                _text.Get("updateDialogDownloadingFormat"), 0);
+            dialog.SecondaryButtonText = string.Empty;
+            dialog.CloseButtonText = _text.Get("updateDialogCancel");
+            dialog.IsPrimaryButtonEnabled = false;
+            dialog.IsSecondaryButtonEnabled = false;
+
+            void Report(double percent)
+            {
+                int whole = (int)Math.Clamp(percent, 0, 100);
+                string caption = string.Format(CultureInfo.CurrentCulture,
+                    _text.Get("updateDialogDownloadingFormat"), whole);
+                progressBar.IsIndeterminate = false;
+                progressBar.Value = whole;
+                progressText.Text = caption;
+                dialog.PrimaryButtonText = caption;
+            }
+
+            try
+            {
+                using var feed = CreateUpdateOperationClient();
+                _verifiedUpdatePackage = await feed.DownloadVerifiedAsync(release, UpdateStagingDirectory(),
+                    download.Token, (received, total) =>
+                    {
+                        if (total > 0)
+                            Report(received * 100d / total);
+                    }).ConfigureAwait(true);
+                if (_closed)
+                    return;
+
+                progressText.Text = _text.Get("updateDialogStartingHelper");
+                await UpdateHelperLauncher.LaunchAsync(release, _verifiedUpdatePackage,
+                    LauncherBuildInfo.Version, download.Token).ConfigureAwait(true);
+                download.Dispose();
+                download = null;
+                _updateAction = null;
+                dialog.Hide();
+                Close();
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                // 用户点了取消：回到三个按钮，弹窗不关。
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
+                or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
+                or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
+            {
+                LauncherLog.Write("update", $"更新下载失败：{error.Message}");
+                ShowLauncherNotice(_text.Get("updates"), _text.Get("updateFailed") + "\n" + error.Message);
+            }
+            finally
+            {
+                download?.Dispose();
+                download = null;
+                ShowIdleState();
+            }
+        }
+
+        dialog.PrimaryButtonClick += async (sender, args) =>
+        {
+            if (!installing)
+            {
+                args.Cancel = true;
+                await StartDownloadAsync();
+            }
+        };
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            if (installing)
+                args.Cancel = true;
+        };
+        dialog.CloseButtonClick += (_, args) =>
+        {
+            if (installing)
+            {
+                args.Cancel = true;
+                download?.Cancel();
+                return;
+            }
+            LauncherRuntime.Settings.Updates.SkippedTag = version;
+            LauncherRuntime.Save();
+        };
+
+        _updateDialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception error) when (error is InvalidOperationException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("update", $"更新弹窗失败：{error.Message}");
+            return;
+        }
+        finally
+        {
+            _updateDialogOpen = false;
+            download?.Dispose();
+            download = null;
+            LaunchButton.Focus(FocusState.Keyboard);
+        }
+
+        if (result == ContentDialogResult.Primary)
+            LauncherRuntime.Settings.Updates.SkippedTag = string.Empty;
+    }
+
+
+    private async Task<string> FetchUpdateNotesAsync(string version, CancellationToken cancellation)
+    {
+        string repo = LauncherRuntime.Settings.Updates.NotesRepo;
+        string? notes = await UpdateNotesClient.FetchAsync(version, repo, cancellation).ConfigureAwait(true);
+        return string.IsNullOrWhiteSpace(notes) ? _text.Get("updateDialogNotesUnavailable") : notes;
+    }
+
     private async void UpdateInstallRequested(object? sender, EventArgs args)
     {
         if (_closed || _updateAction is not null || _updateFeed is null || _availableUpdate is null)
             return;
+        await InstallReleaseAsync(_availableUpdate).ConfigureAwait(true);
+    }
+
+    private async Task InstallReleaseAsync(UpdateRelease release)
+    {
+        if (_closed || _updateAction is not null || _updateFeed is null)
+            return;
 
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _updateAction = action;
-        UpdateRelease release = _availableUpdate;
         bool installFailed = false;
         PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
             IsWorking: true, SourceConfigured: true));
@@ -163,7 +431,8 @@ public sealed partial class MainWindow
                 installFailed = true;
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed, release.Version,
                     CanInstall: true, SourceConfigured: true));
-                ShowLauncherNotice(_text.Get("updates"), _text.Get("updateFailed"));
+                await ShowErrorDialogAsync(_text.Get("updates"), _text.Get("updateFailed") + "\n" + error.Message)
+                    .ConfigureAwait(true);
             }
         }
         finally
@@ -181,6 +450,7 @@ public sealed partial class MainWindow
 
     private static UpdateFeedClient CreateUpdateOperationClient() =>
         new(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download));
+
     private static string UpdateStagingDirectory()
     {
         string? configured = Environment.GetEnvironmentVariable("LAUNCHER_UPDATE_DATA_DIR");

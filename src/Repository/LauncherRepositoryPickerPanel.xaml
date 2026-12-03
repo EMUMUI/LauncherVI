@@ -2,22 +2,48 @@
     x:Class="LauncherVI.LauncherRepositoryPickerPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LauncherVI"
     IsTabStop="False" Visibility="Collapsed">
     <UserControl.Resources>
-        <!-- 默认全透明，实际颜色由 ApplyPalette 从外壳调色板写入；
-             这里不再写死浅色色值，暗色主题下不会冒出白底。 -->
+        <!-- 默认全透明，真实颜色由 ApplyPalette 写进来。这里刻意用"就地改 Color"的方式，
+             而不是替换资源：{StaticResource} 只在模板加载时解析一次，换掉字典不会重画已赋值的属性。 -->
         <SolidColorBrush x:Key="PanelSurfaceBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelLineBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelTextBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelMutedBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelAccentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelAccentSoftBrush" Color="Transparent" />
+
+        <Style x:Key="PickerItemTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource PanelTextBrush}" />
+        </Style>
+        <Style x:Key="PickerItemSummary" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource PanelMutedBrush}" />
+        </Style>
+        <Style x:Key="PickerItemStatus" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+        </Style>
+        <Style x:Key="PickerItemBrand" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="Foreground" Value="{StaticResource PanelAccentBrush}" />
+        </Style>
+        <Style x:Key="PickerItemIcon" TargetType="FontIcon">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource PanelAccentBrush}" />
+        </Style>
     </UserControl.Resources>
 
     <Grid>
-        <!-- 遮罩是刻意的中性半透明黑，不随主题走。
-             Opacity 初始为 0：打开时由 Storyboard 淡入到 TargetScrimOpacity，
-             关闭时淡出，避免面板出现/消失时背景“啪”一下变暗。 -->
+        <!-- 遮罩是刻意的中性半透明黑，不随主题走；不透明度由打开/关闭动画驱动。 -->
         <Rectangle x:Name="Scrim" Fill="Black" Opacity="0" Tapped="Scrim_Tapped" />
 
         <Border x:Name="Sheet" Width="420" MaxHeight="468"
@@ -25,8 +51,6 @@
                 Background="{StaticResource PanelSurfaceBrush}"
                 BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1" CornerRadius="10"
                 RenderTransformOrigin="0.5,1">
-            <!-- 缩放锚在底部中点：打开时从略小放大，视觉上是“从按钮处展开”；
-                 平移紧随其后，两者同属一个 TransformGroup 才能同时动画。 -->
             <Border.RenderTransform>
                 <TransformGroup>
                     <ScaleTransform x:Name="SheetScale" ScaleX="1" ScaleY="1" />
@@ -41,43 +65,135 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- 占位符（PlaceholderTextContentPresenter）与输入文字（ContentElement）在模板里
-                     共用 Padding，但占位符那层是 ContentControl，会再叠加一次 ContentAlignment，
-                     所以只设 ContentAlignment 会让两者左右错开。用 MinHeight + 对称 Padding，
-                     并把水平对齐交给 Padding 统一控制，两者才会落在同一基线、同一左边界。 -->
-                <TextBox x:Name="SearchBox" FontSize="12" MinHeight="34" Padding="10,7,10,7"
-                         BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
-                         CornerRadius="7" Background="{StaticResource PanelSurfaceBrush}"
-                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
-                         TextAlignment="Left" VerticalAlignment="Center"
-                         TextChanged="SearchBox_TextChanged"
-                         AutomationProperties.AutomationId="RepositorySearchBox" />
+                <!-- 面包屑：只在构建日期页出现。它同时是鼠标用户的返回入口，
+                     键盘走 ← / Backspace / Esc。 -->
+                <Button x:Name="BackButton" Visibility="Collapsed" Click="BackButton_Click"
+                        HorizontalAlignment="Left" MinHeight="22" Padding="2,0,10,0"
+                        Background="Transparent" BorderThickness="0"
+                        AutomationProperties.AutomationId="RepositoryPickerBack">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE72B;" FontSize="10"
+                                  Foreground="{StaticResource PanelMutedBrush}" />
+                        <TextBlock x:Name="BackLabel" FontSize="11" MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource PanelMutedBrush}" />
+                    </StackPanel>
+                </Button>
 
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock x:Name="BrandFilterLabel" FontSize="10" VerticalAlignment="Center"
-                               Foreground="{StaticResource PanelMutedBrush}"
-                               TextTrimming="CharacterEllipsis" MaxLines="1" />
-                    <StackPanel x:Name="BrandFilterPanel" Orientation="Horizontal" Spacing="5"
-                                AutomationProperties.AutomationId="RepositoryBrandFilters" />
-                </StackPanel>
-
-                <ScrollViewer x:Name="ListScroller" Grid.Row="2" MaxHeight="322" MinHeight="150"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollMode="Enabled" IsTabStop="False" Padding="0,0,4,0">
-                    <StackPanel x:Name="RowsPanel" Spacing="3" IsTabStop="False" />
-                </ScrollViewer>
-
-                <Grid x:Name="FooterPanel" Grid.Row="3" Margin="2,0,2,0" ColumnSpacing="8">
+                <!-- 分类与搜索同一行：左边是显卡分类下拉，右边是搜索图标；
+                     点图标后搜索框在原位向左展开，盖住分类下拉。 -->
+                <Grid Grid.Row="1" ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="SummaryText" FontSize="10" Foreground="{StaticResource PanelMutedBrush}"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                    <TextBlock x:Name="UpdatedText" Grid.Column="1" FontSize="10"
-                               Foreground="{StaticResource PanelMutedBrush}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" MaxLines="1" />
+
+                    <ComboBox x:Name="BrandCombo" MinHeight="34" HorizontalAlignment="Stretch"
+                              VerticalAlignment="Center" FontSize="12" Padding="9,5,0,5"
+                              BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                              Background="{StaticResource PanelSurfaceBrush}"
+                              AutomationProperties.AutomationId="RepositoryBrandFilter"
+                              SelectionChanged="BrandCombo_SelectionChanged" />
+
+                    <!-- 占位符与输入文字在模板里共用 Padding，只设 ContentAlignment 会左右错开；
+                         用 MinHeight + 对称 Padding 让两者落在同一基线。 -->
+                    <TextBox x:Name="SearchBox" Visibility="Collapsed" FontSize="12" MinHeight="34"
+                             Padding="10,7,10,7" CornerRadius="7"
+                             BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                             Background="{StaticResource PanelSurfaceBrush}"
+                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                             TextAlignment="Left" VerticalAlignment="Center"
+                             AutomationProperties.AutomationId="RepositorySearchBox">
+                        <TextBox.RenderTransform>
+                            <TranslateTransform x:Name="SearchMotion" />
+                        </TextBox.RenderTransform>
+                    </TextBox>
+
+                    <Button x:Name="SearchToggle" Grid.Column="1" Width="34" Height="34" Padding="0"
+                            VerticalAlignment="Center" Background="{StaticResource PanelSurfaceBrush}"
+                            BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                            CornerRadius="7" Click="SearchToggle_Click"
+                            AutomationProperties.AutomationId="RepositorySearchToggle">
+                        <FontIcon x:Name="SearchGlyph" Glyph="&#xE721;" FontSize="12"
+                                  Foreground="{StaticResource PanelMutedBrush}" />
+                    </Button>
                 </Grid>
+
+                <Grid x:Name="LevelHost" Grid.Row="2">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="LevelMotion" />
+                    </Grid.RenderTransform>
+
+                    <ListView x:Name="List" MaxHeight="322" MinHeight="150"
+                              SelectionMode="Single" IsItemClickEnabled="True"
+                              ItemClick="List_ItemClick"
+                              ContainerContentChanging="List_ContainerContentChanging"
+                              AutomationProperties.AutomationId="RepositoryList">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="Padding" Value="8,6,8,6" />
+                                <Setter Property="Margin" Value="0,0,0,3" />
+                                <Setter Property="CornerRadius" Value="6" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:LauncherRepositoryPickerItem">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Width="26" Height="26"
+                                            CornerRadius="{x:Bind IconCornerRadius, Mode=OneTime}"
+                                            VerticalAlignment="Center"
+                                            Background="{StaticResource PanelAccentSoftBrush}">
+                                        <Grid>
+                                            <Image Source="{x:Bind Icon, Mode=OneTime}" Stretch="UniformToFill"
+                                                   Visibility="{x:Bind IconVisibility, Mode=OneTime}" />
+                                            <FontIcon Glyph="&#xE8B7;" Style="{StaticResource PickerItemIcon}"
+                                                      Visibility="{x:Bind FallbackVisibility, Mode=OneTime}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Title, Mode=OneTime}" Style="{StaticResource PickerItemTitle}" />
+                                        <TextBlock Text="{x:Bind Summary, Mode=OneTime}" Style="{StaticResource PickerItemSummary}" />
+                                        <Border Visibility="{x:Bind BrandsVisibility, Mode=OneTime}" HorizontalAlignment="Left"
+                                                CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                                Padding="4,0,4,1" Margin="0,1,0,0"
+                                                Background="{StaticResource PanelAccentSoftBrush}">
+                                            <TextBlock Text="{x:Bind Brands, Mode=OneTime}" Style="{StaticResource PickerItemBrand}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- 状态用带外框的小标签：浅色主题下只靠文字颜色分不清「可部署」和禁用态。 -->
+                                    <Border Grid.Column="2" VerticalAlignment="Center"
+                                            CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                            Padding="6,1,6,2" BorderThickness="1"
+                                            BorderBrush="{x:Bind StatusBrush, Mode=OneTime}"
+                                            Background="{x:Bind StatusBackground, Mode=OneTime}">
+                                        <TextBlock Text="{x:Bind Status, Mode=OneTime}"
+                                                   Foreground="{x:Bind StatusBrush, Mode=OneTime}"
+                                                   Style="{StaticResource PickerItemStatus}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock x:Name="EmptyText" Visibility="Collapsed" FontSize="11"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="16,0"
+                               Foreground="{StaticResource PanelMutedBrush}" />
+                </Grid>
+
+                <TextBlock x:Name="SummaryText" Grid.Row="3" Margin="2,0,2,0" FontSize="10"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                           Foreground="{StaticResource PanelMutedBrush}" />
             </Grid>
         </Border>
     </Grid>

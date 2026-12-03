@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
@@ -24,12 +25,19 @@ public sealed partial class GameDirectoryPane : UserControl
     private CancellationTokenSource? _scanCancellation;
     // 校验结果的代次号：切页 / 重新刷新时自增，过期的后台结果据此丢弃。
     private int _validationGeneration;
+    // 缓存目录统计的代次号：切页 / 改目录时自增，过期的后台结果据此丢弃。
+    private int _cacheSizeGeneration;
+    private static readonly (string Key, string Value)[] CacheModes = LauncherOptionSets.PrecompileCacheModes;
 
     public GameDirectoryPane()
     {
         InitializeComponent();
         Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => _validationGeneration++;
+        Unloaded += (_, _) =>
+        {
+            _validationGeneration++;
+            _cacheSizeGeneration++;
+        };
     }
 
     internal void ApplyLocalization(LauncherText text)
@@ -47,11 +55,34 @@ public sealed partial class GameDirectoryPane : UserControl
         StorageTitle.Text = _loc("gameDirStorageTitle");
         StorageHint.Text = _loc("gameDirStorageHint");
         PortsBrowseButton.Content = _loc("gameDirBrowse");
+        RepoDirLabel.Text = _loc("gameDirRepoLabel");
+        ShaderDirLabel.Text = _loc("gameDirShaderLabel");
+        CacheModeLabel.Text = _loc("precompileCacheModeLabel");
+        CacheHint.Text = _loc("precompileCacheHint");
+        ClearOnVersionToggle.Header = _loc("precompileClearOnVersion");
+        ClearCacheButton.Content = _loc("precompileClearCache");
+        FillCacheModes();
+        DataDirLabel.Text = _loc("gameDirDataLabel");
+        ShaderBrowseButton.Content = _loc("gameDirBrowse");
+        DataDirBrowseButton.Content = _loc("gameDirBrowse");
+        DataDirApplyButton.Content = _loc("gameDirDataApply");
+        DataDirHint.Text = _loc("gameDirDataHint");
+        PortsDirBox.PlaceholderText = _loc("gameDirRepoPlaceholder");
+        ShaderDirBox.PlaceholderText = _loc("gameDirShaderPlaceholder");
         OpenDataButton.Content = _loc("gameDirOpenData");
         AutomationProperties.SetName(GameDirBox, DetectTitle.Text);
         AutomationProperties.SetName(PortsDirBox, StorageTitle.Text);
+        AutomationProperties.SetName(DataDirBox, DataDirLabel.Text);
+        AutomationProperties.SetName(DataDirBrowseButton, $"{DataDirLabel.Text} · {DataDirBrowseButton.Content}");
+        AutomationProperties.SetName(DataDirApplyButton, DataDirApplyButton.Content?.ToString() ?? string.Empty);
         AutomationProperties.SetName(BrowseButton, $"{DetectTitle.Text} · {BrowseButton.Content}");
-        AutomationProperties.SetName(PortsBrowseButton, $"{StorageTitle.Text} · {PortsBrowseButton.Content}");
+        AutomationProperties.SetName(PortsBrowseButton, $"{RepoDirLabel.Text} · {PortsBrowseButton.Content}");
+        AutomationProperties.SetName(PortsDirBox, RepoDirLabel.Text);
+        AutomationProperties.SetName(ShaderDirBox, ShaderDirLabel.Text);
+        AutomationProperties.SetName(ShaderBrowseButton, $"{ShaderDirLabel.Text} · {ShaderBrowseButton.Content}");
+        AutomationProperties.SetName(CacheModeSelector, CacheModeLabel.Text);
+        AutomationProperties.SetName(ClearOnVersionToggle,
+            $"{ClearOnVersionToggle.Header} · {ShaderDirLabel.Text}");
         Refresh();
     }
 
@@ -67,7 +98,9 @@ public sealed partial class GameDirectoryPane : UserControl
 
     internal Control[] FocusStops()
     {
-        Control[] stops = [GameDirBox, BrowseButton, ScanButton, RevealButton, PortsDirBox, PortsBrowseButton, OpenDataButton];
+        Control[] stops = [GameDirBox, BrowseButton, ScanButton, RevealButton, PortsDirBox, PortsBrowseButton,
+            ShaderDirBox, ShaderBrowseButton, CacheModeSelector, ClearOnVersionToggle, ClearCacheButton,
+            DataDirBox, DataDirBrowseButton, DataDirApplyButton, OpenDataButton];
         return stops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible).ToArray();
     }
 
@@ -77,10 +110,111 @@ public sealed partial class GameDirectoryPane : UserControl
         _loading = true;
         GameDirBox.Text = settings.GameDir;
         PortsDirBox.Text = settings.DeployRoot;
-        DataDirValue.Text = LauncherPaths.DataDir;
+        ShaderDirBox.Text = settings.ShaderRoot;
+        SelectByValue(CacheModeSelector, settings.Precompile.CacheMode);
+        ClearOnVersionToggle.IsOn = settings.Precompile.ClearOnVersionChange;
+        DataDirBox.Text = LauncherPaths.DataDir;
         _loading = false;
         UpdateValidation();
         UpdateDetected();
+        UpdateCacheSize();
+    }
+
+    private static void SelectByValue(ComboBox selector, string value)
+    {
+        for (int index = 0; index < selector.Items.Count; index += 1)
+        {
+            if (selector.Items[index] is ComboBoxItem item && item.Tag is string tag
+                && string.Equals(tag, value, StringComparison.OrdinalIgnoreCase))
+            {
+                selector.SelectedIndex = index;
+                return;
+            }
+        }
+        selector.SelectedIndex = 0;
+    }
+
+    private void FillCacheModes()
+    {
+        _loading = true;
+        CacheModeSelector.Items.Clear();
+        foreach (var (key, value) in CacheModes)
+            CacheModeSelector.Items.Add(new ComboBoxItem { Content = _loc(key), Tag = value });
+        _loading = false;
+    }
+
+    /// <summary>
+    /// 刷新缓存占用。UI 线程上只做零 IO 的赋值，目录遍历放到后台，
+    /// 否则打开目录页会同步递归遍历最多 20 万个文件。
+    /// </summary>
+    private void UpdateCacheSize()
+    {
+        string dir = LauncherPrecompile.ResolveCacheDir(LauncherRuntime.Settings);
+        int generation = ++_cacheSizeGeneration;
+        CacheSizeValue.Text = $"{dir} · …";
+        ClearCacheButton.IsEnabled = LauncherRuntime.InstalledFor(LauncherRuntime.Settings.Ui.SelectedRepo) is not null;
+        if (!IsLoaded)
+            return;
+        _ = MeasureCacheSizeAsync(dir, generation);
+    }
+
+    private async Task MeasureCacheSizeAsync(string dir, int generation)
+    {
+        long bytes;
+        try
+        {
+            bytes = await Task.Run(() => Directory.Exists(dir) ? LauncherPaths.DirSize(dir) : 0)
+                .ConfigureAwait(true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (generation == _cacheSizeGeneration)
+                CacheSizeValue.Text = dir;
+            return;
+        }
+
+        if (generation != _cacheSizeGeneration)
+            return;
+        CacheSizeValue.Text = $"{dir} · {LauncherPaths.FormatBytes(bytes)}";
+    }
+
+    private void CacheMode_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loading)
+            return;
+        if (CacheModeSelector.SelectedItem is ComboBoxItem { Tag: string tag })
+            LauncherRuntime.Settings.Precompile.CacheMode = tag;
+        LauncherRuntime.Save();
+        UpdateCacheSize();
+    }
+
+    private void ClearOnVersion_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (_loading)
+            return;
+        LauncherRuntime.Settings.Precompile.ClearOnVersionChange = ClearOnVersionToggle.IsOn;
+        LauncherRuntime.Save();
+    }
+
+    private void ClearCache_Click(object sender, RoutedEventArgs args)
+    {
+        var settings = LauncherRuntime.Settings;
+        string repo = settings.Ui.SelectedRepo;
+        if (repo.Length == 0)
+        {
+            CacheStatus.Text = _loc("precompileNoRepo");
+            return;
+        }
+        try
+        {
+            LauncherPrecompile.ClearCache(settings, repo);
+            CacheStatus.Text = _loc("precompileCleared");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            CacheStatus.Text = error.Message;
+        }
+        UpdateCacheSize();
     }
 
     private void UpdateValidation()
@@ -271,6 +405,67 @@ public sealed partial class GameDirectoryPane : UserControl
         PortsDirBox_LostFocus(PortsDirBox, new RoutedEventArgs());
     }
 
+    private void ShaderDirBox_LostFocus(object sender, RoutedEventArgs args)
+    {
+        if (_loading)
+            return;
+        string cleaned = (ShaderDirBox.Text ?? string.Empty).Trim();
+        if (cleaned.Length > 0)
+        {
+            try
+            {
+                LauncherPaths.EnsureDir(cleaned);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                                              or NotSupportedException)
+            {
+                ScanStatus.Text = error.Message;
+                return;
+            }
+        }
+        LauncherRuntime.Settings.ShaderRoot = cleaned;
+        LauncherRuntime.Save();
+        ScanStatus.Text = string.Empty;
+        UpdateCacheSize();
+    }
+
+    private async void ShaderBrowse_Click(object sender, RoutedEventArgs args)
+    {
+        string? picked = await PickFolderAsync();
+        if (picked is null)
+            return;
+        ShaderDirBox.Text = picked;
+        ShaderDirBox_LostFocus(ShaderDirBox, new RoutedEventArgs());
+    }
+    private async void DataDirBrowse_Click(object sender, RoutedEventArgs args)
+    {
+        string? picked = await PickFolderAsync();
+        if (picked is not null)
+            DataDirBox.Text = picked;
+    }
+
+    private void DataDirApply_Click(object sender, RoutedEventArgs args)
+    {
+        string target = (DataDirBox.Text ?? string.Empty).Trim();
+        if (target.Length == 0)
+        {
+            DataDirHint.Text = _loc("gameDirDataEmpty");
+            return;
+        }
+        try
+        {
+            int copied = LauncherPaths.MigrateData(target);
+            DataDirHint.Text = copied == 0
+                ? _loc("gameDirDataSame")
+                : string.Format(CultureInfo.CurrentCulture, _loc("gameDirDataMigrated"), copied);
+            DataDirBox.Text = LauncherPaths.DataDir;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                                          or InvalidOperationException or NotSupportedException)
+        {
+            DataDirHint.Text = string.Format(CultureInfo.CurrentCulture, _loc("gameDirDataFailed"), error.Message);
+        }
+    }
     private void Reveal_Click(object sender, RoutedEventArgs args)
     {
         string dir = LauncherRuntime.Settings.GameDir;

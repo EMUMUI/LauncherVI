@@ -684,6 +684,15 @@
                                     <FontIcon x:Name="SavesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
+                            <Button x:Name="RepositoryButton" Tag="repositorySection" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsRepositoryButton" Style="{StaticResource CategoryButtonStyle}">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Border x:Name="RepositoryMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
+                                    <FontIcon x:Name="RepositoryIcon" Grid.Column="1" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="RepositoryText" Grid.Column="2" Text="仓库" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <FontIcon x:Name="RepositoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                </Grid>
+                            </Button>
                             <Button x:Name="PrecompileButton" Tag="precompile" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsPrecompileButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

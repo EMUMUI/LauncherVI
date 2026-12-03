@@ -4,15 +4,9 @@ using System.Text.RegularExpressions;
 
 namespace LauncherVI.Engine;
 
-internal sealed class PrecompilePlan
-{
-    internal string Exe { get; init; } = string.Empty;
-    internal List<string> Args { get; init; } = [];
-    internal Dictionary<string, string> Env { get; init; } = new(StringComparer.Ordinal);
-    internal string Workdir { get; init; } = string.Empty;
-    internal string CacheDir { get; init; } = string.Empty;
-    internal string Notes { get; init; } = string.Empty;
-}
+/// <summary>预编译进度的一段：Percent 来自控制台回执，Current / Total 是那条回执里的计数。</summary>
+internal readonly record struct PrecompileProgress(double Percent, int Current, int Total, string Note, int Shaders = 0,
+    int Pipelines = 0, int PipelineTotal = 0, int? MinutesLeft = null);
 
 /// <summary>
 /// Precompile engine (shader / pipeline warm-up) with a cache folder the launch
@@ -28,12 +22,13 @@ internal static class LauncherPrecompile
         "--jobs", "--threads", "--console", "--mode",
     };
 
-    /// <summary>Where the shared (or per-port) cache lives for these settings.</summary>
+    /// <summary>
+    /// 预编译缓存与「目录 → 着色器位置」是同一份设置：都跟着 <see cref="LauncherSettings.EffectiveShaderDir"/> 走，
+    /// 不再有第二套缓存目录。
+    /// </summary>
     internal static string ResolveCacheDir(LauncherSettings settings)
     {
-        string baseDir = settings.Precompile.CacheDir.Length > 0
-            ? settings.Precompile.CacheDir
-            : LauncherPaths.CacheDir;
+        string baseDir = settings.EffectiveShaderDir;
         return settings.Precompile.CacheMode == "perPort" ? Path.Combine(baseDir, "per-port") : baseDir;
     }
 
@@ -221,11 +216,69 @@ internal static class LauncherPrecompile
     }
 
     /// <summary>Asymptotic curve: keeps the bar moving without ever claiming completion.</summary>
+    /// <summary>
+    /// 管线阶段的回执：`1,400 of 74,416 pipelines (1 %) about 85 min left`。
+    /// 着色器翻译完才轮到这段，而且总量是几万，必须单独解析，否则界面会停在着色器计数上。
+    /// </summary>
+    internal static (int Done, int Total, int Percent, int? MinutesLeft)? ParsePipelines(string text)
+    {
+        var match = Regex.Match(text, @"([\d,]+)\s+of\s+([\d,]+)\s+pipelines", RegexOptions.IgnoreCase);
+        if (!match.Success)
+            return null;
+
+        int done = Digits(match.Groups[1].Value);
+        int total = Digits(match.Groups[2].Value);
+        if (total <= 0)
+            return null;
+
+        var percent = Regex.Match(text, @"\((\d+)\s*%\)");
+        int percentValue = percent.Success && int.TryParse(percent.Groups[1].Value, out int parsed)
+            ? parsed
+            : (int)Math.Round(done * 100.0 / total);
+        var left = Regex.Match(text, @"about\s+(\d+)\s*min", RegexOptions.IgnoreCase);
+        int? minutesLeft = left.Success && int.TryParse(left.Groups[1].Value, out int minutes) ? minutes : null;
+        return (done, total, Math.Clamp(percentValue, 0, 100), minutesLeft);
+
+        static int Digits(string value) =>
+            int.TryParse(value.Replace(",", string.Empty), out int number) ? number : 0;
+    }
+    /// <summary>回执行里的 "N shaders in the cache" —— 着色器计数，界面拿它当主进度显示。</summary>
+    internal static int? ParseShaderCount(string text)
+    {
+        var match = Regex.Match(text, @"(\d+)\s+shaders in the cache", RegexOptions.IgnoreCase);
+        return match.Success && int.TryParse(match.Groups[1].Value, out int count) ? count : null;
+    }
+
+    /// <summary>回执行里的计数（文件 12 / 345、容器 3 / 40…），给界面显示 "(12 / 345)"。</summary>
+    internal static (int Current, int Total)? ParseCounts(string text)
+    {
+        var fileOf = Regex.Match(text, @"file\s+(\d+)\s+of\s+(\d+)", RegexOptions.IgnoreCase);
+        if (fileOf.Success && int.TryParse(fileOf.Groups[2].Value, out int totalFiles) && totalFiles > 0)
+        {
+            int doneFiles = int.TryParse(fileOf.Groups[1].Value, out int parsedFiles) ? parsedFiles : 0;
+            return (doneFiles, totalFiles);
+        }
+
+        var containers = Regex.Match(text, @"(\d+)\s+of\s+(\d+)\s+containers", RegexOptions.IgnoreCase);
+        if (containers.Success && int.TryParse(containers.Groups[2].Value, out int totalContainers) && totalContainers > 0)
+        {
+            int doneContainers = int.TryParse(containers.Groups[1].Value, out int parsedContainers) ? parsedContainers : 0;
+            return (doneContainers, totalContainers);
+        }
+
+        var translated = Regex.Match(text, @"(\d+)\s+translated", RegexOptions.IgnoreCase);
+        if (translated.Success && int.TryParse(translated.Groups[1].Value, out int count) && count > 0)
+            return (count, 0);
+
+        return null;
+    }
+
     private static double Ramp(int count, double scale) => 1 - Math.Exp(-count / scale);
 
     /// <summary>Run the precompile step for one deployed port.</summary>
     internal static async Task<(bool Ok, string Error, string CacheDir)> RunAsync(LauncherJob job, LauncherAdapter adapter,
-        LauncherSettings settings, InstalledPort installed, string gameExe, CancellationToken cancellation)
+        LauncherSettings settings, InstalledPort installed, string gameExe, CancellationToken cancellation,
+        IProgress<PrecompileProgress>? progress = null)
     {
         PrecompilePlan plan;
         try
@@ -237,6 +290,16 @@ internal static class LauncherPrecompile
             return (false, error.Message, string.Empty);
         }
 
+        return await RunPlanAsync(job, plan, cancellation, progress).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 按已展开好的契约计划运行预编译。version.json 路径先把占位符展开成
+    /// <see cref="PrecompilePlan"/> 再走这里，进度解析与日志行为与适配器路径完全一致。
+    /// </summary>
+    internal static async Task<(bool Ok, string Error, string CacheDir)> RunPlanAsync(LauncherJob job,
+        PrecompilePlan plan, CancellationToken cancellation, IProgress<PrecompileProgress>? progress = null)
+    {
         if (!File.Exists(plan.Exe))
             return (false, $"预编译程序不存在：{plan.Exe}", plan.CacheDir);
 
@@ -277,11 +340,17 @@ internal static class LauncherPrecompile
             }
 
             var parsed = ParseProgress(text);
-            if (parsed is { } progress)
+            if (parsed is { } progressInfo)
             {
                 // Ports reprint older counters; the bar must never move backwards.
-                lastPercent = Math.Max(lastPercent, progress.Percent);
-                job.SetProgress(Math.Min(92, 4 + lastPercent / 100 * 88), "预编译着色器与管线", progress.Note);
+                lastPercent = Math.Max(lastPercent, progressInfo.Percent);
+                job.SetProgress(Math.Min(92, 4 + lastPercent / 100 * 88), "预编译着色器与管线", progressInfo.Note);
+                var counts = ParseCounts(text);
+                var pipelines = ParsePipelines(text);
+                // Darner 每几千个着色器才打一行 "N shaders in the cache"，这行比 file X of Y 更能说明在动。
+                progress?.Report(new PrecompileProgress(lastPercent, counts?.Current ?? 0, counts?.Total ?? 0,
+                    progressInfo.Note, ParseShaderCount(text) ?? 0,
+                    pipelines?.Done ?? 0, pipelines?.Total ?? 0, pipelines?.MinutesLeft));
                 return;
             }
 
@@ -289,6 +358,7 @@ internal static class LauncherPrecompile
             lastPercent = Math.Max(lastPercent, Ramp2(elapsed) * 100);
             job.SetProgress(Math.Min(92, Math.Max(4 + lines * 0.4, 4 + lastPercent / 100 * 88)),
                 "预编译着色器与管线", text.Length > 120 ? text[..120] : text);
+            progress?.Report(new PrecompileProgress(lastPercent, 0, 0, text));
         }
 
         process.OutputDataReceived += (_, args) => OnLine(args.Data);
@@ -297,6 +367,8 @@ internal static class LauncherPrecompile
         try
         {
             process.Start();
+            // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
+            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
@@ -337,9 +409,9 @@ internal static class LauncherPrecompile
 
         // Only ever delete inside the data dir or inside a cache dir the user chose.
         bool insideData = LauncherPaths.IsInside(LauncherPaths.DataDir, dir);
-        bool insideCustom = settings.Precompile.CacheDir.Length > 0 &&
-                            Path.IsPathFullyQualified(settings.Precompile.CacheDir) &&
-                            LauncherPaths.IsInside(settings.Precompile.CacheDir, dir);
+        bool insideCustom = settings.ShaderRoot.Length > 0 &&
+                            Path.IsPathFullyQualified(settings.ShaderRoot) &&
+                            LauncherPaths.IsInside(settings.ShaderRoot, dir);
         if (!insideData && !insideCustom)
             return;
         if (string.Equals(Path.GetFullPath(dir), Path.GetFullPath(LauncherPaths.DataDir), StringComparison.OrdinalIgnoreCase))

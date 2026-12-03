@@ -268,6 +268,7 @@ public sealed partial class MainWindow
                 control.CornerRadius = controlRadius;
         }
         RepositoryPicker.FocusTargetButton.CornerRadius = controlRadius;
+        RepositoryPickerPanel.ApplyCornerStyle(rounded);
         _mainFocusFrost.SyncAllCornerRadii();
         VersionBadge.CornerRadius = badgeRadius;
 
