@@ -621,6 +621,16 @@ public sealed partial class MainWindow
         StartStage(_text.Get("launchPrecompiling"));
         job.SetProgress(VerifyBandEnd, "编译着色器");
 
+        // 没有游戏目录就没法预热：契约里的 {gameDir} 会展开成空串，参数变成
+        // `preload --all`，端口立刻报「no paths given and none configured」然后退出 0。
+        // 那样既没预热、又会被当成「已完成」，用户看到的就是「一闪就显示可游玩」。
+        if (string.IsNullOrWhiteSpace(settings.GameDir))
+        {
+            job.Log("warn", "未设置游戏目录，跳过着色器预热（在「设置 → 游戏目录」里指定后会自动补上）");
+            UpdateStageCaption("未设置游戏目录，跳过着色器预热");
+            return true;
+        }
+
         // 先用 version.json 的 shaderCache.precompile 契约；没有才回落到适配器。
         RepositoryVersion? version = VersionFor(repo, installed.Version);
         PrecompilePlan? contract = null;
@@ -696,10 +706,12 @@ public sealed partial class MainWindow
 
         // 日志模式：预编译进程自己开命令行窗口，输出直接给它，不再拉到启动器面板里。
         bool showConsole = settings.Ui.LogMode;
-        var (ok, error, _) = contract is not null
+        var (ok, error, exitCode) = contract is not null
             ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress, showConsole).ConfigureAwait(true)
             : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
                 LauncherRuntime.GameExePath(), token, progress, showConsole).ConfigureAwait(true);
+        // 退出码写进日志：以前端口自己报错退出 0，我们当成功，界面上什么都不留。
+        job.Log("info", $"预编译进程退出码 {exitCode}");
         if (!ok)
         {
             // 用户按 Esc 取消不是失败：不弹错误框，状态交给流程的 finally 收尾。
