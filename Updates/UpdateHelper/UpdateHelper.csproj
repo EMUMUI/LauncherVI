@@ -6,7 +6,7 @@
     <AssemblyName>LauncherVI.UpdateHelper</AssemblyName>
     <RootNamespace>LauncherVI.UpdateHelper</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
+    <SelfContained>false</SelfContained>
     <!-- Keep the apphost self-contained, but share its loose runtime files with LauncherVI. -->
     <PublishSingleFile>false</PublishSingleFile>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

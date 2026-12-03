@@ -6,8 +6,11 @@
     <UseWinUI>true</UseWinUI>
     <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**;bootstrap/**</DefaultItemExcludes>
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- 自己写 Main：缺 Windows App Runtime 时要先弹窗引导，而不是让 XAML 初始化直接崩。 -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <StartupObject>LauncherVI.Program</StartupObject>
+    <SelfContained>false</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -28,7 +31,7 @@
     <Page Remove="src/App/App.xaml" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="src/App/Program.cs" />
+    <!-- src/App/Program.cs 现在是自定义入口（缺运行时先弹窗引导），不再排除。 -->
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="InfoHost/**/*.cs" />
     <Compile Remove="Updates/**/*.cs" />
@@ -112,7 +115,7 @@
     </MSBuild>
     <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(OutDir)%(RelativePath)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+  <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
     <PropertyGroup>
       <LauncherBuildPowerShell Condition="'$(LauncherBuildPowerShell)' == ''">pwsh</LauncherBuildPowerShell>
     </PropertyGroup>
