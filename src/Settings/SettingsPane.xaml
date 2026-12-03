@@ -219,6 +219,8 @@
                             </StackPanel>
                         </Grid>
                         <local:LauncherRepositoryPane x:Name="RepositorySettingsControl" Grid.Row="1" Visibility="Collapsed" />
+                        <!-- 「存档」仍用上面这个控件；「仓库」分类改由本页承载（与首页仓库面板同一套两级行外观）。 -->
+                        <local:RepositoryManagePane x:Name="RepositoryManageControl" Grid.Row="1" Visibility="Collapsed" />
                         <local:ConnectionPane x:Name="ConnectionSettingsControl" Grid.Row="1" Visibility="Collapsed" />
                         <local:GameDirectoryPane x:Name="GameDirectoryControl" Grid.Row="1" Visibility="Collapsed" />
                         <local:LaunchParamsPane x:Name="LaunchParamsControl" Grid.Row="1" Visibility="Collapsed" />
