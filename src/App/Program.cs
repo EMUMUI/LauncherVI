@@ -16,6 +16,12 @@ namespace LauncherVI;
 public static class Program
 {
     private const string RuntimePackagePrefix = "Microsoft.WindowsAppRuntime.1.8";
+
+    /// <summary>
+    /// 工程引用的 WindowsAppSDK 1.8.260804001 要求的运行时下限；
+    /// 低于它的包 WinAppSDK 的 bootstrapper 会直接拦下来。
+    /// </summary>
+    private static readonly Version RuntimeMinimumVersion = new(8000, 946, 1701, 0);
     private const string RuntimeDownloadUrl =
         "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe";
 
@@ -48,19 +54,37 @@ public static class Program
         }
     }
 
-    /// <summary>查一下当前用户是否装了 Windows App Runtime（按框架包名前缀匹配）。</summary>
+    /// <summary>
+    /// 当前机器上的 Windows App Runtime 1.8 够不够用。
+    /// <para>
+    /// 以前只比包名前缀，于是「装了个更旧的 1.8」会被判成就绪，启动器起来之后由 WinAppSDK
+    /// 自己弹「Required components of the Windows App Runtime are missing」—— 那句话对用户
+    /// 没有任何可操作信息。现在按版本比，并且要求三块同时在：框架包、DDLM、Main 包。
+    /// </para>
+    /// </summary>
     private static bool HasWindowsAppRuntime()
     {
         try
         {
+            bool framework = false, ddlm = false, main = false;
             var manager = new Windows.Management.Deployment.PackageManager();
             foreach (var package in manager.FindPackagesForUser(string.Empty))
             {
-                if (package.Id.Name.StartsWith(RuntimePackagePrefix, StringComparison.OrdinalIgnoreCase))
-                    return true;
+                string name = package.Id.Name;
+                var id = package.Id.Version;
+                var version = new Version(id.Major, id.Minor, id.Build, id.Revision);
+                if (version < RuntimeMinimumVersion)
+                    continue;
+
+                if (name.StartsWith(RuntimePackagePrefix, StringComparison.OrdinalIgnoreCase))
+                    framework = true;
+                else if (name.StartsWith("Microsoft.WinAppRuntime.DDLM.", StringComparison.OrdinalIgnoreCase))
+                    ddlm = true;
+                else if (name.StartsWith("MicrosoftCorporationII.WinAppRuntime.Main.1.8", StringComparison.OrdinalIgnoreCase))
+                    main = true;
             }
 
-            return false;
+            return framework && ddlm && main;
         }
         catch (Exception)
         {
@@ -74,7 +98,9 @@ public static class Program
     {
         const uint okCancel = 0x00000001 | 0x00000040;
         int answer = ShowMessage(
-            "启动器需要 Windows App Runtime 1.8，这台机器上还没装。\n\n现在就打开下载页吗？（装完再启动一次即可）",
+            $"启动器需要 Windows App Runtime 1.8（{RuntimeMinimumVersion} 或更高），这台机器上缺了或者版本太旧。\n\n" +
+            "如果是从安装包装的，可以重新运行一次安装包，它会自动补齐；\n" +
+            "也可以现在打开下载页手动安装，装完再启动一次。\n\n现在就打开下载页吗？",
             "Launcher VI · 缺少运行时", okCancel);
         if (answer != 1)
             return 2;

@@ -2,13 +2,20 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
+using Windows.ApplicationModel;
+using Windows.Management.Deployment;
 
 namespace LauncherVI.Prereq;
 
 /// <summary>
 /// 运行环境补齐助手：安装器在装完文件之后调它一次。
-/// 缺 .NET 8 桌面运行时或 Windows App Runtime 1.8 就多连接下载并静默安装；
-/// 都齐了立刻退出（退出码 0），不打扰安装流程。
+/// 缺什么补什么，全了立刻退出（退出码 0），不打扰安装流程。
+/// <para>
+/// 曾经只按包名前缀判断 Windows App Runtime，于是「装了个旧 1.8」的机器会被判定为已就绪，
+/// 启动器起来后由 WinAppSDK 自己弹「Required components ... are missing」。
+/// 现在按版本比，并且把决定能不能起的三块都查：框架包、DDLM、Main 包。
+/// </para>
 /// </summary>
 internal static class Program
 {
@@ -18,46 +25,63 @@ internal static class Program
     private const string AppRuntimeUrl =
         "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe";
 
+    private const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+
+    /// <summary>
+    /// 工程引用的 Microsoft.WindowsAppSDK 1.8.260804001 要求的运行时下限。
+    /// 这个数字来自 WinAppSDK 自己弹的那个窗（"MSIX package version &gt;= 8000.946.1701.0"），
+    /// 低于它的机器一定会被 bootstrapper 拦下。
+    /// </summary>
+    private static readonly Version AppRuntimeMinimum = new(8000, 946, 1701, 0);
+
     private const int Connections = 4;
+
+    private static readonly StringBuilder Log = new();
 
     private static async Task<int> Main(string[] args)
     {
         bool quiet = args.Any(argument => argument.Equals("--quiet", StringComparison.OrdinalIgnoreCase));
-        bool needsDesktop = !HasDesktopRuntime();
-        bool needsAppRuntime = !HasAppRuntime();
-        if (!needsDesktop && !needsAppRuntime)
+        var missing = new List<string>();
+
+        if (!HasDesktopRuntime())
+            missing.Add("desktop");
+        if (!HasAppRuntime(out string appRuntimeState))
+            missing.Add("appruntime");
+        Log.AppendLine($"Windows App Runtime：{appRuntimeState}");
+        if (!HasVcRuntime())
+            missing.Add("vc");
+
+        Write($"缺失组件：{(missing.Count == 0 ? "无" : string.Join(", ", missing))}");
+        if (missing.Count == 0)
+        {
+            Flush(quiet);
             return 0;
+        }
 
         string work = Path.Combine(Path.GetTempPath(), "launcher-vi-prereq");
         Directory.CreateDirectory(work);
+        int failures = 0;
         try
         {
-            if (needsDesktop)
-            {
-                string path = Path.Combine(work, "windowsdesktop-runtime-8-win-x64.exe");
-                if (!quiet)
-                    Console.WriteLine("正在下载 .NET 8 桌面运行时…");
-                await DownloadAsync(DesktopRuntimeUrl, path).ConfigureAwait(false);
-                await InstallAsync(path, "/install /quiet /norestart").ConfigureAwait(false);
-            }
+            if (missing.Contains("desktop"))
+                failures += await EnsureAsync(DesktopRuntimeUrl, Path.Combine(work, "windowsdesktop-runtime-8-win-x64.exe"),
+                    "/install /quiet /norestart", ".NET 8 桌面运行时", quiet).ConfigureAwait(false);
 
-            if (needsAppRuntime)
-            {
-                string path = Path.Combine(work, "WindowsAppRuntimeInstall-x64.exe");
-                if (!quiet)
-                    Console.WriteLine("正在下载 Windows App Runtime 1.8…");
-                await DownloadAsync(AppRuntimeUrl, path).ConfigureAwait(false);
-                await InstallAsync(path, "--quiet").ConfigureAwait(false);
-            }
+            if (missing.Contains("appruntime"))
+                failures += await EnsureAsync(AppRuntimeUrl, Path.Combine(work, "WindowsAppRuntimeInstall-x64.exe"),
+                    "--quiet", "Windows App Runtime 1.8", quiet).ConfigureAwait(false);
 
-            return 0;
+            if (missing.Contains("vc"))
+                failures += await EnsureAsync(VcRedistUrl, Path.Combine(work, "vc_redist.x64.exe"),
+                    "/install /quiet /norestart", "VC++ 2015-2022 运行库", quiet).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or HttpRequestException or InvalidOperationException
                                           or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
+            Log.AppendLine("异常：" + error);
             if (!quiet)
                 Console.Error.WriteLine(error.Message);
-            return 1;
+            failures++;
         }
         finally
         {
@@ -71,6 +95,33 @@ internal static class Program
                 // 临时目录清不掉不影响结果。
             }
         }
+
+        Write(failures == 0 ? "运行库补齐完成" : $"有 {failures} 项没装上");
+        Flush(quiet);
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static async Task<int> EnsureAsync(string url, string path, string arguments, string name, bool quiet)
+    {
+        if (!quiet)
+            Console.WriteLine($"正在下载 {name}…");
+        Write("下载 " + url);
+
+        // 已经下过就复用（安装器重复运行时省流量）。
+        if (!File.Exists(path) || new FileInfo(path).Length < 1024 * 1024)
+            await DownloadAsync(url, path).ConfigureAwait(false);
+
+        (int exitCode, string output) = await InstallAsync(path, arguments).ConfigureAwait(false);
+        Write($"安装 {name}：退出码 {exitCode}");
+        if (exitCode != 0)
+        {
+            Log.AppendLine($"{name} 安装失败，输出：{output}");
+            if (!quiet)
+                Console.Error.WriteLine($"{name} 安装失败（退出码 {exitCode}）");
+            return 1;
+        }
+
+        return 0;
     }
 
     private static bool HasDesktopRuntime()
@@ -95,22 +146,94 @@ internal static class Program
         return false;
     }
 
-    private static bool HasAppRuntime()
+    /// <summary>
+    /// 能不能用，取决于三块同时在且版本够：
+    /// <list type="bullet">
+    /// <item><c>Microsoft.WindowsAppRuntime.1.8</c> 框架包</item>
+    /// <item><c>Microsoft.WinAppRuntime.DDLM.&lt;版本&gt;-x64</c>（非打包进程靠它拿生命周期管理器）</item>
+    /// <item><c>MicrosoftCorporationII.WinAppRuntime.Main.1.8</c></item>
+    /// </list>
+    /// 只查框架包名字前缀是不够的 —— 旧版本同样叫这个名字。
+    /// </summary>
+    private static bool HasAppRuntime(out string state)
     {
+        bool framework = false, ddlm = false, main = false;
+        var versions = new List<string>();
         try
         {
-            var manager = new Windows.Management.Deployment.PackageManager();
-            foreach (var package in manager.FindPackagesForUser(string.Empty))
+            var manager = new PackageManager();
+            foreach (Package package in manager.FindPackagesForUser(string.Empty))
             {
-                if (package.Id.Name.StartsWith("Microsoft.WindowsAppRuntime.1.8", StringComparison.OrdinalIgnoreCase))
-                    return true;
+                // 注意：Main 包的名字是 MicrosoftCorporationII.WinAppRuntime.Main.1.8，
+                // 并不是以 "Microsoft." 开头，别在这里做统一前缀过滤，否则会误判成缺失。
+                string name = package.Id.Name;
+                Version version = ToVersion(package.Id.Version);
+                if (name.StartsWith("Microsoft.WindowsAppRuntime.1.8", StringComparison.OrdinalIgnoreCase))
+                {
+                    versions.Add($"framework={version}");
+                    framework |= version >= AppRuntimeMinimum;
+                }
+                else if (name.StartsWith("Microsoft.WinAppRuntime.DDLM.", StringComparison.OrdinalIgnoreCase))
+                {
+                    ddlm |= version >= AppRuntimeMinimum;
+                }
+                else if (name.StartsWith("MicrosoftCorporationII.WinAppRuntime.Main.1.8", StringComparison.OrdinalIgnoreCase))
+                {
+                    versions.Add($"main={version}");
+                    main |= version >= AppRuntimeMinimum;
+                }
             }
-
-            return false;
         }
-        catch (Exception)
+        catch (Exception error) when (error is UnauthorizedAccessException or InvalidOperationException
+                                          or FileNotFoundException or System.Runtime.InteropServices.COMException)
+        {
+            // 查不出来就不要拦安装流程：让启动器自己的检查去提示。
+            state = "查询失败，按已存在处理：" + error.Message;
+            return true;
+        }
+
+        state = $"framework={framework} ddlm={ddlm} main={main} 需要的下限={AppRuntimeMinimum} 实际[{string.Join(", ", versions)}]";
+        return framework && ddlm && main;
+    }
+
+    private static Version ToVersion(PackageVersion version) =>
+        new(version.Major, version.Minor, version.Build, version.Revision);
+
+    private static bool HasVcRuntime()
+    {
+        const string key = @"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64";
+        try
+        {
+            using var opened = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(key);
+            return opened?.GetValue("Installed") is int installed && installed == 1;
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException
+                                          or IOException)
         {
             return true;
+        }
+    }
+
+    private static void Write(string line)
+    {
+        Log.AppendLine($"{DateTime.Now:HH:mm:ss} {line}");
+    }
+
+    /// <summary>把结果写到 %LOCALAPPDATA%\LauncherVI\prereq.log —— 装机失败时才有据可查。</summary>
+    private static void Flush(bool quiet)
+    {
+        if (!quiet)
+            Console.WriteLine(Log.ToString());
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LauncherVI");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "prereq.log"), Log.ToString() + Environment.NewLine);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // 写不出日志不影响安装。
         }
     }
 
@@ -184,14 +307,20 @@ internal static class Program
         await source.CopyToAsync(target).ConfigureAwait(false);
     }
 
-    private static async Task InstallAsync(string installerPath, string arguments)
+    private static async Task<(int ExitCode, string Output)> InstallAsync(string installerPath, string arguments)
     {
         var start = new ProcessStartInfo(installerPath, arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
         };
         using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动安装程序。");
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync().ConfigureAwait(false);
+        string text = (await output.ConfigureAwait(false)) + (await error.ConfigureAwait(false));
+        return (process.ExitCode, text.Length > 2000 ? text[^2000..] : text);
     }
 }
