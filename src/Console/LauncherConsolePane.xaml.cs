@@ -70,6 +70,9 @@ public sealed partial class LauncherConsolePane : UserControl
             _switchingSource = false;
         }
         FollowCheck.IsChecked = true;
+        LogModeCheck.IsChecked = LauncherRuntime.Settings.Ui.LogMode;
+        LogModeCheck.Checked += (_, _) => LauncherRuntime.Settings.Ui.LogMode = true;
+        LogModeCheck.Unchecked += (_, _) => LauncherRuntime.Settings.Ui.LogMode = false;
         FollowCheck.Checked += (_, _) => ScrollToEnd();
         FollowCheck.Unchecked += (_, _) => { };
         PaneTranslation.X = PaneWidthValue;
@@ -668,4 +671,15 @@ public sealed partial class LauncherConsolePane : UserControl
     }
 
     private void UnsubscribeJobs() => LauncherRuntime.Jobs.Changed -= OnJobsChanged;
+
+    /// <summary>日志模式开关：写回设置（要落盘，下次启动仍生效）。</summary>
+    private static void SetLogMode(bool enabled)
+    {
+        if (LauncherRuntime.Settings.Ui.LogMode == enabled)
+            return;
+
+        LauncherRuntime.Settings.Ui.LogMode = enabled;
+        LauncherRuntime.Save();
+    }
+
 }

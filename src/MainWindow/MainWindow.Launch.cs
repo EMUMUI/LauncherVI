@@ -322,6 +322,8 @@ public sealed partial class MainWindow
 
             token.ThrowIfCancellationRequested();
             StartStage(_text.Get("launchStarting"));
+            if (settings.Ui.LogMode)
+                OpenConsolePane();
 
             // 有适配器才按它的取值修正参数；本站仓库没有适配器，参数保持原样。
             var corrected = adapter is null
@@ -551,6 +553,8 @@ public sealed partial class MainWindow
     {
         string repo = installed.Repo;
         StartStage(_text.Get("launchPrecompiling"));
+        if (settings.Ui.LogMode)
+            OpenConsolePane();
         job.SetProgress(VerifyBandEnd, "编译着色器");
 
         // 先用 version.json 的 shaderCache.precompile 契约；没有才回落到适配器。

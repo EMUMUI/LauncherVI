@@ -146,6 +146,9 @@ internal sealed class UiSettings
     /// <summary>上次在仓库面板里选中的构建日期（版本名，例如 <c>20261203_1</c>）。</summary>
     public string SelectedVersion { get; set; } = string.Empty;
 
+    /// <summary>日志模式：开启时编译着色器与启动游戏都会自动打开运行日志面板。</summary>
+    public bool LogMode { get; set; } = true;
+
     /// <summary>
     /// 每个仓库一份启动配置：仓库 → (version.json 的 settings key → 用户选的值)。
     /// 键名与版本契约里的 <c>settings[].key</c> 一致；没有覆盖的项用契约默认值。
