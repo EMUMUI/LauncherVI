@@ -1,3 +1,4 @@
+using LauncherVI.Engine;
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Globalization;
@@ -78,17 +79,7 @@ public sealed partial class MainWindow
             });
             signInToken.ThrowIfCancellationRequested();
 
-            var png = ReadAccountAvatar(account.Avatar);
-            var sampleSize = GetAccountAvatarSampleSize();
-            (ImageSource? Greeting, ImageSource? Details) pictures = png is null
-                ? default : await DecodeAccountAvatarAsync(png, sampleSize);
-            signInToken.ThrowIfCancellationRequested();
-            _accountAvatarPng = pictures.Details is null ? null : png;
-            _accountAvatarSampleSize = sampleSize;
-            (_greetingAvatarSource, _accountAvatar) = pictures;
-            _account = account;
-            _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
-            ApplyAppearance();
+            await ApplyAccountAsync(account, signInToken).ConfigureAwait(true);
             var nickname = string.IsNullOrWhiteSpace(account.Nickname) ? _text.Get("accountNoNickname") : account.Nickname;
             if (!_closed)
                 ShowLauncherNotice(_text.Get("account"), $"{_text.Get("accountNickname")}: {nickname}");
@@ -305,5 +296,40 @@ public sealed partial class MainWindow
         bitmap.CopyToBuffer(source.PixelBuffer);
         source.Invalidate();
         return source;
+    }
+
+    /// <summary>把账号应用到界面：登录成功与启动恢复共用这一段。</summary>
+    private async Task ApplyAccountAsync(LauncherAccount account, CancellationToken cancellation)
+    {
+        var png = ReadAccountAvatar(account.Avatar);
+        var sampleSize = GetAccountAvatarSampleSize();
+        (ImageSource? Greeting, ImageSource? Details) pictures = png is null
+            ? default : await DecodeAccountAvatarAsync(png, sampleSize);
+        cancellation.ThrowIfCancellationRequested();
+        _accountAvatarPng = pictures.Details is null ? null : png;
+        _accountAvatarSampleSize = sampleSize;
+        (_greetingAvatarSource, _accountAvatar) = pictures;
+        _account = account;
+        _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
+        ApplyAppearance();
+        UpdateAccountDisplay();
+    }
+
+    /// <summary>启动时续用上次的登录（本地会话解不开或没存过就当游客）。</summary>
+    private async Task RestoreAccountAsync()
+    {
+        if (_closed || _account is not null)
+            return;
+        if (LauncherAccountClient.RestoreStoredSession() is not { } account)
+            return;
+        try
+        {
+            await ApplyAccountAsync(account, _lifetime.Token);
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException
+                                          or ArgumentException or System.ComponentModel.Win32Exception)
+        {
+            LauncherLog.Write("account", $"续用登录状态失败：{error.Message}");
+        }
     }
 }

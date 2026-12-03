@@ -417,6 +417,8 @@ internal sealed class LauncherThemeCatalogClient
     private static readonly TimeSpan CatalogTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(30);
     private const int ProgressStepBytes = 256 * 1024;
+    private const int ParallelConnections = 4;
+    private const long ParallelThreshold = 6L * 1024 * 1024;
 
     private readonly HttpClient _client;
     private readonly Uri _catalogUrl;
@@ -525,46 +527,8 @@ internal sealed class LauncherThemeCatalogClient
         attempt.CancelAfter(DownloadTimeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, entry.Url);
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
-                attempt.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.Network,
-                    $"The theme pack returned HTTP {(int)response.StatusCode}.");
-            }
-
-            if (response.Content.Headers.ContentLength is long declared && declared != entry.SizeBytes)
-            {
-                throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.SizeMismatch,
-                    $"The server declared {declared} bytes but the catalogue says {entry.SizeBytes}.");
-            }
-
-            long received = 0;
-            long reported = -1;
-            await using (var target = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None,
-                             81920, useAsync: true))
-            {
-                await using var source = await response.Content.ReadAsStreamAsync(attempt.Token).ConfigureAwait(false);
-                byte[] buffer = new byte[81920];
-                int read;
-                while ((read = await source.ReadAsync(buffer, attempt.Token).ConfigureAwait(false)) > 0)
-                {
-                    received += read;
-                    if (received > entry.SizeBytes)
-                    {
-                        throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.SizeMismatch,
-                            $"The download exceeded the {entry.SizeBytes} bytes the catalogue declares.");
-                    }
-
-                    await target.WriteAsync(buffer.AsMemory(0, read), attempt.Token).ConfigureAwait(false);
-                    if (received - reported >= ProgressStepBytes)
-                    {
-                        reported = received;
-                        progress?.Report(new LauncherThemeDownloadProgress(received, entry.SizeBytes));
-                    }
-                }
-            }
+            long received = await DownloadBodyAsync(entry, partialPath, progress, attempt.Token)
+                .ConfigureAwait(false);
 
             if (received != entry.SizeBytes)
             {
@@ -606,6 +570,161 @@ internal sealed class LauncherThemeCatalogClient
                 $"Could not write the theme pack: {error.Message}", error);
         }
     }
+    /// <summary>取文件体：支持 Range 且够大时多连接分块，否则单流。</summary>
+    private async Task<long> DownloadBodyAsync(LauncherThemeCatalogEntry entry, string partialPath,
+        IProgress<LauncherThemeDownloadProgress>? progress, CancellationToken token)
+    {
+        if (entry.SizeBytes >= ParallelThreshold &&
+            await SupportsRangesAsync(entry.Url, entry.SizeBytes, token).ConfigureAwait(false))
+        {
+            return await DownloadParallelAsync(entry, partialPath, progress, token).ConfigureAwait(false);
+        }
+
+        return await DownloadStreamAsync(entry, partialPath, progress, token).ConfigureAwait(false);
+    }
+
+    /// <summary>探一下服务端认不认 Range（R2 认，回 206 + Content-Range）。</summary>
+    private async Task<bool> SupportsRangesAsync(Uri url, long total, CancellationToken token)
+    {
+        try
+        {
+            using var probe = new HttpRequestMessage(HttpMethod.Get, url);
+            probe.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
+            using var response = await _client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            if (response.StatusCode != System.Net.HttpStatusCode.PartialContent)
+                return false;
+
+            var range = response.Content.Headers.ContentRange;
+            return range is { HasLength: true, Length: > 0 } && range.Length == total;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>单流下载（Range 不可用或文件不大时）。</summary>
+    private async Task<long> DownloadStreamAsync(LauncherThemeCatalogEntry entry, string partialPath,
+        IProgress<LauncherThemeDownloadProgress>? progress, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, entry.Url);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.Network,
+                $"The theme pack returned HTTP {(int)response.StatusCode}.");
+        }
+
+        if (response.Content.Headers.ContentLength is long declared && declared != entry.SizeBytes)
+        {
+            throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.SizeMismatch,
+                $"The server declared {declared} bytes but the catalogue says {entry.SizeBytes}.");
+        }
+
+        long received = 0;
+        long reported = -1;
+        await using (var target = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                         81920, useAsync: true))
+        {
+            await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            byte[] buffer = new byte[81920];
+            int read;
+            while ((read = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            {
+                received += read;
+                if (received > entry.SizeBytes)
+                {
+                    throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.SizeMismatch,
+                        $"The download exceeded the {entry.SizeBytes} bytes the catalogue declares.");
+                }
+
+                await target.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                if (received - reported >= ProgressStepBytes)
+                {
+                    reported = received;
+                    progress?.Report(new LauncherThemeDownloadProgress(received, entry.SizeBytes));
+                }
+            }
+        }
+
+        return received;
+    }
+
+    /// <summary>
+    /// 多连接分块下载：每块一个 Range 请求，写进同一个文件句柄的不同偏移。
+    /// 单连接被限速时（这台机器就是这样）多路通常能叠加。
+    /// </summary>
+    private async Task<long> DownloadParallelAsync(LauncherThemeCatalogEntry entry, string partialPath,
+        IProgress<LauncherThemeDownloadProgress>? progress, CancellationToken token)
+    {
+        int connections = (int)Math.Clamp(entry.SizeBytes / (4L * 1024 * 1024), 2, ParallelConnections);
+        long chunk = entry.SizeBytes / connections;
+        using var handle = File.OpenHandle(partialPath, FileMode.Create, FileAccess.Write, FileShare.None,
+            FileOptions.Asynchronous);
+        RandomAccess.SetLength(handle, entry.SizeBytes);
+        long received = 0;
+        long reported = -1;
+        object gate = new();
+
+        async Task OneAsync(long start, long end)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, entry.Url);
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(start, end);
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            if (response.StatusCode != System.Net.HttpStatusCode.PartialContent)
+            {
+                throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.Network,
+                    $"A ranged request returned HTTP {(int)response.StatusCode}.");
+            }
+
+            await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            byte[] buffer = new byte[81920];
+            long offset = start;
+            int read;
+            while ((read = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            {
+                if (offset + read - 1 > end)
+                    read = (int)(end - offset + 1);
+
+                await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), offset, token).ConfigureAwait(false);
+                offset += read;
+                long total;
+                lock (gate)
+                {
+                    received += read;
+                    total = received;
+                    if (total - reported < ProgressStepBytes && total != entry.SizeBytes)
+                        continue;
+
+                    reported = total;
+                }
+
+                progress?.Report(new LauncherThemeDownloadProgress(total, entry.SizeBytes));
+            }
+
+            if (offset != end + 1)
+            {
+                throw new LauncherThemeDownloadException(LauncherThemeDownloadFailure.SizeMismatch,
+                    $"A chunk ended at {offset} instead of {end + 1}.");
+            }
+        }
+
+        var tasks = new List<Task>(connections);
+        for (int index = 0; index < connections; index++)
+        {
+            long start = index * chunk;
+            long end = index == connections - 1 ? entry.SizeBytes - 1 : start + chunk - 1;
+            tasks.Add(OneAsync(start, end));
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        progress?.Report(new LauncherThemeDownloadProgress(entry.SizeBytes, entry.SizeBytes));
+        return received;
+    }
+
 
     /// <summary>
     /// Checks a downloaded file against the catalogue's size and SHA-256. Used by the downloader

@@ -136,7 +136,10 @@ internal static class LauncherAccountClient
             throw new InvalidDataException("Invalid launcher account profile.");
         cancellation.ThrowIfCancellationRequested();
         Volatile.Write(ref _accessToken, exchangeResult.AccessToken);
-        return account.DanmakuStyle is { IsValid: true } ? account : account with { DanmakuStyle = null };
+        // 关掉启动器不再等于退出登录：把令牌与资料存下来，下次启动直接续用。
+        var signedIn = account.DanmakuStyle is { IsValid: true } ? account : account with { DanmakuStyle = null };
+        LauncherAccountSession.Save(exchangeResult.AccessToken, signedIn);
+        return signedIn;
     }
 
     internal static async Task<Uri> GetPersonalCenterUriAsync(string language, CancellationToken cancellation)
@@ -195,6 +198,8 @@ internal static class LauncherAccountClient
 
     internal static async Task RevokeAsync()
     {
+        // 显式退出（或服务端拒绝）才清本地会话；关窗口不再走这里。
+        LauncherAccountSession.Clear();
         var token = Interlocked.Exchange(ref _accessToken, null);
         if (token is null) return;
         try
@@ -357,4 +362,15 @@ internal static class LauncherAccountClient
 
     private sealed record ProfileResponse(LauncherAccount Profile, string? AccessToken);
     private sealed record BrowserTicketResponse(string? Ticket);
+
+    /// <summary>启动时把上次登录的账号与令牌接回来（没有或解不开就返回 null）。</summary>
+    internal static LauncherAccount? RestoreStoredSession()
+    {
+        var stored = LauncherAccountSession.Load();
+        if (stored is null)
+            return null;
+        if (!string.IsNullOrWhiteSpace(stored.Token))
+            Volatile.Write(ref _accessToken, stored.Token);
+        return stored.Profile;
+    }
 }
