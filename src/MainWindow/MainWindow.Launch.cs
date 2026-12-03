@@ -392,6 +392,29 @@ public sealed partial class MainWindow
             if (menuSynced.Count > 0)
                 job.Log($"已同步 F1 菜单配置文件（防止旧保存覆盖启动参数）：{string.Join("；", menuSynced)}");
 
+            string activeSlot = settings.Saves.ActiveSlots.TryGetValue(repo, out string? repoSlot) && repoSlot.Length > 0
+                ? repoSlot
+                : settings.Saves.ActiveSlot;
+            string runtimeSavesDir = LauncherSaves.ResolveRuntimeSavesDir(plan.Env, LauncherPaths.DataDir);
+            if (activeSlot.Length > 0 && runtimeSavesDir.Length > 0)
+            {
+                string sourceSavesDir = runtimeSavesDir;
+                if (!LauncherSaves.ListSlots(runtimeSavesDir).Any(s => string.Equals(s.Id, activeSlot, StringComparison.OrdinalIgnoreCase)))
+                {
+                    foreach (var root in LauncherSaves.DiscoverRoots())
+                    {
+                        if (LauncherSaves.ListSlots(root.SavesDir).Any(s => string.Equals(s.Id, activeSlot, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            sourceSavesDir = root.SavesDir;
+                            break;
+                        }
+                    }
+                }
+                var saveApplied = LauncherSaves.EnsureSlotInSavesDir(sourceSavesDir, runtimeSavesDir, activeSlot);
+                if (saveApplied.Ok)
+                    job.Log($"已同步并激活存档：{activeSlot} → {runtimeSavesDir}");
+            }
+
             // Capture the port's output so a refusal ("invalid value for --res", a missing
             // DLL) shows up in the console and the log instead of vanishing.
             var gameJob = job;
