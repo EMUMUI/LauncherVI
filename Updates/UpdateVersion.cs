@@ -31,4 +31,11 @@ internal static class UpdateVersion
         int revision = match.Groups[4].Value == "alpha" ? 0 : 1;
         return $"{major}.{minor}.{build}.{revision}";
     }
+
+    /// <summary>
+    /// 清单里的 version 既可能是四段内部版本（0.1.1.0），也可能是发布标签（0.1.0-alpha.1，
+    /// tools/build-installer.ps1 就是这么写清单的）。统一换成四段版本再比较；
+    /// 两种写法都不成立时才报错。
+    /// </summary>
+    internal static string Comparable(string value) => IsValid(value) ? value : MapReleaseLabel(value);
 }
