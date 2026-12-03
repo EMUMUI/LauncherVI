@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
+
+namespace LauncherVI.Engine;
+
+/// <summary>
+/// 日志模式的「镜像控制台」。
+/// <para>
+/// 子进程的 stdout/stderr 必须重定向，启动器才能解析着色器/游戏自己的进度行；
+/// 一旦重定向，子进程自己就没有控制台窗口可看。所以这里另起一个带控制台窗口的进程，
+/// 把启动器读到的每一行原样转发过去 —— 窗口里能实时看到输出，启动器那边的进度解析也不受影响。
+/// </para>
+/// <para>
+/// 优先让 Windows Terminal 承载：<c>wt.exe</c> 不会把启动器的管道句柄透传给子进程，
+/// 所以那条路改用命名管道，由回显程序主动连过来。没有 wt 或者回显程序缺失时才退回
+/// 「直接给回显程序一个经典控制台窗口 + stdin 重定向」，再不行退回 cmd 的 findstr。
+/// </para>
+/// <para>
+/// 独立进程还有个好处：用户关掉那个窗口只会结束镜像进程，启动器本身不会被带走。
+/// </para>
+/// </summary>
+internal sealed class LauncherConsoleMirror : IDisposable
+{
+    private const int PendingLineLimit = 5000;
+
+    private readonly object _gate = new();
+    private readonly Queue<string> _pending = new();
+    private Process? _process;
+    private StreamWriter? _sink;
+    private NamedPipeServerStream? _pipe;
+    private bool _closed;
+    private bool _disposing;
+
+    private LauncherConsoleMirror() { }
+
+    /// <summary>
+    /// 用户把镜像窗口关掉了（不是我们正常收尾）。日志模式下这个窗口就是控制面，
+    /// 关窗应当被当成「结束这次启动」，调用方据此结束子进程。
+    /// </summary>
+    internal event Action? WindowClosed;
+
+    /// <summary>启动镜像控制台；拿不到就返回 null（调用方按「没有窗口」继续跑）。</summary>
+    internal static LauncherConsoleMirror? Start(string title)
+    {
+        var mirror = new LauncherConsoleMirror();
+        if (mirror.TryStartInTerminal(title) || mirror.TryStartWithOwnConsole(title) || mirror.TryStartWithCmd(title))
+            return mirror;
+
+        mirror.Dispose();
+        return null;
+    }
+
+    /// <summary>Windows Terminal 承载：命名管道 + wt.exe 起回显程序。</summary>
+    private bool TryStartInTerminal(string title)
+    {
+        string host = Path.Combine(AppContext.BaseDirectory, "LauncherVI.ConsoleHost.exe");
+        string? terminal = LauncherProcess.SystemTool("wt.exe") ??
+                           Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                               "Microsoft", "WindowsApps", "wt.exe");
+        if (!File.Exists(host) || !File.Exists(terminal))
+            return false;
+
+        try
+        {
+            string pipeName = "LauncherVI.Mirror." + Guid.NewGuid().ToString("N");
+            _pipe = new NamedPipeServerStream(pipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous);
+
+            var info = new ProcessStartInfo(terminal)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            // -w -1：开一个新窗口，别塞进用户已经开着的 Terminal 窗口里。
+            // 回显程序只收位置参数（管道名）——带破折号的会被 wt 当自己的选项吃掉。
+            foreach (string argument in new[] { "-w", "-1", "nt", "--title", title, host, pipeName })
+                info.ArgumentList.Add(argument);
+
+            _process = Process.Start(info);
+            if (_process is null)
+                return false;
+
+            // Terminal 起进程比启动器慢，连接放到后台等；期间到达的行先排队。
+            _ = AcceptPipeAsync(pipeName);
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                                          or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("theme", $"用 Windows Terminal 开镜像控制台失败：{error.Message}");
+            return false;
+        }
+    }
+
+    private async Task AcceptPipeAsync(string pipeName)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await _pipe!.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+            var writer = new StreamWriter(_pipe, new UTF8Encoding(false)) { AutoFlush = false };
+            lock (_gate)
+            {
+                _sink = writer;
+                while (_pending.Count > 0)
+                {
+                    writer.WriteLine(_pending.Dequeue());
+                }
+                writer.Flush();
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            LauncherLog.Write("theme", $"镜像控制台管道没连上：{error.Message}");
+        }
+    }
+
+    /// <summary>退路一：给回显程序一个经典控制台窗口，stdin 重定向。</summary>
+    private bool TryStartWithOwnConsole(string title)
+    {
+        string host = Path.Combine(AppContext.BaseDirectory, "LauncherVI.ConsoleHost.exe");
+        if (!File.Exists(host))
+            return false;
+
+        // 位置参数：管道名（"-" = 读 stdin）、窗口标题。
+        return TryStartWithStandardInput(host, ["-", title]);
+    }
+
+    /// <summary>退路二：cmd 内置的 findstr 原样转发（可能不是逐行实时，但窗口在）。</summary>
+    private bool TryStartWithCmd(string title)
+    {
+        string? cmd = LauncherProcess.SystemTool("cmd.exe");
+        if (cmd is null)
+            return false;
+
+        _ = title;
+        return TryStartWithStandardInput(cmd, ["/c", "chcp 65001>nul & findstr \".*\""]);
+    }
+
+    private bool TryStartWithStandardInput(string fileName, string[] arguments)
+    {
+        try
+        {
+            var info = new ProcessStartInfo(fileName)
+            {
+                UseShellExecute = false,
+                // false = 给它自己一个控制台窗口；stdout/stderr 不重定向，输出才看得见。
+                CreateNoWindow = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false,
+                StandardInputEncoding = new UTF8Encoding(false),
+            };
+            foreach (string argument in arguments)
+                info.ArgumentList.Add(argument);
+
+            Process? process = Process.Start(info);
+            if (process is null)
+                return false;
+
+            _process = process;
+            _sink = process.StandardInput;
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                                          or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("theme", $"镜像控制台 {Path.GetFileName(fileName)} 起不来：{error.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>把一行转发到镜像窗口；窗口被用户关掉之后就静默放弃。</summary>
+    internal void Write(string line)
+    {
+        bool notify = false;
+        lock (_gate)
+        {
+            if (_closed)
+                return;
+            try
+            {
+                if (_sink is null)
+                {
+                    // 管道还没连上：先攒着，连上后一次补写。
+                    if (_pending.Count < PendingLineLimit)
+                        _pending.Enqueue(line);
+                    return;
+                }
+
+                _sink.WriteLine(line);
+                _sink.Flush();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException
+                                              or ObjectDisposedException or System.ComponentModel.Win32Exception)
+            {
+                _closed = true;
+                notify = !_disposing;
+            }
+        }
+
+        if (notify)
+            WindowClosed?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_closed && _disposing)
+                return;
+            _disposing = true;
+            _closed = true;
+            try { _sink?.Dispose(); } catch (Exception) { }
+            // 管道关掉 = 回显程序读到 EOF 自行退出；Terminal 那个窗口留着（不杀 wt，
+            // 免得连带关掉用户自己的标签页）。
+            try { _pipe?.Dispose(); } catch (Exception) { }
+
+            Process? process = _process;
+            if (process is not null)
+            {
+                try
+                {
+                    if (!process.HasExited && !process.WaitForExit(1500))
+                        process.Kill(true);
+                }
+                catch (Exception) { }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+        }
+    }
+}

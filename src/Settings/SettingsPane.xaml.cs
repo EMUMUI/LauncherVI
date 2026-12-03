@@ -1113,6 +1113,8 @@ public sealed partial class SettingsPane : UserControl
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
         PersonalizationScrollViewer.Visibility = personalization ? Visibility.Visible : Visibility.Collapsed;
         AboutScrollViewer.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
+        if (about)
+            RefreshAboutPeople();
         EmptyContent.Visibility = Visibility.Collapsed;
         ConnectionSettingsControl.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
         // 「存档」仍走旧控件；「仓库」改由本地仓库管理页承载。

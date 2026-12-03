@@ -35,10 +35,13 @@ public sealed partial class MainWindow
         {
             if (!UpdateTrustConfiguration.Compiled.IsConfigured)
             {
+                LauncherLog.Write("update", "内置更新信任材料为空（IsConfigured=false），更新页按「未配置」处理");
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
                 return;
             }
 
+            UpdateTrustConfiguration trust = UpdateTrustConfiguration.Compiled;
+            LauncherLog.Write("update", $"更新信任材料已载入：channel={trust.Channel} feeds={trust.FeedUris.Count} [{string.Join(", ", trust.FeedUris.Select(uri => uri.Host))}]");
             _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
             if (LauncherRuntime.Settings.Updates.AutoCheck)
@@ -46,6 +49,7 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
         {
+            LauncherLog.Write("update", $"更新信任材料载入失败：{error.Message}");
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed));
         }
     }
@@ -123,10 +127,12 @@ public sealed partial class MainWindow
             if (release is null)
             {
                 resultActivity = UpdateUiActivity.UpToDate;
+                LauncherLog.Write("update", $"检查更新：签名清单验签通过，本机 {LauncherBuildInfo.Version} 已是最新");
                 return;
             }
 
             resultActivity = UpdateUiActivity.Available;
+            LauncherLog.Write("update", $"检查更新：发现新版本 {release.Version}（feed={release.FeedUri.Host}）");
             // 日志只抓一次：设置页的预览和弹窗的富文本都用这一份。
             _availableUpdateNotes = await FetchUpdateNotesAsync(release.Version, action.Token).ConfigureAwait(true);
             if (_closed || action.IsCancellationRequested)
@@ -143,6 +149,7 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
             or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException)
         {
+            LauncherLog.Write("update", $"检查更新失败：{error.Message}");
             if (!_closed && interactive)
             {
                 resultActivity = UpdateUiActivity.Failed;

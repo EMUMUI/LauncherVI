@@ -414,6 +414,8 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
+                                <!-- 创作者与贡献者：名单来自 GitHub contributors，缓存一天。 -->
+                                <StackPanel x:Name="AboutPeopleHost" Spacing="10" AutomationProperties.AutomationId="AboutPeopleHost" />
                                 <!-- 版本号与「更新」页的版本信息行同源（LauncherBuildInfo），
                                      这里只做展示，不重复提供检查 / 安装动作。 -->
                             </StackPanel>

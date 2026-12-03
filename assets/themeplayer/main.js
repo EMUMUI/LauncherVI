@@ -12,6 +12,48 @@ const post = (type, details = {}) => bridge?.postMessage({
 });
 const errorMessage = (error) => error instanceof Error ? error.message : String(error);
 
+// 显示器可以是 165Hz，主题场景不需要那么高的帧率：统一压到约 60fps。
+// 每帧都要重画整块画布、并且让 DWM 合成一次，165fps→60fps 把这块开销降到三分之一左右；
+// 60Hz 的机器上这里是等价空操作（本来就是 60）。
+// 注意：这是全局替换 requestAnimationFrame，所以「跳过的那一帧」必须由自己重新排一次队，
+// 否则渲染器那句 `rafId = requestAnimationFrame(onFrame)` 之后就没有下一帧了（画面直接停住）。
+const themeFrameInterval = 1000 / 60;
+const nativeRequestFrame = window.requestAnimationFrame.bind(window);
+const nativeCancelFrame = window.cancelAnimationFrame.bind(window);
+const frameWaiters = new Map();
+let nextFrameId = 1;
+let lastThemeFrame = 0;
+
+function scheduleFrame(id) {
+  const waiter = frameWaiters.get(id);
+  if (!waiter) return;
+  waiter.handle = nativeRequestFrame((timestamp) => {
+    if (!frameWaiters.has(id)) return;
+    if (timestamp - lastThemeFrame >= themeFrameInterval - 1) {
+      lastThemeFrame = timestamp;
+      frameWaiters.delete(id);
+      waiter.callback(timestamp);
+      return;
+    }
+    // 还没到下一格，再等一帧；不自己开定时器，免得和 vsync 抢节奏。
+    scheduleFrame(id);
+  });
+}
+
+window.requestAnimationFrame = (callback) => {
+  const id = nextFrameId++;
+  frameWaiters.set(id, { callback, handle: 0 });
+  scheduleFrame(id);
+  return id;
+};
+
+window.cancelAnimationFrame = (id) => {
+  const waiter = frameWaiters.get(id);
+  if (!waiter) return;
+  frameWaiters.delete(id);
+  if (waiter.handle) nativeCancelFrame(waiter.handle);
+};
+
 if (["en", "ja", "zh-CN", "zh-Hant"].includes(language)) document.documentElement.lang = language;
 const indicator = mode === "game" ? createLoadingIndicator(variant, themeBase) : null;
 let rendererStop;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 namespace LauncherVI;
@@ -29,7 +30,15 @@ public static class Program
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
-            Application.Start(p => new App());
+            Application.Start(p =>
+            {
+                // WinUI 自动生成的 Main 会做这一步，手写入口必须自己补上：
+                // 没有它，所有 await 续体都落在工作线程上，之后碰 XAML 就是
+                // RPC_E_WRONG_THREAD（0x8001010E），界面会整片黑掉。
+                var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
+                SynchronizationContext.SetSynchronizationContext(context);
+                new App();
+            });
             return 0;
         }
         catch (Exception error) when (error is not OutOfMemoryException)

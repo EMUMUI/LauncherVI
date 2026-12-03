@@ -57,7 +57,8 @@ public sealed partial class MainWindow
         LauncherLog.Write("launch", $"Series S 重试：{repo} {LauncherLaunch.DescribeArgv(args)}");
         try
         {
-            var process = LauncherExe.StartDetached(retry.Exe, retry.Args, retry.Workdir, retry.Env);
+            var process = LauncherExe.StartDetached(retry.Exe, retry.Args, retry.Workdir, retry.Env,
+                LauncherRuntime.Settings.Ui.LogMode);
             _gameProcess = process;
             var settings = LauncherRuntime.Settings;
             settings.Stats.Launches++;

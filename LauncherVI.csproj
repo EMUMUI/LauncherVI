@@ -115,6 +115,64 @@
     </MSBuild>
     <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(OutDir)%(RelativePath)')" SkipUnchangedFiles="true" />
   </Target>
+  <!--
+    便携（没有 RID）构建会把 Microsoft.Web.WebView2 包里 runtimes/win-x86/native_uap 的
+    WinRT 投影当成默认资源复制到输出根目录；64 位进程去激活它只能是
+    COMException 0x8007007E「找不到指定的模块」—— 表现就是 WebView2 起不来、
+    主题画布整片黑、只剩 XAML 那条角标。带 RID 的构建本来就选对了 x64，所以只修便携构建。
+  -->
+  <Target Name="PinWebView2CoreToX64" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == ''">
+    <PropertyGroup>
+      <!-- 有的环境里 NuGetPackageRoot 为空（包目录由 NUGET_PACKAGES 指定），两种都认。 -->
+      <_Wv2Root Condition="'$(NuGetPackageRoot)' != ''">$(NuGetPackageRoot)</_Wv2Root>
+      <_Wv2Root Condition="'$(_Wv2Root)' == ''">$(NUGET_PACKAGES)</_Wv2Root>
+      <_Wv2Root Condition="'$(_Wv2Root)' != '' and !HasTrailingSlash('$(_Wv2Root)')">$(_Wv2Root)\</_Wv2Root>
+    </PropertyGroup>
+    <ItemGroup>
+      <_WebView2CoreX64 Include="$(_Wv2Root)microsoft.web.webview2\*\runtimes\win-x64\native_uap\Microsoft.Web.WebView2.Core.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WebView2CoreX64)"
+          DestinationFiles="@(_WebView2CoreX64->'$(OutDir)Microsoft.Web.WebView2.Core.dll')"
+          SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64)' != ''" />
+    <Warning Condition="'@(_WebView2CoreX64)' == ''"
+             Text="没有在 NuGet 缓存里找到 win-x64 的 Microsoft.Web.WebView2.Core.dll（查找根：'$(_Wv2Root)'）；主题渲染会在 64 位进程里失败。" />
+  </Target>
+  <Target Name="PinWebView2CoreToX64OnPublish" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == ''">
+    <PropertyGroup>
+      <_Wv2RootPublish Condition="'$(NuGetPackageRoot)' != ''">$(NuGetPackageRoot)</_Wv2RootPublish>
+      <_Wv2RootPublish Condition="'$(_Wv2RootPublish)' == ''">$(NUGET_PACKAGES)</_Wv2RootPublish>
+      <_Wv2RootPublish Condition="'$(_Wv2RootPublish)' != '' and !HasTrailingSlash('$(_Wv2RootPublish)')">$(_Wv2RootPublish)\</_Wv2RootPublish>
+    </PropertyGroup>
+    <ItemGroup>
+      <_WebView2CoreX64Publish Include="$(_Wv2RootPublish)microsoft.web.webview2\*\runtimes\win-x64\native_uap\Microsoft.Web.WebView2.Core.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WebView2CoreX64Publish)"
+          DestinationFiles="@(_WebView2CoreX64Publish->'$(PublishDir)Microsoft.Web.WebView2.Core.dll')"
+          SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64Publish)' != ''" />
+  </Target>
+
+  <!--
+    镜像控制台（日志模式用）：一个自带控制台窗口的小回显程序。
+    Windows 自带的 findstr/more 在 Terminal 托管下是块缓冲的，做不到逐行实时，
+    所以自己带一个；这里把它产出到构建/发布目录。
+  -->
+  <Target Name="BuildLauncherConsoleHost" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/LauncherVI.ConsoleHost.csproj"
+             Targets="Restore;Build" Properties="Configuration=$(Configuration)" />
+  </Target>
+  <Target Name="CopyLauncherConsoleHost" AfterTargets="BuildLauncherConsoleHost">
+    <ItemGroup>
+      <LauncherConsoleHostFile Include="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/LauncherVI.ConsoleHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherConsoleHostFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyLauncherConsoleHostToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <LauncherConsoleHostPublishFile Include="$(MSBuildThisFileDirectory)bootstrap/ConsoleHost/bin/$(Configuration)/net8.0-windows10.0.22621.0/win-x64/LauncherVI.ConsoleHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherConsoleHostPublishFile)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
   <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
     <PropertyGroup>
       <LauncherBuildPowerShell Condition="'$(LauncherBuildPowerShell)' == ''">pwsh</LauncherBuildPowerShell>

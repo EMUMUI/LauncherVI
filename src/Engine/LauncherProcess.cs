@@ -24,13 +24,19 @@ internal static class LauncherProcess
     /// is redirected" if an encoding is assigned while redirection is off, so the encoding
     /// must be omitted entirely rather than cleared afterwards.
     /// </param>
+    /// <param name="nativeConsole">
+    /// 让子进程自己带一个控制台窗口。<b>必须</b>和 <paramref name="redirect"/>=false 一起用：
+    /// 一旦输出被重定向成管道，窗口里就什么都不会显示。
+    /// 日志模式的主路径走的是镜像控制台（见 <see cref="LauncherConsoleMirror"/>），不靠这个；
+    /// 这里只给「不想重定向、也不想解析输出」的那条路径用。
+    /// </param>
     internal static ProcessStartInfo StartInfo(string fileName, IEnumerable<string> arguments, string? workdir = null,
-        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true)
+        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true, bool nativeConsole = false)
     {
         var info = new ProcessStartInfo(fileName)
         {
             UseShellExecute = false,
-            CreateNoWindow = true,
+            CreateNoWindow = !nativeConsole,
             // 端口（Darner 等）用 stdin().is_terminal() 判断能不能弹交互式提问；
             // 继承启动器的终端句柄会让它以为有人可问，然后在 read_line 上永久阻塞。
             // 统一重定向并在启动后立刻关闭，让它走非交互分支。

@@ -119,6 +119,20 @@ public sealed partial class MainWindow
             return;
         }
 
+        // 管线预热是游戏自己打的另一支回执（`1,400 of 74,416 pipelines (1 %) about 85 min left`），
+        // ParseProgress 认不出来。不在这里单独处理的话，加载界面会一直停在着色器计数上。
+        if (LauncherPrecompile.ParsePipelines(line) is { } pipeline)
+        {
+            string caption = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"),
+                pipeline.Done, pipeline.Total);
+            if (pipeline.MinutesLeft is { } minutes)
+                caption += $"（约剩 {minutes} 分钟）";
+            double pipelinePercent = ShaderBandEnd + Math.Clamp(pipeline.Percent, 0, 100) * (99 - ShaderBandEnd) / 100;
+            SetGameLaunchLoadingStatus(caption,
+                GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent));
+            return;
+        }
+
         var parsed = LauncherPrecompile.ParseProgress(line);
         var counts = LauncherPrecompile.ParseCounts(line);
         if (parsed is null && counts is null)
@@ -370,13 +384,17 @@ public sealed partial class MainWindow
                 ? "环境：继承启动器进程"
                 : "环境：" + string.Join("; ", plan.Env.Select(pair => pair.Key + "=" + pair.Value)));
             job.Log($"工作目录：{plan.Workdir}");
+            // 日志模式：输出照样回显到这里，同时多开一个命令行窗口显示同一份内容。
+            bool showConsole = settings.Ui.LogMode;
+            if (showConsole)
+                job.Log("日志模式：命令行窗口已打开，输出会同时显示在那里");
             _gameProcess = LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir, plan.Env,
                 line =>
                 {
                     gameJob.Log(line);
                     // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
                     ApplyGameStartupLine(line);
-                });
+                }, showConsole);
             settings.Stats.Launches++;
             settings.Stats.LastLaunchAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
             LauncherRuntime.Save();
@@ -622,10 +640,12 @@ public sealed partial class MainWindow
 
         });
 
+        // 日志模式：预编译进程自己开命令行窗口，输出直接给它，不再拉到启动器面板里。
+        bool showConsole = settings.Ui.LogMode;
         var (ok, error, _) = contract is not null
-            ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress).ConfigureAwait(true)
+            ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress, showConsole).ConfigureAwait(true)
             : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
-                LauncherRuntime.GameExePath(), token, progress).ConfigureAwait(true);
+                LauncherRuntime.GameExePath(), token, progress, showConsole).ConfigureAwait(true);
         if (!ok)
         {
             // 用户按 Esc 取消不是失败：不弹错误框，状态交给流程的 finally 收尾。
@@ -727,9 +747,13 @@ public sealed partial class MainWindow
     /// <summary>用户在本次会话里对这个 optional 文件的选择（存进这个仓库的配置档）。</summary>
     private static string ExtraStateKey(string id) => "extra." + id;
 
-    private static bool IsExtraSkipped(LauncherSettings settings, string repo, string id) =>
+    private static bool IsExtraSettled(LauncherSettings settings, string repo, string id, string version) =>
         settings.LaunchProfileFor(repo).TryGetValue(ExtraStateKey(id), out string? state)
-        && string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase);
+        && (string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(state, "done", StringComparison.OrdinalIgnoreCase)
+            // 失败也记一笔，但要带版本：同一版本里失败过就别再每次启动都问，
+            // 换了版本才值得再试一次。
+            || string.Equals(state, "failed:" + version, StringComparison.OrdinalIgnoreCase));
 
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state)
     {
@@ -767,7 +791,7 @@ public sealed partial class MainWindow
                 continue;
             if (extra.Marker.Length > 0 && File.Exists(Path.Combine(target, extra.Marker)))
                 continue;
-            if (IsExtraSkipped(settings, repo, extra.Id))
+            if (IsExtraSettled(settings, repo, extra.Id, installed.Version))
                 continue;
 
             if (!asked)
@@ -786,7 +810,8 @@ public sealed partial class MainWindow
             }
 
             bool ok = await FetchExtraAsync(job, installed, extra, token).ConfigureAwait(true);
-            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed");
+            // 失败也记，但带上版本号，这样同一版本不会再问第二遍。
+            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed:" + installed.Version);
         }
 
         if (asked)
@@ -830,10 +855,15 @@ public sealed partial class MainWindow
         job.Log($"下载可选文件：{extra.Id}（{string.Join(' ', extra.Command)}）");
         try
         {
-            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line));
+            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line),
+                LauncherRuntime.Settings.Ui.LogMode);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
+            // 端口自己的下载子命令失败时，它只打自己的输出；把退出码也记下来，免得全靠猜。
+            job.Log(process.ExitCode == 0
+                ? $"可选文件 {extra.Id} 下载完成"
+                : $"可选文件 {extra.Id} 下载失败（退出码 {process.ExitCode}）", process.ExitCode == 0 ? "info" : "error");
             return process.ExitCode == 0;
         }
         catch (OperationCanceledException)

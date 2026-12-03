@@ -1,27 +1,39 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LauncherVI.Updates;
 
 public sealed class UpdateTrustConfiguration
 {
+    // 渠道不是一个自由字段：每个渠道只认一种固定形状的 feed 路径。
+    // 这样嵌入的信任材料也无法把更新流量指到任意端点，Release 的稳定渠道规则原样保留。
+    private static readonly Dictionary<string, Regex> FeedPaths = new(StringComparer.Ordinal)
+    {
+        ["stable"] = new Regex(@"\A/api/launcher/updates/stable/latest\z", RegexOptions.CultureInvariant),
+        ["alpha"] = new Regex(@"\A/launcher/manifest(?:-mirror)?\.json\z", RegexOptions.CultureInvariant),
+    };
+
     private static readonly Lazy<UpdateTrustConfiguration> Build = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
     private readonly string _manifestPublicKeyPem;
+    private readonly string _channel;
     private readonly Uri[] _feedUris;
 
-    private UpdateTrustConfiguration(string publicKeyPem, Uri[] feeds)
-        => (_manifestPublicKeyPem, _feedUris) = (publicKeyPem, feeds);
+    private UpdateTrustConfiguration(string publicKeyPem, string channel, Uri[] feeds)
+        => (_manifestPublicKeyPem, _channel, _feedUris) = (publicKeyPem, channel, feeds);
 
     public static UpdateTrustConfiguration Compiled => Build.Value;
     public bool IsConfigured => _feedUris.Length == 2 && _manifestPublicKeyPem.Length != 0;
     public IReadOnlyList<Uri> FeedUris => Array.AsReadOnly((Uri[])_feedUris.Clone());
 
-    internal string ManifestPublicKeyPem => _manifestPublicKeyPem;
-    internal string Channel => "stable";
+    /// <summary>信任材料声明的更新渠道（stable / alpha）；清单里的 channel 必须与它一致。</summary>
+    public string Channel => _channel;
 
-    internal static UpdateTrustConfiguration ForTesting(string publicKeyPem, IEnumerable<Uri> feedUris)
-        => Validate(publicKeyPem, feedUris);
+    internal string ManifestPublicKeyPem => _manifestPublicKeyPem;
+
+    internal static UpdateTrustConfiguration ForTesting(string publicKeyPem, IEnumerable<Uri> feedUris, string channel = "stable")
+        => Validate(publicKeyPem, channel, feedUris);
 
     private static UpdateTrustConfiguration Load()
     {
@@ -32,39 +44,47 @@ public sealed class UpdateTrustConfiguration
         using JsonDocument document = JsonDocument.Parse(stream);
         JsonElement root = document.RootElement;
         RequireExactProperties(root, "schema", "channel", "manifestPublicKeyPem", "feedUris");
-        if (root.GetProperty("schema").GetInt32() != 1 || root.GetProperty("channel").GetString() != "stable")
+        string channel = root.GetProperty("channel").GetString() ?? string.Empty;
+        if (root.GetProperty("schema").GetInt32() != 1 || !FeedPaths.ContainsKey(channel))
             throw new InvalidDataException("Compiled update trust schema or channel is unsupported.");
         if (root.GetProperty("feedUris").ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("Compiled feed list is invalid.");
         string publicKey = root.GetProperty("manifestPublicKeyPem").GetString() ?? string.Empty;
         string[] feedValues = root.GetProperty("feedUris").EnumerateArray().Select(item => item.GetString() ?? string.Empty).ToArray();
-        if (publicKey.Length == 0 && feedValues.Length == 0) return new UpdateTrustConfiguration(string.Empty, []);
+        if (publicKey.Length == 0 && feedValues.Length == 0) return new UpdateTrustConfiguration(string.Empty, channel, []);
         if (publicKey.Length == 0 || feedValues.Length != 2 || feedValues.Any(string.IsNullOrEmpty))
             throw new InvalidDataException("Update trust must contain both the public key and exactly two feeds, or remain fully unconfigured.");
-        return Validate(publicKey, feedValues.Select(value => new Uri(value, UriKind.Absolute)));
+        return Validate(publicKey, channel, feedValues.Select(value => new Uri(value, UriKind.Absolute)));
     }
 
-    private static UpdateTrustConfiguration Validate(string publicKeyPem, IEnumerable<Uri> feeds)
+    private static UpdateTrustConfiguration Validate(string publicKeyPem, string channel, IEnumerable<Uri> feeds)
     {
+        Regex feedPath = FeedPath(channel);
         using RSA rsa = RSA.Create();
         rsa.ImportFromPem(publicKeyPem);
         if (rsa.KeySize < 2048) throw new InvalidDataException("Update manifest RSA key must be at least 2048 bits.");
         Uri[] endpoints = feeds.ToArray();
         if (endpoints.Length != 2 || endpoints.Distinct().Count() != 2)
             throw new InvalidDataException("Exactly two different trusted update feeds are required.");
-        foreach (Uri endpoint in endpoints) ValidateFeedUri(endpoint);
-        return new UpdateTrustConfiguration(publicKeyPem, endpoints);
+        foreach (Uri endpoint in endpoints) ValidateFeedUri(endpoint, feedPath);
+        return new UpdateTrustConfiguration(publicKeyPem, channel, endpoints);
     }
 
-    internal static Uri ValidateFeedUri(Uri uri)
+    internal static Uri ValidateFeedUri(Uri uri, string channel = "stable") => ValidateFeedUri(uri, FeedPath(channel));
+
+    private static Uri ValidateFeedUri(Uri uri, Regex feedPath)
     {
         if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)
-            || !System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,
-                @"\A/api/launcher/updates/stable/latest\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
-            throw new InvalidDataException("Trusted feeds must be exact stable-channel HTTPS endpoints.");
+            || !feedPath.IsMatch(uri.AbsolutePath))
+            throw new InvalidDataException("Trusted feeds must be the exact HTTPS endpoints of the configured channel.");
         return uri;
     }
+
+    private static Regex FeedPath(string channel) =>
+        FeedPaths.TryGetValue(channel, out Regex? feedPath)
+            ? feedPath
+            : throw new InvalidDataException("Unsupported update channel.");
 
     private static void RequireExactProperties(JsonElement value, params string[] names)
     {

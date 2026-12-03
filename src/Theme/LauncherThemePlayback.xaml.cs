@@ -29,6 +29,14 @@ public sealed partial class LauncherThemePlayback : UserControl
     private static readonly TimeSpan WebStartupTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan IntroWatchdog = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// 主题播放的失败原因原先只写 Debug 输出，用户机器上等于没有；这里统一落进
+    /// launcher.log，出了问题才有据可查。
+    /// </summary>
+    private static void ThemeLog(string message) => Engine.LauncherLog.Write("theme", message);
+
+    private bool _surfaceSuspended;
+
     private readonly LauncherThemeRenderClock _renderClock = new();
     private readonly Dictionary<string, BitmapImage> _frameBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private Grid? _windowRoot;
@@ -86,6 +94,18 @@ public sealed partial class LauncherThemePlayback : UserControl
             PublishLoadingStatus(run);
     }
 
+    /// <summary>
+    /// 折叠/恢复整个场景层。最小的那个"从合成树里摘出去"动作就够了：控件不再参与合成，
+    /// DWM 也就不会为它每帧提交。音频在独立的 MediaPlayer 上，不受影响。
+    /// </summary>
+    internal void SetSurfaceSuspended(bool suspended)
+    {
+        if (_surfaceSuspended == suspended)
+            return;
+        _surfaceSuspended = suspended;
+        SceneHost.Visibility = suspended ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     internal async Task PlayLauncherIntroAsync(LauncherThemePack theme, Func<string, string> text, bool reduceMotion)
     {
         bool useLayeredRenderer = theme.SupportsLayeredScenePlayback;
@@ -120,6 +140,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested) { }
         catch (Exception error) when (IsPlaybackError(error))
         {
+            ThemeLog($"开场动画未能播放：{error}");
             Debug.WriteLine($"Launcher theme intro could not play: {error.Message}");
         }
         finally
@@ -142,6 +163,9 @@ public sealed partial class LauncherThemePlayback : UserControl
 
             if (theme is null || reduceMotion || _highContrast)
             {
+                // 这里只出状态条、没有场景画面 —— 屏幕看起来就是「黑底 + 角标」。
+                ThemeLog($"加载画面走了兜底分支：theme={(theme is null ? "null" : theme.Id)} " +
+                    $"reduceMotion={reduceMotion} highContrast={_highContrast}");
                 ShowStatusPanel("themeLoadingFallbackTitle");
             }
             else if (theme.SupportsLayeredScenePlayback)
@@ -155,6 +179,9 @@ public sealed partial class LauncherThemePlayback : UserControl
             }
             else
             {
+                // 既不是分层场景、也没有帧序列可用 —— 同样只剩状态条。
+                ThemeLog($"加载画面无可用素材：pack={theme.Id} layered={theme.SupportsLayeredScenePlayback} " +
+                    $"frames={theme.GameLaunchIntroFrames.Count}/{theme.GameLaunchLoopFrames.Count}");
                 ReleaseSoundtrack(run);
                 ShowStatusPanel("themeLoadingFallbackTitle");
             }
@@ -162,6 +189,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested) { }
         catch (Exception error) when (IsPlaybackError(error))
         {
+            ThemeLog($"加载画面未能播放：{error}");
             Debug.WriteLine($"Game theme could not play: {error.Message}");
             if (IsActive(run))
             {
@@ -444,6 +472,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         string rendererRoot = Path.Combine(AppContext.BaseDirectory, "assets", "themeplayer");
         var files = RendererFiles.ToDictionary(name => "/" + name,
             name => File.ReadAllBytes(Path.Combine(rendererRoot, name)), StringComparer.Ordinal);
+        ThemeLog($"启动渲染器：mode={run.Mode} pack={theme.Id} variant={theme.GameVariant} root={theme.RootPath}");
 
         // Each run owns its controller and page, so disposal or late browser
         // callbacks from a previous preview cannot change the next one.
@@ -454,9 +483,13 @@ public sealed partial class LauncherThemePlayback : UserControl
             DefaultBackgroundColor = Color.FromArgb(255, 0, 0, 0)
         };
         run.Renderer = renderer;
+        ThemeLog("渲染器对象已创建");
         SceneHost.Children.Add(renderer);
+        ThemeLog("渲染器已加入可视树");
         run.WebInitialization = renderer.EnsureCoreWebView2Async().AsTask();
+        ThemeLog("已发起 CoreWebView2 初始化");
         await run.WebInitialization.WaitAsync(WebStartupTimeout, run.Token);
+        ThemeLog("CoreWebView2 初始化完成");
         if (!IsActive(run))
             return;
 
@@ -562,17 +595,18 @@ public sealed partial class LauncherThemePlayback : UserControl
             switch (messageType)
             {
                 case "firstFrame":
-                    Debug.WriteLine("Theme renderer firstFrame accepted by host.");
+                    ThemeLog($"渲染器首帧到达（mode={run.Mode}）");
                     MarkFirstFrame(run);
                     break;
                 case "sceneSelected":
                 case "sceneReady":
                 case "frameDrawn":
-                    Debug.WriteLine($"Theme renderer {messageType}: {ReadString(data, "sceneId")}");
+                    if (messageType == "sceneSelected")
+                        ThemeLog($"渲染器选中场景：{ReadString(data, "sceneId")}（mode={run.Mode}）");
                     break;
                 case "visibility":
-                    SetSoundtrackSuspended(run, data.TryGetProperty("hidden", out var hidden) &&
-                        hidden.ValueKind == JsonValueKind.True);
+                    // 页面报告自身隐藏（窗口最小化）时不再顺着停掉声音：最小化只留音乐。
+                    // 画布由 SetSurfaceSuspended 在窗口不可见时折叠掉。
                     break;
                 case "completed" when run.IsIntro:
                     run.FirstFrame.TrySetResult();
@@ -596,7 +630,7 @@ public sealed partial class LauncherThemePlayback : UserControl
     {
         if (run.WebFailed)
             return;
-        Debug.WriteLine($"Theme renderer: {message}");
+        ThemeLog($"渲染器失败（mode={run.Mode}）：{message}");
         run.WebFailed = true;
         ReleaseSoundtrack(run);
         if (!run.IsIntro)

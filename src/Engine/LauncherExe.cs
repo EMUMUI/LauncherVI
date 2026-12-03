@@ -178,12 +178,14 @@ internal static class LauncherExe
 
     /// <summary>Start a detached process (the game) with an explicit working directory.</summary>
     internal static Process StartDetached(string fileName, IEnumerable<string> arguments, string workdir,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, bool showConsole = false)
     {
         // redirect: false keeps the game attached to the desktop handles it expects and
         // stops the launcher from buffering its output. The encoding fields are omitted by
         // StartInfo in that mode because Process.Start rejects an encoding without redirection.
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: false);
+        // 这条路径不解析输出，所以日志模式直接给它一个原生控制台窗口就够了。
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: false,
+            nativeConsole: showConsole);
         var process = new Process { StartInfo = info };
         process.Start();
             // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
@@ -198,20 +200,45 @@ internal static class LauncherExe
     /// looks like "the game just does not start".
     /// </summary>
     internal static Process StartTracked(string fileName, IEnumerable<string> arguments, string workdir,
-        IReadOnlyDictionary<string, string>? environment, Action<string> sink)
+        IReadOnlyDictionary<string, string>? environment, Action<string> sink, bool showConsole = false)
     {
         var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, args) =>
+
+        // 日志模式：输出照旧重定向（进度解析靠它），同时每行再转发一份到镜像控制台窗口，
+        // 这样窗口里能实时看到，启动器里的进度也不会断。
+        LauncherConsoleMirror? mirror = showConsole ? LauncherConsoleMirror.Start(Path.GetFileName(fileName)) : null;
+
+        void Relay(string? line)
         {
-            if (!string.IsNullOrWhiteSpace(args.Data))
-                sink(args.Data);
-        };
-        process.ErrorDataReceived += (_, args) =>
+            if (string.IsNullOrWhiteSpace(line))
+                return;
+            mirror?.Write(line);
+            sink(line);
+        }
+
+        process.OutputDataReceived += (_, args) => Relay(args.Data);
+        process.ErrorDataReceived += (_, args) => Relay(args.Data);
+        if (mirror is not null)
         {
-            if (!string.IsNullOrWhiteSpace(args.Data))
-                sink(args.Data);
-        };
+            mirror.Write($"── {Path.GetFileName(fileName)} ──");
+            // 日志模式下这个窗口就是控制面：用户把它关掉，就等于要结束这次启动。
+            mirror.WindowClosed += () =>
+            {
+                LauncherLog.Write("launch", "日志模式的命令行窗口被关闭，结束子进程");
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(true);
+                }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
+                                                  or NotSupportedException)
+                {
+                    LauncherLog.Write("launch", $"结束子进程失败：{error.Message}");
+                }
+            };
+            process.Exited += (_, _) => mirror.Dispose();
+        }
         process.Start();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
