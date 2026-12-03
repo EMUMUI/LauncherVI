@@ -723,9 +723,8 @@ internal sealed class LauncherThemePackStore
         }
         foreach (var sound in validated.ButtonSounds)
         {
-            if (!string.Equals(Path.GetExtension(sound.RelativePath), ".wav", StringComparison.OrdinalIgnoreCase))
-                throw Validation($"Button sound '{sound.Id}' must reference a .wav file.", packageRoot);
-            ValidateWaveFile(GetContainedPath(packageRoot, sound.RelativePath), sound.RelativePath);
+            // 按钮音效允许 wav 与 mp3：播放器走 MediaPlayer，两种都能解码。
+            ValidateSoundFile(GetContainedPath(packageRoot, sound.RelativePath), sound.RelativePath);
         }
 
         return new LauncherThemePack(
@@ -1101,8 +1100,8 @@ internal sealed class LauncherThemePackStore
             ValidateRelativePath(sound.File, packageRoot);
             if (sound.File == ManifestFileName)
                 throw Validation($"Button sound '{sound.Id}' cannot reference theme.json.", manifestPath);
-            if (!string.Equals(Path.GetExtension(sound.File), ".wav", StringComparison.OrdinalIgnoreCase))
-                throw Validation($"Button sound '{sound.Id}' must use the .wav extension.", manifestPath);
+            if (!IsSoundExtension(sound.File))
+                throw Validation($"Button sound '{sound.Id}' must use the .wav or .mp3 extension.", manifestPath);
             result.Add(new LauncherThemeSound(
                 sound.ProfileId!, sound.ProfileLabel!, sound.Id!, sound.Label!, sound.File));
         }
@@ -1252,6 +1251,29 @@ internal sealed class LauncherThemePackStore
             throw Validation($"launcherIntroVideo '{relativePath}' must use the .mp4 extension.", sourcePath);
     }
 
+    /// <summary>按钮音效支持的扩展名。</summary>
+    private static bool IsSoundExtension(string relativePath) =>
+        Path.GetExtension(relativePath).ToLowerInvariant() is ".wav" or ".mp3";
+
+    /// <summary>按钮音效的实际内容检查：wav 看 RIFF/WAVE 头，mp3 看 ID3 或帧同步。</summary>
+    private static void ValidateSoundFile(string fullPath, string relativePath)
+    {
+        if (!IsSoundExtension(relativePath))
+            throw Validation($"Button sound '{relativePath}' must use the .wav or .mp3 extension.", fullPath);
+
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Span<byte> header = stackalloc byte[12];
+        int read = stream.Read(header);
+        bool wave = read >= 12 &&
+            (header[..4].SequenceEqual("RIFF"u8) || header[..4].SequenceEqual("RF64"u8)) &&
+            header[8..12].SequenceEqual("WAVE"u8);
+        if (wave)
+            return;
+        bool mp3 = read >= 3 && header[..3].SequenceEqual("ID3"u8)
+            || read >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0;
+        if (!mp3)
+            throw Validation($"Button sound '{relativePath}' is neither a WAVE file nor an MP3 stream.", fullPath);
+    }
     private static void ValidateWaveFile(string fullPath, string relativePath)
     {
         using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
