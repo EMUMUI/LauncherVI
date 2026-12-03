@@ -23,7 +23,8 @@ public sealed partial class MainWindow : Window
 {
     private readonly List<Control> _spatialControls = new();
     private readonly LauncherFocusFrost _mainFocusFrost = new();
-    private readonly LauncherText _text = new(CultureInfo.CurrentUICulture);
+    // 语言 = 设置里的覆盖（空串跟随系统）交给 LauncherText 解析；它按系统区域收敛到四张词表之一。
+    private readonly LauncherText _text = new(CultureInfo.CurrentUICulture, LauncherRuntime.Settings.Ui.Language);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _greetingTimer;
     private LauncherConfiguration _configuration = LauncherConfiguration.BuiltIn();
@@ -76,6 +77,8 @@ public sealed partial class MainWindow : Window
         PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
         PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
         PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
+        // 设置 → 通用 → 语言：文案是各处现取 LauncherText 得来的，这里统一负责换词表与重刷。
+        PreferencesPane.LanguageChangeRequested += LanguageChangeRequested;
         // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
         // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
         // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
@@ -148,6 +151,43 @@ public sealed partial class MainWindow : Window
         ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
         ControlPanel.Loaded += (_, _) => UpdateFocusTargets();
         ControlPanel.SizeChanged += (_, _) => UpdateFocusTargets();
+    }
+
+    /// <summary>
+    /// 用户换了界面语言：先落盘，再把"设过文案的地方"沿现有路径重走一遍。
+    ///
+    /// 文案不是绑在属性上刷新的，而是各处调 <see cref="LauncherText.Get"/> 现取，
+    /// 所以换语言只做两件事：换掉这一份 LauncherText 的语言（窗口里每个面板都持有它，
+    /// 下一次取文案就是新语言），再让外壳与设置面板把当初写过的文案重设一次——
+    /// 外壳走 InitializeLabels + ApplyConfiguration，设置面板与调色板走 ApplyAppearance
+    /// （现有的重建路径），都不另起一套。
+    /// </summary>
+    private void LanguageChangeRequested(string language)
+    {
+        var settings = LauncherRuntime.Settings;
+        settings.Ui.Language = LauncherText.NormalizeLanguage(language);
+        LauncherRuntime.Save();
+        if (!_text.SetLanguage(settings.Ui.Language))
+            return;
+
+        // 标题栏的加载动画自带一份语言标记，不走 LauncherText.Get。
+        ThemePlayback.CaptionLanguage = _text.Language;
+        // 兜底标题栏按钮的名字只在 ConfigureNativeTitleBar 里设过一次；那边挂着事件订阅，
+        // 不能为了刷文案再调一遍，这里只补名字与提示。
+        AutomationProperties.SetName(FallbackMinimizeButton, _text.Get("captionMinimize"));
+        AutomationProperties.SetName(FallbackCloseButton, _text.Get("close"));
+        ToolTipService.SetToolTip(FallbackMinimizeButton, _text.Get("captionMinimize"));
+        ToolTipService.SetToolTip(FallbackCloseButton, _text.Get("close"));
+        InitializeLabels();
+        ApplyConfiguration(_configuration);
+        // 设置面板（含本次点开的那一页）、左侧快捷栏与各子页的文案都在这里面重设。
+        ApplyAppearance();
+        // 端口更新卡片的行是代码建出来的，不在 ApplyAppearance 的覆盖范围里。
+        RefreshPortUpdatePanel();
+        // 首页信息卡片的标题与内容是按上一次拉取时的语言算好的（内容还来自网站按语言出的数据），
+        // 换语言后重取一份；卡片全关时不必拉，省一次请求。
+        if (_dashboardCardOptions.AnyEnabled)
+            UpdateDashboardCards(_dashboardCardOptions);
     }
 
     private void ConfigureNativeTitleBar()

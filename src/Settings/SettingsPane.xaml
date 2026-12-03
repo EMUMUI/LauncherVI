@@ -161,6 +161,21 @@
                                       Padding="0,0,8,0">
                             <StackPanel x:Name="GeneralSettingsContent" Spacing="12" Padding="0,0,0,12"
                                         XYFocusKeyboardNavigation="Enabled">
+                                <!-- 界面语言：条目由代码按 launcher-strings.json 里真实存在的语言生成（自称），
+                                     切换后的界面重刷由外壳负责，这里只发事件。 -->
+                                <Border x:Name="LanguageCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <Grid ColumnSpacing="12" RowSpacing="5">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock x:Name="LanguageLabel" Style="{StaticResource AppearanceLabelStyle}"/>
+                                            <TextBlock x:Name="LanguageDescription" Style="{StaticResource PreviewLocationValueStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="LanguageSelector" Grid.Row="0" Grid.Column="1" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                  SelectionChanged="LanguageSelector_SelectionChanged"
+                                                  AutomationProperties.AutomationId="LanguageSelector"/>
+                                    </Grid>
+                                </Border>
                                 <local:LauncherDashboardCardsSettings x:Name="DashboardCardsSettingsControl" />
                                 <!-- 左侧快捷栏与窗口比例属于窗口行为，需求要求放到通用分类。 -->
                                 <Border x:Name="SettingsRailCard" Style="{StaticResource AppearanceCardStyle}">

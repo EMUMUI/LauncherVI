@@ -118,12 +118,13 @@ public sealed partial class SettingsPane : UserControl
         _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
         // 左侧快捷栏与窗口比例已移到通用页，这里只保留圆角与弹出层检测需要的引用。
         // 端口更新的控件也在通用页，一并纳入 Tab 顺序与圆角处理。
-        _generalAppearanceFields = [WindowRatioComboBox, SettingsRailToggle,
+        // 顺序与 GeneralSettingsContent 的视觉顺序一致：语言 → 快捷栏 → 窗口比例 → 端口更新。
+        _generalAppearanceFields = [LanguageSelector, WindowRatioComboBox, SettingsRailToggle,
             RailGeneralCheckBox, RailAccountCheckBox, RailConnectionCheckBox, RailGameDirectoryCheckBox,
             RailLaunchParamsCheckBox, RailSavesCheckBox, RailPrecompileCheckBox,
             RailPersonalizationCheckBox, RailAboutCheckBox,
             PortAutoCheckToggle, PortAutoApplyToggle, PortIntervalComboBox, PortCheckNowButton, PortUpdateAllButton];
-        _generalAppearanceCards = [SettingsRailCard, WindowRatioCard, PortUpdateOptionsCard, PortUpdateListCard];
+        _generalAppearanceCards = [LanguageCard, SettingsRailCard, WindowRatioCard, PortUpdateOptionsCard, PortUpdateListCard];
         _sliderRepeatTimer = DispatcherQueue.CreateTimer();
         _sliderRepeatTimer.Interval = TimeSpan.FromMilliseconds(50);
         _sliderRepeatTimer.Tick += (_, _) =>
@@ -562,6 +563,8 @@ public sealed partial class SettingsPane : UserControl
         AuthorizationPageHint.Text = _text("accountOpenHint");
         AutomationProperties.SetName(OpenAuthorizationButton, OpenAuthorizationText.Text);
         AboutVersionLabel.Text = _text("aboutVersion");
+        // 通用页的语言下拉框：标签、说明、候选与选中项都跟着词表重设（换语言时也走这里）。
+        UpdateLanguageControls();
         SettingsRailLabel.Text = _text("settingsRailLabel");
         SettingsRailDescription.Text = _text("settingsRailDescription");
         SettingsRailPagesHeading.Text = _text("settingsRailPages");

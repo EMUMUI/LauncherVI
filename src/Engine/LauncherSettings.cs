@@ -166,6 +166,14 @@ internal sealed class UiSettings
     public bool LogMode { get; set; } = true;
 
     /// <summary>
+    /// 界面语言覆盖："" = 跟随系统，其余是 launcher-strings.json 里的语言代码
+    /// （zh-CN / zh-Hant / en / ja）。
+    /// 为什么留空当"跟随系统"而不是存一台机器的解析结果：系统区域是会变的，
+    /// 存解析结果等于把用户钉死在某天的系统设置上。
+    /// </summary>
+    public string Language { get; set; } = string.Empty;
+
+    /// <summary>
     /// 每个仓库一份启动配置：仓库 → (version.json 的 settings key → 用户选的值)。
     /// 键名与版本契约里的 <c>settings[].key</c> 一致；没有覆盖的项用契约默认值。
     /// </summary>
@@ -669,6 +677,8 @@ internal sealed class LauncherSettings
         Ui ??= new UiSettings();
         Ui.SelectedRepo = Clean(Ui.SelectedRepo);
         Ui.SelectedVersion = Clean(Ui.SelectedVersion);
+        // 认不出的语言代码当作「跟随系统」：手改坏的值既不崩，也不会把界面钉在一份不存在的词表上。
+        Ui.Language = LauncherText.NormalizeLanguage(Ui.Language);
         // 启动配置：仓库键与设置键都做一次清洗，空值/空仓库整条丢掉。
         Ui.LaunchProfiles ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var profile in Ui.LaunchProfiles.ToArray())
