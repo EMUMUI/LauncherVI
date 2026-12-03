@@ -75,6 +75,7 @@
                                   AutomationProperties.AutomationId="ConsoleFollowToggle" />
                         <CheckBox x:Name="LogModeCheck" MinWidth="0" Content="日志模式"
                                   Foreground="{StaticResource ConsoleMutedBrush}" FontSize="12"
+                                  ToolTipService.ToolTip="编译着色器、启动游戏时给它们开一个命令行窗口，日志直接显示在那里"
                                   AutomationProperties.AutomationId="ConsoleLogModeToggle" />
                         <Button x:Name="CancelAllButton" MinHeight="30" Padding="10,3" CornerRadius="5"
                                 BorderThickness="0" FontSize="12" Visibility="Collapsed"

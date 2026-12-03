@@ -178,12 +178,15 @@ internal static class LauncherExe
 
     /// <summary>Start a detached process (the game) with an explicit working directory.</summary>
     internal static Process StartDetached(string fileName, IEnumerable<string> arguments, string workdir,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, bool showConsole = false)
     {
         // redirect: false keeps the game attached to the desktop handles it expects and
         // stops the launcher from buffering its output. The encoding fields are omitted by
         // StartInfo in that mode because Process.Start rejects an encoding without redirection.
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: false);
+        // showConsole 让游戏/端口自己开控制台窗口，日志模式就靠它。
+        // 该模式下仍然重定向 stdin：窗口里的 stdin 是真终端，端口会以为能提问然后永久阻塞。
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: showConsole,
+            showConsole: showConsole);
         var process = new Process { StartInfo = info };
         process.Start();
             // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
@@ -198,21 +201,32 @@ internal static class LauncherExe
     /// looks like "the game just does not start".
     /// </summary>
     internal static Process StartTracked(string fileName, IEnumerable<string> arguments, string workdir,
-        IReadOnlyDictionary<string, string>? environment, Action<string> sink)
+        IReadOnlyDictionary<string, string>? environment, Action<string> sink, bool showConsole = false)
     {
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true);
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true,
+            showConsole: showConsole);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, args) =>
+        // 日志模式下 stdout/stderr 归子进程的控制台窗口，这里读不到也没有管道可读；
+        // 硬接 BeginOutputReadLine 会抛"未重定向"的异常。
+        if (!showConsole)
         {
-            if (!string.IsNullOrWhiteSpace(args.Data))
-                sink(args.Data);
-        };
-        process.ErrorDataReceived += (_, args) =>
-        {
-            if (!string.IsNullOrWhiteSpace(args.Data))
-                sink(args.Data);
-        };
+            process.OutputDataReceived += (_, args) =>
+            {
+                if (!string.IsNullOrWhiteSpace(args.Data))
+                    sink(args.Data);
+            };
+            process.ErrorDataReceived += (_, args) =>
+            {
+                if (!string.IsNullOrWhiteSpace(args.Data))
+                    sink(args.Data);
+            };
+        }
         process.Start();
+        if (showConsole)
+        {
+            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
+            return process;
+        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;

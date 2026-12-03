@@ -278,7 +278,7 @@ internal static class LauncherPrecompile
     /// <summary>Run the precompile step for one deployed port.</summary>
     internal static async Task<(bool Ok, string Error, string CacheDir)> RunAsync(LauncherJob job, LauncherAdapter adapter,
         LauncherSettings settings, InstalledPort installed, string gameExe, CancellationToken cancellation,
-        IProgress<PrecompileProgress>? progress = null)
+        IProgress<PrecompileProgress>? progress = null, bool showConsole = false)
     {
         PrecompilePlan plan;
         try
@@ -290,7 +290,7 @@ internal static class LauncherPrecompile
             return (false, error.Message, string.Empty);
         }
 
-        return await RunPlanAsync(job, plan, cancellation, progress).ConfigureAwait(false);
+        return await RunPlanAsync(job, plan, cancellation, progress, showConsole).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -298,7 +298,8 @@ internal static class LauncherPrecompile
     /// <see cref="PrecompilePlan"/> 再走这里，进度解析与日志行为与适配器路径完全一致。
     /// </summary>
     internal static async Task<(bool Ok, string Error, string CacheDir)> RunPlanAsync(LauncherJob job,
-        PrecompilePlan plan, CancellationToken cancellation, IProgress<PrecompileProgress>? progress = null)
+        PrecompilePlan plan, CancellationToken cancellation, IProgress<PrecompileProgress>? progress = null,
+        bool showConsole = false)
     {
         if (!File.Exists(plan.Exe))
             return (false, $"预编译程序不存在：{plan.Exe}", plan.CacheDir);
@@ -311,7 +312,10 @@ internal static class LauncherPrecompile
             job.Log(plan.Notes);
         job.SetProgress(2, "预编译着色器与管线", Path.GetFileName(plan.Exe));
 
-        var startInfo = LauncherProcess.StartInfo(plan.Exe, plan.Args, plan.Workdir, plan.Env);
+        if (showConsole)
+            job.Log("日志模式：预编译输出显示在它自己的命令行窗口中，进度条只按耗时估算");
+        var startInfo = LauncherProcess.StartInfo(plan.Exe, plan.Args, plan.Workdir, plan.Env, redirect: true,
+            showConsole: showConsole);
         using var process = new System.Diagnostics.Process { StartInfo = startInfo, EnableRaisingEvents = true };
         job.Attach(process);
 
@@ -361,16 +365,23 @@ internal static class LauncherPrecompile
             progress?.Report(new PrecompileProgress(lastPercent, 0, 0, text));
         }
 
-        process.OutputDataReceived += (_, args) => OnLine(args.Data);
-        process.ErrorDataReceived += (_, args) => OnLine(args.Data);
+        // 日志模式下 stdout/stderr 归子进程的控制台窗口，接 ReadLine 会抛"未重定向"。
+        if (!showConsole)
+        {
+            process.OutputDataReceived += (_, args) => OnLine(args.Data);
+            process.ErrorDataReceived += (_, args) => OnLine(args.Data);
+        }
 
         try
         {
             process.Start();
             // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
             try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            if (!showConsole)
+            {
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
             await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

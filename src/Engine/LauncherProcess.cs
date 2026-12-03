@@ -24,21 +24,27 @@ internal static class LauncherProcess
     /// is redirected" if an encoding is assigned while redirection is off, so the encoding
     /// must be omitted entirely rather than cleared afterwards.
     /// </param>
+    /// <param name="showConsole">
+    /// 日志模式：让子进程自己开一个命令行窗口（<c>java</c> 而不是 <c>javaw</c>）。
+    /// stdout/stderr 不能再重定向 —— 一旦变成管道，窗口里就什么都看不到；
+    /// stdin 仍然重定向，端口靠它拿到 EOF 走非交互分支，不会卡在 read_line 上。
+    /// </param>
     internal static ProcessStartInfo StartInfo(string fileName, IEnumerable<string> arguments, string? workdir = null,
-        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true)
+        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true, bool showConsole = false)
     {
+        bool captureStdio = redirect && !showConsole;
         var info = new ProcessStartInfo(fileName)
         {
             UseShellExecute = false,
-            CreateNoWindow = true,
+            CreateNoWindow = !showConsole,
             // 端口（Darner 等）用 stdin().is_terminal() 判断能不能弹交互式提问；
             // 继承启动器的终端句柄会让它以为有人可问，然后在 read_line 上永久阻塞。
             // 统一重定向并在启动后立刻关闭，让它走非交互分支。
             RedirectStandardInput = redirect,
-            RedirectStandardOutput = redirect,
-            RedirectStandardError = redirect,
+            RedirectStandardOutput = captureStdio,
+            RedirectStandardError = captureStdio,
         };
-        if (redirect)
+        if (captureStdio)
         {
             info.StandardOutputEncoding = Encoding.UTF8;
             info.StandardErrorEncoding = Encoding.UTF8;

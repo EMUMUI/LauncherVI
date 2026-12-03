@@ -322,8 +322,6 @@ public sealed partial class MainWindow
 
             token.ThrowIfCancellationRequested();
             StartStage(_text.Get("launchStarting"));
-            if (settings.Ui.LogMode)
-                OpenConsolePane();
 
             // 有适配器才按它的取值修正参数；本站仓库没有适配器，参数保持原样。
             var corrected = adapter is null
@@ -372,13 +370,18 @@ public sealed partial class MainWindow
                 ? "环境：继承启动器进程"
                 : "环境：" + string.Join("; ", plan.Env.Select(pair => pair.Key + "=" + pair.Value)));
             job.Log($"工作目录：{plan.Workdir}");
+            // 日志模式：游戏/端口自己带一个命令行窗口跑（java 而不是 javaw），
+            // 这时候输出归那个窗口，起点是拿不到行的。
+            bool showConsole = settings.Ui.LogMode;
+            if (showConsole)
+                job.Log("日志模式：命令行窗口已随进程打开，输出显示在那里");
             _gameProcess = LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir, plan.Env,
                 line =>
                 {
                     gameJob.Log(line);
                     // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
                     ApplyGameStartupLine(line);
-                });
+                }, showConsole);
             settings.Stats.Launches++;
             settings.Stats.LastLaunchAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
             LauncherRuntime.Save();
@@ -553,8 +556,6 @@ public sealed partial class MainWindow
     {
         string repo = installed.Repo;
         StartStage(_text.Get("launchPrecompiling"));
-        if (settings.Ui.LogMode)
-            OpenConsolePane();
         job.SetProgress(VerifyBandEnd, "编译着色器");
 
         // 先用 version.json 的 shaderCache.precompile 契约；没有才回落到适配器。
@@ -626,10 +627,12 @@ public sealed partial class MainWindow
 
         });
 
+        // 日志模式：预编译进程自己开命令行窗口，输出直接给它，不再拉到启动器面板里。
+        bool showConsole = settings.Ui.LogMode;
         var (ok, error, _) = contract is not null
-            ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress).ConfigureAwait(true)
+            ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress, showConsole).ConfigureAwait(true)
             : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
-                LauncherRuntime.GameExePath(), token, progress).ConfigureAwait(true);
+                LauncherRuntime.GameExePath(), token, progress, showConsole).ConfigureAwait(true);
         if (!ok)
         {
             // 用户按 Esc 取消不是失败：不弹错误框，状态交给流程的 finally 收尾。
@@ -834,7 +837,8 @@ public sealed partial class MainWindow
         job.Log($"下载可选文件：{extra.Id}（{string.Join(' ', extra.Command)}）");
         try
         {
-            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line));
+            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line),
+                LauncherRuntime.Settings.Ui.LogMode);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
