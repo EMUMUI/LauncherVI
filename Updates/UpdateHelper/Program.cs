@@ -76,7 +76,12 @@ try
     Uri feed = new(handoff.FeedUri, UriKind.Absolute);
     using var updater = new UpdateFeedClient();
     UpdateRelease release = updater.VerifyConfiguredEnvelope(envelope, feed);
-    if (release.PackageFile != handoff.PackageFile || UpdateVersion.Compare(release.Version, handoff.InstalledVersion) <= 0) return 64;
+    // 清单里的 version 可能是发布标签（0.1.2-alpha.1）也可能是四段版本；Compare 只认四段，
+    // 直接把标签喂进去会抛 ArgumentException，表现就是「更新下载失败：Versions must contain
+    // exactly four Int32 components」。统一先归一。
+    string releaseComparable = UpdateVersion.Comparable(release.Version);
+    if (release.PackageFile != handoff.PackageFile
+        || UpdateVersion.Compare(releaseComparable, handoff.InstalledVersion) <= 0) return 64;
     UpdateInstallTransaction.EnsureNoReparsePoints(package);
 
     var preservedFiles = new Dictionary<string, byte[]>();
@@ -89,8 +94,9 @@ try
         preservedFiles.Add("appearance.json", await File.ReadAllBytesAsync(appearance));
     }
 
+    // 新 exe 的 FileVersion 是四段的，所以这里也要拿归一后的版本去比（标签清单同样适用）。
     await UpdateInstallTransaction.ApplyZipAsync(release, package, install,
-        (directory, token) => ConfirmNewVersionAsync(directory, release.Version, token), CancellationToken.None, preservedFiles);
+        (directory, token) => ConfirmNewVersionAsync(directory, release.ComparableVersion, token), CancellationToken.None, preservedFiles);
     exitCode = 0;
 }
 catch (OperationCanceledException) { exitCode = 70; }
