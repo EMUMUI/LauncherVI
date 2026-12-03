@@ -8,6 +8,9 @@
              {StaticResource} 只解析一次，所以不能靠换资源字典来重画；
              这里也不再写死浅色值，暗色主题下不会留下白底。 -->
         <SolidColorBrush x:Key="PickerSurfaceBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerHoverBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerPressedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PickerHoverBorderBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerLineBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerTextBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerMutedBrush" Color="Transparent" />
@@ -27,6 +30,48 @@
             Click="PickerButton_Click"
             RenderTransformOrigin="0.5,0.5">
         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
+        <Button.Template>
+            <ControlTemplate TargetType="Button">
+                <ContentPresenter x:Name="PickerPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  Padding="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}">
+                    <VisualStateManager.VisualStateGroups>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PickerPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource PickerHoverBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PickerPresenter" Storyboard.TargetProperty="BorderBrush">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource PickerHoverBorderBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Pressed">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PickerPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource PickerPressedBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PickerPresenter" Storyboard.TargetProperty="BorderBrush">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource PickerHoverBorderBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Disabled" />
+                        </VisualStateGroup>
+                    </VisualStateManager.VisualStateGroups>
+                </ContentPresenter>
+            </ControlTemplate>
+        </Button.Template>
         <Grid ColumnSpacing="9">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="22" />

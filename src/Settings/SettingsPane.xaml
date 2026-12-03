@@ -25,7 +25,7 @@
         <SolidColorBrush x:Key="OnAccentSoftBrush" Color="#FFFF9EBC" />
         <SolidColorBrush x:Key="TransparentBrush" Color="Transparent" />
         <Style x:Key="CategoryButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="34" />
+            <Setter Property="Height" Value="32" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -49,7 +49,7 @@
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="Foreground" Value="{StaticResource AccentStrongBrush}" />
             <Setter Property="Opacity" Value="0.82" />
-            <Setter Property="Margin" Value="8,6,0,1" />
+            <Setter Property="Margin" Value="8,4,0,0" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
         <Style x:Key="AppearanceCardStyle" TargetType="Border">
@@ -600,7 +600,7 @@
                 <Border x:Name="NavigationSurface" Grid.RowSpan="2">
                     <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF16121A" TintOpacity="0.86" TintLuminosityOpacity="0.90" FallbackColor="#F216121A" /></Border.Background>
                 </Border>
-                <Grid x:Name="PaneHeader" Margin="16,14,14,8">
+                <Grid x:Name="PaneHeader" Margin="16,11,14,6">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                     <Button x:Name="BackButton" Width="36" Height="36" Margin="0,0,10,0" Padding="0"
                             Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}"
@@ -614,12 +614,12 @@
                         <Border x:Name="HeadingAccent" Height="3" Width="30" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" CornerRadius="2" />
                     </StackPanel>
                 </Grid>
-                <Grid x:Name="CategoryNavigation" Grid.Row="1" Margin="12,0,12,10">
+                <Grid x:Name="CategoryNavigation" Grid.Row="1" Margin="12,0,12,8">
                     <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <ScrollViewer Grid.Row="0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto" IsTabStop="False">
-                        <StackPanel x:Name="CategoryList" Spacing="2" Margin="2,0,12,4" XYFocusKeyboardNavigation="Enabled">
-                            <TextBlock x:Name="CategoryGroupBasics" Style="{StaticResource CategoryGroupStyle}" Margin="8,0,0,1" />
+                        <StackPanel x:Name="CategoryList" Spacing="1" Margin="2,0,8,2" XYFocusKeyboardNavigation="Enabled">
+                            <TextBlock x:Name="CategoryGroupBasics" Style="{StaticResource CategoryGroupStyle}" Margin="8,0,0,0" />
                             <Button x:Name="GeneralButton" Tag="general" Click="CategoryButton_Click" AutomationProperties.Name="通用" AutomationProperties.AutomationId="SettingsGeneralButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -714,8 +714,8 @@
                             </Button>
                         </StackPanel>
                     </ScrollViewer>
-                    <StackPanel x:Name="NavigationFooter" Grid.Row="1" Margin="8,6,8,2" Spacing="2">
-                        <Border Height="1" Margin="0,0,4,6" Background="{StaticResource LineBrush}" />
+                    <StackPanel x:Name="NavigationFooter" Grid.Row="1" Margin="8,4,8,2" Spacing="2">
+                        <Border Height="1" Margin="0,0,4,5" Background="{StaticResource LineBrush}" />
                         <TextBlock Text="LAUNCHER VI" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
                         <TextBlock x:Name="SidebarVersionValue" FontSize="11" Foreground="{StaticResource MutedBrush}" />
                     </StackPanel>

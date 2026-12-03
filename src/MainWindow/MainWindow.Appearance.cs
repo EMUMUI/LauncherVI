@@ -148,6 +148,12 @@ public sealed partial class MainWindow
         bool translucent = _backdropController is not null;
 
         SetBrush(Root.Resources, "SurfaceBrush", _palette.Surface);
+        SetBrush(Root.Resources, "SurfaceHoverBrush", _highContrast ? _palette.AccentSoft :
+            LauncherPalette.Mix(_palette.Surface, _palette.Accent, _palette.IsDark ? 0.10 : 0.05));
+        SetBrush(Root.Resources, "SurfacePressedBrush", _highContrast ? _palette.AccentSoft :
+            LauncherPalette.Mix(_palette.Surface, _palette.Accent, _palette.IsDark ? 0.18 : 0.10));
+        SetBrush(Root.Resources, "SurfaceHoverBorderBrush", _highContrast ? _palette.Accent :
+            LauncherPalette.Mix(_palette.Line, _palette.AccentStrong, _palette.IsDark ? 0.35 : 0.28));
         SetBrush(Root.Resources, "LineBrush", _palette.Line);
         SetBrush(Root.Resources, "TextBrush", _palette.Text);
         SetBrush(Root.Resources, "MutedBrush", _palette.Muted);
@@ -203,7 +209,7 @@ public sealed partial class MainWindow
             : LauncherPalette.Mix(_palette.Text, Colors.Black, 0.12);
         ConsolePane.ApplyPalette(
             new SolidColorBrush(_palette.Surface), new SolidColorBrush(_palette.Line),
-            new SolidColorBrush(_palette.Title), new SolidColorBrush(_palette.Text),
+            new SolidColorBrush(_palette.Text), new SolidColorBrush(_palette.Text),
             new SolidColorBrush(_palette.Muted), new SolidColorBrush(_palette.AccentStrong),
             new SolidColorBrush(_palette.AccentSoft), new SolidColorBrush(logSurface),
             new SolidColorBrush(logText));
@@ -215,9 +221,10 @@ public sealed partial class MainWindow
     {
         ParamsFlyout.ApplyPalette(
             new SolidColorBrush(_palette.Surface), new SolidColorBrush(_palette.Line),
-            new SolidColorBrush(_palette.Title), new SolidColorBrush(_palette.Text),
+            new SolidColorBrush(_palette.Text), new SolidColorBrush(_palette.Text),
             new SolidColorBrush(_palette.Muted), new SolidColorBrush(_palette.AccentStrong),
-            new SolidColorBrush(_palette.AccentSoft), new SolidColorBrush(_palette.AccentText));
+            new SolidColorBrush(_palette.AccentSoft), new SolidColorBrush(_palette.AccentText),
+            new SolidColorBrush(_palette.Background), _palette.IsDark, _highContrast);
         ParamsFlyout.SetReduceMotion(_reduceMotion);
     }
 

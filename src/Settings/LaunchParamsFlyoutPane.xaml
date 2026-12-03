@@ -60,14 +60,20 @@
     </UserControl.Resources>
 
     <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
-        <!-- 点空白处关闭：这是一个随手可调的浮层，不该要求用户先找关闭按钮。 -->
-        <Grid x:Name="Backdrop" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="ParamsBackdrop" />
+        <!-- 点空白处关闭：给背景叠加与设置页/日志页一致的毛玻璃虚化遮罩，隔离主页底层按钮并保留层次感。 -->
+        <Grid x:Name="Backdrop" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="ParamsBackdrop">
+            <Grid.Background>
+                <AcrylicBrush x:Name="BackdropAcrylic" TintColor="#FF120E16" TintOpacity="0.46" TintLuminosityOpacity="0.60" FallbackColor="#CC120E16" />
+            </Grid.Background>
+        </Grid>
 
         <Border x:Name="PaneSurface" Width="360" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                 BorderThickness="1,0,0,0" BorderBrush="{StaticResource FpLineBrush}"
-                Background="{StaticResource FpSurfaceBrush}"
                 RenderTransformOrigin="1,0.5">
             <Border.RenderTransform><TranslateTransform x:Name="PaneTranslation" X="360" /></Border.RenderTransform>
+            <Border.Background>
+                <AcrylicBrush x:Name="PaneAcrylic" TintColor="#FFFDF8FA" TintOpacity="0.92" TintLuminosityOpacity="0.96" FallbackColor="#FFFDF8FA" />
+            </Border.Background>
 
             <Grid RowSpacing="12" Padding="20,16,20,18">
                 <Grid.RowDefinitions>

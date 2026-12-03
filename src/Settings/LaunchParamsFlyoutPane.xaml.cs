@@ -89,7 +89,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     }
 
     internal void ApplyPalette(Brush surface, Brush line, Brush title, Brush text, Brush muted,
-        Brush accent, Brush accentSoft, Brush accentText)
+        Brush accent, Brush accentSoft, Brush accentText, Brush backdrop, bool isDark, bool highContrast)
     {
         // 必须原地改 Color，不能替换 Resources 里的条目：
         // XAML 里的 {StaticResource} 在加载时就把 brush 对象抓走了，
@@ -106,12 +106,23 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         // DetailAccent 三态 + DetailOnAccent 圆点，这里取同一来源，两处组件颜色才对得上。
         Color accentColor = (accent as SolidColorBrush)?.Color ?? Colors.Transparent;
         Color elevated = (surface as SolidColorBrush)?.Color ?? Colors.Transparent;
+        Color backdropColor = (backdrop as SolidColorBrush)?.Color ?? elevated;
         SetBrushColor("FpControlAccent", accent);
         SetBrushColor("FpControlAccentHover", new SolidColorBrush(LauncherPalette.Mix(accentColor, elevated, 0.10)));
         SetBrushColor("FpControlAccentPressed", new SolidColorBrush(LauncherPalette.Mix(accentColor, elevated, 0.20)));
         SetBrushColor("FpControlOnAccent", accentText);
 
-        PaneSurface.Background = (Brush)Resources["FpSurfaceBrush"];
+        BackdropAcrylic.TintColor = backdropColor;
+        BackdropAcrylic.TintOpacity = highContrast ? 1 : isDark ? 0.56 : 0.44;
+        BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : isDark ? 0.60 : 0.74;
+        BackdropAcrylic.FallbackColor = highContrast ? backdropColor : LauncherPalette.Mix(backdropColor, elevated, 0.34);
+        Backdrop.Background = highContrast ? new SolidColorBrush(backdropColor) : BackdropAcrylic;
+
+        PaneAcrylic.TintColor = elevated;
+        PaneAcrylic.TintOpacity = highContrast ? 1 : isDark ? 0.90 : 0.92;
+        PaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : isDark ? 0.92 : 0.96;
+        PaneAcrylic.FallbackColor = elevated;
+        PaneSurface.Background = highContrast ? (Brush)Resources["FpSurfaceBrush"] : PaneAcrylic;
         PaneSurface.BorderBrush = (Brush)Resources["FpLineBrush"];
         PaneHeading.Foreground = (Brush)Resources["FpTitleBrush"];
         CloseButton.Foreground = (Brush)Resources["FpMutedBrush"];

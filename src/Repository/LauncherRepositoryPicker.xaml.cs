@@ -61,6 +61,19 @@ public sealed partial class LauncherRepositoryPicker : UserControl
         Resources["PickerAccentBrush"] = accent;
         Resources["PickerAccentSoftBrush"] = accentSoft;
 
+        // Mutate hover/pressed brushes in-place so ControlTemplate StaticResource references stay live
+        // and keep 100% opaque surface fill on PointerOver (preventing window Acrylic bleed flicker).
+        if (surface is SolidColorBrush surfaceSolid && accent is SolidColorBrush accentSolid && line is SolidColorBrush lineSolid)
+        {
+            bool isDark = surfaceSolid.Color.R * 2 + surfaceSolid.Color.G * 5 + surfaceSolid.Color.B < 8 * 128;
+            if (Resources["PickerHoverBrush"] is SolidColorBrush hoverBrush)
+                hoverBrush.Color = LauncherPalette.Mix(surfaceSolid.Color, accentSolid.Color, isDark ? 0.10 : 0.05);
+            if (Resources["PickerPressedBrush"] is SolidColorBrush pressedBrush)
+                pressedBrush.Color = LauncherPalette.Mix(surfaceSolid.Color, accentSolid.Color, isDark ? 0.18 : 0.10);
+            if (Resources["PickerHoverBorderBrush"] is SolidColorBrush borderHoverBrush)
+                borderHoverBrush.Color = LauncherPalette.Mix(lineSolid.Color, accentSolid.Color, isDark ? 0.35 : 0.28);
+        }
+
         // XAML 里的 {StaticResource} 只在加载时解析一次，换掉资源字典不会重画已经赋值的属性；
         // 这里把画刷直接写到元素上，暗色主题才不会继续显示加载时的默认白底。
         PickerButton.Background = surface;

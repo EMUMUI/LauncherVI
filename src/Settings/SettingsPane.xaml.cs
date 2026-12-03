@@ -839,7 +839,7 @@ public sealed partial class SettingsPane : UserControl
         bool shortPane = ActualHeight is > 0 and < 445;
         double detailWidth = Math.Max(0, remaining - ContentArea.Margin.Left - ContentArea.Margin.Right);
         bool stackCards = !navigationOnly && detailWidth < 450;
-        PaneHeader.Margin = new Thickness(16, shortPane ? 10 : 14, 14, shortPane ? 6 : 8);
+        PaneHeader.Margin = new Thickness(16, shortPane ? 8 : 11, 14, shortPane ? 4 : 6);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
         // 通用页的两张外观卡片（左侧快捷栏、窗口比例）沿用同样的内边距与窄屏堆叠规则。
         foreach (var card in _appearanceCards.Concat(_generalAppearanceCards))

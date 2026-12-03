@@ -85,6 +85,7 @@ internal sealed class LauncherFocusFrost
             BorderBrush = new SolidColorBrush(ColorHelper.FromArgb(110, 255, 255, 255)),
             CornerRadius = button.CornerRadius,
             Opacity = 0,
+            Visibility = Visibility.Collapsed,
             IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
@@ -223,6 +224,7 @@ internal sealed class LauncherFocusFrost
         if (_highContrast)
         {
             entry.FrostLayer.Opacity = 0;
+            entry.FrostLayer.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -263,6 +265,7 @@ internal sealed class LauncherFocusFrost
             entry.OpacityStoryboard?.Stop();
             entry.OpacityStoryboard = null;
             entry.FrostLayer.Opacity = 0;
+            entry.FrostLayer.Visibility = Visibility.Collapsed;
             if (entry.IsPrimaryAccent && entry.OriginalBackground is not null)
                 entry.Button.Background = entry.OriginalBackground;
             return;
@@ -291,8 +294,20 @@ internal sealed class LauncherFocusFrost
         if (!animate || _reduceMotion || !entry.FrostLayer.IsLoaded)
         {
             entry.FrostLayer.Opacity = targetOpacity;
+            entry.FrostLayer.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
+
+        // Collapse dormant AcrylicBrush nodes whenever inactive so WinUI's PointerOver VisualState
+        // on the parent Button never forces DirectComposition to re-sample an invisible backdrop brush.
+        if (!active && entry.FrostLayer.Visibility == Visibility.Collapsed)
+        {
+            entry.FrostLayer.Opacity = 0;
+            return;
+        }
+
+        if (active)
+            entry.FrostLayer.Visibility = Visibility.Visible;
 
         var animation = new DoubleAnimation
         {
@@ -312,6 +327,8 @@ internal sealed class LauncherFocusFrost
             if (!ReferenceEquals(entry.OpacityStoryboard, storyboard))
                 return;
             entry.FrostLayer.Opacity = targetOpacity;
+            if (!active)
+                entry.FrostLayer.Visibility = Visibility.Collapsed;
             entry.OpacityStoryboard = null;
             storyboard.Stop();
         };
