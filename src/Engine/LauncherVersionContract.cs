@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace LauncherVI.Engine;
 
@@ -91,12 +93,144 @@ internal static class LauncherVersionContract
         return values;
     }
 
+    private static readonly Regex EnvName = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
+
+    /// <summary>附加给版本契约启动命令的通用参数（帧生成倍率、--set 键值对、额外参数、运行时环境变量）。</summary>
+    internal sealed class ContractLaunchExtras
+    {
+        internal int Framegen { get; init; }
+        internal bool SupportsSet { get; init; } = true;
+        internal bool GuiOnly { get; init; }
+        internal IReadOnlyList<KeyValuePair<string, string>> Sets { get; init; } = [];
+        internal IReadOnlyList<string> Args { get; init; } = [];
+        internal IReadOnlyDictionary<string, string>? Env { get; init; }
+        internal string? Note { get; init; }
+    }
+
+    /// <summary>
+    /// 把全局「启动参数」键值合并进版本契约的覆盖表：
+    /// 保留仓库特有的键（如 mandy 的 console/strict 与 extra.* 状态），
+    /// 并把分辨率、DLSS、帧生成、FPS、Series S 等通用项按版本声明的合法取值范围写入覆盖。
+    /// </summary>
+    internal static Dictionary<string, string> BuildLaunchOverrides(RepositoryVersion? version,
+        IReadOnlyDictionary<string, string> profile, IReadOnlyDictionary<string, string> globalParams)
+    {
+        var merged = new Dictionary<string, string>(profile, StringComparer.OrdinalIgnoreCase);
+        if (version is null)
+            return merged;
+
+        foreach (RepositorySetting setting in version.Settings)
+        {
+            string? candidate = ResolveGlobalParam(globalParams, setting.Key);
+            if (string.IsNullOrEmpty(candidate))
+                continue;
+
+            if (string.Equals(setting.Type, "select", StringComparison.OrdinalIgnoreCase) && setting.Options.Count > 0)
+            {
+                if (TryMatchSelectOption(setting.Options, candidate, out string matched))
+                    merged[setting.Key] = matched;
+                continue;
+            }
+
+            if (string.Equals(setting.Type, "integer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(setting.Type, "number", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!double.TryParse(candidate, NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                    continue;
+                double clamped = number;
+                if (setting.Min is { } lo && clamped < lo) clamped = lo;
+                if (setting.Max is { } hi && clamped > hi) clamped = hi;
+                merged[setting.Key] = string.Equals(setting.Type, "integer", StringComparison.OrdinalIgnoreCase)
+                    ? ((int)Math.Round(clamped)).ToString(CultureInfo.InvariantCulture)
+                    : clamped.ToString("0.###", CultureInfo.InvariantCulture);
+                continue;
+            }
+
+            merged[setting.Key] = candidate;
+        }
+        return merged;
+    }
+
+    private static bool TryMatchSelectOption(IReadOnlyList<string> options, string candidate, out string matched)
+    {
+        if (options.Contains(candidate, StringComparer.Ordinal))
+        {
+            matched = candidate;
+            return true;
+        }
+
+        string? ci = options.FirstOrDefault(option => string.Equals(option, candidate, StringComparison.OrdinalIgnoreCase));
+        if (ci is not null)
+        {
+            matched = ci;
+            return true;
+        }
+
+        ReadOnlySpan<string> aliases = candidate.ToLowerInvariant() switch
+        {
+            "1080" => ["1080to1440", "1920x1080"],
+            "1440" or "1080to1440" => ["2560x1440"],
+            "4k" => ["3840x2160"],
+            _ => [],
+        };
+        foreach (string alias in aliases)
+        {
+            if (options.Contains(alias, StringComparer.Ordinal))
+            {
+                matched = alias;
+                return true;
+            }
+        }
+
+        matched = string.Empty;
+        return false;
+    }
+
+    private static string? ResolveGlobalParam(IReadOnlyDictionary<string, string> globalParams, string key)
+    {
+        if (globalParams.TryGetValue(key, out string? value) && value.Length > 0)
+            return value;
+        if (string.Equals(key, "resolution", StringComparison.OrdinalIgnoreCase)
+            && globalParams.TryGetValue("res", out string? res) && res.Length > 0)
+            return res;
+        if (string.Equals(key, "console", StringComparison.OrdinalIgnoreCase)
+            && globalParams.TryGetValue("seriesS", out string? seriesS) && seriesS.Length > 0)
+            return IsTruthy(seriesS) ? "series-s" : "series-x";
+        if (string.Equals(key, "fsrQuality", StringComparison.OrdinalIgnoreCase)
+            && globalParams.TryGetValue("dlss", out string? dlss) && dlss.Length > 0)
+            return dlss;
+        if (string.Equals(key, "frameGeneration", StringComparison.OrdinalIgnoreCase)
+            && globalParams.TryGetValue("framegen", out string? fg)
+            && int.TryParse(fg, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fgCount))
+            return fgCount > 0 ? "1" : "0";
+        return null;
+    }
+
+    /// <summary>展开 version.json 的 launch.environment，供主启动与 extras 子命令共用。</summary>
+    internal static Dictionary<string, string> BuildLaunchEnvironment(RepositoryVersion version,
+        VersionContractContext context, IReadOnlyDictionary<string, string>? resolvedSettings = null)
+    {
+        var settings = resolvedSettings ?? ResolveSettings(version, context);
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach ((string key, string value) in version.Launch.Environment)
+        {
+            string expanded = Expand(value, context, settings);
+            if (key.Length > 0 && expanded.Length > 0)
+                env[key] = expanded;
+        }
+        return env;
+    }
+
     /// <summary>
     /// 版本的启动契约：exe 取安装目录里的 entryPoint，参数/环境/工作目录按占位符展开。
     /// 契约不可用（没有 launch 或没有可执行文件名）时返回 null 并给出原因。
     /// </summary>
     internal static LaunchPlan? BuildLaunchPlan(RepositoryVersion version, VersionContractContext context,
-        out string error)
+        out string error) =>
+        BuildLaunchPlan(version, context, out error, extras: null);
+
+    internal static LaunchPlan? BuildLaunchPlan(RepositoryVersion version, VersionContractContext context,
+        out string error, ContractLaunchExtras? extras)
     {
         error = string.Empty;
         RepositoryLaunchSpec launch = version.Launch;
@@ -123,13 +257,7 @@ internal static class LauncherVersionContract
         else if (!Path.IsPathFullyQualified(workdir))
             workdir = Path.Combine(context.InstallDir, workdir);
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach ((string key, string value) in launch.Environment)
-        {
-            string expanded = Expand(value, context, settings);
-            if (key.Length > 0 && expanded.Length > 0)
-                env[key] = expanded;
-        }
+        var env = BuildLaunchEnvironment(version, context, settings);
         ApplySettings(version, context, settings, env, out List<string> settingArgs);
 
         // 顺序是「契约参数 → 设置派生开关」：子命令必须在前，子命令自己的选项在后
@@ -138,6 +266,61 @@ internal static class LauncherVersionContract
         foreach (string argument in ExpandAll(launch.Arguments, context, settings))
             args.Add(argument);
         args.AddRange(settingArgs);
+
+        var notes = new List<string>();
+        if (extras is not null && !extras.GuiOnly)
+        {
+            if (extras.Env is not null)
+            {
+                foreach ((string key, string value) in extras.Env)
+                {
+                    if (key.Length > 0 && value.Length > 0 && !env.ContainsKey(key))
+                        env[key] = value;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(extras.Note))
+                notes.Add(extras.Note);
+
+            if (extras.Framegen > 0
+                && version.Settings.All(s => !string.Equals(s.Key, "framegen", StringComparison.OrdinalIgnoreCase))
+                && version.Settings.Any(s => string.Equals(s.Key, "fgType", StringComparison.OrdinalIgnoreCase)
+                                             || string.Equals(s.Key, "dlss", StringComparison.OrdinalIgnoreCase)))
+            {
+                args.Add("--framegen");
+                args.Add(extras.Framegen.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (extras.SupportsSet && extras.Sets.Count > 0)
+            {
+                foreach (var entry in extras.Sets)
+                {
+                    args.Add("--set");
+                    args.Add($"{entry.Key}={entry.Value}");
+                }
+            }
+            else if (!extras.SupportsSet && extras.Sets.Count > 0)
+            {
+                var applied = new List<string>();
+                foreach (var entry in extras.Sets)
+                {
+                    if (!EnvName.IsMatch(entry.Key))
+                        continue;
+                    env[entry.Key] = entry.Value;
+                    applied.Add(entry.Key);
+                }
+                notes.Add(applied.Count > 0
+                    ? $"该仓库不支持 --set 开关，已改为环境变量传入：{string.Join("、", applied)}"
+                    : "该仓库不支持 --set 开关，额外的参数已忽略");
+            }
+
+            foreach (string extra in extras.Args)
+            {
+                string filled = Expand(extra, context, settings);
+                if (filled.Length > 0)
+                    args.Add(filled);
+            }
+        }
+
         // 着色器缓存目录：设置表里有就用手表的，否则用 shaderCache.defaultPath。
         string cacheDir = ResolveShaderCacheDir(version, context, settings);
         if (cacheDir.Length > 0)
@@ -153,6 +336,7 @@ internal static class LauncherVersionContract
             Args = args,
             Workdir = workdir,
             Env = env,
+            Notes = notes,
         };
     }
 
@@ -271,6 +455,50 @@ internal static class LauncherVersionContract
 
     private static bool IsTruthy(string value) =>
         value is "1" or "true" or "True" or "TRUE" or "yes" or "on";
+
+    /// <summary>
+    /// 若端口曾经在游戏内按 F1 存过 <c>darner-settings.txt</c> / <c>leonida-settings.txt</c>，
+    /// 端口启动时会用该文件覆盖 CLI 参数；这里只刷新启动器管理且文件中已存在的键，
+    /// 保留用户自定义注释和其它 F1 微调项，避免旧的 F1 保存把设置页调参顶回旧档位。
+    /// </summary>
+    internal static IReadOnlyList<string> SyncMenuSettingsFile(string filePath, IReadOnlyDictionary<string, string> updates)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || updates.Count == 0 || !File.Exists(filePath))
+            return [];
+
+        var changed = new List<string>();
+        try
+        {
+            string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
+            bool dirty = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                string trimmed = line.TrimStart();
+                if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+                    continue;
+                int eq = line.IndexOf('=');
+                if (eq <= 0)
+                    continue;
+                string key = line[..eq].Trim();
+                if (!updates.TryGetValue(key, out string? desired))
+                    continue;
+                string current = line[(eq + 1)..];
+                if (string.Equals(current, desired, StringComparison.Ordinal))
+                    continue;
+                lines[i] = $"{key}={desired}";
+                changed.Add($"{key}: {(current.Length == 0 ? "(空)" : current)} → {(desired.Length == 0 ? "(取消)" : desired)}");
+                dirty = true;
+            }
+            if (dirty)
+                File.WriteAllLines(filePath, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+        return changed;
+    }
 
     /// <summary>数值/布尔默认值统一转成字符串，便于占位符替换与界面显示。</summary>
     internal static string NormalizeDefault(System.Text.Json.Nodes.JsonNode? node)

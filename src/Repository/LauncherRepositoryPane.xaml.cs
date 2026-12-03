@@ -494,6 +494,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         try
         {
             var catalog = await _downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = catalog;
             _apiRepositories = catalog.Repositories;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException

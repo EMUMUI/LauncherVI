@@ -162,6 +162,14 @@ public sealed partial class LaunchParamsPane : UserControl
                 LauncherRuntime.Save();
                 UpdatePreview();
             };
+            value.TextChanged += (_, _) =>
+            {
+                if (_loading)
+                    return;
+                entry.Value = value.Text;
+                LauncherRuntime.Save();
+                UpdatePreview();
+            };
             value.LostFocus += (_, _) =>
             {
                 entry.Value = value.Text;
@@ -194,8 +202,7 @@ public sealed partial class LaunchParamsPane : UserControl
         // 每个选项的 Tag 都是契约内的合法值，空值不再出现在列表里，所以无条件写入。
         if (ResSelector.SelectedItem is ComboBoxItem { Tag: string tag } && tag.Length > 0)
             LauncherRuntime.Settings.Params.Res = tag;
-        LauncherRuntime.Save();
-        UpdatePreview();
+        SaveParams();
     }
 
     private void Dlss_Changed(object sender, SelectionChangedEventArgs args)
@@ -204,8 +211,7 @@ public sealed partial class LaunchParamsPane : UserControl
             return;
         if (DlssSelector.SelectedItem is ComboBoxItem { Tag: string tag })
             LauncherRuntime.Settings.Params.Dlss = tag;
-        LauncherRuntime.Save();
-        UpdatePreview();
+        SaveParams();
     }
 
     private void Framegen_Changed(object sender, SelectionChangedEventArgs args)
@@ -214,8 +220,7 @@ public sealed partial class LaunchParamsPane : UserControl
             return;
         if (FramegenSelector.SelectedItem is ComboBoxItem { Tag: string tag })
             LauncherRuntime.Settings.Params.FgType = tag;
-        LauncherRuntime.Save();
-        UpdatePreview();
+        SaveParams();
     }
 
     private void Fps_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -223,8 +228,7 @@ public sealed partial class LaunchParamsPane : UserControl
         if (_loading || double.IsNaN(args.NewValue))
             return;
         LauncherRuntime.Settings.Params.Fps = (int)Math.Clamp(args.NewValue, 0, 100000);
-        LauncherRuntime.Save();
-        UpdatePreview();
+        SaveParams();
     }
 
     private void SeriesS_Toggled(object sender, RoutedEventArgs args)
@@ -232,16 +236,31 @@ public sealed partial class LaunchParamsPane : UserControl
         if (_loading)
             return;
         LauncherRuntime.Settings.Params.SeriesS = SeriesSToggle.IsOn;
-        LauncherRuntime.Save();
-        UpdatePreview();
+        SaveParams();
     }
 
-    private void ExtraArgs_LostFocus(object sender, RoutedEventArgs args)
+    private void ExtraArgs_Changed(object sender, TextChangedEventArgs args)
+    {
+        if (_loading)
+            return;
+        CommitExtraArgs();
+    }
+
+    private void ExtraArgs_LostFocus(object sender, RoutedEventArgs args) =>
+        CommitExtraArgs();
+
+    private void CommitExtraArgs()
     {
         var lines = (ExtraArgsBox.Text ?? string.Empty)
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
         LauncherRuntime.Settings.Params.ExtraArgs = lines;
+        SaveParams();
+    }
+
+    private void SaveParams()
+    {
+        LauncherRuntime.Settings.SyncParamsToLaunchProfile();
         LauncherRuntime.Save();
         UpdatePreview();
     }
@@ -269,18 +288,51 @@ public sealed partial class LaunchParamsPane : UserControl
         UpdatePreview();
     }
 
+    private bool _fetchingPreviewCatalog;
+
+    private async Task EnsurePreviewCatalogAsync()
+    {
+        _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
+        if (_fetchingPreviewCatalog || _optionCatalog is not null)
+            return;
+        _fetchingPreviewCatalog = true;
+        try
+        {
+            _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
+                .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _optionCatalog;
+            UpdatePreview();
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          or TaskCanceledException or UnauthorizedAccessException)
+        {
+            // Offline preview stays quiet; fallback adapter preview still works if available.
+        }
+        finally
+        {
+            _fetchingPreviewCatalog = false;
+        }
+    }
+
     private void UpdatePreview()
     {
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
         var adapter = LauncherRuntime.AdapterFor(repo);
-        if (adapter is null)
+        var installed = LauncherRuntime.InstalledFor(repo);
+        _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
+        var contractVersion = _optionCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
+            installed is not null && string.Equals(item.Name, installed.Version, StringComparison.OrdinalIgnoreCase))
+            ?? _optionCatalog?.Find(repo)?.Versions.FirstOrDefault();
+
+        if (repo.Length == 0 || (adapter is null && contractVersion is null))
         {
+            if (repo.Length > 0 && _optionCatalog is null)
+                _ = EnsurePreviewCatalogAsync();
             PreviewValue.Text = _loc("launchParamsPreviewNoRepo");
             PreviewStatus.Text = string.Empty;
             return;
         }
-        var installed = LauncherRuntime.InstalledFor(repo);
         if (installed is null)
         {
             PreviewValue.Text = _loc("launchParamsPreviewNotInstalled");
@@ -291,7 +343,18 @@ public sealed partial class LaunchParamsPane : UserControl
         try
         {
             string cacheDir = LauncherPrecompile.PortCacheDir(settings, repo);
-            var plan = LauncherLaunch.BuildLaunch(adapter, settings, installed, LauncherRuntime.GameExePath(), cacheDir);
+            LaunchPlan? plan = null;
+            if (contractVersion is not null)
+                plan = LauncherLaunch.BuildContractLaunchPlan(contractVersion, settings, installed, adapter, out _);
+            plan ??= adapter is not null
+                ? LauncherLaunch.BuildLaunch(adapter, settings, installed, LauncherRuntime.GameExePath(), cacheDir)
+                : null;
+            if (plan is null)
+            {
+                PreviewValue.Text = _loc("launchParamsPreviewNoRepo");
+                PreviewStatus.Text = string.Empty;
+                return;
+            }
             PreviewValue.Text = string.Join(Environment.NewLine,
                 new[] { $"\"{plan.Exe}\" {string.Join(' ', plan.Args.Select(Quote))}" }
                     .Concat(plan.Env.Select(pair => $"{pair.Key}={pair.Value}")));
@@ -368,8 +431,10 @@ public sealed partial class LaunchParamsPane : UserControl
 
         try
         {
+            _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
             _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
                 .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _optionCatalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -397,6 +462,6 @@ public sealed partial class LaunchParamsPane : UserControl
                 (Microsoft.UI.Xaml.Media.Brush)Resources["PaneAccentBrush"],
                 LauncherDialogTheme.RoundedFromResources());
         if (await RepositoryOptionDialog.ShowAsync(root, repo, version, _text, optionsTheme).ConfigureAwait(true))
-            UpdateRepositoryOptionsState();
+            Refresh();
     }
 }

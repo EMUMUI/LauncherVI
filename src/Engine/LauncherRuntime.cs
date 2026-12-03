@@ -20,6 +20,9 @@ internal static class LauncherRuntime
     private static LauncherJobManager? _jobs;
     private static bool _started;
 
+    /// <summary>最近一次拉取的在线仓库目录，供启动、预编译与启动参数预览共享。</summary>
+    internal static RepositoryCatalog? RepositoryCatalog { get; set; }
+
     internal static LauncherSettings Settings => LauncherSettingsStore.Current;
 
     internal static void Save() => LauncherSettingsStore.Save(LauncherSettingsStore.Current);

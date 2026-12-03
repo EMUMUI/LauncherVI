@@ -362,11 +362,11 @@ public sealed partial class MainWindow
 
             string gameExe = LauncherRuntime.GameExePath();
             string cacheDir = LauncherPrecompile.PortCacheDir(settings, repo);
-            // 启动契约：version.json 的 launch 优先，缺失字段再回落适配器。
+            // 启动契约：version.json 的 launch 优先，缺失字段再回落适配器；设置页的启动参数同步合并进去。
             LaunchPlan? plan = null;
             string contractError = string.Empty;
             if (VersionFor(repo, installed.Version) is { } contractVersion)
-                plan = LauncherVersionContract.BuildLaunchPlan(contractVersion, BuildContractContext(installed), out contractError);
+                plan = LauncherLaunch.BuildContractLaunchPlan(contractVersion, settings, installed, adapter, out contractError);
 
             plan ??= adapter is not null
                 ? LauncherLaunch.BuildLaunch(adapter, settings, installed, gameExe, cacheDir)
@@ -388,6 +388,10 @@ public sealed partial class MainWindow
                 return;
             }
 
+            var menuSynced = LauncherLaunch.SyncRuntimeMenuSettings(plan, settings.Params, LauncherPaths.DataDir);
+            if (menuSynced.Count > 0)
+                job.Log($"已同步 F1 菜单配置文件（防止旧保存覆盖启动参数）：{string.Join("；", menuSynced)}");
+
             // Capture the port's output so a refusal ("invalid value for --res", a missing
             // DLL) shows up in the console and the log instead of vanishing.
             var gameJob = job;
@@ -396,6 +400,8 @@ public sealed partial class MainWindow
             job.Log(plan.Env.Count == 0
                 ? "环境：继承启动器进程"
                 : "环境：" + string.Join("; ", plan.Env.Select(pair => pair.Key + "=" + pair.Value)));
+            foreach (string note in plan.Notes)
+                job.Log($"说明：{note}");
             job.Log($"工作目录：{plan.Workdir}");
             // 日志模式：输出照样回显到这里，同时多开一个命令行窗口显示同一份内容。
             bool showConsole = settings.Ui.LogMode;
@@ -486,6 +492,7 @@ public sealed partial class MainWindow
         {
             catalog = await downloader.FetchCatalogAsync(token).ConfigureAwait(true);
             _repositoryCatalog = catalog;
+            LauncherRuntime.RepositoryCatalog = catalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -716,12 +723,14 @@ public sealed partial class MainWindow
     /// <summary>确保已读到仓库目录：启动/预编译都要从这里取 version.json 契约。</summary>
     private async Task EnsureRepositoryCatalogAsync(CancellationToken token)
     {
+        _repositoryCatalog ??= LauncherRuntime.RepositoryCatalog;
         if (_repositoryCatalog is not null)
             return;
         try
         {
             var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
             _repositoryCatalog = await downloader.FetchCatalogAsync(token).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _repositoryCatalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -735,23 +744,9 @@ public sealed partial class MainWindow
         _repositoryCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
             string.Equals(item.Name, version, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>展开契约用的路径上下文：安装目录、游戏目录、缓存、数据目录与仓库 slug。</summary>
-    private static VersionContractContext BuildContractContext(InstalledPort installed)
-    {
-        var settings = LauncherRuntime.Settings;
-        return new VersionContractContext
-        {
-            InstallDir = installed.PortDir,
-            GameDir = settings.GameDir,
-            GameExe = LauncherRuntime.GameExePath(),
-            CacheDir = LauncherPrecompile.PortCacheDir(settings, installed.Repo),
-            DataDir = LauncherPaths.DataDir,
-            UserCacheDir = LauncherPaths.CacheDir,
-            RepoSlug = LauncherPaths.RepoSegment(installed.Repo),
-            // 每个仓库一份启动配置：单独存下来的值覆盖 version.json 的默认值。
-            Overrides = settings.LaunchProfileFor(installed.Repo),
-        };
-    }
+    /// <summary>展开契约用的路径上下文：安装目录、游戏目录、缓存、数据目录、仓库 slug 与设置参数。</summary>
+    private static VersionContractContext BuildContractContext(InstalledPort installed, RepositoryVersion? version = null) =>
+        LauncherLaunch.BuildContractContext(installed, LauncherRuntime.Settings, version);
 
     /// <summary>
     /// 首次启动前的配置弹窗：按 version.json 的 <c>settings[]</c> 渲染选项，
@@ -814,7 +809,7 @@ public sealed partial class MainWindow
         if (VersionFor(repo, installed.Version) is not { Extras.Count: > 0 } version)
             return true;
 
-        var context = BuildContractContext(installed);
+        var context = BuildContractContext(installed, version);
         var resolved = LauncherVersionContract.ResolveSettings(version, context);
         bool loadingHidden = false;
 

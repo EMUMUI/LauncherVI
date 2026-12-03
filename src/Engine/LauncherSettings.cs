@@ -326,6 +326,79 @@ internal sealed class LauncherSettings
             Ui.LaunchProfiles.Remove(repo);
     }
 
+    /// <summary>把「设置 → 启动参数」和「画面参数」浮层的改动同步回当前仓库已保存的配置档。</summary>
+    internal void SyncParamsToLaunchProfile()
+    {
+        string repo = Ui.SelectedRepo;
+        if (repo.Length == 0 || !Ui.LaunchProfiles.TryGetValue(repo, out var profile))
+            return;
+
+        if (profile.ContainsKey("resolution")) profile["resolution"] = Params.Res;
+        if (profile.ContainsKey("res")) profile["res"] = Params.Res;
+        if (profile.ContainsKey("dlss")) profile["dlss"] = Params.Dlss;
+        if (profile.ContainsKey("fsrQuality") && Params.Dlss is "quality" or "balanced" or "performance")
+            profile["fsrQuality"] = Params.Dlss;
+        if (profile.ContainsKey("fgType")) profile["fgType"] = Params.FgType;
+        if (profile.ContainsKey("framegen")) profile["framegen"] = Params.Framegen.ToString(CultureInfo.InvariantCulture);
+        if (profile.ContainsKey("frameGeneration")) profile["frameGeneration"] = Params.Framegen > 0 ? "1" : "0";
+        if (profile.ContainsKey("fps")) profile["fps"] = Params.Fps.ToString(CultureInfo.InvariantCulture);
+        if (profile.ContainsKey("raytracing")) profile["raytracing"] = Params.RayTracing;
+        if (profile.ContainsKey("textureQuality")) profile["textureQuality"] = Params.TextureQuality;
+        if (profile.ContainsKey("vsync")) profile["vsync"] = Params.VSync;
+        if (profile.ContainsKey("seriesS")) profile["seriesS"] = Params.SeriesS ? "true" : "false";
+        if (profile.ContainsKey("console")) profile["console"] = Params.SeriesS ? "series-s" : "series-x";
+    }
+
+    /// <summary>仓库选项弹窗确认后，把与通用启动参数对应的字段回写到 <see cref="Params"/>。</summary>
+    internal void SyncLaunchProfileToParams(string repo)
+    {
+        if (repo.Length == 0)
+            return;
+        if (Ui.SelectedRepo.Length > 0 && !string.Equals(Ui.SelectedRepo, repo, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (!Ui.LaunchProfiles.TryGetValue(repo, out var profile))
+            return;
+
+        if ((profile.TryGetValue("resolution", out string? res) || profile.TryGetValue("res", out res)) && res.Length > 0)
+            Params.Res = res switch
+            {
+                "1920x1080" => "1080",
+                "2560x1440" => "1440",
+                "3840x2160" => "4k",
+                _ => res,
+            };
+        if ((profile.TryGetValue("dlss", out string? dlss) || profile.TryGetValue("fsrQuality", out dlss)) && dlss.Length > 0)
+            Params.Dlss = dlss;
+        if (profile.TryGetValue("fgType", out string? fgType) && fgType.Length > 0)
+            Params.FgType = fgType;
+        if (profile.TryGetValue("framegen", out string? fg)
+            && int.TryParse(fg, NumberStyles.Integer, CultureInfo.InvariantCulture, out int framegen))
+        {
+            Params.Framegen = framegen;
+            Params.FramegenReady = framegen > 0;
+        }
+        else if (profile.TryGetValue("frameGeneration", out string? fgOn))
+        {
+            bool enabled = string.Equals(fgOn, "1", StringComparison.OrdinalIgnoreCase)
+                           || string.Equals(fgOn, "true", StringComparison.OrdinalIgnoreCase);
+            Params.Framegen = enabled ? Math.Max(2, Params.Framegen) : 0;
+            Params.FramegenReady = enabled;
+        }
+        if (profile.TryGetValue("fps", out string? fpsText)
+            && int.TryParse(fpsText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps))
+            Params.Fps = fps;
+        if (profile.TryGetValue("raytracing", out string? rt) && rt.Length > 0)
+            Params.RayTracing = rt;
+        if (profile.TryGetValue("textureQuality", out string? tq) && tq.Length > 0)
+            Params.TextureQuality = tq;
+        if (profile.TryGetValue("vsync", out string? vsync) && vsync.Length > 0)
+            Params.VSync = vsync;
+        if (profile.TryGetValue("seriesS", out string? seriesS))
+            Params.SeriesS = string.Equals(seriesS, "true", StringComparison.OrdinalIgnoreCase) || seriesS == "1";
+        else if (profile.TryGetValue("console", out string? console) && console.Length > 0)
+            Params.SeriesS = string.Equals(console, "series-s", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>这个仓库的这个版本，着色器是不是已经完整编译过（启动按钮的小闪电看它）。</summary>
     internal bool IsShaderCompiled(string repo, string version) =>
         repo.Length > 0 && version.Length > 0

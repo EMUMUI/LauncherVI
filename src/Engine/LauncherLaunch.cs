@@ -55,6 +55,214 @@ internal static class LauncherLaunch
                 Enabled = true,
             }).ToList();
 
+    /// <summary>展开契约用的路径与设置上下文（复用在主启动、extras 检查与预编译）。</summary>
+    internal static VersionContractContext BuildContractContext(InstalledPort installed, LauncherSettings settings,
+        RepositoryVersion? version = null)
+    {
+        var globalParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["res"] = settings.Params.Res,
+            ["dlss"] = settings.Params.Dlss,
+            ["fgType"] = settings.Params.FgType,
+            ["framegen"] = settings.Params.Framegen.ToString(CultureInfo.InvariantCulture),
+            ["fps"] = settings.Params.Fps.ToString(CultureInfo.InvariantCulture),
+            ["raytracing"] = settings.Params.RayTracing,
+            ["textureQuality"] = settings.Params.TextureQuality,
+            ["vsync"] = settings.Params.VSync,
+            ["seriesS"] = settings.Params.SeriesS ? "true" : "false",
+        };
+        return new VersionContractContext
+        {
+            InstallDir = installed.PortDir,
+            GameDir = settings.GameDir,
+            GameExe = LauncherRuntime.GameExePath(),
+            CacheDir = LauncherPrecompile.PortCacheDir(settings, installed.Repo),
+            DataDir = LauncherPaths.DataDir,
+            UserCacheDir = LauncherPaths.CacheDir,
+            RepoSlug = LauncherPaths.RepoSegment(installed.Repo),
+            Overrides = LauncherVersionContract.BuildLaunchOverrides(
+                version, settings.LaunchProfileFor(installed.Repo), globalParams),
+        };
+    }
+
+    /// <summary>按版本契约生成完整的 <see cref="LaunchPlan"/>，同时把「设置 → 启动参数」合并进去。</summary>
+    internal static LaunchPlan? BuildContractLaunchPlan(RepositoryVersion version, LauncherSettings settings,
+        InstalledPort installed, LauncherAdapter? adapter, out string error)
+    {
+        var context = BuildContractContext(installed, settings, version);
+        bool isLeonida = IsLeonidaContract(version, installed);
+        var extras = new LauncherVersionContract.ContractLaunchExtras
+        {
+            Framegen = settings.Params.Framegen,
+            SupportsSet = adapter?.Launch?.SupportsSet ?? !isLeonida,
+            GuiOnly = adapter?.Launch?.GuiOnly ?? false,
+            Sets = EnabledSets(settings.Params.ExtraSets)
+                .Select(entry => new KeyValuePair<string, string>(entry.Name, entry.Value))
+                .ToList(),
+            Args = settings.Params.ExtraArgs,
+            Env = isLeonida ? BuildLeonidaParamEnv(settings.Params) : null,
+            Note = isLeonida
+                ? "画面参数已通过 LEONIDA_* 环境变量传入（该运行时不使用 --res / --dlss / --set 命令行开关）"
+                : null,
+        };
+        return LauncherVersionContract.BuildLaunchPlan(version, context, out error, extras);
+    }
+
+    private static bool IsLeonidaContract(RepositoryVersion version, InstalledPort installed)
+    {
+        string target = version.Launch.Executable.Length > 0
+            ? version.Launch.Executable
+            : version.Executable?.EntryPoint ?? installed.Exe;
+        int slash = target.LastIndexOfAny(['/', '\\']);
+        string fileName = slash >= 0 ? target[(slash + 1)..] : target;
+        return string.Equals(fileName, "leonida.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 把设置里的通用画面参数映射到 <c>leonida.exe</c>（ProjectLeonida/mandy）实际读取的 <c>LEONIDA_*</c> 环境变量。
+    /// 不覆盖 <c>version.json</c> 已声明的键（如 <c>LEONIDA_HOME</c>），用户自定义的额外参数仍可在之后覆盖。
+    /// </summary>
+    private static Dictionary<string, string> BuildLeonidaParamEnv(LaunchParamsSettings parameters)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        string res = (parameters.Res ?? string.Empty).Trim().ToLowerInvariant();
+        string output = res switch
+        {
+            "720" => "1280x720",
+            "1080" => "1920x1080",
+            "1440" or "1080to1440" => "2560x1440",
+            "4k" => "3840x2160",
+            _ when res.Contains('x', StringComparison.Ordinal) => res,
+            _ => string.Empty,
+        };
+        if (output.Length > 0)
+            env["LEONIDA_OUTPUT"] = output;
+
+        string dlss = (parameters.Dlss ?? string.Empty).Trim().ToLowerInvariant();
+        switch (dlss)
+        {
+            case "dlaa":
+                env["LEONIDA_UPSCALE"] = "dlss";
+                env["LEONIDA_RENDER_SCALE"] = "1";
+                break;
+            case "quality":
+                env["LEONIDA_UPSCALE"] = "dlss";
+                env["LEONIDA_RENDER_SCALE"] = "0.6667";
+                break;
+            case "balanced":
+                env["LEONIDA_UPSCALE"] = "dlss";
+                env["LEONIDA_RENDER_SCALE"] = "0.6";
+                break;
+            case "performance":
+                env["LEONIDA_UPSCALE"] = "dlss";
+                env["LEONIDA_RENDER_SCALE"] = "0.5";
+                break;
+            case "ultraperformance":
+                env["LEONIDA_UPSCALE"] = "dlss";
+                env["LEONIDA_RENDER_SCALE"] = "0.3333";
+                break;
+            case "off" when res == "1080to1440":
+                env["LEONIDA_RENDER_SCALE"] = "0.75";
+                break;
+        }
+
+        if (parameters.Framegen > 0)
+        {
+            bool wantsFsr = parameters.FgType is "fsr" or "fsr4";
+            if (wantsFsr)
+                env["LEONIDA_FSR_FRAMEGEN"] = "1";
+            else
+                env["LEONIDA_FRAME_GEN"] = Math.Clamp(parameters.Framegen, 2, 6).ToString(CultureInfo.InvariantCulture);
+        }
+
+        env["LEONIDA_FPS_CAP"] = parameters.Fps is <= 0 or >= 1000
+            ? "0"
+            : parameters.Fps.ToString(CultureInfo.InvariantCulture);
+
+        if (!string.Equals(parameters.RayTracing, "off", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(parameters.RayTracing))
+        {
+            env["LEONIDA_HW_RT"] = "1";
+        }
+
+        if (string.Equals(parameters.VSync, "off", StringComparison.OrdinalIgnoreCase))
+            env["LEONIDA_TEARING"] = "1";
+        else if (string.Equals(parameters.VSync, "on", StringComparison.OrdinalIgnoreCase))
+            env["LEONIDA_TEARING"] = "0";
+
+        return env;
+    }
+
+    /// <summary>
+    /// 同步 <c>darner-settings.txt</c> / <c>victory-settings.txt</c> / <c>leonida-settings.txt</c> 中
+    /// 与「设置 → 启动参数」对应的键（仅当文件存在且包含该键时覆写），避免游戏内 F1 旧配置覆盖本次启动参。
+    /// </summary>
+    internal static IReadOnlyList<string> SyncRuntimeMenuSettings(LaunchPlan plan, LaunchParamsSettings parameters,
+        string defaultDataDir)
+    {
+        string exeName = Path.GetFileName(plan.Exe);
+        string stem = exeName.ToLowerInvariant() switch
+        {
+            "darner.exe" => "darner",
+            "victory.exe" => "victory",
+            "leonida.exe" => "leonida",
+            _ => string.Empty,
+        };
+        if (stem.Length == 0)
+            return [];
+
+        string prefix = stem.ToUpperInvariant();
+        string menuFile = plan.Env.TryGetValue($"{prefix}_MENU_FILE", out string? customPath) && customPath.Length > 0
+            ? customPath
+            : Path.Combine(
+                plan.Env.TryGetValue($"{prefix}_HOME", out string? homeDir) && homeDir.Length > 0 ? homeDir : defaultDataDir,
+                $"{stem}-settings.txt");
+
+        var updates = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (stem == "leonida")
+        {
+            foreach ((string key, string value) in plan.Env)
+            {
+                if (key.StartsWith("LEONIDA_", StringComparison.Ordinal)
+                    && key is not ("LEONIDA_HOME" or "LEONIDA_CACHE_DIR" or "LEONIDA_GAME_DIR" or "LEONIDA_MENU_FILE"))
+                {
+                    updates[key] = value;
+                }
+            }
+            updates["LEONIDA_MENU_CONSOLE"] = parameters.SeriesS ? "series-s" : "series-x";
+        }
+        else
+        {
+            updates[$"{prefix}_MENU_RES"] = parameters.Res;
+            updates[$"{prefix}_MENU_DLSS"] = parameters.Dlss;
+            updates[$"{prefix}_MENU_FG_TYPE"] = parameters.FgType;
+            updates[$"{prefix}_MENU_FRAMEGEN"] = parameters.Framegen > 0
+                ? parameters.Framegen.ToString(CultureInfo.InvariantCulture)
+                : string.Empty;
+            updates[$"{prefix}_MENU_FPS"] = parameters.Fps.ToString(CultureInfo.InvariantCulture);
+            updates[$"{prefix}_MENU_CONSOLE"] = parameters.SeriesS ? "series-s" : "series-x";
+            if (parameters.SeriesS)
+            {
+                // Darner 在 Series S 模式下会按 {PREFIX}_MENU_S_RES（720/626/540/360）反推覆盖 DLSS 档位，必须同步。
+                updates[$"{prefix}_MENU_S_RES"] = parameters.Dlss.ToLowerInvariant() switch
+                {
+                    "ultraperformance" => "360",
+                    "performance" => "540",
+                    "balanced" => "626",
+                    _ => "720",
+                };
+            }
+            updates[$"{prefix}_MENU_RT"] = parameters.RayTracing.ToLowerInvariant() switch
+            {
+                "high" or "ultra" => "hardware",
+                "low" or "medium" => "software",
+                _ => "off",
+            };
+        }
+
+        return LauncherVersionContract.SyncMenuSettingsFile(menuFile, updates);
+    }
+
     /// <summary>Evaluate a conditional guard such as "framegen&gt;0" or "seriesS".</summary>
     internal static bool GuardHolds(string? expression, IReadOnlyDictionary<string, string> context)
     {

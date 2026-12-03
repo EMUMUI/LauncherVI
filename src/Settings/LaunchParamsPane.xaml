@@ -117,7 +117,8 @@
                         <TextBlock x:Name="ExtraArgsHint" Style="{StaticResource PaneHintStyle}" />
                     </StackPanel>
                     <TextBox x:Name="ExtraArgsBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
-                             AutomationProperties.AutomationId="LaunchParamsExtraArgs" LostFocus="ExtraArgs_LostFocus" />
+                             AutomationProperties.AutomationId="LaunchParamsExtraArgs"
+                             TextChanged="ExtraArgs_Changed" LostFocus="ExtraArgs_LostFocus" />
                 </StackPanel>
             </Border>
 
