@@ -71,7 +71,5 @@ Write-Host ("安装包  : " + (Get-ChildItem $setupDir -Filter '*.exe' | Select-
 Write-Host ("更新包  : $zip  ($([math]::Round($size/1MB,1)) MB)")
 Write-Host ("清单    : " + (Join-Path $feedDir 'manifest.json'))
 Write-Host ""
-Write-Host "上传（两个 feed + 包）："
-Write-Host "  r2 object put launcher-assets/launcher/packages/LauncherVI-$Version.zip --file $zip"
-Write-Host "  r2 object put launcher-assets/launcher/manifest.json --file $feedDir\manifest.json"
-Write-Host "  r2 object put launcher-assets/launcher/manifest-mirror.json --file $feedDir\manifest-mirror.json"
+Write-Host "上传到 R2（读 tools\secrets\cloudflare-r2.token）："
+Write-Host "  pwsh -NoProfile -File tools\publish-update.ps1 -Version $Version -Channel $Channel -Proxy http://127.0.0.1:7890"

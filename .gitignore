@@ -45,3 +45,8 @@ themepack/
 # Local scratch (dotnet CLI home, ad-hoc probes)
 .tmp/
 
+
+# 本地 API token（绝不入库）
+**/*.token
+tools/secrets/
+
