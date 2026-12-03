@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text;
 
 namespace LauncherVI.Engine;
@@ -11,105 +12,224 @@ namespace LauncherVI.Engine;
 /// 把启动器读到的每一行原样转发过去 —— 窗口里能实时看到输出，启动器那边的进度解析也不受影响。
 /// </para>
 /// <para>
-/// 独立进程还有个好处：用户关掉这个窗口只会结束镜像进程，启动器本身不会被带走。
-/// 控制台窗口由系统托管：Win11 把 Windows Terminal 设成默认终端时就是 Terminal 标签页，
-/// 否则就是普通控制台窗口。
+/// 优先让 Windows Terminal 承载：<c>wt.exe</c> 不会把启动器的管道句柄透传给子进程，
+/// 所以那条路改用命名管道，由回显程序主动连过来。没有 wt 或者回显程序缺失时才退回
+/// 「直接给回显程序一个经典控制台窗口 + stdin 重定向」，再不行退回 cmd 的 findstr。
+/// </para>
+/// <para>
+/// 独立进程还有个好处：用户关掉那个窗口只会结束镜像进程，启动器本身不会被带走。
 /// </para>
 /// </summary>
 internal sealed class LauncherConsoleMirror : IDisposable
 {
-    private readonly Process _process;
-    private readonly object _gate = new();
-    private bool _closed;
+    private const int PendingLineLimit = 5000;
 
-    private LauncherConsoleMirror(Process process) => _process = process;
+    private readonly object _gate = new();
+    private readonly Queue<string> _pending = new();
+    private Process? _process;
+    private StreamWriter? _sink;
+    private NamedPipeServerStream? _pipe;
+    private bool _closed;
+    private bool _disposing;
+
+    private LauncherConsoleMirror() { }
+
+    /// <summary>
+    /// 用户把镜像窗口关掉了（不是我们正常收尾）。日志模式下这个窗口就是控制面，
+    /// 关窗应当被当成「结束这次启动」，调用方据此结束子进程。
+    /// </summary>
+    internal event Action? WindowClosed;
 
     /// <summary>启动镜像控制台；拿不到就返回 null（调用方按「没有窗口」继续跑）。</summary>
     internal static LauncherConsoleMirror? Start(string title)
     {
-        // 首选自带的小回显程序：逐行 Flush，Terminal 托管下也是实时的。
-        // 退路是 cmd 内置的 findstr：窗口外观没问题，但它走 C 运行库缓冲，
-        // 控制台被 Terminal 托管时可能攒一块才刷一次 —— 能显示，只是不一定逐行。
-        foreach (var (fileName, arguments) in Candidates(title))
-        {
-            try
-            {
-                var info = new ProcessStartInfo(fileName)
-                {
-                    UseShellExecute = false,
-                    // false = 给它自己一个控制台窗口；stdout/stderr 不重定向，输出才看得见。
-                    CreateNoWindow = false,
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = false,
-                    RedirectStandardError = false,
-                    StandardInputEncoding = new UTF8Encoding(false),
-                };
-                foreach (string argument in arguments)
-                    info.ArgumentList.Add(argument);
-                Process? process = Process.Start(info);
-                if (process is not null)
-                    return new LauncherConsoleMirror(process);
-            }
-            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
-                                              or PlatformNotSupportedException or UnauthorizedAccessException)
-            {
-                LauncherLog.Write("theme", $"镜像控制台 {Path.GetFileName(fileName)} 起不来：{error.Message}");
-            }
-        }
+        var mirror = new LauncherConsoleMirror();
+        if (mirror.TryStartInTerminal(title) || mirror.TryStartWithOwnConsole(title) || mirror.TryStartWithCmd(title))
+            return mirror;
 
+        mirror.Dispose();
         return null;
     }
 
-    private static IEnumerable<(string FileName, string[] Arguments)> Candidates(string title)
+    /// <summary>Windows Terminal 承载：命名管道 + wt.exe 起回显程序。</summary>
+    private bool TryStartInTerminal(string title)
     {
         string host = Path.Combine(AppContext.BaseDirectory, "LauncherVI.ConsoleHost.exe");
-        if (File.Exists(host))
-            yield return (host, [title]);
+        string? terminal = LauncherProcess.SystemTool("wt.exe") ??
+                           Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                               "Microsoft", "WindowsApps", "wt.exe");
+        if (!File.Exists(host) || !File.Exists(terminal))
+            return false;
 
-        string? cmd = LauncherProcess.SystemTool("cmd.exe");
-        if (cmd is not null)
+        try
         {
-            yield return (cmd, ["/c", "chcp 65001>nul & findstr \".*\""]);
+            string pipeName = "LauncherVI.Mirror." + Guid.NewGuid().ToString("N");
+            _pipe = new NamedPipeServerStream(pipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous);
+
+            var info = new ProcessStartInfo(terminal)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            // -w -1：开一个新窗口，别塞进用户已经开着的 Terminal 窗口里。
+            // 回显程序只收位置参数（管道名）——带破折号的会被 wt 当自己的选项吃掉。
+            foreach (string argument in new[] { "-w", "-1", "nt", "--title", title, host, pipeName })
+                info.ArgumentList.Add(argument);
+
+            _process = Process.Start(info);
+            if (_process is null)
+                return false;
+
+            // Terminal 起进程比启动器慢，连接放到后台等；期间到达的行先排队。
+            _ = AcceptPipeAsync(pipeName);
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                                          or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("theme", $"用 Windows Terminal 开镜像控制台失败：{error.Message}");
+            return false;
+        }
+    }
+
+    private async Task AcceptPipeAsync(string pipeName)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await _pipe!.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+            var writer = new StreamWriter(_pipe, new UTF8Encoding(false)) { AutoFlush = false };
+            lock (_gate)
+            {
+                _sink = writer;
+                while (_pending.Count > 0)
+                {
+                    writer.WriteLine(_pending.Dequeue());
+                }
+                writer.Flush();
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            LauncherLog.Write("theme", $"镜像控制台管道没连上：{error.Message}");
+        }
+    }
+
+    /// <summary>退路一：给回显程序一个经典控制台窗口，stdin 重定向。</summary>
+    private bool TryStartWithOwnConsole(string title)
+    {
+        string host = Path.Combine(AppContext.BaseDirectory, "LauncherVI.ConsoleHost.exe");
+        if (!File.Exists(host))
+            return false;
+
+        // 位置参数：管道名（"-" = 读 stdin）、窗口标题。
+        return TryStartWithStandardInput(host, ["-", title]);
+    }
+
+    /// <summary>退路二：cmd 内置的 findstr 原样转发（可能不是逐行实时，但窗口在）。</summary>
+    private bool TryStartWithCmd(string title)
+    {
+        string? cmd = LauncherProcess.SystemTool("cmd.exe");
+        if (cmd is null)
+            return false;
+
+        _ = title;
+        return TryStartWithStandardInput(cmd, ["/c", "chcp 65001>nul & findstr \".*\""]);
+    }
+
+    private bool TryStartWithStandardInput(string fileName, string[] arguments)
+    {
+        try
+        {
+            var info = new ProcessStartInfo(fileName)
+            {
+                UseShellExecute = false,
+                // false = 给它自己一个控制台窗口；stdout/stderr 不重定向，输出才看得见。
+                CreateNoWindow = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false,
+                StandardInputEncoding = new UTF8Encoding(false),
+            };
+            foreach (string argument in arguments)
+                info.ArgumentList.Add(argument);
+
+            Process? process = Process.Start(info);
+            if (process is null)
+                return false;
+
+            _process = process;
+            _sink = process.StandardInput;
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                                          or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("theme", $"镜像控制台 {Path.GetFileName(fileName)} 起不来：{error.Message}");
+            return false;
         }
     }
 
     /// <summary>把一行转发到镜像窗口；窗口被用户关掉之后就静默放弃。</summary>
     internal void Write(string line)
     {
+        bool notify = false;
         lock (_gate)
         {
             if (_closed)
                 return;
             try
             {
-                _process.StandardInput.WriteLine(line);
-                _process.StandardInput.Flush();
+                if (_sink is null)
+                {
+                    // 管道还没连上：先攒着，连上后一次补写。
+                    if (_pending.Count < PendingLineLimit)
+                        _pending.Enqueue(line);
+                    return;
+                }
+
+                _sink.WriteLine(line);
+                _sink.Flush();
             }
             catch (Exception error) when (error is IOException or InvalidOperationException
                                               or ObjectDisposedException or System.ComponentModel.Win32Exception)
             {
                 _closed = true;
+                notify = !_disposing;
             }
         }
+
+        if (notify)
+            WindowClosed?.Invoke();
     }
 
     public void Dispose()
     {
         lock (_gate)
         {
-            if (_closed)
+            if (_closed && _disposing)
                 return;
+            _disposing = true;
             _closed = true;
-            try { _process.StandardInput.Close(); } catch (Exception) { }
-            try
+            try { _sink?.Dispose(); } catch (Exception) { }
+            // 管道关掉 = 回显程序读到 EOF 自行退出；Terminal 那个窗口留着（不杀 wt，
+            // 免得连带关掉用户自己的标签页）。
+            try { _pipe?.Dispose(); } catch (Exception) { }
+
+            Process? process = _process;
+            if (process is not null)
             {
-                if (!_process.WaitForExit(1500))
-                    _process.Kill(true);
-            }
-            catch (Exception) { }
-            finally
-            {
-                _process.Dispose();
+                try
+                {
+                    if (!process.HasExited && !process.WaitForExit(1500))
+                        process.Kill(true);
+                }
+                catch (Exception) { }
+                finally
+                {
+                    process.Dispose();
+                }
             }
         }
     }

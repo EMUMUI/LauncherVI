@@ -222,6 +222,21 @@ internal static class LauncherExe
         if (mirror is not null)
         {
             mirror.Write($"── {Path.GetFileName(fileName)} ──");
+            // 日志模式下这个窗口就是控制面：用户把它关掉，就等于要结束这次启动。
+            mirror.WindowClosed += () =>
+            {
+                LauncherLog.Write("launch", "日志模式的命令行窗口被关闭，结束子进程");
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(true);
+                }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
+                                                  or NotSupportedException)
+                {
+                    LauncherLog.Write("launch", $"结束子进程失败：{error.Message}");
+                }
+            };
             process.Exited += (_, _) => mirror.Dispose();
         }
         process.Start();

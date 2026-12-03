@@ -321,6 +321,15 @@ internal static class LauncherPrecompile
         var startInfo = LauncherProcess.StartInfo(plan.Exe, plan.Args, plan.Workdir, plan.Env);
         using var process = new System.Diagnostics.Process { StartInfo = startInfo, EnableRaisingEvents = true };
         job.Attach(process);
+        if (mirror is not null)
+        {
+            // 日志模式下这个窗口就是控制面：用户把它关掉，就等于要结束这次编译。
+            mirror.WindowClosed += () =>
+            {
+                job.Log("日志模式的命令行窗口被关闭，结束预编译进程");
+                LauncherJob.KillTree(process);
+            };
+        }
 
         double lastPercent = 0;
         int lines = 0;
