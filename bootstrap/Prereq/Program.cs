@@ -49,6 +49,9 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         bool quiet = args.Any(argument => argument.Equals("--quiet", StringComparison.OrdinalIgnoreCase));
+        // 只体检不安装：安装器在补完之后用它复核，补不上就明确告诉用户，
+        // 而不是让他装完启动、再被 WinAppSDK 的弹窗拦一次。
+        bool checkOnly = args.Any(argument => argument.Equals("--check", StringComparison.OrdinalIgnoreCase));
         var missing = new List<string>();
 
         if (!HasDesktopRuntime())
@@ -60,10 +63,10 @@ internal static class Program
             missing.Add("vc");
 
         Write($"缺失组件：{(missing.Count == 0 ? "无" : string.Join(", ", missing))}");
-        if (missing.Count == 0)
+        if (checkOnly || missing.Count == 0)
         {
             Flush(quiet);
-            return 0;
+            return missing.Count == 0 ? 0 : 1;
         }
 
         string work = Path.Combine(Path.GetTempPath(), "launcher-vi-prereq");

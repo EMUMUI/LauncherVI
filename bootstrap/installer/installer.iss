@@ -61,7 +61,7 @@ Name: "desktopicon"; Description: "在桌面创建快捷方式"; GroupDescriptio
 
 [Files]
 Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#PrereqExe}"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "{#PrereqExe}"; DestDir: "{tmp}"
 
 [Icons]
 Name: "{group}\Launcher VI"; Filename: "{app}\LauncherVI.exe"; WorkingDir: "{app}"
@@ -70,7 +70,6 @@ Name: "{autodesktop}\Launcher VI"; Filename: "{app}\LauncherVI.exe"; WorkingDir:
 
 [Run]
 ; 先补运行时（缺什么装什么），再拉起启动器
-Filename: "{tmp}\LauncherVI.Prereq.exe"; Parameters: "--quiet"; StatusMsg: "正在检查并补齐运行环境…"; Flags: waituntilterminated runhidden
 Filename: "{app}\LauncherVI.exe"; Description: "启动 Launcher VI"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
@@ -113,4 +112,33 @@ begin
   if MsgBox('要把启动器的配置、缓存和着色器索引一起删掉吗？' + #13#10 + dataDir,
             mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     DelTree(dataDir, True, True, True);
+end;
+
+// 补运行库并复核：两点是以前没有的
+//   1) 用 --check 复跑一遍体检，确认补真的生效了；
+//   2) 补不上就明确弹一句，而不是让用户装完再被 WinAppSDK 的弹窗拦一次。
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  resultCode: Integer;
+  logPath: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  logPath := ExpandConstant('{localappdata}\LauncherVI\prereq.log');
+  StatusLabel := '正在检查并补齐运行环境…';
+  try
+    Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--quiet', ExpandConstant('{app}'),
+         SW_HIDE, ewWaitUntilTerminated, resultCode);
+    if Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--check --quiet', ExpandConstant('{app}'),
+            SW_HIDE, ewWaitUntilTerminated, resultCode) and (resultCode = 0) then
+      Exit;
+
+    if not WizardSilent then
+      MsgBox('运行环境没有补齐，启动器可能会提示缺少 Windows App Runtime。' + #13#10#13#10 +
+             '可以重新运行一次安装包，或手动安装后再启动。' + #13#10 +
+             '诊断日志：' + logPath, mbError, MB_OK);
+  finally
+    StatusLabel := '';
+  end;
 end;
