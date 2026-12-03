@@ -559,6 +559,8 @@
                                             <Button x:Name="ThemePackRemoveButton" Grid.Column="1" MinHeight="40" HorizontalAlignment="Stretch" IsEnabled="False" Click="ThemePackRemoveButton_Click"
                                                     AutomationProperties.AutomationId="ThemePackRemoveButton" />
                                         </Grid>
+                                        <local:ThemePackStorePane x:Name="ThemeStoreControl"
+                                                                  AutomationProperties.AutomationId="ThemePackStorePane" />
                                         <TextBlock x:Name="ThemePackStatus" Visibility="Collapsed" Opacity="0" FontSize="12"
                                                    Foreground="{StaticResource AccentStrongBrush}" TextWrapping="Wrap" />
                                     </StackPanel>

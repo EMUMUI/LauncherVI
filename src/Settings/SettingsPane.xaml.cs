@@ -79,6 +79,8 @@ public sealed partial class SettingsPane : UserControl
     {
         InitializeComponent();
         DashboardCardsSettingsControl.OptionsChanged += (_, args) => DashboardCardsChanged?.Invoke(this, args);
+        ThemeStoreControl.PackInstalled += () => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
+        ThemeStoreControl.SetActiveRequested += ThemeStoreSetActiveRequested;
         // Order mirrors the visual order in SettingsPane.xaml, grouped as
         // basics / game / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
         // so the Up/Down and Tab order never disagrees with what the user sees.
@@ -207,6 +209,7 @@ public sealed partial class SettingsPane : UserControl
         GameDirectoryControl.ApplyLocalization(text);
         LaunchParamsControl.ApplyLocalization(text);
         PrecompileControl.ApplyLocalization(text);
+        ThemeStoreControl.ApplyLocalization(text);
         ApplyPortUpdateLocalization();
         SetPaletteResources(palette, highContrast);
         ApplyConnectionPalette();
@@ -227,6 +230,9 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
         DashboardCardsSettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        ThemeStoreControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
         Color backdropTint = palette.Background;

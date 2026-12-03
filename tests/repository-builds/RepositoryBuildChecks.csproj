@@ -16,5 +16,7 @@
     <Compile Include="../../src/Engine/LauncherContractPlans.cs" Link="LauncherContractPlans.cs" />
     <Compile Include="../../src/Engine/LauncherBlake3.cs" Link="LauncherBlake3.cs" />
     <Compile Include="../../src/Engine/LauncherVersionContract.cs" Link="LauncherVersionContract.cs" />
+    <Compile Include="../../src/Theme/LauncherThemeCatalog.cs" Link="LauncherThemeCatalog.cs" />
+    <Compile Include="../../src/Theme/LauncherThemePackStore.cs" Link="LauncherThemePackStore.cs" />
   </ItemGroup>
 </Project>

@@ -13,6 +13,7 @@
 - 目录与契约字段：[catalog-schema.md](catalog-schema.md)
 - 发布一个构建：[publishing.md](publishing.md)
 - 下载端点行为：[endpoint-contract.md](endpoint-contract.md)
+- 主题包上云与在线下载：[themes.md](themes.md)
 
 ## 想一起维护，先看这三条
 

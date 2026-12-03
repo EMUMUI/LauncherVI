@@ -58,6 +58,8 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePackInstallRequested += ThemePackInstallRequested;
         PreferencesPane.ThemePreviewRequested += ThemePreviewRequested;
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
+        PreferencesPane.ThemePackStoreInstalled += ThemePackStoreInstalled;
+        PreferencesPane.InitializeThemeStore(_themePackStore, _lifetime.Token);
         ThemePlayback.ReturnRequested += (_, _) =>
         {
             PlayThemeSound("back");
@@ -259,6 +261,15 @@ public sealed partial class MainWindow
     }
 
     private async void ThemePackUninstallRequested(string id) => await UninstallThemePackAsync(id);
+
+    /// <summary>在线主题包已下载并通过校验安装：重新读目录，让已安装列表与当前主题立刻生效。</summary>
+    private void ThemePackStoreInstalled(object? sender, EventArgs args)
+    {
+        if (_closed)
+            return;
+        RefreshInstalledThemePacks();
+        ApplyAppearance();
+    }
 
     private async Task UninstallThemePackAsync(string id)
     {
