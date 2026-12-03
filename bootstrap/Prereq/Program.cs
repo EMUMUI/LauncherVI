@@ -23,15 +23,19 @@ internal static class Program
         "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.11/windowsdesktop-runtime-8.0.11-win-x64.exe";
 
     /// <summary>
-    /// 必须用按 SDK 版本区分的链接，<b>不能用 /latest</b>。
-    /// 实测 2026-12：<c>aka.ms/windowsappsdk/1.8/latest</c> 至今仍指向 7 月的 1.8.260710
-    /// （106,920,248 字节，last-modified 2026-07-14），它装出来的 Main / DDLM 只有
-    /// 8000.921.1539.0，低于本工程引用的 1.8.260804001 要求的 8000.946.1701.0；
-    /// 于是「装了一遍还是弹运行时缺失」，死循环。
-    /// 按版本区的链接（106,925,880 字节，2026-08-13）才带得上对应的 Main / DDLM。
+    /// 按优先级尝试的下载地址。
+    /// <para>
+    /// 第一个是直链：指向 2026-08-13 那版（106,925,880 字节），带得上 8000.946.1701.0 的
+    /// DDLM / Main。走 aka.ms 虽然也能拿到同一个，但它按地区/CDN 解析，实测
+    /// <c>/latest</c> 至今仍指向 7 月的 1.8.260710（装出来只有 8000.921.1539.0），
+    /// 所以直链优先、带版本区的短链兜底。
+    /// </para>
     /// </summary>
-    private const string AppRuntimeUrl =
-        "https://aka.ms/windowsappsdk/1.8/1.8.260804001/windowsappruntimeinstall-x64.exe";
+    private static readonly string[] AppRuntimeUrls =
+    {
+        "https://download.microsoft.com/download/11c5f368-18ed-4bc7-9421-a876b9923460/WindowsAppRuntimeInstall-x64.exe",
+        "https://aka.ms/windowsappsdk/1.8/1.8.260804001/windowsappruntimeinstall-x64.exe",
+    };
 
     private const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
@@ -80,8 +84,18 @@ internal static class Program
 
             if (missing.Contains("appruntime"))
             {
-                failures += await EnsureAsync(AppRuntimeUrl, Path.Combine(work, "WindowsAppRuntimeInstall-x64.exe"),
-                    "--quiet", "Windows App Runtime 1.8", quiet).ConfigureAwait(false);
+                int code = 1;
+                foreach (string url in AppRuntimeUrls)
+                {
+                    code = await EnsureAsync(url, Path.Combine(work, "WindowsAppRuntimeInstall-x64.exe"),
+                        "--quiet", "Windows App Runtime 1.8", quiet).ConfigureAwait(false);
+                    // 记下用的是哪个地址：下次看日志就知道官方有没有又换包。
+                    Write($"Windows App Runtime 安装（{url}）→ 退出码 {code}");
+                    if (code == 0)
+                        break;
+                }
+
+                failures += code;
                 // 装完再验一次：以前装上但版本仍不够时会当成功放过去，用户下次启动又弹窗。
                 if (HasAppRuntime(out string after))
                     Write("安装后复验：" + after);
@@ -211,7 +225,9 @@ internal static class Program
         }
 
         state = $"framework={framework} ddlm={ddlm} main={main} 需要的下限={AppRuntimeMinimum} 实际[{string.Join(", ", versions)}]";
-        return framework && ddlm && main;
+        // Main 只用于部署/修复，bootstrapper 运行时不需要它；算进门禁会让「装了别的
+        // 1.8 版本 Main」的机器被判成缺失、白白再下载一遍 100 MB。
+        return framework && ddlm;
     }
 
     private static Version ToVersion(PackageVersion version) =>
