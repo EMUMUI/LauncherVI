@@ -34,6 +34,23 @@ function formatCaption({ layout, information, percentage, entering }) {
   }
 }
 
+// A status line carries its own progress counters — "(已完成 20000)",
+// "(2 MB / 14 MB)", "· 约 3 分钟" — so the raw text changes on every tick while
+// the phase stays the same. Compare only the words that name the phase:
+// the trailing ETA, bracketed payloads, digits, punctuation and spacing are all
+// dropped. The bracketed slot is the progress payload by convention, so the
+// count format ("(已完成 20000)") and the pair format ("(20000 / 21000)") of the
+// same phase fold together too.
+function captionPhase(message) {
+  let skeleton = String(message).split(" · ")[0];
+  for (let pass = 0; pass < 3; pass++) {
+    const stripped = skeleton.replace(/\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|［[^［］]*］|【[^【】]*】/g, "");
+    if (stripped === skeleton) break;
+    skeleton = stripped;
+  }
+  return skeleton.replace(/[^\p{L}\p{M}]+/gu, "").toLowerCase();
+}
+
 function sampleMatrix(frames, position) {
   const floor = Math.floor(position);
   const a = frames[floor % frames.length];
@@ -54,6 +71,7 @@ export function createLoadingIndicator(variant, themeBase) {
   let frame = 0;
   let lastTime = null;
   let elapsed = 0;
+  let captionPhaseName = null;
   let drawCue;
 
   function updateFrame(now) {
@@ -135,8 +153,13 @@ export function createLoadingIndicator(variant, themeBase) {
       if (caption.textContent !== message) {
         caption.textContent = message;
         // Refresh a changed status in place. A progress update must not reset
-        // the indicator's cue, the scene clock, or media playback.
-        if (variant === "iv" && visible && !suspended) {
+        // the indicator's cue, the scene clock, or media playback — nor the
+        // caption's sweep, which would look like a stutter whenever a counter
+        // ticks. Only a real phase change rewinds the sweep.
+        const phase = captionPhase(message);
+        const phaseChanged = phase !== captionPhaseName;
+        captionPhaseName = phase;
+        if (phaseChanged && variant === "iv" && visible && !suspended) {
           for (const animation of caption.getAnimations()) {
             if (animation.animationName === "caption-sweep") animation.currentTime = 0;
           }

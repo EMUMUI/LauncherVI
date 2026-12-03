@@ -47,6 +47,7 @@ body { display: grid; place-items: center; }
   color: transparent;
   background: linear-gradient(90deg, #5f5f5f 35%, #777 43%, #c7c7c7 47%, #f2f2f2 50%, #c7c7c7 53%, #777 57%, #5f5f5f 65%) 100% 0 / 320% 100%;
   background-clip: text;
+  /* Runs continuously; only a phase change (see captionPhase in the script) rewinds it. */
   animation: caption-sweep 1.45s linear infinite;
 }
 [data-variant='iv'] #loading-caption:lang(zh-CN) { font-family: IV-SC, 'Microsoft YaHei UI', sans-serif; }

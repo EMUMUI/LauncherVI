@@ -19,6 +19,8 @@ public sealed partial class MainWindow
     private UpdateFeedClient? _updateFeed;
     private UpdateRelease? _availableUpdate;
     private string? _verifiedUpdatePackage;
+    // 上一次检查拿到的 release 日志（markdown 原文）：弹窗和设置页共用，不重复抓取。
+    private string? _availableUpdateNotes;
     private CancellationTokenSource? _updateAction;
     private bool _updateDialogOpen;
 
@@ -106,6 +108,7 @@ public sealed partial class MainWindow
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _updateAction = action;
         _availableUpdate = null;
+        _availableUpdateNotes = null;
         _verifiedUpdatePackage = null;
         UpdateUiActivity resultActivity = UpdateUiActivity.UpToDate;
         PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Checking, IsWorking: true, SourceConfigured: true));
@@ -124,10 +127,15 @@ public sealed partial class MainWindow
             }
 
             resultActivity = UpdateUiActivity.Available;
+            // 日志只抓一次：设置页的预览和弹窗的富文本都用这一份。
+            _availableUpdateNotes = await FetchUpdateNotesAsync(release.Version, action.Token).ConfigureAwait(true);
+            if (_closed || action.IsCancellationRequested)
+                return;
+
             bool skipped = !interactive
                            && string.Equals(previousSkip, release.Version, StringComparison.OrdinalIgnoreCase);
             if (!skipped)
-                await ShowUpdateDialogAsync(release.Version, action).ConfigureAwait(true);
+                await ShowUpdateDialogAsync(release.Version, action, _availableUpdateNotes).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
         {
@@ -175,7 +183,9 @@ public sealed partial class MainWindow
         if (_closed || _updateDialogOpen || Root.XamlRoot is not { } xamlRoot)
             return;
 
-        string notes = notesOverride ?? await FetchUpdateNotesAsync(version, action.Token).ConfigureAwait(true);
+        string notes = notesOverride ?? await FetchUpdateNotesAsync(version, action.Token).ConfigureAwait(true) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(notes))
+            notes = _text.Get("updateDialogNotesUnavailable");
         if (_closed || action.IsCancellationRequested)
             return;
 
@@ -370,11 +380,11 @@ public sealed partial class MainWindow
     }
 
 
-    private async Task<string> FetchUpdateNotesAsync(string version, CancellationToken cancellation)
+    /// <summary>取某个版本的 release notes 原文；取不到返回 null（没有日志不该挡住更新）。</summary>
+    private async Task<string?> FetchUpdateNotesAsync(string version, CancellationToken cancellation)
     {
         string repo = LauncherRuntime.Settings.Updates.NotesRepo;
-        string? notes = await UpdateNotesClient.FetchAsync(version, repo, cancellation).ConfigureAwait(true);
-        return string.IsNullOrWhiteSpace(notes) ? _text.Get("updateDialogNotesUnavailable") : notes;
+        return await UpdateNotesClient.FetchAsync(version, repo, cancellation).ConfigureAwait(true);
     }
 
     private async void UpdateInstallRequested(object? sender, EventArgs args)
@@ -388,6 +398,13 @@ public sealed partial class MainWindow
     {
         if (_closed || _updateAction is not null || _updateFeed is null)
             return;
+
+        // 用户主动安装（含面板里的「仍然安装」）：把「该版本不再提醒」一并清掉。
+        if (string.Equals(LauncherRuntime.Settings.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase))
+        {
+            LauncherRuntime.Settings.Updates.SkippedTag = string.Empty;
+            LauncherRuntime.Save();
+        }
 
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _updateAction = action;
@@ -445,8 +462,21 @@ public sealed partial class MainWindow
         }
     }
 
-    private void PublishUpdateState(UpdateUiSnapshot snapshot) =>
-        PreferencesPane.SetUpdateSnapshot(snapshot, key => _text.Get(key));
+    /// <summary>
+    /// 快照发出去之前补两样只读上下文：release 日志与「该版本不再提醒」的版本号。
+    /// 设置页的更新面板靠它们显示日志预览与「已忽略 + 仍然安装」。
+    /// </summary>
+    private void PublishUpdateState(UpdateUiSnapshot snapshot)
+    {
+        string? notes = _availableUpdateNotes;
+        string? skipped = LauncherRuntime.Settings.Updates.SkippedTag;
+#if DEBUG
+        notes = _demoUpdateNotes ?? notes;
+        skipped = _demoSkippedTag ?? skipped;
+#endif
+        PreferencesPane.SetUpdateSnapshot(snapshot with { Notes = notes, SkippedTag = skipped },
+            key => _text.Get(key));
+    }
 
     private static UpdateFeedClient CreateUpdateOperationClient() =>
         new(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download));

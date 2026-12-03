@@ -21,8 +21,25 @@ public sealed partial class SettingsPane
     internal event Action<LauncherThemePreviewKind>? ThemePreviewRequested;
     internal event Action<string>? ThemePackUninstallRequested;
 
+    /// <summary>在线主题包安装完成，主窗口据此重新读取已安装目录。</summary>
+    internal event EventHandler? ThemePackStoreInstalled;
+
     internal LauncherThemePack? SelectedThemePack =>
         _themePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
+
+    /// <summary>把主题 store 交给在线主题列表控件（下载后仍走 store 的全部校验）。</summary>
+    internal void InitializeThemeStore(LauncherThemePackStore? store, CancellationToken lifetime) =>
+        ThemeStoreControl.Initialize(store, lifetime);
+
+    private void ThemeStoreSetActiveRequested(string id)
+    {
+        if (!_themeControlsReady || string.IsNullOrEmpty(id))
+            return;
+        if (!_themePacks.Any(theme => theme.Id == id))
+            return;
+        // 与下拉框走同一条路径：SelectionChanged 会把 ActiveThemePackId 提交出去。
+        ActiveThemePackComboBox.SelectedValue = id;
+    }
 
     internal void SetThemePacks(IReadOnlyList<LauncherThemePack> themePacks)
     {
@@ -154,9 +171,14 @@ public sealed partial class SettingsPane
             ThemeStatusBarScaleSlider.Value = Math.Clamp(_appearance.LoadingStatusBarScalePercent, 75, 140);
             ThemeStatusBarScaleValue.Text = string.Format(_text("themeStatusBarScaleFormat"), (int)ThemeStatusBarScaleSlider.Value);
             if (_themePacks.Count == 0 && string.IsNullOrEmpty(ThemePackStatus.Text))
+            {
+                // 首帧可能在本地化之前就跑过一次，记下占位 key，等拿到真 localizer 再翻一遍。
+                ThemePackStatus.Tag = "themePackEmpty";
                 ThemePackStatus.Text = _text("themePackEmpty");
+            }
             if (!ThemePackStatus.Visibility.Equals(Visibility.Visible))
                 ThemePackStatus.Visibility = Visibility.Visible;
+            ThemeStoreControl.SetInstalled(_themePacks, _appearance.ActiveThemePackId);
         }
         finally
         {
