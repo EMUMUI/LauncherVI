@@ -28,6 +28,13 @@ public sealed partial class MainWindow
     private PointerEventHandler? _themeSliderReleaseHandler;
     private object? _pendingThemeKeySound;
 
+    // 主题包是运行期才会装上/选中的，而 launcher 模式的渲染器只在启动时按当时的包起过一次。
+    // 这里记下「launcher 渲染器现在代表哪个包」，包一变就沿同一条启动路径重建。
+    private string? _launcherRendererPackSignature;
+    private bool _launcherRendererSyncRunning;
+    private bool _launcherRendererSyncPending;
+    private bool _launcherRendererDeferred;
+
     private void InitializeThemeSystem()
     {
         try
@@ -52,6 +59,9 @@ public sealed partial class MainWindow
         }
 
         _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
+        // 启动那次 launcher 场景就是按这个包起的，先记下来：否则开机后任何一次外观变更
+        // （换配色、动缩放）都会被当成「包变了」而把开场重播一遍。
+        _launcherRendererPackSignature = LauncherRendererSignature(_activeThemePack);
         Engine.LauncherLog.Write("theme",
             $"主题包已装={_installedThemePacks.Count}[{string.Join(", ", _installedThemePacks.Select(pack => pack.Id))}] " +
             $"activeId={_appearance.ActiveThemePackId ?? "(空)"} 生效={_activeThemePack?.Id ?? "(无)"} " +
@@ -64,6 +74,18 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
         PreferencesPane.ThemePackStoreInstalled += ThemePackStoreInstalled;
         PreferencesPane.InitializeThemeStore(_themePackStore, _lifetime.Token);
+        // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
+        // 它在 InitializeAppearance 里先订阅过一次 ApplyAppearance，所以到这里 _activeThemePack 已经是新的。
+        PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
+        PreferencesPane.Dismissed += (_, _) =>
+        {
+            if (!_launcherRendererDeferred)
+                return;
+            // 排到面板自己的收尾之后再补建：构造函数里那个 Dismissed 会恢复主界面交互，
+            // 抢在它前面起开场，交互状态会当场被顶回去。
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => RequestLauncherThemeRendererSync("设置页收起"));
+        };
         ThemePlayback.ReturnRequested += (_, _) =>
         {
             PlayThemeSound("back");
@@ -274,6 +296,8 @@ public sealed partial class MainWindow
             return;
         RefreshInstalledThemePacks();
         ApplyAppearance();
+        // 在线列表装完会直接设为当前；这条路径走的是 ApplyAppearance，不发 AppearanceChanged。
+        RequestLauncherThemeRendererSync("在线主题包安装完成");
     }
 
     private async Task UninstallThemePackAsync(string id)
@@ -310,6 +334,8 @@ public sealed partial class MainWindow
             }
             RefreshInstalledThemePacks();
             ApplyAppearance();
+            // 卸掉的正是当前包时这里已经变成「无主题」：那条 launcher 渲染器得跟着收掉。
+            RequestLauncherThemeRendererSync("卸载主题包");
             PreferencesPane.SetThemePackStatus(_text.Get("themePackRemoved"));
         }
         catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException)
@@ -610,6 +636,7 @@ public sealed partial class MainWindow
             SetLaunchButtonState(starting: false);
             if (!PreferencesPane.IsOpen)
                 LaunchButton.Focus(FocusState.Programmatic);
+            ResumeDeferredLauncherThemeRenderer();
             return;
         }
         if (!_launchLoadingScreenOpen || _returningFromLaunchLoading)
@@ -638,7 +665,119 @@ public sealed partial class MainWindow
             SetMainInteractive(true);
             LaunchButton.Focus(FocusState.Programmatic);
         }
+        ResumeDeferredLauncherThemeRenderer();
     }
+
+    /// <summary>
+    /// 加载页/设置页只是「临时占着屏幕」：收起之后要把记着的重建补上，
+    /// 否则换包那一刻被挡下来的 launcher 渲染器就永远没机会再建。
+    /// </summary>
+    private void ResumeDeferredLauncherThemeRenderer()
+    {
+        if (_launcherRendererDeferred)
+            RequestLauncherThemeRendererSync("加载页收起");
+    }
+
+    /// <summary>
+    /// 包的身份：id 之外还带上安装目录 —— 同 id 但换了来源/重装过的包也算变了。
+    /// 只是把同一个包重新选中一次时签名不变，正在播的 launcher 场景就不该被掐掉重播。
+    /// </summary>
+    private static string? LauncherRendererSignature(LauncherThemePack? pack) =>
+        pack is null ? null : $"{pack.Id}@{pack.RootPath}";
+
+    /// <summary>
+    /// 「生效的主题包」可能变（装完新包并设为当前、切到另一个已装包、卸载掉当前包），
+    /// 而 launcher 模式的渲染器只在启动时按当时的包建过一次 —— 不补这一步，主界面会一直是素底。
+    /// </summary>
+    private void RequestLauncherThemeRendererSync(string reason)
+    {
+        if (_closed)
+            return;
+        if (_launcherRendererSyncRunning)
+        {
+            // 重建期间又变了：记一笔，等这一轮结束再用最新的「生效的包」重算。
+            _launcherRendererSyncPending = true;
+            return;
+        }
+        _ = SyncLauncherThemeRendererAsync(reason);
+    }
+
+    private async Task SyncLauncherThemeRendererAsync(string reason)
+    {
+        _launcherRendererSyncRunning = true;
+        try
+        {
+            do
+            {
+                _launcherRendererSyncPending = false;
+                await ApplyLauncherThemeRendererAsync(reason);
+            }
+            while (_launcherRendererSyncPending && !_closed);
+        }
+        finally
+        {
+            _launcherRendererSyncRunning = false;
+        }
+    }
+
+    private async Task ApplyLauncherThemeRendererAsync(string reason)
+    {
+        string? desired = LauncherRendererSignature(_activeThemePack);
+        if (string.Equals(desired, _launcherRendererPackSignature, StringComparison.Ordinal))
+            return;
+
+        string previous = _launcherRendererPackSignature ?? "(无)";
+        string next = _activeThemePack?.Id ?? "(无)";
+
+        if (_closed)
+            return;
+
+        // launcher 场景要盖满整屏，这几种状态下启动路径本身就会拒播（PlayStartupThemeIntroAsync 里那句判断）。
+        // 与其在这里另造一条被压在面板下面的半隐播放，不如先记着，等它们收起再补建 —— 那时用户正好在看主界面。
+        if (desired is not null &&
+            (PreferencesPane.IsOpen || _launchLoadingScreenOpen || _inlineLaunchLoading))
+        {
+            _launcherRendererDeferred = true;
+            Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，界面还在占用，等它收起后再建 launcher 渲染器");
+            return;
+        }
+
+        _launcherRendererDeferred = false;
+
+        if (ThemePlayback.HasLauncherRun)
+        {
+            // 换包必须先收掉旧的：PlayLauncherIntroAsync 遇到在跑的开场只会等它结束，不会重来；
+            // 而且旧渲染器留在 SceneHost 里就是两份画面叠着。
+            Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，先停掉旧的 launcher 渲染器");
+            await ThemePlayback.HideAsync();
+        }
+
+        _launcherRendererPackSignature = desired;
+        if (desired is null)
+        {
+            Engine.LauncherLog.Write("theme", "主题包切换：已没有生效的主题包，launcher 渲染器不再重建");
+            return;
+        }
+
+        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，重建 launcher 渲染器（{reason}）");
+        // 复用启动那条渲染器路径（assets/themeplayer 的 mode=launcher），不再另写一套。
+        // 但不能 await：PlayStartupThemeIntroAsync 要等整段开场播完，等下去下一次切换会被堵在这里。
+        _ = PlayLauncherRendererAsync();
+    }
+
+    private async Task PlayLauncherRendererAsync()
+    {
+        try
+        {
+            await PlayStartupThemeIntroAsync();
+        }
+        catch (Exception error)
+        {
+            // 开场播不出来只影响观感，不该把窗口带崩：落到日志里就够。
+            Engine.LauncherLog.Write("theme", $"launcher 渲染器重建失败：{error.GetType().Name}: {error.Message}");
+        }
+    }
+
     private async Task PlayStartupThemeIntroAsync()
     {
         if (_closed || _hasProtocolActivation || PreferencesPane.IsOpen || !_appearance.UseLauncherIntro ||

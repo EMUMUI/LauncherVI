@@ -1,3 +1,5 @@
+using Microsoft.UI.Xaml;
+
 namespace LauncherVI;
 
 /// <summary>
@@ -10,6 +12,11 @@ namespace LauncherVI;
 /// <para>
 /// 只在最小化时停，切到后台/失焦不停 —— 那样画面会在用户点别处时莫名其妙冻住。
 /// 音频是独立的 MediaPlayer，不受这里影响：最小化时只剩音乐在放。
+/// </para>
+/// <para>
+/// 折叠/恢复本身挂在 VisibilityChanged 上，但那个事件是配对的：漏掉一次「恢复」
+/// 场景层就永远折叠着，WebView 一直报 document.hidden，渲染器时间轴停在 0。
+/// 所以除了事件之外，窗口激活、尺寸恢复非零时再幂等地对一遍可见性。
 /// </para>
 /// </summary>
 public sealed partial class MainWindow
@@ -31,17 +38,42 @@ public sealed partial class MainWindow
             Engine.LauncherLog.Write("theme", $"窗口可见性变化：visible={args.Visible}");
             SetThemeSurfaceSuspended(!args.Visible);
         };
+        // 兜底二：窗口被激活说明它确实在屏幕上（最小化时不会走到这里），把场景层对一遍。
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+                EnsureThemeSurfaceVisible("窗口激活");
+        };
+        // 兜底三：布局从 0 恢复成真实尺寸时同理 —— 有些恢复路径只报尺寸不报可见性。
+        Root.SizeChanged += (_, args) =>
+        {
+            if (args.NewSize.Width > 0 && args.NewSize.Height > 0)
+                EnsureThemeSurfaceVisible("窗口尺寸恢复");
+        };
         Engine.LauncherLog.Write("theme", "已装好最小化暂停钩子");
     }
 
     private void SetThemeSurfaceSuspended(bool suspended)
     {
         if (_themeSurfaceSuspended == suspended)
+        {
+            // 同值的「恢复」也要对一遍：这个事件漏报过一次，画面就永久冻住。
+            if (!suspended)
+                EnsureThemeSurfaceVisible("重复的恢复请求");
             return;
+        }
 
         _themeSurfaceSuspended = suspended;
         ThemePlayback.SetSurfaceSuspended(suspended);
         Engine.LauncherLog.Write("theme",
             suspended ? "窗口最小化，已停止主题画布渲染（音乐继续）" : "窗口恢复，继续主题画布渲染");
+    }
+
+    /// <summary>把场景层拉回可见；真在最小化时不抢，折叠是有意的。</summary>
+    private void EnsureThemeSurfaceVisible(string reason)
+    {
+        if (_closed || _themeSurfaceSuspended)
+            return;
+        ThemePlayback.EnsureSurfaceVisible(reason);
     }
 }

@@ -97,8 +97,18 @@ internal sealed class PrecompileSettings
     /// <summary>默认值迁移标记：升到"预编译默认开启"之后置 1，老配置只迁一次。</summary>
     public int DefaultsVersion { get; set; }
 
-    /// <summary>着色器已经编译完成的标记：仓库 → "版本|UTC 时间"。启动按钮的小闪电看这里。</summary>
+    /// <summary>着色器已经翻译完成的标记：仓库 → "版本|UTC 时间"。启动按钮的小闪电看这里。</summary>
     public Dictionary<string, string> Compiled { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 管线预热记录：仓库 → "版本|尝试次数|UTC 时间"（端口真的产出过则追加 "|warm"）。
+    ///
+    /// 为什么和 <see cref="Compiled"/> 分两份：着色器翻译跑一次就完事，管线预热却要等端口
+    /// 手里有"已知管线"清单 —— 而清单只来自之前运行留下的产物，第一次预热必然是
+    /// "0 pipelines known" 然后退出 0。把两件事记成一个状态，就是把"翻译完"当成整体完成，
+    /// 管线那一半（几万条）再也补不上。尝试次数一边允许补跑，一边挡住"每次启动都空跑一遍"。
+    /// </summary>
+    public Dictionary<string, string> PipelineWarm { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class BuildSettings
@@ -427,6 +437,90 @@ internal sealed class LauncherSettings
             Precompile.Compiled.Remove(repo);
     }
 
+    /// <summary>
+    /// 管线预热最多自动尝试几次。留到 2 是因为补跑要有机会（端口要先被玩过一局才攒得出
+    /// 已知管线清单），又不能无限重跑：清单还不存在时每跑一次就是几万条着色器的空转。
+    /// </summary>
+    internal const int PipelineWarmAttemptLimit = 2;
+
+    /// <summary>一条预热记录解出来的三件事：属于哪个版本、自动试过几次、是否真的产出过。</summary>
+    private readonly record struct PipelineWarmMark(string Version, int Attempts, bool Warmed);
+
+    // 记录格式与 Compiled 保持同一路子（"版本|…"），坏串一律当没记过：宁可多试一次，
+    // 也不要因为一串手改坏的字符把管线预热永久关掉。
+    private static bool TryParsePipelineWarmMark(string? raw, out PipelineWarmMark mark)
+    {
+        mark = default;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+        string[] parts = raw.Split('|');
+        if (parts.Length < 2)
+            return false;
+        string version = parts[0].Trim();
+        if (version.Length == 0
+            || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int attempts))
+            return false;
+        mark = new PipelineWarmMark(version, Math.Clamp(attempts, 0, 99),
+            parts.Length >= 4 && string.Equals(parts[3], "warm", StringComparison.OrdinalIgnoreCase));
+        return true;
+    }
+
+    private static string EncodePipelineWarmMark(string version, int attempts, bool warmed) =>
+        $"{version}|{attempts}|{DateTime.UtcNow:o}{(warmed ? "|warm" : string.Empty)}";
+
+    /// <summary>这个仓库的这个版本，端口是不是真的产出过管线清单/管线库（与着色器翻译无关）。</summary>
+    internal bool IsPipelineWarm(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return false;
+        return Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
+               && TryParsePipelineWarmMark(raw, out var mark)
+               && mark.Warmed
+               && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>这个版本已经自动试过几次管线预热；换版本、没记过都算 0。</summary>
+    internal int PipelineWarmAttempts(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return 0;
+        return Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
+               && TryParsePipelineWarmMark(raw, out var mark)
+               && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase)
+            ? mark.Attempts
+            : 0;
+    }
+
+    /// <summary>
+    /// 记一次尝试并返回累计次数。产出与否都要记：只记成功的话，"清单不存在 → 0 条 →
+    /// 下次再跑"就是每次启动都空跑一遍几万着色器。
+    /// </summary>
+    internal int RecordPipelineWarmAttempt(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return 0;
+        bool warmed = false;
+        int attempts = 0;
+        if (Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
+            && TryParsePipelineWarmMark(raw, out var mark)
+            && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase))
+        {
+            warmed = mark.Warmed;
+            attempts = mark.Attempts;
+        }
+        attempts = Math.Min(attempts + 1, 99);
+        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, attempts, warmed);
+        return attempts;
+    }
+
+    /// <summary>端口真的产出了管线清单时打标：之后这一版不再自动重跑预热。</summary>
+    internal void MarkPipelineWarmed(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return;
+        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, PipelineWarmAttempts(repo, version), true);
+    }
+
 
     // 旧的 EffectiveCacheDir 已删除：预编译缓存与「着色器位置」合并成同一份设置（EffectiveShaderDir）。
 
@@ -528,6 +622,14 @@ internal sealed class LauncherSettings
         {
             if (string.IsNullOrWhiteSpace(entry.Value))
                 Precompile.Compiled.Remove(entry.Key);
+        }
+        // 缺字段的老配置（只记过着色器翻译）在这里补成空表：启动判断会把它当成
+        // "试过 0 次"，于是给一次补跑机会，再由尝试上限封顶。
+        Precompile.PipelineWarm ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Precompile.PipelineWarm.ToArray())
+        {
+            if (!TryParsePipelineWarmMark(entry.Value, out _))
+                Precompile.PipelineWarm.Remove(entry.Key);
         }
 
         Build ??= new BuildSettings();

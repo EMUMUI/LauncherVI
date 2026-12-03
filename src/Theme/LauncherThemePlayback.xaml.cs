@@ -69,6 +69,12 @@ public sealed partial class LauncherThemePlayback : UserControl
     internal string CaptionLanguage { get; set; } = "zh-CN";
     internal bool IsOpen => _run is { IsPresented: true };
 
+    /// <summary>
+    /// 是否正有一份 launcher 模式的渲染器（开场场景）在跑。主题包在运行期换掉时要靠它判断
+    /// 该不该重建 —— 已经有一份在播就别再叠一份上去。
+    /// </summary>
+    internal bool HasLauncherRun => _run is { IsIntro: true, IsClosing: false };
+
     internal void SetPalette(LauncherPalette palette, bool highContrast, string? themeAccentOverride = null)
     {
         _highContrast = highContrast;
@@ -101,9 +107,47 @@ public sealed partial class LauncherThemePlayback : UserControl
     internal void SetSurfaceSuspended(bool suspended)
     {
         if (_surfaceSuspended == suspended)
+        {
+            // 折叠/恢复是事件配对的。只要漏掉一次「恢复」，场景层就永远折叠着，
+            // WebView 一直报 document.hidden，渲染器时间轴停在 0（幕布压成全黑）。
+            // 所以同值的恢复请求也照样把可见性对一遍，成本只是两次属性比较。
+            if (!suspended)
+                EnsureSurfaceVisible("重复的恢复请求");
             return;
+        }
+
         _surfaceSuspended = suspended;
         SceneHost.Visibility = suspended ? Visibility.Collapsed : Visibility.Visible;
+        ThemeLog($"场景层{(suspended ? "折叠" : "恢复")}：sceneHost={SceneHost.Visibility} run={(_run?.Mode ?? "(无)")}");
+    }
+
+    /// <summary>
+    /// 幂等地把场景层拉回可见（窗口激活 / 尺寸恢复非零时调用）。
+    /// <para>
+    /// 页面侧 document.visibilityState 跟着 WebView 的实际可见性走：祖先链上任何一层被折叠过
+    /// 而没再恢复，Chromium 就一直把页面当隐藏，渲染器每帧早退，时间轴永远停在 0。
+    /// 这里不依赖事件配对，直接把整条链对齐一遍，折叠状态一律以 _surfaceSuspended 为准。
+    /// </para>
+    /// </summary>
+    internal void EnsureSurfaceVisible(string reason)
+    {
+        if (_disposed || _surfaceSuspended)
+            return;
+
+        bool repaired = false;
+        if (SceneHost.Visibility != Visibility.Visible)
+        {
+            SceneHost.Visibility = Visibility.Visible;
+            repaired = true;
+        }
+        // 控件本身只在还有播放运行时才对：空闲时 ResetPlayback 故意把它折叠着。
+        if (_run is not null && Visibility != Visibility.Visible)
+        {
+            Visibility = Visibility.Visible;
+            repaired = true;
+        }
+        if (repaired)
+            ThemeLog($"场景层可见性兜底复原（{reason}）：run={(_run?.Mode ?? "(无)")} sceneHost={SceneHost.Visibility} self={Visibility}");
     }
 
     internal async Task PlayLauncherIntroAsync(LauncherThemePack theme, Func<string, string> text, bool reduceMotion)

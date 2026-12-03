@@ -3,6 +3,13 @@ const STAGE_HEIGHT = 720;
 const MAX_TIMELINE_BYTES = 128 * 1024;
 const MAX_FRAME_COUNT = 32;
 const MAX_DELTA_SECONDS = 0.25;
+// 可见状态下挂钟走了这么久而时间轴一动没动，就认定它停摆了，用真实经过时间补一格。
+const STALL_WALL_CLOCK_SECONDS = 1;
+// hidden 只当「暂停推进」的提示，不当永久的免死金牌：真隐藏的页面拿不到 rAF 回调，
+// 所以超过这个宽限期还有帧回调，说明 hidden 报的是假话。
+const HIDDEN_GRACE_SECONDS = 1;
+// 幕布最多驻留 revealSeconds 的这么多倍墙钟时间，超过就按已揭幕处理。
+const CURTAIN_HOLD_FACTOR = 2;
 
 const VNEW_IDS = Object.freeze([6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]);
 const OL_IDS = Object.freeze([3, 4, 5, 18, 19, 20]);
@@ -16,6 +23,15 @@ export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, v
   let failed = false;
   let frameHandle = 0;
   let lastTimestamp = null;
+  // 与 lastTimestamp 平行的挂钟，用来判断「可见却一直没推进」；hidden 期间会被清掉，
+  // 那是暂停不是补帧，最小化省下来的时间不能算进时间轴。
+  let lastWallClock = null;
+  // 页面第一次报 hidden 的挂钟时间，配合 HIDDEN_GRACE_SECONDS 识别误报。
+  let hiddenSinceWall = null;
+  // 进入暂停（hidden）的挂钟时刻，恢复时把它从幕布驻留里扣掉。
+  let pausedWallStart = null;
+  // 幕布开始压黑的挂钟时间，给「揭幕」设一个驻留上限。
+  let curtainWallStart = null;
   let elapsed = 0;
   let sceneElapsed = 0;
   let sceneIndex = 0;
@@ -230,9 +246,26 @@ export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, v
 
   function drawCurtain(position) {
     const timing = timeline.timing;
-    const opacity = position < timing.revealSeconds
-      ? timing.curtainAlpha * (1 - sineOut(position / timing.revealSeconds))
-      : timing.curtainAlpha * quartOut((position - timing.nextFadeAtSeconds) / timing.darkenSeconds);
+    if (position >= timing.revealSeconds) {
+      // 这一幕的揭幕已经正常走完，驻留计时作废；下一次加幕重新计。
+      curtainWallStart = null;
+      const opacity = timing.curtainAlpha * quartOut((position - timing.nextFadeAtSeconds) / timing.darkenSeconds);
+      if (opacity <= 0) return;
+      context.fillStyle = `rgba(0,0,0,${clamp(opacity, 0, 1)})`;
+      context.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      return;
+    }
+
+    const wall = performance.now();
+    curtainWallStart ??= wall;
+    // 驻留上限：时间轴一帧没走时 position 恒为 0，幕布就恒为 curtainAlpha（现场 0.99），
+    // 画面等于全黑且永不解冻。压了 revealSeconds 两倍的墙钟时间就按「已揭幕」处理 ——
+    // 少一段渐显，总比界面一直黑着强。正常播放时走到 revealSeconds 只花 revealSeconds 秒，
+    // 这道闸不会误伤。
+    if (wall - curtainWallStart > timing.revealSeconds * CURTAIN_HOLD_FACTOR * 1000)
+      return;
+
+    const opacity = timing.curtainAlpha * (1 - sineOut(position / timing.revealSeconds));
     if (opacity <= 0) return;
     context.fillStyle = `rgba(0,0,0,${clamp(opacity, 0, 1)})`;
     context.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
@@ -296,14 +329,44 @@ export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, v
   function tick(timestamp) {
     frameHandle = 0;
     if (stopped || failed || completed) return;
-    if (globalThis.document?.hidden) {
-      lastTimestamp = null;
-      return;
+
+    const wall = performance.now();
+    const hidden = Boolean(globalThis.document?.hidden);
+
+    if (hidden) {
+      hiddenSinceWall ??= wall;
+      if (wall - hiddenSinceWall < HIDDEN_GRACE_SECONDS * 1000) {
+        // 最小化 / 切到后台：暂停推进（这段时间不算补帧），但下一帧照样排队 ——
+        // 以前这里直接 return 连帧都不排，一旦可见性事件没再报一次 visible，
+        // 时间轴就永久停在 0，幕布一直压在 curtainAlpha 上，画面全黑。
+        if (pausedWallStart === null) pausedWallStart = wall;
+        lastTimestamp = null;
+        lastWallClock = null;
+        requestFrame();
+        return;
+      }
+      // 超过宽限期还有帧回调：真隐藏的页面 Chromium 会整个停掉 rAF，所以 hidden 是误报
+      // （场景层折叠后 WebView 没切回 visible 就是这样）。按可见继续推进，让画面自己解冻。
+    } else {
+      hiddenSinceWall = null;
     }
+
+    if (pausedWallStart !== null) {
+      // 暂停期间的墙钟不计入幕布驻留，否则每次最小化回来都会被判成「已揭幕」。
+      if (curtainWallStart !== null)
+        curtainWallStart += wall - pausedWallStart;
+      pausedWallStart = null;
+    }
+
     const rawDelta = lastTimestamp === null ? 0 : Math.max(0, (timestamp - lastTimestamp) / 1000);
-    const delta = rawDelta > MAX_DELTA_SECONDS ? 0 : Math.min(rawDelta, MAX_DELTA_SECONDS);
+    let step = rawDelta > MAX_DELTA_SECONDS ? 0 : Math.min(rawDelta, MAX_DELTA_SECONDS);
+    // 挂钟兜底：可见了却一秒多没推进，说明帧时间戳这条路靠不住（切回可见时它会倒退），
+    // 用真实经过时间补一格，补的幅度仍然受 MAX_DELTA_SECONDS 约束。
+    const wallDelta = lastWallClock === null ? 0 : Math.max(0, (wall - lastWallClock) / 1000);
+    if (step <= 0 && wallDelta > STALL_WALL_CLOCK_SECONDS)
+      step = Math.min(wallDelta, MAX_DELTA_SECONDS);
     lastTimestamp = timestamp;
-    const step = delta;
+    lastWallClock = wall;
     elapsed += step;
 
     if (mode === 'launcher') {
@@ -330,13 +393,16 @@ export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, v
   }
 
   function requestFrame() {
-    if (!stopped && !failed && !completed && sceneImages.length && !document.hidden && !frameHandle)
+    // 不用 document.hidden 挡排队：排队本身不需要页面可见，隐藏时 rAF 本来就不会回调；
+    // 而页面明明可见、hidden 却卡住时，挡掉排队就等于永久停摆。
+    if (!stopped && !failed && !completed && sceneImages.length && !frameHandle)
       frameHandle = requestAnimationFrame(tick);
   }
 
   function resetClock() {
     lastTimestamp = null;
-    if (!document.hidden) requestFrame();
+    lastWallClock = null;
+    requestFrame();
   }
 
   async function start() {

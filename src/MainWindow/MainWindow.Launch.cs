@@ -237,6 +237,113 @@ public sealed partial class MainWindow
     /// <summary>缓存目录里编译好的着色器属于哪个版本（空 = 还没编译过）。</summary>
     private bool ShadersReady(string repo, string version) => LauncherRuntime.Settings.IsShaderCompiled(repo, version);
 
+    /// <summary>端口管线目录里的三本台账：它们记录过程，不代表预热出了东西。</summary>
+    private static readonly string[] PipelineLedgerFiles = ["slow-pipelines.txt", "warm-bad.txt", "warm-done.txt"];
+
+    /// <summary>
+    /// 端口只把管线清单写进它自己配置的缓存目录，而这个目录和启动器算出来的可能不是同一个
+    /// （契约的默认值、per-port 子目录、用户改过的着色器位置）。三处都探一遍，
+    /// 谁先有产出就算谁的，免得"明明预热过了还每次重跑"。
+    /// </summary>
+    private static IEnumerable<string> PipelineWarmupDirs(LauncherSettings settings, string repo)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(settings.GameDir))
+            candidates.Add(Path.Combine(settings.GameDir, "cache", "pipelines"));
+        candidates.Add(Path.Combine(settings.EffectiveShaderDir, "pipelines"));
+        candidates.Add(Path.Combine(LauncherPrecompile.PortCacheDir(settings, repo), "pipelines"));
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string candidate in candidates)
+        {
+            string full;
+            try
+            {
+                full = Path.GetFullPath(candidate);
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+            if (seen.Add(full))
+                yield return full;
+        }
+    }
+
+    /// <summary>
+    /// 端口在磁盘上到底有没有留下管线产出。判断依据必须是磁盘而不是进程退出码：
+    /// <c>preload --all</c> 只预热"已知"管线，而"已知"只来自之前运行留下的清单，
+    /// 所以第一次跑必然是 0 条、退出码照样是 0；反过来玩家玩过几局后端口会自己写下
+    /// 管线清单，那时不用再跑预热也该算完成。
+    /// </summary>
+    private static (bool Produced, int Files, string Dir) PipelineWarmupOutput(LauncherSettings settings, string repo)
+    {
+        foreach (string dir in PipelineWarmupDirs(settings, repo))
+        {
+            if (!Directory.Exists(dir))
+                continue;
+            int files = 0;
+            bool warmDone = false;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    var info = new FileInfo(file);
+                    if (info.Length <= 0)
+                        continue;
+                    if (PipelineLedgerFiles.Contains(info.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        // warm-done.txt 有内容 = 端口自己宣布这一轮预热跑完了。
+                        warmDone |= string.Equals(info.Name, "warm-done.txt", StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+                    files += 1;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                                              or NotSupportedException)
+            {
+                continue;
+            }
+            if (warmDone || files > 0)
+                return (true, files, dir);
+        }
+        return (false, 0, string.Empty);
+    }
+
+    /// <summary>
+    /// 这次启动还该不该跑管线预热。判定顺序：端口自己的产出 → 我们的记录 → 尝试次数。
+    /// 上限不是"永远放弃"：端口一产出清单，上面那条磁盘判定就会把这一版收掉。
+    /// </summary>
+    private static bool PipelineWarmupPending(LauncherJob job, LauncherSettings settings, string repo, string version)
+    {
+        var produced = PipelineWarmupOutput(settings, repo);
+        if (produced.Produced)
+        {
+            if (!settings.IsPipelineWarm(repo, version))
+            {
+                // 玩家已经玩过几局、端口自己写下了管线清单：那就不必再空跑一遍预热，直接记上。
+                settings.MarkPipelineWarmed(repo, version);
+                LauncherRuntime.Save();
+                job.Log($"端口已产出管线清单（{produced.Dir}），记为管线已预热");
+            }
+            return false;
+        }
+
+        if (settings.IsPipelineWarm(repo, version))
+            return false;
+
+        int attempts = settings.PipelineWarmAttempts(repo, version);
+        if (attempts >= LauncherSettings.PipelineWarmAttemptLimit)
+        {
+            job.Log("管线预热已达尝试上限，本次跳过；端口产出清单后会在下次启动补上");
+            return false;
+        }
+
+        job.Log($"着色器已翻译，管线尚未预热（第 {attempts + 1}/{LauncherSettings.PipelineWarmAttemptLimit} 次尝试）");
+        return true;
+    }
+
     /// <summary>
     /// 启动按钮是一条链：部署（未装 / 版本不一致）→ 编译着色器（开关打开且未编译）→ 启动。
     /// 点击一次就跑完，界面上只看到按钮文案与进度在往前走。
@@ -297,8 +404,13 @@ public sealed partial class MainWindow
             bool needsInstall = installedBefore is null
                 || (wantedVersion.Length > 0
                     && !string.Equals(installedBefore.Version, wantedVersion, StringComparison.OrdinalIgnoreCase));
+            bool shadersTranslated = installedBefore is not null && ShadersReady(repo, installedBefore.Version);
+            // 翻译过一次不再翻译，但管线预热是另一件事：它得等端口攒出"已知管线"，所以有补跑窗口。
+            bool pipelinesPending = false;
+            if (settings.Precompile.OnLaunch && shadersTranslated && installedBefore is { } ready)
+                pipelinesPending = PipelineWarmupPending(job, settings, repo, ready.Version);
             bool needsCompile = settings.Precompile.OnLaunch
-                && (installedBefore is null || !ShadersReady(repo, installedBefore.Version));
+                && (installedBefore is null || !shadersTranslated || pipelinesPending);
 
             var installed = await EnsureInstalledAsync(job, adapter, repo, token).ConfigureAwait(true);
             if (installed is null)
@@ -311,7 +423,9 @@ public sealed partial class MainWindow
 
                 // 按钮写着「编译着色器」就只编译：不启动游戏，也不弹窗。
                 // 编译完按钮会自己变成「启动游戏」。
-                if (!needsInstall)
+                // 只有"这一趟本来就是为了翻译着色器"才停在这里；补管线预热的那一趟翻译早就
+                // 完成了，用户点的就是「启动游戏」，不能点完什么都不发生。
+                if (!needsInstall && !shadersTranslated)
                 {
                     job.Finish(LauncherJobState.Done);
                     await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
@@ -356,7 +470,7 @@ public sealed partial class MainWindow
                 : LauncherLaunch.ReconcileParams(adapter, settings.Params);
             if (corrected.Count > 0 && adapter is not null)
             {
-                job.Log("warn", $"参数已按 {adapter.Repo} 的取值修正：{string.Join("；", corrected)}");
+                job.Log($"参数已按 {adapter.Repo} 的取值修正：{string.Join("；", corrected)}", "warn");
                 LauncherRuntime.Save();
             }
 
@@ -538,7 +652,7 @@ public sealed partial class MainWindow
             .ConfigureAwait(true);
         if (!result.Ok)
         {
-            job.Log("error", result.Message);
+            job.Log(result.Message, "error");
             await FailAsync(_text.Get("launchDeployFailedTitle"), DescribeInstallFailure(result)).ConfigureAwait(true);
             return null;
         }
@@ -626,7 +740,7 @@ public sealed partial class MainWindow
         // 那样既没预热、又会被当成「已完成」，用户看到的就是「一闪就显示可游玩」。
         if (string.IsNullOrWhiteSpace(settings.GameDir))
         {
-            job.Log("warn", "未设置游戏目录，跳过着色器预热（在「设置 → 游戏目录」里指定后会自动补上）");
+            job.Log("未设置游戏目录，跳过着色器预热（在「设置 → 游戏目录」里指定后会自动补上）", "warn");
             UpdateStageCaption("未设置游戏目录，跳过着色器预热");
             return true;
         }
@@ -639,7 +753,7 @@ public sealed partial class MainWindow
             contract = LauncherVersionContract.BuildPrecompilePlan(version, BuildContractContext(installed),
                 out string contractError);
             if (contract is null && contractError.Length > 0)
-                job.Log("warn", "预编译契约不可用：" + contractError);
+                job.Log("预编译契约不可用：" + contractError, "warn");
         }
 
         if (contract is null)
@@ -651,16 +765,16 @@ public sealed partial class MainWindow
                 // 或者刚发布的版本还不在目录快照里。以前在这里 MarkShaderCompiled，
                 // 结果是一次临时的目录/网络问题会把预热永久关掉 —— 群友遇到的就是
                 // 第一次启动没预热直接进游戏，之后再也没补。
-                job.Log("warn", version is null
+                job.Log(version is null
                     ? $"仓库目录里还查不到 {repo} {installed.Version} 的契约，本次跳过着色器预热（下次启动会重试）"
-                    : "该仓库这一个版本没有声明 shaderCache.precompile，本次跳过着色器预热（下次启动会重试）");
+                    : "该仓库这一个版本没有声明 shaderCache.precompile，本次跳过着色器预热（下次启动会重试）", "warn");
                 return true;
             }
 
             var support = LauncherPrecompile.Support(adapter);
             if (!support.Supported)
             {
-                job.Log("warn", support.Reason + "（本次跳过着色器预热）");
+                job.Log(support.Reason + "（本次跳过着色器预热）", "warn");
                 return true;
             }
         }
@@ -711,7 +825,7 @@ public sealed partial class MainWindow
             : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
                 LauncherRuntime.GameExePath(), token, progress, showConsole).ConfigureAwait(true);
         // 退出码写进日志：以前端口自己报错退出 0，我们当成功，界面上什么都不留。
-        job.Log("info", $"预编译进程退出码 {exitCode}");
+        job.Log($"预编译进程退出码 {exitCode}", "info");
         if (!ok)
         {
             // 用户按 Esc 取消不是失败：不弹错误框，状态交给流程的 finally 收尾。
@@ -723,6 +837,27 @@ public sealed partial class MainWindow
 
         settings.MarkShaderCompiled(repo, installed.Version);
         settings.Stats.LastPrecompileAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+
+        // 退出码 0 只说明进程没报错，管线那一半可能一条都没预热：端口手里没有"已知管线"
+        // 清单时它就是 "0 pipelines known" 然后退出 0。所以预热是否真的完成只看磁盘产出，
+        // 并且这次尝试无论成败都要记 —— 只记成功的话，清单不存在就成了每次启动都空跑。
+        int attempt = settings.RecordPipelineWarmAttempt(repo, installed.Version);
+        var produced = PipelineWarmupOutput(settings, repo);
+        if (produced.Produced)
+        {
+            settings.MarkPipelineWarmed(repo, installed.Version);
+            job.Log(produced.Files > 0
+                ? $"管线预热产出：{produced.Files} 个管线文件（{produced.Dir}）"
+                : $"管线预热产出：端口已写下 warm-done.txt（{produced.Dir}）");
+        }
+        else
+        {
+            job.Log("管线预热产出：0 条（端口没有已知管线清单）");
+            job.Log(attempt >= LauncherSettings.PipelineWarmAttemptLimit
+                ? $"管线预热未产出，已达尝试上限（{attempt}/{LauncherSettings.PipelineWarmAttemptLimit}）；端口产出清单后会在下次启动补上"
+                : $"管线预热未产出，已记录第 {attempt}/{LauncherSettings.PipelineWarmAttemptLimit} 次尝试；玩过一局、端口留下清单后下次启动会补",
+                "warn");
+        }
         LauncherRuntime.Save();
         WriteWarmupMarker(installed);
         return true;
@@ -965,7 +1100,7 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is IOException or InvalidOperationException
                                           or System.ComponentModel.Win32Exception)
         {
-            job.Log("error", error.Message);
+            job.Log(error.Message, "error");
             return false;
         }
         finally
