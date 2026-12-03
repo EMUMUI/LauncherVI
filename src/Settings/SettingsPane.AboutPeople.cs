@@ -47,10 +47,11 @@ public sealed partial class SettingsPane
             if (creators.Count > 0)
             {
                 AboutPeopleHost.Children.Add(SectionHeading(_text("aboutCreatorsHeading")));
-                var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                // 三张窄卡并排；宽度固定，靠左，不会互相挤出去。
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 foreach (var creator in creators)
-                    strip.Children.Add(await PersonCardAsync(creator, large: true).ConfigureAwait(true));
-                AboutPeopleHost.Children.Add(strip);
+                    row.Children.Add(await CreatorCardAsync(creator).ConfigureAwait(true));
+                AboutPeopleHost.Children.Add(row);
             }
 
             AboutPeopleHost.Children.Add(SectionHeading(_text("aboutContributorsHeading")));
@@ -68,7 +69,7 @@ public sealed partial class SettingsPane
             {
                 var list = new StackPanel { Spacing = 6 };
                 foreach (var person in contributors)
-                    list.Children.Add(await PersonCardAsync(person, large: false).ConfigureAwait(true));
+                    list.Children.Add(await ContributorCardAsync(person).ConfigureAwait(true));
                 AboutPeopleHost.Children.Add(list);
             }
         }
@@ -76,8 +77,7 @@ public sealed partial class SettingsPane
                                           or OperationCanceledException or TaskCanceledException or KeyNotFoundException)
         {
             LauncherLog.Write("about", $"贡献者板块加载失败：{error.Message}");
-            if (true)
-                ShowAboutPeopleState(_text("aboutPeopleEmpty"));
+            ShowAboutPeopleState(_text("aboutPeopleEmpty"));
         }
     }
 
@@ -93,21 +93,28 @@ public sealed partial class SettingsPane
         });
     }
 
-    /// <summary>
-    /// 取调色板刷子：先看页面资源，再回退到 App 级资源。
-    /// 直接写 <c>Resources["MutedBrush"]</c> 在代码里是页面级索引器，取不到 App 级那支会抛异常。
-    /// </summary>
-    /// <summary>设置页统一的卡片样式（先页面资源，再 App 资源；都没有就给个空样式）。</summary>
-    private static Style? CardStyle()
+    /// <summary>设置页统一的卡片样式（本页资源优先，再退 App 级；都没有就不套样式）。</summary>
+    private Style? CardStyle()
     {
-        if (Application.Current.Resources.TryGetValue("AppearanceCardStyle", out object? value) && value is Style style)
+        if (Resources.TryGetValue("AppearanceCardStyle", out object? value) && value is Style style)
             return style;
+        if (Application.Current.Resources.TryGetValue("AppearanceCardStyle", out object? appValue) &&
+            appValue is Style appStyle)
+            return appStyle;
         return null;
     }
-    private static Brush BrushOf(string key)
+
+    /// <summary>
+    /// 取调色板刷子。<c>TitleBrush</c>/<c>MutedBrush</c> 都定义在 <c>SettingsPane.xaml</c> 里，
+    /// 所以必须先查本页 <see cref="FrameworkElement.Resources"/>；只查 App 级会取不到，
+    /// 拿到透明兜底后文字就整块看不见了。
+    /// </summary>
+    private Brush BrushOf(string key)
     {
-        if (Application.Current.Resources.TryGetValue(key, out object? value) && value is Brush brush)
+        if (Resources.TryGetValue(key, out object? value) && value is Brush brush)
             return brush;
+        if (Application.Current.Resources.TryGetValue(key, out object? appValue) && appValue is Brush appBrush)
+            return appBrush;
         return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
     private TextBlock SectionHeading(string text) => new()
@@ -119,16 +126,14 @@ public sealed partial class SettingsPane
         Margin = new Thickness(0, 6, 0, 0),
     };
 
-    /// <summary>一个人：头像 + 资料名 + GitHub 登录名（描述取 GitHub 名，取不到就退回登录名）。</summary>
-    private async Task<Border> PersonCardAsync(LauncherContributor person, bool large)
+    /// <summary>头像控件：拿到本地缓存就贴图，拿不到就留 GitHub 名首字母。</summary>
+    private static async Task<PersonPicture> AvatarAsync(LauncherContributor person, double size)
     {
-        double size = large ? 40 : 28;
         var picture = new PersonPicture
         {
             Width = size,
             Height = size,
             DisplayName = person.DisplayName,
-            VerticalAlignment = VerticalAlignment.Center,
         };
 
         string avatar = await LauncherContributors
@@ -146,11 +151,71 @@ public sealed partial class SettingsPane
             }
         }
 
+        return picture;
+    }
+
+    /// <summary>
+    /// 创作者卡片：窄卡、竖排（头像在上、名字在下），三张并排一行。
+    /// 描述取 GitHub 资料名，下面小字补 GitHub 登录名。
+    /// </summary>
+    private async Task<Border> CreatorCardAsync(LauncherContributor person)
+    {
+        var picture = await AvatarAsync(person, 44).ConfigureAwait(true);
+        picture.HorizontalAlignment = HorizontalAlignment.Center;
+
+        var stack = new StackPanel { Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center };
+        stack.Children.Add(picture);
+        stack.Children.Add(new TextBlock
+        {
+            Text = person.DisplayName,
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = BrushOf("TitleBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 136,
+        });
+        if (!string.Equals(person.DisplayName, person.Login, StringComparison.Ordinal))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "@" + person.Login,
+                FontSize = 11,
+                Foreground = BrushOf("MutedBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 136,
+            });
+        }
+
+        var card = new Border
+        {
+            Style = CardStyle(),
+            // 固定宽度、靠左：套了 AppearanceCardStyle 的 Border 默认横向拉满，
+            // 横排里会被撑爆。156×3 + 8×2 = 484，正好塞进设置页内容区（147% 缩放下实测 495）。
+            Width = 156,
+            Padding = new Thickness(10, 14, 10, 14),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = stack,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(card, "Creator_" + person.Login);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, person.DisplayName);
+        return card;
+    }
+
+    /// <summary>贡献者卡片：横排一行（头像 + 名字 + 登录名），列表用。</summary>
+    private async Task<Border> ContributorCardAsync(LauncherContributor person)
+    {
+        var picture = await AvatarAsync(person, 28).ConfigureAwait(true);
+        picture.VerticalAlignment = VerticalAlignment.Center;
+
         var names = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(new TextBlock
         {
             Text = person.DisplayName,
-            FontSize = large ? 13 : 12,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = BrushOf("TitleBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -172,7 +237,7 @@ public sealed partial class SettingsPane
         var card = new Border
         {
             Style = CardStyle(),
-            Padding = new Thickness(large ? 14 : 10, large ? 12 : 8, large ? 14 : 10, large ? 12 : 8),
+            Padding = new Thickness(10, 8, 10, 8),
             Child = row,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(card, "Contributor_" + person.Login);

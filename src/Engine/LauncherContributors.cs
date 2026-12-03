@@ -239,7 +239,14 @@ internal static class LauncherContributors
 
             if (!DateTimeOffset.TryParse(document.FetchedAt, out fetchedAt))
                 fetchedAt = DateTimeOffset.MinValue;
-            return document.People;
+            // IsCreator 是 [JsonIgnore]，从缓存读回来一律是 false；不在这里按登录名补回去，
+            // 创作者就会被当成普通贡献者塞进下面的列表里。
+            return document.People
+                .Select(person => person with
+                {
+                    IsCreator = CreatorLogins.Contains(person.Login, StringComparer.OrdinalIgnoreCase),
+                })
+                .ToList();
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {

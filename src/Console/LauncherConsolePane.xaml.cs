@@ -71,8 +71,8 @@ public sealed partial class LauncherConsolePane : UserControl
         }
         FollowCheck.IsChecked = true;
         LogModeCheck.IsChecked = LauncherRuntime.Settings.Ui.LogMode;
-        LogModeCheck.Checked += (_, _) => LauncherRuntime.Settings.Ui.LogMode = true;
-        LogModeCheck.Unchecked += (_, _) => LauncherRuntime.Settings.Ui.LogMode = false;
+        LogModeCheck.Checked += (_, _) => SetLogMode(true);
+        LogModeCheck.Unchecked += (_, _) => SetLogMode(false);
         FollowCheck.Checked += (_, _) => ScrollToEnd();
         FollowCheck.Unchecked += (_, _) => { };
         PaneTranslation.X = PaneWidthValue;
@@ -205,6 +205,9 @@ public sealed partial class LauncherConsolePane : UserControl
         StartTimers();
         Animate(opening: true, _animationGeneration);
         BackButton.Focus(FocusState.Programmatic);
+        // 面板刚从隐藏变可见，这一刻布局还没跑完；等这一轮结束再跳到最后一条日志。
+        if (FollowCheck.IsChecked == true)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ScrollToEnd);
     }
 
     internal void Dismiss()
@@ -589,8 +592,13 @@ public sealed partial class LauncherConsolePane : UserControl
             ScrollToEnd();
     }
 
-    private void ScrollToEnd() =>
+    private void ScrollToEnd()
+    {
+        // 刚加进来的 TextBlock 还没参与布局，这时候 ScrollableHeight 仍是旧值（面板刚
+        // 显示时甚至是 0），直接 ChangeView 会把人停在最上面。先强制跑一次布局再滚。
+        OutputScroller.UpdateLayout();
         OutputScroller.ChangeView(null, OutputScroller.ScrollableHeight, null, true);
+    }
 
     private void RebuildSourceItems()
     {
