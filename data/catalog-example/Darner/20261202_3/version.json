@@ -1,0 +1,238 @@
+{
+  "name": "20261202_3",
+  "builtAt": "2026-12-03T09:01:32Z",
+  "source": {
+    "url": "https://codefloe.com/TrustNo1/Darner",
+    "commit": "archive:Darner-main.zip",
+    "license": "GPL-3.0-or-later",
+    "toolchain": "rust 1.98.1; x86_64-pc-windows-gnu"
+  },
+  "builds": [
+    {
+      "id": "universal",
+      "label": {
+        "zh-CN": "通用构建",
+        "zh-TW": "通用建置",
+        "en": "Universal build",
+        "ja": "ユニバーサルビルド"
+      },
+      "gpuCompatibility": {
+        "vendors": [
+          "Nvidia",
+          "AMD"
+        ],
+        "architectures": [],
+        "models": []
+      },
+      "executable": {
+        "assetId": "darner-20261202_3-exe",
+        "fileName": "darner.exe",
+        "sizeBytes": 20221952,
+        "sha256": "59ec4f75bcd2c1dd2988b60b935fb902dc4fbc608e2739e91c335b403ef76f9b",
+        "entryPoint": "darner.exe",
+        "storagePath": "launcher_repo/Darner/20261202_3/darner.exe",
+        "configFile": "launcher_repo/Darner/20261202_3/version.json"
+      }
+    }
+  ],
+  "executable": {
+    "assetId": "darner-20261202_3-exe",
+    "fileName": "darner.exe",
+    "sizeBytes": 20221952,
+    "sha256": "59ec4f75bcd2c1dd2988b60b935fb902dc4fbc608e2739e91c335b403ef76f9b",
+    "entryPoint": "darner.exe",
+    "storagePath": "launcher_repo/Darner/20261202_3/darner.exe",
+    "configFile": "launcher_repo/Darner/20261202_3/version.json"
+  },
+  "settings": [
+    {
+      "key": "seriesS",
+      "label": {
+        "zh-CN": "Series S 模式",
+        "zh-TW": "Series S 模式",
+        "en": "Series S profile",
+        "ja": "Series S プロファイル"
+      },
+      "description": {
+        "zh-CN": "按 Series S 的档位运行（1280x720 内部渲染）。",
+        "zh-TW": "按 Series S 的檔位執行（1280x720 內部算繪）。",
+        "en": "Run with the Series S profile (1280x720 internal).",
+        "ja": "Series S 相当（内部 1280x720）で動かします。"
+      },
+      "type": "boolean",
+      "default": false,
+      "apply": {
+        "kind": "argument",
+        "value": "--series-s"
+      }
+    },
+    {
+      "key": "resolution",
+      "label": {
+        "zh-CN": "分辨率",
+        "zh-TW": "解析度",
+        "en": "Resolution",
+        "ja": "解像度"
+      },
+      "description": {
+        "zh-CN": "输出与场景分辨率。",
+        "zh-TW": "輸出與場景解析度。",
+        "en": "Output and scene resolution.",
+        "ja": "出力とシーン解像度。"
+      },
+      "type": "select",
+      "default": "1440",
+      "options": [
+        "1440",
+        "1080to1440",
+        "4k"
+      ],
+      "apply": {
+        "kind": "argument",
+        "name": "--res"
+      }
+    },
+    {
+      "key": "dlss",
+      "label": {
+        "zh-CN": "DLSS",
+        "zh-TW": "DLSS",
+        "en": "DLSS",
+        "ja": "DLSS"
+      },
+      "description": {
+        "zh-CN": "用 DLSS 取代游戏自身的升采样（需要 NVIDIA 文件）。",
+        "zh-TW": "用 DLSS 取代遊戲自身的升採樣（需要 NVIDIA 檔案）。",
+        "en": "DLSS in place of the title upscaling (needs NVIDIA files).",
+        "ja": "タイトルのアップスケールの代わりに DLSS を使います（NVIDIA のファイルが必要）。"
+      },
+      "type": "select",
+      "default": "quality",
+      "options": [
+        "off",
+        "dlaa",
+        "quality",
+        "balanced",
+        "performance",
+        "ultraperformance"
+      ],
+      "apply": {
+        "kind": "argument",
+        "name": "--dlss"
+      }
+    },
+    {
+      "key": "fgType",
+      "label": {
+        "zh-CN": "帧生成方式",
+        "zh-TW": "影格生成方式",
+        "en": "Frame generation",
+        "ja": "フレーム生成"
+      },
+      "description": {
+        "zh-CN": "选择帧生成后端。",
+        "zh-TW": "選擇影格生成後端。",
+        "en": "Which frame generation backend to use.",
+        "ja": "フレーム生成のバックエンド。"
+      },
+      "type": "select",
+      "default": "auto",
+      "options": [
+        "auto",
+        "dlss",
+        "fsr",
+        "fsr4"
+      ],
+      "apply": {
+        "kind": "argument",
+        "name": "--fg-type"
+      }
+    },
+    {
+      "key": "fps",
+      "label": {
+        "zh-CN": "帧率上限",
+        "zh-TW": "影格率上限",
+        "en": "Frame-rate limit",
+        "ja": "フレームレート上限"
+      },
+      "description": {
+        "zh-CN": "1000 表示不限制。",
+        "zh-TW": "1000 表示不限制。",
+        "en": "1000 means no cap.",
+        "ja": "1000 は上限なし。"
+      },
+      "type": "integer",
+      "default": 1000,
+      "min": 1,
+      "max": 1000,
+      "step": 1,
+      "apply": {
+        "kind": "argument",
+        "name": "--fps"
+      }
+    }
+  ],
+  "launch": {
+    "workingDirectory": "{installDir}",
+    "executable": "{installDir}/darner.exe",
+    "arguments": [
+      "play",
+      "{gameExe}"
+    ],
+    "environment": {
+      "DARNER_HOME": "{dataDir}"
+    }
+  },
+  "shaderCache": {
+    "supported": true,
+    "settingKey": "",
+    "environmentVariable": "DARNER_CACHE_DIR",
+    "defaultPath": "{cacheDir}",
+    "precompile": {
+      "arguments": [
+        "preload",
+        "{gameDir}",
+        "--all"
+      ],
+      "workingDirectory": "{installDir}",
+      "environment": {
+        "DARNER_WINDOW_OFFSCREEN": "1",
+        "DARNER_HOME": "{dataDir}"
+      }
+    }
+  },
+  "configFile": "launcher_repo/Darner/20261202_3/version.json",
+  "extras": [
+    {
+      "id": "dlss",
+      "title": {
+        "zh-CN": "需要 NVIDIA DLSS 文件",
+        "zh-TW": "需要 NVIDIA DLSS 檔案",
+        "en": "NVIDIA DLSS files needed",
+        "ja": "NVIDIA DLSS ファイルが必要です"
+      },
+      "body": {
+        "zh-CN": "DLSS 与帧生成需要 NVIDIA 官方的 Streamline 文件（约 70 MB，来自 NVIDIA-RTX/Streamline 仓库，只需一次）。",
+        "zh-TW": "DLSS 與畫格生成需要 NVIDIA 官方的 Streamline 檔案（約 70 MB，來自 NVIDIA-RTX/Streamline，只需一次）。",
+        "en": "DLSS and frame generation need NVIDIA's own Streamline files (about 70 MB, from the NVIDIA-RTX/Streamline repository, once).",
+        "ja": "DLSS とフレーム生成には NVIDIA 公式の Streamline ファイル（約 70 MB、初回のみ）が必要です。"
+      },
+      "downloading": {
+        "zh-CN": "正在下载 NVIDIA DLSS 文件…",
+        "zh-TW": "正在下載 NVIDIA DLSS 檔案…",
+        "en": "Downloading NVIDIA DLSS files…",
+        "ja": "NVIDIA DLSS ファイルをダウンロード中…"
+      },
+      "target": "{dataDir}/nvidia-sdk",
+      "marker": "sl.interposer.dll",
+      "command": [
+        "get-dlss"
+      ],
+      "settingKey": "dlss",
+      "skipWhen": [
+        "off"
+      ]
+    }
+  ]
+}
