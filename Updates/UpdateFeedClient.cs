@@ -7,10 +7,16 @@ namespace LauncherVI.Updates;
 
 public sealed class UpdateRelease
 {
-    internal UpdateRelease(string version, string channel, string packageFile, Uri feedUri, string sha256, long sizeBytes, byte[] envelope)
-        => (Version, Channel, PackageFile, FeedUri, Sha256, SizeBytes, Envelope) = (version, channel, packageFile, feedUri, sha256, sizeBytes, envelope);
+    internal UpdateRelease(string version, string comparableVersion, string channel, string packageFile, Uri feedUri, string sha256, long sizeBytes, byte[] envelope)
+        => (Version, ComparableVersion, Channel, PackageFile, FeedUri, Sha256, SizeBytes, Envelope)
+            = (version, comparableVersion, channel, packageFile, feedUri, sha256, sizeBytes, envelope);
 
+    /// <summary>清单里写的版本原文（四段版本或 0.1.0-alpha.1 这样的发布标签）。</summary>
     public string Version { get; }
+
+    /// <summary>用于「谁更新」比较的四段版本，由 <see cref="Version"/> 归一化得到。</summary>
+    internal string ComparableVersion { get; }
+
     public string Channel { get; }
     public string PackageFile { get; }
     public Uri FeedUri { get; }
@@ -67,7 +73,7 @@ public sealed class UpdateFeedClient : IDisposable
                 if (!StringComparer.Ordinal.Equals(release.Channel, _expectedChannel))
                     throw new InvalidDataException("Update feed channel does not match the configured channel.");
                 trustedResponse = true;
-                if (UpdateVersion.Compare(release.Version, installedVersion) > 0) return release;
+                if (UpdateVersion.Compare(release.ComparableVersion, installedVersion) > 0) return release;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { errors.Add($"{feedUri.Host}: timed out"); }
             catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or CryptographicException or InvalidDataException or FormatException or KeyNotFoundException or InvalidOperationException)
@@ -121,7 +127,7 @@ public sealed class UpdateFeedClient : IDisposable
         Func<string, CancellationToken, Task<bool>> confirmNewVersionStartedAsync, CancellationToken cancellationToken = default)
     {
         UpdateRelease verified = VerifyConfiguredEnvelope(release.Envelope, release.FeedUri);
-        if (UpdateVersion.Compare(verified.Version, installedVersion) <= 0)
+        if (UpdateVersion.Compare(verified.ComparableVersion, installedVersion) <= 0)
             throw new InvalidOperationException("Update must be newer than the installed version.");
         return UpdateInstallTransaction.ApplyZipAsync(verified, packagePath, installDirectory, confirmNewVersionStartedAsync, cancellationToken);
     }
@@ -199,6 +205,8 @@ public sealed class UpdateFeedClient : IDisposable
         using JsonDocument doc = JsonDocument.Parse(payload);
         JsonElement data = doc.RootElement;
         string version = RequiredString(data, "version", 64);
+        // tools/build-installer.ps1 写进清单的是发布标签（0.1.0-alpha.1），而比较要用四段版本。
+        string comparableVersion = ComparableVersionOf(version);
         string channel = RequiredString(data, "channel", 24);
         string packageFile = RequiredString(data, "packageFile", 128);
         string hash = RequiredString(data, "sha256", 64);
@@ -208,13 +216,19 @@ public sealed class UpdateFeedClient : IDisposable
             System.Globalization.DateTimeStyles.AssumeUniversal, out DateTimeOffset published))
             throw new InvalidDataException("Invalid manifest timestamp.");
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (data.GetProperty("schema").GetInt32() != 1 || !UpdateVersion.IsValid(version)
+        if (data.GetProperty("schema").GetInt32() != 1
             || !System.Text.RegularExpressions.Regex.IsMatch(channel, @"\A[a-z0-9-]{1,24}\z")
             || packageFile != $"LauncherVI-{version}.zip"
             || !System.Text.RegularExpressions.Regex.IsMatch(hash, @"\A[a-f0-9]{64}\z") || size is < 1 or > 2147483648
             || published > now.AddMinutes(10) || published < now.AddDays(-90))
             throw new InvalidDataException("Signed manifest fields are invalid.");
-        return new UpdateRelease(version, channel, packageFile, feedUri, hash, size, envelopeBytes.ToArray());
+        return new UpdateRelease(version, comparableVersion, channel, packageFile, feedUri, hash, size, envelopeBytes.ToArray());
+    }
+
+    private static string ComparableVersionOf(string version)
+    {
+        try { return UpdateVersion.Comparable(version); }
+        catch (ArgumentException) { throw new InvalidDataException("Signed manifest version is invalid."); }
     }
 
     private static string RequiredString(JsonElement data, string name, int maxLength)
