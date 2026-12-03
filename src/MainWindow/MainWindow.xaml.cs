@@ -494,12 +494,13 @@ public sealed partial class MainWindow : Window
     {
         _spatialControls.AddRange(new Control[]
         {
-            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ParamsButton
+            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ForceStopButton, ParamsButton
         });
         _mainFocusFrost.Attach(GreetingAvatarButton);
         _mainFocusFrost.Attach(RepositoryPicker.FocusTargetButton);
         _mainFocusFrost.Attach(SettingsButton);
         _mainFocusFrost.Attach(LaunchButton, isPrimaryAccent: true);
+        _mainFocusFrost.Attach(ForceStopButton);
         _mainFocusFrost.Attach(ParamsButton);
         _mainFocusFrost.Attach(SettingsRailButton);
         Stage.PreviewKeyDown += SpatialControl_PreviewKeyDown;
@@ -714,5 +715,12 @@ public sealed partial class MainWindow : Window
             return;
         PlayThemeSound("selected");
         await RunLaunchFlowAsync();
+    }
+
+    private void ForceStopButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (PreferencesPane.IsOpen)
+            return;
+        ForceStopCurrentLaunch();
     }
 }

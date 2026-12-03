@@ -5,16 +5,21 @@ using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
     private Process? _gameProcess;
+    private Process? _watchedGameProcess;
+    private readonly HashSet<Process> _forceStoppedProcesses = new(ReferenceEqualityComparer.Instance);
     private CancellationTokenSource? _launchCancellation;
     /// <summary>最近一次从目录接口读到的仓库目录，启动/预编译从这里取 version.json 契约。</summary>
     private RepositoryCatalog? _repositoryCatalog;
     private bool _launchInFlight;
+    private bool _forceStoppedByUser;
+    private Storyboard? _forceStopStoryboard;
     private LauncherJob? _launchJob;
     private DateTime? _launchFlowStartedAt;
 
@@ -270,10 +275,12 @@ public sealed partial class MainWindow
         }
 
         _launchInFlight = true;
+        _forceStoppedByUser = false;
         _launchFlowStartedAt = DateTime.UtcNow;
         _seriesSRetryAttempted = false;
         _launchCancellation = new CancellationTokenSource();
         CancellationToken token = _launchCancellation.Token;
+        UpdateForceStopButton();
         await BeginGameLaunchLoadingAsync();
 
         var job = LauncherRuntime.Jobs.Start("launch", repo, repo);
@@ -400,6 +407,7 @@ public sealed partial class MainWindow
                     // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
                     ApplyGameStartupLine(line);
                 }, showConsole);
+            UpdateForceStopButton();
             settings.Stats.Launches++;
             settings.Stats.LastLaunchAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
             LauncherRuntime.Save();
@@ -408,15 +416,19 @@ public sealed partial class MainWindow
 
             // 等游戏自己的窗口出来再收起动画；进程提前退出或超时就照常收尾。
             await WaitForGameReadyAsync(_gameProcess, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            if (_gameProcess is null)
+                return;
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
             SetLaunchHint(_text.Get("launchRunning"));
+            _watchedGameProcess = _gameProcess;
             _ = WatchGameExitAsync(_gameProcess, plan, repo);
         }
         catch (OperationCanceledException)
         {
             job.Finish(LauncherJobState.Cancelled);
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-            SetLaunchHint(_text.Get("launchCancelled"));
+            SetLaunchHint(_text.Get(_forceStoppedByUser ? "launchForceStopped" : "launchCancelled"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                           or ArgumentException or HttpRequestException or InvalidDataException
@@ -430,6 +442,7 @@ public sealed partial class MainWindow
             if (job.State is LauncherJobState.Running)
                 job.Finish(LauncherJobState.Failed);
             _launchInFlight = false;
+            _forceStoppedByUser = false;
             _launchJob = null;
             StopStage();
             _launchFlowStartedAt = null;
@@ -438,6 +451,7 @@ public sealed partial class MainWindow
             // 任何出口（成功 / 取消 / 异常）都要把加载态收干净，否则按钮会永久留在禁用态。
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
             UpdateLaunchAvailability();
+            UpdateForceStopButton();
         }
     }
 
@@ -911,6 +925,7 @@ public sealed partial class MainWindow
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private async Task WatchGameExitAsync(Process process, LaunchPlan plan, string repo)
     {
+        bool forceStopped = false;
         int code;
         try
         {
@@ -925,12 +940,17 @@ public sealed partial class MainWindow
         }
         finally
         {
+            forceStopped = _forceStoppedProcesses.Remove(process);
+            if (ReferenceEquals(_watchedGameProcess, process))
+                _watchedGameProcess = null;
             process.Dispose();
             if (ReferenceEquals(_gameProcess, process))
                 _gameProcess = null;
+            if (!_closed)
+                UpdateForceStopButton();
         }
 
-        if (_closed)
+        if (_closed || forceStopped)
             return;
 
         var diagnosis = LauncherLaunch.DescribeExitCode(code);
@@ -962,6 +982,82 @@ public sealed partial class MainWindow
         await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail).ConfigureAwait(true);
     }
 
+    /// <summary>用户主动点击「强行停止」：中止部署 / 预编译 / 启动等待或结束已拉起的游戏进程树。</summary>
+    private void ForceStopCurrentLaunch()
+    {
+        if (_closed)
+            return;
+        bool hadPending = _launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen;
+        bool hadProcess = _gameProcess is { HasExited: false };
+        if (!hadPending && !hadProcess)
+            return;
+
+        PlayThemeSound("back");
+        _forceStoppedByUser = true;
+        CancelPendingLaunch();
+        if (hadPending)
+        {
+            _ = ReturnFromLaunchLoadingAsync();
+        }
+        else
+        {
+            SetLaunchHint(_text.Get("launchForceStopped"));
+            UpdateLaunchAvailability();
+        }
+        UpdateForceStopButton();
+    }
+
+    /// <summary>根据启动状态与跟踪进程是否存活，决定是否在主按钮槽位内显示「强行停止」。</summary>
+    private void UpdateForceStopButton()
+    {
+        if (ForceStopButton is null)
+            return;
+
+        bool show = !_closed && (_launchInFlight || _inlineLaunchLoading || _gameProcess is { HasExited: false });
+        var target = show ? Visibility.Visible : Visibility.Collapsed;
+        if (ForceStopButton.Visibility == target)
+            return;
+
+        _forceStopStoryboard?.Stop();
+        _forceStopStoryboard = null;
+        bool hadFocus = !show && ForceStopButton.FocusState != FocusState.Unfocused;
+        ForceStopButton.Visibility = target;
+        ForceStopButton.IsEnabled = show;
+        if (show)
+        {
+            if (_reduceMotion)
+            {
+                ForceStopButton.Opacity = 1;
+            }
+            else
+            {
+                ForceStopButton.Opacity = 0;
+                var fade = new DoubleAnimation
+                {
+                    From = 0,
+                    To = 1,
+                    Duration = TimeSpan.FromMilliseconds(180),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                };
+                Storyboard.SetTarget(fade, ForceStopButton);
+                Storyboard.SetTargetProperty(fade, "Opacity");
+                var storyboard = new Storyboard();
+                storyboard.Children.Add(fade);
+                storyboard.Completed += (_, _) => ForceStopButton.Opacity = 1;
+                _forceStopStoryboard = storyboard;
+                storyboard.Begin();
+            }
+            DispatcherQueue.TryEnqueue(UpdateFocusTargets);
+        }
+        else
+        {
+            ForceStopButton.Opacity = 1;
+            if (hadFocus && !PreferencesPane.IsOpen && LaunchButton.IsEnabled)
+                LaunchButton.Focus(FocusState.Programmatic);
+            UpdateFocusTargets();
+        }
+    }
+
     /// <summary>Cancel a launch that is still in its deploy / precompile / startup phase.</summary>
     private void CancelPendingLaunch()
     {
@@ -970,7 +1066,9 @@ public sealed partial class MainWindow
         _launchJob?.Cancel();
         // 端口（Darner 这类）会再拉起自己的 preload / 预热子进程；取消时必须整棵树带走，
         // 否则任务管理器里会堆一堆 darner.exe。
-        KillTrackedPortProcesses("取消启动");
+        if (_gameProcess is { } process)
+            _forceStoppedProcesses.Add(process);
+        KillTrackedPortProcesses(_forceStoppedByUser ? "强行停止" : "取消启动");
     }
 
     /// <summary>结束当前跟踪的端口进程树（取消启动、关闭窗口时调用）。</summary>
@@ -983,6 +1081,11 @@ public sealed partial class MainWindow
             LauncherLog.Write("launch", $"{reason}：结束端口进程树（pid {process.Id}）");
             LauncherJob.KillTree(process);
             _gameProcess = null;
+            if (!ReferenceEquals(_watchedGameProcess, process))
+            {
+                _forceStoppedProcesses.Remove(process);
+                process.Dispose();
+            }
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
                                           or NotSupportedException)
