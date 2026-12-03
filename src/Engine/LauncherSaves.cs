@@ -22,6 +22,35 @@ internal sealed class SaveSlot
         ? string.Empty
         : Modified.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     internal string SizeLabel => LauncherPaths.FormatBytes(Size);
+
+    private static readonly Regex SlotIndexPattern = new(@"^SARC(\d+)~", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AutosavePrefixPattern = new(
+        @"^\s*[\(\[（【]\s*(?:自动保存|自動保存|autosave|auto\s*save|オートセーブ)\s*[\)\]）】]\s*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal int? SlotNumber
+    {
+        get
+        {
+            var match = SlotIndexPattern.Match(Id);
+            return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num)
+                ? num
+                : null;
+        }
+    }
+
+    internal bool IsAutosave => SlotNumber == 15 || AutosavePrefixPattern.IsMatch(Title);
+
+    internal string CleanTitle
+    {
+        get
+        {
+            if (Title.Length == 0)
+                return Id;
+            string stripped = AutosavePrefixPattern.Replace(Title, string.Empty).Trim();
+            return stripped.Length > 0 ? stripped : Title;
+        }
+    }
 }
 
 internal sealed class SaveRoot
@@ -69,20 +98,57 @@ internal sealed class SaveOperationResult
 internal static class LauncherSaves
 {
     private static readonly Regex SlotPattern = new(@"^SARC.*~[0-9a-f]{16}$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    /// <summary>玩家档案与首启设置（Player~* / SettingsProfileSettings~* / SARC*）均按此格式命名，导入/同步时需一并带上。</summary>
+    private static readonly Regex ContainerPattern = new(@"^.+~[0-9a-f]{16}$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex VersionPattern = new(@"^v(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex ProviderPattern = new(@"^\d{6,}$", RegexOptions.Compiled);
     private static readonly Regex TitlePattern = new(@"^[0-9A-Fa-f]{6,16}$", RegexOptions.Compiled);
 
-    private static readonly string[] KnownHomes = ["KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx"];
+    private static readonly string[] KnownHomes = ["darner", "KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx"];
 
     private static readonly (Regex Pattern, string Home)[] PortHints =
     [
+        (new Regex("darner", RegexOptions.IgnoreCase | RegexOptions.Compiled), "darner"),
         (new Regex("klbf", RegexOptions.IgnoreCase | RegexOptions.Compiled), "KLBF Lab"),
         (new Regex("scarlett", RegexOptions.IgnoreCase | RegexOptions.Compiled), "ScarlettPort"),
         (new Regex("leonida", RegexOptions.IgnoreCase | RegexOptions.Compiled), "leonida"),
         (new Regex("ztrx", RegexOptions.IgnoreCase | RegexOptions.Compiled), "ztrx"),
         (new Regex("(victory|victoria|vice-?tay|yuk1|lnx|vi$|^vi)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "victory"),
     ];
+
+    /// <summary>解析目录连接点 / 符号链接后的规范路径，避免如 victory → darner 的联接被当成两份重复存档。</summary>
+    internal static string CanonicalPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            var current = new DirectoryInfo(full);
+            var trailing = new Stack<string>();
+            while (current is not null)
+            {
+                if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    var link = Directory.ResolveLinkTarget(current.FullName, returnFinalTarget: true);
+                    if (link is not null)
+                    {
+                        string resolved = link.FullName;
+                        while (trailing.Count > 0)
+                            resolved = Path.Combine(resolved, trailing.Pop());
+                        return Path.GetFullPath(resolved).TrimEnd('\\', '/');
+                    }
+                }
+                trailing.Push(current.Name);
+                current = current.Parent;
+            }
+            return full.TrimEnd('\\', '/');
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return path.TrimEnd('\\', '/');
+        }
+    }
 
     internal static string SavedGamesDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Saved Games");
@@ -270,13 +336,13 @@ internal static class LauncherSaves
         return null;
     }
 
-    /// <summary>Every save root this machine has, newest activity first.</summary>
+    /// <summary>Every save root this machine has, newest activity first (junctions deduplicated).</summary>
     internal static List<SaveRoot> DiscoverRoots()
     {
         var found = new List<SaveRoot>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var bases = new List<string>();
+        var bases = new List<string> { LauncherPaths.DataDir };
         foreach (string home in KnownHomes)
         {
             bases.Add(Path.Combine(SavedGamesDir, home));
@@ -286,8 +352,9 @@ internal static class LauncherSaves
         {
             if (!Directory.Exists(baseDir))
                 continue;
-            var root = DescribeRoot(baseDir);
-            if (root is null || !seen.Add(root.SavesDir))
+            string canonicalBase = CanonicalPath(baseDir);
+            var root = DescribeRoot(canonicalBase.Length > 0 ? canonicalBase : baseDir);
+            if (root is null || !seen.Add(CanonicalPath(root.SavesDir)))
                 continue;
             found.Add(root);
         }
@@ -297,10 +364,11 @@ internal static class LauncherSaves
         {
             foreach (string dir in SafeDirectories(parent))
             {
-                if (!Directory.Exists(Path.Combine(dir, "data")) || seen.Contains(Path.Combine(dir, "data")))
+                string canonicalBase = CanonicalPath(dir);
+                if (!Directory.Exists(Path.Combine(canonicalBase, "data")))
                     continue;
-                var root = DescribeRoot(dir);
-                if (root is null || !seen.Add(root.SavesDir))
+                var root = DescribeRoot(canonicalBase);
+                if (root is null || !seen.Add(CanonicalPath(root.SavesDir)))
                     continue;
                 found.Add(root);
             }
@@ -309,12 +377,16 @@ internal static class LauncherSaves
         return found.OrderByDescending(root => root.Modified).ToList();
     }
 
-    /// <summary>The saves directory in effect: configured, else the freshest root.</summary>
+    /// <summary>The saves directory in effect: configured, else LauncherVI active home, else freshest root.</summary>
     internal static string ResolveSavesDir(LauncherSettings? settings)
     {
         string configured = settings?.Saves.Dir ?? string.Empty;
         if (configured.Length > 0)
             return configured;
+        // 启动器通过 *_HOME={dataDir} 让端口读写 LauncherPaths.DataDir 下的存档，
+        // 即使这里暂时是空的也必须优先作为默认导入/激活目标。
+        if (DescribeRoot(LauncherPaths.DataDir) is { } launcherRoot)
+            return launcherRoot.SavesDir;
         var roots = DiscoverRoots();
         return roots.Count > 0 ? roots[0].SavesDir : string.Empty;
     }
@@ -339,6 +411,9 @@ internal static class LauncherSaves
         if (configured.Length > 0)
             return configured;
 
+        if (DescribeRoot(LauncherPaths.DataDir) is { } launcherRoot)
+            return launcherRoot.SavesDir;
+
         string home = HomeHintFor(repo);
         if (home.Length > 0)
         {
@@ -349,6 +424,26 @@ internal static class LauncherSaves
             }
         }
         return ResolveSavesDir(settings);
+    }
+
+    /// <summary>根据启动计划的 *_HOME 环境变量解析游戏进程实际读取的 saves 目录。</summary>
+    internal static string ResolveRuntimeSavesDir(IReadOnlyDictionary<string, string> env, string defaultDataDir)
+    {
+        string homeDir = defaultDataDir;
+        foreach (string key in new[] { "DARNER_HOME", "LEONIDA_HOME", "VICTORY_HOME" })
+        {
+            if (env.TryGetValue(key, out string? value) && !string.IsNullOrWhiteSpace(value))
+            {
+                homeDir = value;
+                break;
+            }
+        }
+
+        if (DescribeRoot(homeDir) is { } root)
+            return root.SavesDir;
+
+        string titleId = DiscoverRoots().Select(r => r.TitleId).FirstOrDefault(id => id.Length > 0) ?? "7952987A";
+        return Path.Combine(homeDir, "data", titleId, "saves");
     }
 
     internal static string DataRootOf(string savesDir) => Path.GetDirectoryName(savesDir) ?? string.Empty;
@@ -540,17 +635,19 @@ internal static class LauncherSaves
                 foreach (string userDir in SafeDirectories(providerDir))
                 {
                     string destinationUser = Path.Combine(target, provider, Path.GetFileName(userDir));
-                    foreach (string slotDir in SafeDirectories(userDir))
+                    foreach (string entryDir in SafeDirectories(userDir))
                     {
-                        if (!SlotPattern.IsMatch(Path.GetFileName(slotDir)))
+                        string entryName = Path.GetFileName(entryDir);
+                        if (!ContainerPattern.IsMatch(entryName) || HighestVersion(entryDir) is null)
                             continue;
-                        string destination = Path.Combine(destinationUser, Path.GetFileName(slotDir));
+                        string destination = Path.Combine(destinationUser, entryName);
                         if (Directory.Exists(destination))
                         {
-                            replaced += 1;
+                            if (SlotPattern.IsMatch(entryName))
+                                replaced += 1;
                             LauncherPaths.DeleteTree(destination);
                         }
-                        CopyTree(slotDir, destination);
+                        CopyTree(entryDir, destination);
                     }
                 }
             }
@@ -669,6 +766,54 @@ internal static class LauncherSaves
             }
         }
         return SaveOperationResult.Fail("没有找到这个存档槽");
+    }
+
+    /// <summary>
+    /// 把选中的存档槽（以及同用户下缺失的 Player / SettingsProfileSettings 语言配置目录）
+    /// 同步到游戏实际运行使用的 <paramref name="targetSavesDir"/> 并刷新时间戳，保证进游戏直接识别并优先载入。
+    /// </summary>
+    internal static SaveOperationResult EnsureSlotInSavesDir(string sourceSavesDir, string targetSavesDir, string slotId)
+    {
+        if (string.IsNullOrWhiteSpace(targetSavesDir) || string.IsNullOrWhiteSpace(slotId))
+            return SaveOperationResult.Fail("没有指定存档");
+
+        string canonicalSource = CanonicalPath(sourceSavesDir);
+        string canonicalTarget = CanonicalPath(targetSavesDir);
+        if (canonicalSource.Length > 0 && !string.Equals(canonicalSource, canonicalTarget, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (string providerDir in SafeDirectories(canonicalSource))
+            {
+                string provider = Path.GetFileName(providerDir);
+                if (!ProviderPattern.IsMatch(provider))
+                    continue;
+                foreach (string userDir in SafeDirectories(providerDir))
+                {
+                    string sourceSlot = Path.Combine(userDir, slotId);
+                    if (!Directory.Exists(sourceSlot))
+                        continue;
+
+                    string targetUser = Path.Combine(canonicalTarget, provider, Path.GetFileName(userDir));
+                    string targetSlot = Path.Combine(targetUser, slotId);
+                    if (Directory.Exists(targetSlot))
+                        LauncherPaths.DeleteTree(targetSlot);
+                    CopyTree(sourceSlot, targetSlot);
+
+                    // 同步缺失的玩家与首启设置容器，避免游戏回到选择语言/初始设定界面。
+                    foreach (string siblingDir in SafeDirectories(userDir))
+                    {
+                        string name = Path.GetFileName(siblingDir);
+                        if (SlotPattern.IsMatch(name) || !ContainerPattern.IsMatch(name) || HighestVersion(siblingDir) is null)
+                            continue;
+                        string targetSibling = Path.Combine(targetUser, name);
+                        if (!Directory.Exists(targetSibling))
+                            CopyTree(siblingDir, targetSibling);
+                    }
+                    return TouchSlot(canonicalTarget, slotId);
+                }
+            }
+        }
+
+        return TouchSlot(targetSavesDir, slotId);
     }
 
     /// <summary>Restore a backup zip over the current saves, backing the current ones up first.</summary>

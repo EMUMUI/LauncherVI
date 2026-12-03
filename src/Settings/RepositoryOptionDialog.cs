@@ -34,6 +34,7 @@ internal static class RepositoryOptionDialog
             return false;
 
         LauncherRuntime.Settings.SaveLaunchProfile(repo, editor.Collect());
+        LauncherRuntime.Settings.SyncLaunchProfileToParams(repo);
         LauncherRuntime.Save();
         return true;
     }

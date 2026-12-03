@@ -872,11 +872,15 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         if (_fetching || _catalog is not null)
             return;
+        _catalog ??= LauncherRuntime.RepositoryCatalog;
+        if (_catalog is not null)
+            return;
         _fetching = true;
         try
         {
             var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
             _catalog = await downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _catalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)

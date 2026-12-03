@@ -5,16 +5,21 @@ using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
     private Process? _gameProcess;
+    private Process? _watchedGameProcess;
+    private readonly HashSet<Process> _forceStoppedProcesses = new(ReferenceEqualityComparer.Instance);
     private CancellationTokenSource? _launchCancellation;
     /// <summary>最近一次从目录接口读到的仓库目录，启动/预编译从这里取 version.json 契约。</summary>
     private RepositoryCatalog? _repositoryCatalog;
     private bool _launchInFlight;
+    private bool _forceStoppedByUser;
+    private Storyboard? _forceStopStoryboard;
     private LauncherJob? _launchJob;
     private DateTime? _launchFlowStartedAt;
 
@@ -33,7 +38,9 @@ public sealed partial class MainWindow
     /// project's icon, name and status on the shell button. The list itself lives in
     /// <see cref="LauncherRepositoryPickerPanel"/>, which draws the archive content.
     /// </summary>
-    private void RefreshRepositoryList()
+    private void RefreshRepositoryList() => RefreshRepositoryList(deferPanelLoad: false);
+
+    private void RefreshRepositoryList(bool deferPanelLoad)
     {
         var settings = LauncherRuntime.Settings;
         string? priorId = RepositoryPicker.SelectedRepository;
@@ -44,7 +51,10 @@ public sealed partial class MainWindow
         if (priorVersion.Length == 0)
             priorVersion = settings.Ui.SelectedVersion;
 
-        RepositoryPickerPanel.Load(priorId, priorVersion);
+        if (deferPanelLoad)
+            RepositoryPickerPanel.AdoptSelection(priorId ?? string.Empty, priorVersion);
+        else
+            RepositoryPickerPanel.Load(priorId, priorVersion);
         string repo = RepositoryPickerPanel.SelectedRepo;
         RepositoryPicker.ShowSelection(repo, string.Empty, string.Empty, string.Empty, _text.Get("repository"));
 
@@ -115,7 +125,8 @@ public sealed partial class MainWindow
             if (!line.Contains(marker, StringComparison.OrdinalIgnoreCase))
                 continue;
             string caption = line.Length > 90 ? line[..90] + "…" : line;
-            SetGameLaunchLoadingStatus(caption, GateProgress(caption, ShaderBandEnd + 1));
+            double? shownPercent = GateProgress(caption, ShaderBandEnd + 1);
+            DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(caption, shownPercent));
             return;
         }
 
@@ -128,8 +139,8 @@ public sealed partial class MainWindow
             if (pipeline.MinutesLeft is { } minutes)
                 caption += $"（约剩 {minutes} 分钟）";
             double pipelinePercent = ShaderBandEnd + Math.Clamp(pipeline.Percent, 0, 100) * (99 - ShaderBandEnd) / 100;
-            SetGameLaunchLoadingStatus(caption,
-                GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent));
+            double? shownPipeline = GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent);
+            DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(caption, shownPipeline));
             return;
         }
 
@@ -145,7 +156,7 @@ public sealed partial class MainWindow
             ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), counter.Current, counter.Total)
             : _text.Get("launchStarting");
         double? shown = GateProgress(counts is { } gate ? $"{gate.Current}/{gate.Total}" : text, percent);
-        SetGameLaunchLoadingStatus(text, shown);
+        DispatcherQueue.TryEnqueue(() => SetGameLaunchLoadingStatus(text, shown));
     }
 
     /// <summary>等游戏窗口出现（最久 120 秒）；进程先退出就直接返回，交给退出监控处理。</summary>
@@ -265,10 +276,12 @@ public sealed partial class MainWindow
         }
 
         _launchInFlight = true;
+        _forceStoppedByUser = false;
         _launchFlowStartedAt = DateTime.UtcNow;
         _seriesSRetryAttempted = false;
         _launchCancellation = new CancellationTokenSource();
         CancellationToken token = _launchCancellation.Token;
+        UpdateForceStopButton();
         await BeginGameLaunchLoadingAsync();
 
         var job = LauncherRuntime.Jobs.Start("launch", repo, repo);
@@ -349,11 +362,11 @@ public sealed partial class MainWindow
 
             string gameExe = LauncherRuntime.GameExePath();
             string cacheDir = LauncherPrecompile.PortCacheDir(settings, repo);
-            // 启动契约：version.json 的 launch 优先，缺失字段再回落适配器。
+            // 启动契约：version.json 的 launch 优先，缺失字段再回落适配器；设置页的启动参数同步合并进去。
             LaunchPlan? plan = null;
             string contractError = string.Empty;
             if (VersionFor(repo, installed.Version) is { } contractVersion)
-                plan = LauncherVersionContract.BuildLaunchPlan(contractVersion, BuildContractContext(installed), out contractError);
+                plan = LauncherLaunch.BuildContractLaunchPlan(contractVersion, settings, installed, adapter, out contractError);
 
             plan ??= adapter is not null
                 ? LauncherLaunch.BuildLaunch(adapter, settings, installed, gameExe, cacheDir)
@@ -375,6 +388,33 @@ public sealed partial class MainWindow
                 return;
             }
 
+            var menuSynced = LauncherLaunch.SyncRuntimeMenuSettings(plan, settings.Params, LauncherPaths.DataDir);
+            if (menuSynced.Count > 0)
+                job.Log($"已同步 F1 菜单配置文件（防止旧保存覆盖启动参数）：{string.Join("；", menuSynced)}");
+
+            string activeSlot = settings.Saves.ActiveSlots.TryGetValue(repo, out string? repoSlot) && repoSlot.Length > 0
+                ? repoSlot
+                : settings.Saves.ActiveSlot;
+            string runtimeSavesDir = LauncherSaves.ResolveRuntimeSavesDir(plan.Env, LauncherPaths.DataDir);
+            if (activeSlot.Length > 0 && runtimeSavesDir.Length > 0)
+            {
+                string sourceSavesDir = runtimeSavesDir;
+                if (!LauncherSaves.ListSlots(runtimeSavesDir).Any(s => string.Equals(s.Id, activeSlot, StringComparison.OrdinalIgnoreCase)))
+                {
+                    foreach (var root in LauncherSaves.DiscoverRoots())
+                    {
+                        if (LauncherSaves.ListSlots(root.SavesDir).Any(s => string.Equals(s.Id, activeSlot, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            sourceSavesDir = root.SavesDir;
+                            break;
+                        }
+                    }
+                }
+                var saveApplied = LauncherSaves.EnsureSlotInSavesDir(sourceSavesDir, runtimeSavesDir, activeSlot);
+                if (saveApplied.Ok)
+                    job.Log($"已同步并激活存档：{activeSlot} → {runtimeSavesDir}");
+            }
+
             // Capture the port's output so a refusal ("invalid value for --res", a missing
             // DLL) shows up in the console and the log instead of vanishing.
             var gameJob = job;
@@ -383,6 +423,8 @@ public sealed partial class MainWindow
             job.Log(plan.Env.Count == 0
                 ? "环境：继承启动器进程"
                 : "环境：" + string.Join("; ", plan.Env.Select(pair => pair.Key + "=" + pair.Value)));
+            foreach (string note in plan.Notes)
+                job.Log($"说明：{note}");
             job.Log($"工作目录：{plan.Workdir}");
             // 日志模式：输出照样回显到这里，同时多开一个命令行窗口显示同一份内容。
             bool showConsole = settings.Ui.LogMode;
@@ -395,6 +437,7 @@ public sealed partial class MainWindow
                     // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
                     ApplyGameStartupLine(line);
                 }, showConsole);
+            UpdateForceStopButton();
             settings.Stats.Launches++;
             settings.Stats.LastLaunchAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
             LauncherRuntime.Save();
@@ -403,15 +446,19 @@ public sealed partial class MainWindow
 
             // 等游戏自己的窗口出来再收起动画；进程提前退出或超时就照常收尾。
             await WaitForGameReadyAsync(_gameProcess, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            if (_gameProcess is null)
+                return;
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
             SetLaunchHint(_text.Get("launchRunning"));
+            _watchedGameProcess = _gameProcess;
             _ = WatchGameExitAsync(_gameProcess, plan, repo);
         }
         catch (OperationCanceledException)
         {
             job.Finish(LauncherJobState.Cancelled);
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-            SetLaunchHint(_text.Get("launchCancelled"));
+            SetLaunchHint(_text.Get(_forceStoppedByUser ? "launchForceStopped" : "launchCancelled"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                           or ArgumentException or HttpRequestException or InvalidDataException
@@ -425,6 +472,7 @@ public sealed partial class MainWindow
             if (job.State is LauncherJobState.Running)
                 job.Finish(LauncherJobState.Failed);
             _launchInFlight = false;
+            _forceStoppedByUser = false;
             _launchJob = null;
             StopStage();
             _launchFlowStartedAt = null;
@@ -433,6 +481,7 @@ public sealed partial class MainWindow
             // 任何出口（成功 / 取消 / 异常）都要把加载态收干净，否则按钮会永久留在禁用态。
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
             UpdateLaunchAvailability();
+            UpdateForceStopButton();
         }
     }
 
@@ -466,6 +515,7 @@ public sealed partial class MainWindow
         {
             catalog = await downloader.FetchCatalogAsync(token).ConfigureAwait(true);
             _repositoryCatalog = catalog;
+            LauncherRuntime.RepositoryCatalog = catalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -696,12 +746,14 @@ public sealed partial class MainWindow
     /// <summary>确保已读到仓库目录：启动/预编译都要从这里取 version.json 契约。</summary>
     private async Task EnsureRepositoryCatalogAsync(CancellationToken token)
     {
+        _repositoryCatalog ??= LauncherRuntime.RepositoryCatalog;
         if (_repositoryCatalog is not null)
             return;
         try
         {
             var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
             _repositoryCatalog = await downloader.FetchCatalogAsync(token).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _repositoryCatalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -715,23 +767,9 @@ public sealed partial class MainWindow
         _repositoryCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
             string.Equals(item.Name, version, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>展开契约用的路径上下文：安装目录、游戏目录、缓存、数据目录与仓库 slug。</summary>
-    private static VersionContractContext BuildContractContext(InstalledPort installed)
-    {
-        var settings = LauncherRuntime.Settings;
-        return new VersionContractContext
-        {
-            InstallDir = installed.PortDir,
-            GameDir = settings.GameDir,
-            GameExe = LauncherRuntime.GameExePath(),
-            CacheDir = LauncherPrecompile.PortCacheDir(settings, installed.Repo),
-            DataDir = LauncherPaths.DataDir,
-            UserCacheDir = LauncherPaths.CacheDir,
-            RepoSlug = LauncherPaths.RepoSegment(installed.Repo),
-            // 每个仓库一份启动配置：单独存下来的值覆盖 version.json 的默认值。
-            Overrides = settings.LaunchProfileFor(installed.Repo),
-        };
-    }
+    /// <summary>展开契约用的路径上下文：安装目录、游戏目录、缓存、数据目录、仓库 slug 与设置参数。</summary>
+    private static VersionContractContext BuildContractContext(InstalledPort installed, RepositoryVersion? version = null) =>
+        LauncherLaunch.BuildContractContext(installed, LauncherRuntime.Settings, version);
 
     /// <summary>
     /// 首次启动前的配置弹窗：按 version.json 的 <c>settings[]</c> 渲染选项，
@@ -751,13 +789,28 @@ public sealed partial class MainWindow
     /// <summary>用户在本次会话里对这个 optional 文件的选择（存进这个仓库的配置档）。</summary>
     private static string ExtraStateKey(string id) => "extra." + id;
 
-    private static bool IsExtraSettled(LauncherSettings settings, string repo, string id, string version) =>
+    private static bool IsExtraSkipped(LauncherSettings settings, string repo, string id) =>
         settings.LaunchProfileFor(repo).TryGetValue(ExtraStateKey(id), out string? state)
-        && (string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(state, "done", StringComparison.OrdinalIgnoreCase)
-            // 失败也记一笔，但要带版本：同一版本里失败过就别再每次启动都问，
-            // 换了版本才值得再试一次。
-            || string.Equals(state, "failed:" + version, StringComparison.OrdinalIgnoreCase));
+        && string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsExtraMarkerPresent(string target, string marker)
+    {
+        if (marker.Length == 0 || target.Length == 0)
+            return false;
+        try
+        {
+            if (File.Exists(Path.Combine(target, marker)))
+                return true;
+            if (!Directory.Exists(target))
+                return false;
+            // Darner 等端口会把 Streamline 解压到 target/Streamline/bin/x64/<marker> 这类子目录里。
+            return Directory.EnumerateFiles(target, marker, SearchOption.AllDirectories).Any();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state)
     {
@@ -771,7 +824,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// 端口的 <c>extras[]</c>：首次启动缺文件时用自己的弹窗问，再跑端口自己的下载子命令。
-    /// 返回 false 表示用户取消了整次启动。
+    /// 返回 false 表示用户取消或下载失败。
     /// </summary>
     private async Task<bool> RunExtrasAsync(LauncherJob job, InstalledPort installed, LauncherSettings settings,
         string repo, CancellationToken token)
@@ -779,9 +832,9 @@ public sealed partial class MainWindow
         if (VersionFor(repo, installed.Version) is not { Extras.Count: > 0 } version)
             return true;
 
-        var context = BuildContractContext(installed);
+        var context = BuildContractContext(installed, version);
         var resolved = LauncherVersionContract.ResolveSettings(version, context);
-        bool asked = false;
+        bool loadingHidden = false;
 
         foreach (RepositoryExtra extra in version.Extras)
         {
@@ -793,15 +846,15 @@ public sealed partial class MainWindow
             string target = LauncherVersionContract.Expand(extra.Target, context);
             if (target.Length == 0)
                 continue;
-            if (extra.Marker.Length > 0 && File.Exists(Path.Combine(target, extra.Marker)))
+            if (IsExtraMarkerPresent(target, extra.Marker))
                 continue;
-            if (IsExtraSettled(settings, repo, extra.Id, installed.Version))
+            if (IsExtraSkipped(settings, repo, extra.Id))
                 continue;
 
-            if (!asked)
+            if (!loadingHidden)
             {
                 await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-                asked = true;
+                loadingHidden = true;
             }
 
             int choice = await AskExtraAsync(extra).ConfigureAwait(true);
@@ -813,12 +866,24 @@ public sealed partial class MainWindow
                 continue;
             }
 
-            bool ok = await FetchExtraAsync(job, installed, extra, token).ConfigureAwait(true);
-            // 失败也记，但带上版本号，这样同一版本不会再问第二遍。
-            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed:" + installed.Version);
+            // 先切回加载态再跑下载子命令，让用户能实时看到下载文案、进度条和「强行停止」按钮。
+            if (loadingHidden)
+            {
+                await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
+                loadingHidden = false;
+            }
+
+            bool ok = await FetchExtraAsync(job, installed, version, extra, context, resolved, token).ConfigureAwait(true);
+            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed");
+            if (!ok)
+            {
+                token.ThrowIfCancellationRequested();
+                await FailAsync(_text.Get("launchFailedTitle"), _text.Get("extraDownloadFailed")).ConfigureAwait(true);
+                return false;
+            }
         }
 
-        if (asked)
+        if (loadingHidden)
             await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
         return true;
     }
@@ -847,20 +912,29 @@ public sealed partial class MainWindow
         };
     }
 
-    /// <summary>跑端口自己的下载子命令（例如 <c>get-dlss</c>），输出进任务日志。</summary>
-    private async Task<bool> FetchExtraAsync(LauncherJob job, InstalledPort installed, RepositoryExtra extra,
+    /// <summary>跑端口自己的下载子命令（例如 <c>get-dlss</c>），传入契约环境变量并同步显示进度与日志。</summary>
+    private async Task<bool> FetchExtraAsync(LauncherJob job, InstalledPort installed, RepositoryVersion version,
+        RepositoryExtra extra, VersionContractContext context, IReadOnlyDictionary<string, string> resolved,
         CancellationToken token)
     {
         string exe = Path.Combine(installed.PortDir, installed.Exe);
         if (!File.Exists(exe))
             return false;
 
-        SetGameLaunchLoadingStatus(Localized(extra.Downloading, _text.Get("extraDownloading")), ShaderBandEnd + 1);
+        string baseCaption = Localized(extra.Downloading, _text.Get("extraDownloading"));
+        StartStage(baseCaption);
+        SetGameLaunchLoadingStatus(baseCaption, null);
         job.Log($"下载可选文件：{extra.Id}（{string.Join(' ', extra.Command)}）");
+
+        var env = LauncherVersionContract.BuildLaunchEnvironment(version, context, resolved);
+        Process? process = null;
         try
         {
-            var process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, null, line => job.Log(line),
-                LauncherRuntime.Settings.Ui.LogMode);
+            process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, env, line =>
+            {
+                job.Log(line);
+                ApplyExtraProgressLine(line, baseCaption);
+            }, LauncherRuntime.Settings.Ui.LogMode);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
@@ -872,6 +946,8 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            if (process is { HasExited: false })
+                LauncherJob.KillTree(process);
             return false;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException
@@ -880,6 +956,38 @@ public sealed partial class MainWindow
             job.Log("error", error.Message);
             return false;
         }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
+    private void ApplyExtraProgressLine(string line, string baseCaption)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        var parsed = LauncherPrecompile.ParseProgress(line);
+        if (parsed is { } progress)
+        {
+            double percent = Math.Clamp(progress.Percent, 0, 100);
+            string caption = $"{baseCaption} ({percent:0}%)";
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_inlineLaunchLoading || _launchLoadingScreenOpen)
+                    SetGameLaunchLoadingStatus(caption, percent);
+            });
+            return;
+        }
+
+        string trimmed = line.Trim();
+        if (trimmed.Length > 60)
+            trimmed = trimmed[..60] + "…";
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_inlineLaunchLoading || _launchLoadingScreenOpen)
+                UpdateStageCaption($"{baseCaption} · {trimmed}");
+        });
     }
 
     /// <summary>四语文案：按当前语言，退回简中，再退回给定兜底。</summary>
@@ -906,6 +1014,7 @@ public sealed partial class MainWindow
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private async Task WatchGameExitAsync(Process process, LaunchPlan plan, string repo)
     {
+        bool forceStopped = false;
         int code;
         try
         {
@@ -920,12 +1029,17 @@ public sealed partial class MainWindow
         }
         finally
         {
+            forceStopped = _forceStoppedProcesses.Remove(process);
+            if (ReferenceEquals(_watchedGameProcess, process))
+                _watchedGameProcess = null;
             process.Dispose();
             if (ReferenceEquals(_gameProcess, process))
                 _gameProcess = null;
+            if (!_closed)
+                UpdateForceStopButton();
         }
 
-        if (_closed)
+        if (_closed || forceStopped)
             return;
 
         var diagnosis = LauncherLaunch.DescribeExitCode(code);
@@ -957,6 +1071,82 @@ public sealed partial class MainWindow
         await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail).ConfigureAwait(true);
     }
 
+    /// <summary>用户主动点击「强行停止」：中止部署 / 预编译 / 启动等待或结束已拉起的游戏进程树。</summary>
+    private void ForceStopCurrentLaunch()
+    {
+        if (_closed)
+            return;
+        bool hadPending = _launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen;
+        bool hadProcess = _gameProcess is { HasExited: false };
+        if (!hadPending && !hadProcess)
+            return;
+
+        PlayThemeSound("back");
+        _forceStoppedByUser = true;
+        CancelPendingLaunch();
+        if (hadPending)
+        {
+            _ = ReturnFromLaunchLoadingAsync();
+        }
+        else
+        {
+            SetLaunchHint(_text.Get("launchForceStopped"));
+            UpdateLaunchAvailability();
+        }
+        UpdateForceStopButton();
+    }
+
+    /// <summary>根据启动状态与跟踪进程是否存活，决定是否在主按钮槽位内显示「强行停止」。</summary>
+    private void UpdateForceStopButton()
+    {
+        if (ForceStopButton is null)
+            return;
+
+        bool show = !_closed && (_launchInFlight || _inlineLaunchLoading || _gameProcess is { HasExited: false });
+        var target = show ? Visibility.Visible : Visibility.Collapsed;
+        if (ForceStopButton.Visibility == target)
+            return;
+
+        _forceStopStoryboard?.Stop();
+        _forceStopStoryboard = null;
+        bool hadFocus = !show && ForceStopButton.FocusState != FocusState.Unfocused;
+        ForceStopButton.Visibility = target;
+        ForceStopButton.IsEnabled = show;
+        if (show)
+        {
+            if (_reduceMotion)
+            {
+                ForceStopButton.Opacity = 1;
+            }
+            else
+            {
+                ForceStopButton.Opacity = 0;
+                var fade = new DoubleAnimation
+                {
+                    From = 0,
+                    To = 1,
+                    Duration = TimeSpan.FromMilliseconds(180),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                };
+                Storyboard.SetTarget(fade, ForceStopButton);
+                Storyboard.SetTargetProperty(fade, "Opacity");
+                var storyboard = new Storyboard();
+                storyboard.Children.Add(fade);
+                storyboard.Completed += (_, _) => ForceStopButton.Opacity = 1;
+                _forceStopStoryboard = storyboard;
+                storyboard.Begin();
+            }
+            DispatcherQueue.TryEnqueue(UpdateFocusTargets);
+        }
+        else
+        {
+            ForceStopButton.Opacity = 1;
+            if (hadFocus && !PreferencesPane.IsOpen && LaunchButton.IsEnabled)
+                LaunchButton.Focus(FocusState.Programmatic);
+            UpdateFocusTargets();
+        }
+    }
+
     /// <summary>Cancel a launch that is still in its deploy / precompile / startup phase.</summary>
     private void CancelPendingLaunch()
     {
@@ -965,7 +1155,9 @@ public sealed partial class MainWindow
         _launchJob?.Cancel();
         // 端口（Darner 这类）会再拉起自己的 preload / 预热子进程；取消时必须整棵树带走，
         // 否则任务管理器里会堆一堆 darner.exe。
-        KillTrackedPortProcesses("取消启动");
+        if (_gameProcess is { } process)
+            _forceStoppedProcesses.Add(process);
+        KillTrackedPortProcesses(_forceStoppedByUser ? "强行停止" : "取消启动");
     }
 
     /// <summary>结束当前跟踪的端口进程树（取消启动、关闭窗口时调用）。</summary>
@@ -978,6 +1170,11 @@ public sealed partial class MainWindow
             LauncherLog.Write("launch", $"{reason}：结束端口进程树（pid {process.Id}）");
             LauncherJob.KillTree(process);
             _gameProcess = null;
+            if (!ReferenceEquals(_watchedGameProcess, process))
+            {
+                _forceStoppedProcesses.Remove(process);
+                process.Dispose();
+            }
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
                                           or NotSupportedException)

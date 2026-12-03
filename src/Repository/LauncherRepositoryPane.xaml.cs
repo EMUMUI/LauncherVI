@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
@@ -494,6 +495,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         try
         {
             var catalog = await _downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = catalog;
             _apiRepositories = catalog.Repositories;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
@@ -702,16 +704,34 @@ public sealed partial class LauncherRepositoryPane : UserControl
         var settings = LauncherRuntime.Settings;
         var roots = LauncherSaves.DiscoverRoots();
         var slots = new List<(SaveRoot Root, SaveSlot Slot)>();
-        foreach (var root in roots)
+        string activeSavesDir = LauncherSaves.CanonicalPath(SavesDirNow());
+        var activeRoot = roots.FirstOrDefault(r =>
+            string.Equals(LauncherSaves.CanonicalPath(r.SavesDir), activeSavesDir, StringComparison.OrdinalIgnoreCase));
+
+        // 优先展示启动器当前实际生效的 saves 目录；只有当前目录尚无存档时，才汇总其它历史目录且按槽位 ID 去重，避免导入一套存档出现两套/四条。
+        var activeSlots = activeRoot is not null ? LauncherSaves.ListSlots(activeRoot.SavesDir) : [];
+        if (activeRoot is not null && (activeSlots.Count > 0 || settings.Saves.Dir.Length > 0))
         {
-            try
+            foreach (var slot in activeSlots)
+                slots.Add((activeRoot, slot));
+        }
+        else
+        {
+            var seenSlotIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var root in roots)
             {
-                foreach (var slot in LauncherSaves.ListSlots(root.SavesDir))
-                    slots.Add((root, slot));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                continue;
+                try
+                {
+                    foreach (var slot in LauncherSaves.ListSlots(root.SavesDir))
+                    {
+                        if (seenSlotIds.Add(slot.Id))
+                            slots.Add((root, slot));
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
             }
         }
 
@@ -733,17 +753,53 @@ public sealed partial class LauncherRepositoryPane : UserControl
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var stack = new StackPanel { Spacing = 3 };
-            stack.Children.Add(new TextBlock
+            string displayTitle = slot.CleanTitle.Length > 0 ? slot.CleanTitle : slot.Id;
+            var titleRow = new StackPanel
             {
-                Text = slot.Title.Length > 0 ? slot.Title : slot.Id,
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = displayTitle,
                 FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = _textBrush,
                 TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
             });
+            string? slotBadge = slot.IsAutosave
+                ? Get("savesSlotAutosaveBadge")
+                : slot.SlotNumber is { } slotNum
+                    ? string.Format(CultureInfo.CurrentCulture, Get("savesSlotManualBadgeFormat"), slotNum)
+                    : null;
+            if (slotBadge is not null)
+            {
+                titleRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = _lineBrush,
+                    Background = slot.IsAutosave ? _cardBrush : _accentSoftBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = slotBadge,
+                        FontSize = 10,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = slot.IsAutosave ? _mutedBrush : _onAccentSoftBrush,
+                    },
+                });
+            }
+            stack.Children.Add(titleRow);
+            string metaText = slot.IsAutosave
+                ? $"{root.Label} · {Get("savesSlotAutosaveHint")} · {slot.ModifiedLabel} · {slot.SizeLabel}"
+                : $"{root.Label} · {slot.ModifiedLabel} · {slot.SizeLabel}";
             stack.Children.Add(new TextBlock
             {
-                Text = $"{root.Label} · {slot.ModifiedLabel} · {slot.SizeLabel}",
+                Text = metaText,
                 FontSize = 11,
                 Foreground = _mutedBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -781,9 +837,13 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 Foreground = _onAccentSoftBrush,
                 IsEnabled = !isActive,
             };
+            string accessibleLabel = slotBadge is not null
+                ? $"{displayTitle} · {slotBadge}"
+                : displayTitle;
+            string rootSavesDir = root.SavesDir;
             string slotId = slot.Id;
-            mark.Click += (_, _) => MarkActiveSlot(slotId);
-            AutomationProperties.SetName(mark, $"{Get("savesSetActiveAction")} · {slot.Title}");
+            mark.Click += (_, _) => MarkActiveSlot(rootSavesDir, slotId);
+            AutomationProperties.SetName(mark, $"{Get("savesSetActiveAction")} · {accessibleLabel}");
 
             var remove = new Button
             {
@@ -795,8 +855,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 Background = _lineBrush,
                 Foreground = _mutedBrush,
             };
-            remove.Click += (_, _) => _ = DeleteSlotAsync(slotId);
-            AutomationProperties.SetName(remove, $"{Get("savesDeleteAction")} · {slot.Title}");
+            remove.Click += (_, _) => _ = DeleteSlotAsync(rootSavesDir, slotId);
+            AutomationProperties.SetName(remove, $"{Get("savesDeleteAction")} · {accessibleLabel}");
 
             actions.Children.Add(open);
             actions.Children.Add(mark);

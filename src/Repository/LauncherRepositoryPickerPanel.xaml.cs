@@ -263,6 +263,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         {
             var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
             var catalog = await downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = catalog;
             _repositories.Clear();
             _repositories.AddRange(catalog.Repositories);
         }

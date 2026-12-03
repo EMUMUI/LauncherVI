@@ -60,11 +60,13 @@ public sealed partial class MainWindow
             var process = LauncherExe.StartDetached(retry.Exe, retry.Args, retry.Workdir, retry.Env,
                 LauncherRuntime.Settings.Ui.LogMode);
             _gameProcess = process;
+            UpdateForceStopButton();
             var settings = LauncherRuntime.Settings;
             settings.Stats.Launches++;
             settings.Stats.LastLaunchAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
             LauncherRuntime.Save();
             SetLaunchHint(_text.Get("launchSeriesSRetry"));
+            _watchedGameProcess = process;
             _ = WatchGameExitAsync(process, retry, repo);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException

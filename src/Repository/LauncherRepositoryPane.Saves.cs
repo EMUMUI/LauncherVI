@@ -70,6 +70,14 @@ public sealed partial class LauncherRepositoryPane
             _savesBusy = true;
             ShowSavesNotice("savesImportWorking");
             var result = await LauncherSaves.ImportArchiveAsync(LauncherRuntime.Settings, archive, SavesDirNow(), null, CancellationToken.None).ConfigureAwait(true);
+            if (result.Ok && result.Slots.Count > 0)
+            {
+                string active = ActiveSlotForCurrentRepo();
+                if (active.Length > 0 && result.Slots.Any(s => string.Equals(s.Id, active, StringComparison.OrdinalIgnoreCase)))
+                    LauncherSaves.TouchSlot(result.SavesDir, active);
+                else
+                    MarkActiveSlot(result.SavesDir, result.Slots[0].Id, refreshUi: false);
+            }
             ShowSavesNoticeText(result.Ok
                 ? string.Format(Get("savesImportDone"), result.Imported)
                 : result.Error ?? string.Empty);
@@ -151,20 +159,28 @@ public sealed partial class LauncherRepositoryPane
         }
     }
 
-    /// <summary>Mark a slot as the default loaded on launch.</summary>
-    internal void MarkActiveSlot(string slotId)
+    /// <summary>Mark a slot as the default loaded on launch and sync it into the active game saves dir.</summary>
+    internal void MarkActiveSlot(string sourceSavesDir, string slotId, bool refreshUi = true)
     {
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
         settings.Saves.ActiveSlot = slotId;
         if (repo.Length > 0)
             settings.Saves.ActiveSlots[repo] = slotId;
+
+        string targetSavesDir = SavesDirNow();
+        if (targetSavesDir.Length > 0)
+            LauncherSaves.EnsureSlotInSavesDir(sourceSavesDir, targetSavesDir, slotId);
+        else
+            LauncherSaves.TouchSlot(sourceSavesDir, slotId);
+
         LauncherRuntime.Save();
         ShowSavesNoticeText(string.Format(Get("savesActiveDone"), slotId));
-        RefreshSaves();
+        if (refreshUi)
+            RefreshSaves();
     }
 
-    private async Task DeleteSlotAsync(string slotId)
+    private async Task DeleteSlotAsync(string sourceSavesDir, string slotId)
     {
         var settings = LauncherRuntime.Settings;
         var theme = DialogTheme();
@@ -179,7 +195,8 @@ public sealed partial class LauncherRepositoryPane
 
         try
         {
-            var result = LauncherSaves.DeleteSlot(SavesDirNow(), slotId);
+            string targetDir = string.IsNullOrEmpty(sourceSavesDir) ? SavesDirNow() : sourceSavesDir;
+            var result = LauncherSaves.DeleteSlot(targetDir, slotId);
             if (!result.Ok)
             {
                 ShowSavesNoticeText(result.Error ?? Get("savesDeleteFailed"));

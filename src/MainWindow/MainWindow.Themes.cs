@@ -232,6 +232,7 @@ public sealed partial class MainWindow
             // 取消 / 失败 / 正常结束都按真实状态重算文案，避免停在「启动游戏」。
             UpdateLaunchAvailability();
         }
+        UpdateForceStopButton();
     }
 
     private async Task ShowGameLoadingPreviewAsync()
@@ -530,6 +531,7 @@ public sealed partial class MainWindow
                     string automationId = AutomationProperties.GetAutomationId(button);
                     button.Click -= ThemeSound_Click;
                     if (!ReferenceEquals(button, LaunchButton) &&
+                        !ReferenceEquals(button, ForceStopButton) &&
                         automationId != "SettingsBackButton" && button.Name != "BackButton")
                     {
                         button.Click += ThemeSound_Click;

@@ -368,6 +368,124 @@ Check(LauncherVersionContract.Expand("{unknownToken}", contractContext) == strin
 Check(LauncherVersionContract.BuildLaunchPlan(contractless, contractContext, out _) is null,
     "contractless version yields no launch plan");
 
+// 全局启动参数映射：console <-> seriesS、VIda 分辨率别名 / fsrQuality / frameGeneration，以及运行时环境变量与 F1 配置文件同步。
+var leonidaFixture = RepositoryCatalog.Parse("""
+{
+  "repos": [
+    {
+      "repo": "ProjectLeonida/mandy",
+      "versions": [
+        {
+          "name": "20261202_2",
+          "builds": [
+            {
+              "id": "universal",
+              "executable": {
+                "assetId": "leonida-exe",
+                "fileName": "leonida.exe",
+                "sizeBytes": 100,
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "entryPoint": "leonida.exe"
+              }
+            }
+          ],
+          "launch": {
+            "executable": "{installDir}/leonida.exe",
+            "arguments": ["run", "{gameExe}", "--execute"],
+            "environment": { "LEONIDA_HOME": "{dataDir}" }
+          },
+          "settings": [
+            { "key": "console", "type": "select", "default": "series-x", "options": ["series-x", "series-s"], "apply": { "kind": "argument", "name": "--console" } },
+            { "key": "resolution", "type": "select", "default": "auto", "options": ["auto", "1920x1080", "2560x1440", "3840x2160"], "apply": { "kind": "environment", "name": "TEST_OUTPUT" } },
+            { "key": "fsrQuality", "type": "select", "default": "quality", "options": ["quality", "balanced", "performance"], "apply": { "kind": "environment", "name": "TEST_FSR" } },
+            { "key": "frameGeneration", "type": "select", "default": "0", "options": ["0", "1"], "apply": { "kind": "environment", "name": "TEST_FG" } }
+          ]
+        }
+      ]
+    }
+  ]
+}
+""").Repositories[0].Versions[0];
+
+var leonidaOverrides = LauncherVersionContract.BuildLaunchOverrides(
+    leonidaFixture,
+    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["console"] = "series-x" },
+    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["seriesS"] = "true",
+        ["res"] = "4k",
+        ["dlss"] = "performance",
+        ["framegen"] = "2",
+    });
+Check(leonidaOverrides["console"] == "series-s", "seriesS overrides console=series-s");
+Check(leonidaOverrides["resolution"] == "3840x2160", "res=4k maps to WxH option");
+Check(leonidaOverrides["fsrQuality"] == "performance", "dlss maps to fsrQuality");
+Check(leonidaOverrides["frameGeneration"] == "1", "framegen>0 maps to frameGeneration=1");
+
+var leonidaPlan = LauncherVersionContract.BuildLaunchPlan(
+    leonidaFixture,
+    new VersionContractContext
+    {
+        InstallDir = @"C:\port\mandy",
+        GameDir = contractContext.GameDir,
+        GameExe = contractContext.GameExe,
+        CacheDir = @"C:\cache\mandy",
+        DataDir = contractContext.DataDir,
+        UserCacheDir = contractContext.UserCacheDir,
+        RepoSlug = "ProjectLeonida-mandy",
+        Overrides = leonidaOverrides,
+    },
+    out _,
+    new LauncherVersionContract.ContractLaunchExtras
+    {
+        SupportsSet = false,
+        Sets = [new KeyValuePair<string, string>("LEONIDA_FPS_CAP", "120")],
+        Args = ["--strict"],
+        Env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["LEONIDA_HOME"] = @"C:\wrong\override",
+            ["LEONIDA_FPS_CAP"] = "0",
+            ["LEONIDA_TEARING"] = "1",
+        },
+    });
+Check(leonidaPlan is not null, "leonida plan with extras builds cleanly");
+Check(leonidaPlan!.Args.Contains("--console") && leonidaPlan.Args.Contains("series-s"), "seriesS reaches --console series-s");
+Check(leonidaPlan.Args.Contains("--strict"), "extra args append to argv");
+Check(leonidaPlan.Env["LEONIDA_HOME"] == contractContext.DataDir, "contract environment wins over default extras env");
+Check(leonidaPlan.Env["LEONIDA_TEARING"] == "1", "runtime extra env populates missing key");
+Check(leonidaPlan.Env["LEONIDA_FPS_CAP"] == "120", "user ExtraSets override runtime extra env");
+
+string menuTempPath = Path.Combine(Path.GetTempPath(), $"launchervi-menu-check-{Guid.NewGuid():N}.txt");
+try
+{
+    File.WriteAllLines(menuTempPath,
+    [
+        "# Saved by the F1 menu",
+        "DARNER_MENU_S_RES=540",
+        "DARNER_MENU_DLSS=performance",
+        "DARNER_MENU_FRAMEGEN=6",
+        "DARNER_DLSS_PRESET=auto",
+    ]);
+    var menuChanged = LauncherVersionContract.SyncMenuSettingsFile(menuTempPath, new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["DARNER_MENU_DLSS"] = "balanced",
+        ["DARNER_MENU_S_RES"] = "626",
+        ["DARNER_MENU_FRAMEGEN"] = "",
+        ["DARNER_MENU_CONSOLE"] = "series-s",
+    });
+    string[] updatedLines = File.ReadAllLines(menuTempPath);
+    Check(menuChanged.Count == 3, "sync updates only existing managed keys");
+    Check(updatedLines[0] == "# Saved by the F1 menu", "comments preserved in F1 settings file");
+    Check(updatedLines[1] == "DARNER_MENU_S_RES=626" && updatedLines[4] == "DARNER_DLSS_PRESET=auto", "Series S res synced and unmanaged F1 keys preserved");
+    Check(updatedLines[2] == "DARNER_MENU_DLSS=balanced", "stale DLSS F1 override replaced with launcher setting");
+    Check(updatedLines[3] == "DARNER_MENU_FRAMEGEN=", "stale framegen F1 override cleared when launcher has framegen off");
+}
+finally
+{
+    if (File.Exists(menuTempPath))
+        File.Delete(menuTempPath);
+}
+
 // BLAKE3：Darner 用 blake3(exe)[:16] 当"已预热"的标记名，算错就等于没写。
 // 官方向量：空串与 "abc"。
 Check(Convert.ToHexString(LauncherBlake3.Hash(ReadOnlySpan<byte>.Empty)).ToLowerInvariant()

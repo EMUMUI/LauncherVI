@@ -137,12 +137,6 @@ public sealed partial class SettingsPane : UserControl
         ThemeStatusBarScaleSlider.LostFocus += (_, _) => StopSliderRepeatSound();
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
-        // 构造函数里 _text 还是恒等占位，先按占位词表填一遍避免控件空白；
-        // 首次 Open / ApplyAppearance 时词表不同，会再重设一次真实文案。
-        SetCategoryText();
-        UpdateAppearanceLabels();
-        UpdateAppearanceControls();
-        UpdateResponsiveLayout();
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
         SidebarVersionValue.Text = "v" + LauncherBuildInfo.DisplayVersion;
     }
@@ -170,6 +164,8 @@ public sealed partial class SettingsPane : UserControl
     public bool IsOpen => _isOpen;
 
     private LauncherDanmakuStyle? _accountDanmakuStyle;
+    private (LauncherAppearanceSettings Settings, LauncherPalette Palette, LauncherText Text, bool HighContrast, bool SignedIn, LauncherDanmakuStyle? Style)? _pendingAppearance;
+    private bool _appearanceFlushQueued;
 
     internal void SetAccountDanmakuStyle(LauncherDanmakuStyle? style)
     {
@@ -178,6 +174,41 @@ public sealed partial class SettingsPane : UserControl
     }
 
     internal void ApplyAppearance(LauncherAppearanceSettings settings, LauncherPalette palette, LauncherText text,
+        bool highContrast, bool signedIn, LauncherDanmakuStyle? style)
+    {
+        _appearance = settings;
+        _highContrast = highContrast;
+        _text = text.Get;
+        _launcherText = text;
+        _accountDanmakuStyle = style;
+
+        // 面板未打开时把子页的本地化与调色板重建延后到首帧之后或首次 Open，避免阻塞主窗口首屏渲染。
+        if (!_isOpen && Visibility == Visibility.Collapsed)
+        {
+            _pendingAppearance = (settings, palette, text, highContrast, signedIn, style);
+            if (!_appearanceFlushQueued)
+            {
+                _appearanceFlushQueued = true;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FlushPendingAppearance);
+            }
+            return;
+        }
+
+        _pendingAppearance = null;
+        ApplyAppearanceCore(settings, palette, text, highContrast, signedIn, style);
+    }
+
+    private void FlushPendingAppearance()
+    {
+        _appearanceFlushQueued = false;
+        if (_pendingAppearance is not { } pending)
+            return;
+        _pendingAppearance = null;
+        ApplyAppearanceCore(pending.Settings, pending.Palette, pending.Text,
+            pending.HighContrast, pending.SignedIn, pending.Style);
+    }
+
+    private void ApplyAppearanceCore(LauncherAppearanceSettings settings, LauncherPalette palette, LauncherText text,
         bool highContrast, bool signedIn, LauncherDanmakuStyle? style)
     {
         _appearance = settings;
@@ -423,6 +454,7 @@ public sealed partial class SettingsPane : UserControl
     public void Open(Control returnFocus, bool reduceMotion, Func<string, string> text, string? initialCategory = null)
     {
         ArgumentNullException.ThrowIfNull(returnFocus); ArgumentNullException.ThrowIfNull(text);
+        FlushPendingAppearance();
         _pageStoryboard?.Stop();
         _pageStoryboard = null;
         DetailPane.Opacity = 1;

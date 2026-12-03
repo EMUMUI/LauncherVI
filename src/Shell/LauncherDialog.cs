@@ -22,7 +22,7 @@ internal readonly record struct LauncherDialogTheme(
     bool Rounded)
 {
     internal static LauncherDialogTheme FromPalette(LauncherPalette palette, bool rounded) =>
-        new(palette.Surface, palette.Line, palette.Title, palette.Text, palette.Muted, palette.AccentStrong,
+        new(palette.Surface, palette.Line, palette.Text, palette.Text, palette.Muted, palette.AccentStrong,
             palette.AccentText, palette.IsDark, rounded);
 
     /// <summary>设置页只有画刷：暗色按卡片底色的亮度推断，圆角默认跟主窗口一致。</summary>

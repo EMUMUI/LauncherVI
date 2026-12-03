@@ -393,6 +393,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         p.SeriesS = SeriesSToggle.IsOn;
         // 多倍率帧生成需要运行时标记就绪，引擎侧据此决定是否下发对应开关。
         p.FramegenReady = p.Framegen > 0;
+        settings.SyncParamsToLaunchProfile();
         LauncherSettingsStore.Save(settings);
         ParamsChanged?.Invoke(this, EventArgs.Empty);
     }
