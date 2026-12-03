@@ -81,7 +81,20 @@ internal static class LauncherPrecompileParsing
     /// </summary>
     internal static (int Done, int Total, int Percent, int? MinutesLeft)? ParsePipelines(string text)
     {
+        // 目前见过两种形状：
+        //   1) `1,400 of 74,416 pipelines (1 %) about 85 min left`   ← 老回执，带 pipelines 字样和剩余分钟
+        //   2) `200 of 56940, 28 s`                                  ← Darner 现在打的是这种，
+        //      没有 "pipelines" 字样，尾部是逗号 + 秒数。那个秒数含义没法确认（可能是这一批的耗时），
+        //      所以只拿它认计数、算百分比，不去对外声称"还剩多久"。
         var match = Regex.Match(text, @"([\d,]+)\s+of\s+([\d,]+)\s+pipelines", RegexOptions.IgnoreCase);
+        bool shortForm = false;
+        if (!match.Success)
+        {
+            match = Regex.Match(text, @"([\d,]+)\s+of\s+([\d,]+)\s*,\s*\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b",
+                RegexOptions.IgnoreCase);
+            shortForm = true;
+        }
+
         if (!match.Success)
             return null;
 
@@ -94,8 +107,14 @@ internal static class LauncherPrecompileParsing
         int percentValue = percent.Success && int.TryParse(percent.Groups[1].Value, out int parsed)
             ? parsed
             : (int)Math.Round(done * 100.0 / total);
-        var left = Regex.Match(text, @"about\s+(\d+)\s*min", RegexOptions.IgnoreCase);
-        int? minutesLeft = left.Success && int.TryParse(left.Groups[1].Value, out int minutes) ? minutes : null;
+        int? minutesLeft = null;
+        if (!shortForm)
+        {
+            var left = Regex.Match(text, @"about\s+(\d+)\s*min", RegexOptions.IgnoreCase);
+            if (left.Success && int.TryParse(left.Groups[1].Value, out int minutes))
+                minutesLeft = minutes;
+        }
+
         return (done, total, Math.Clamp(percentValue, 0, 100), minutesLeft);
 
         static int Digits(string value) =>
