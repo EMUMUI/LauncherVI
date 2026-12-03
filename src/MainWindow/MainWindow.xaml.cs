@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
             // 不收拾就会在任务管理器里越堆越多。
             CancelPendingLaunch();
             PreferencesPane.CancelPendingConnectionProbe();
-            _ = LauncherAccountClient.RevokeAsync();
+            // 关窗口不再是退出登录：会话已加密落盘，下次启动续用（显式退出才 revoke）。
             if (Root.XamlRoot is { } root)
                 root.Changed -= ContentRoot_Changed;
             DisposeAppearance();
@@ -352,6 +352,7 @@ public sealed partial class MainWindow : Window
         LaunchButton.Focus(FocusState.Programmatic);
         _greetingTimer.Start();
         _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
+        _ = StartupStepAsync("account-session", RestoreAccountAsync());
         _ = StartupStepAsync("configuration", RefreshConfigurationAsync(_lifetime.Token));
         _ = StartupStepAsync("health", ReportUpdateHealthIfRequestedAsync());
         _ = StartupStepAsync("dashboard-cards", RefreshDashboardCardsAsync());
