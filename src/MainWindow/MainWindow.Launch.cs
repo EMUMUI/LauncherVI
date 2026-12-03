@@ -119,6 +119,20 @@ public sealed partial class MainWindow
             return;
         }
 
+        // 管线预热是游戏自己打的另一支回执（`1,400 of 74,416 pipelines (1 %) about 85 min left`），
+        // ParseProgress 认不出来。不在这里单独处理的话，加载界面会一直停在着色器计数上。
+        if (LauncherPrecompile.ParsePipelines(line) is { } pipeline)
+        {
+            string caption = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"),
+                pipeline.Done, pipeline.Total);
+            if (pipeline.MinutesLeft is { } minutes)
+                caption += $"（约剩 {minutes} 分钟）";
+            double pipelinePercent = ShaderBandEnd + Math.Clamp(pipeline.Percent, 0, 100) * (99 - ShaderBandEnd) / 100;
+            SetGameLaunchLoadingStatus(caption,
+                GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent));
+            return;
+        }
+
         var parsed = LauncherPrecompile.ParseProgress(line);
         var counts = LauncherPrecompile.ParseCounts(line);
         if (parsed is null && counts is null)
