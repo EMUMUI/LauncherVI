@@ -1,8 +1,11 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using LauncherVI;
 using LauncherVI.Engine;
 
 // 启动器侧「分构建 + 下载」的契约检查：
@@ -370,6 +373,273 @@ Check(Convert.ToHexString(LauncherBlake3.Hash(Encoding.ASCII.GetBytes(new string
       != Convert.ToHexString(LauncherBlake3.Hash(Encoding.ASCII.GetBytes(new string('a', 1024)))).ToLowerInvariant(),
     "blake3 crosses the chunk boundary differently");
 
+// ---- 主题包目录：容错解析（坏条目跳过）+ 同源 URL + 语言回退 --------------
+const string ThemeSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+var themeOrigin = new Uri("https://dl.ramirinko.top/theme-packs/themes.json");
+string themeCatalogFixture = $$"""
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-03T10:00:00.000Z",
+  "packs": [
+    {
+      "id": "vi-classic",
+      "displayName": "GTA VI",
+      "gameVariant": "vi",
+      "version": "20261203_1",
+      "sizeBytes": 91500000,
+      "sha256": "{{ThemeSha}}",
+      "url": "theme-packs/vi-classic/20261203_1/vi-classic.vitheme",
+      "previewImage": "theme-packs/vi-classic/preview.webp",
+      "description": { "zh-CN": "迈阿密霓虹", "en": "Vice City neon" }
+    },
+    {
+      "id": "v-classic",
+      "displayName": "GTA V",
+      "gameVariant": "v",
+      "version": "20261201_1",
+      "sizeBytes": 2400000,
+      "sha256": "{{ThemeSha}}",
+      "url": "https://dl.ramirinko.top/theme-packs/v-classic/20261201_1/v-classic.vitheme",
+      "previewImage": "https://cdn.example.invalid/theme-packs/v-classic/preview.webp",
+      "description": { "zh-CN": "洛圣都" }
+    },
+    { "id": "no-sha", "displayName": "No hash", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "url": "theme-packs/no-sha/1/no-sha.vitheme" },
+    { "id": "bad-variant", "displayName": "Bad variant", "gameVariant": "vii", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/bad-variant/1/bad-variant.vitheme" },
+    { "id": "escape", "displayName": "Escape", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/../escape.vitheme" },
+    { "id": "foreign", "displayName": "Foreign host", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "https://example.invalid/theme-packs/foreign/1/foreign.vitheme" },
+    { "id": "mismatch", "displayName": "Key mismatch", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/other/1/other.vitheme" },
+    { "id": "not-a-pack", "displayName": "Not a pack", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/not-a-pack/1/not-a-pack.zip" },
+    { "id": "UPPER", "displayName": "Uppercase slug", "gameVariant": "v", "version": "1", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/UPPER/1/UPPER.vitheme" },
+    { "id": "vi-classic", "displayName": "Duplicate id", "gameVariant": "vi", "version": "2", "sizeBytes": 10,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/vi-classic/2/vi-classic.vitheme" },
+    { "id": "negative", "displayName": "Negative size", "gameVariant": "v", "version": "1", "sizeBytes": -5,
+      "sha256": "{{ThemeSha}}", "url": "theme-packs/negative/1/negative.vitheme" },
+    "not-an-object"
+  ]
+}
+""";
+
+var themeCatalog = LauncherThemeCatalog.Parse(themeCatalogFixture, themeOrigin);
+Check(themeCatalog.Packs.Count == 2, "theme catalogue keeps only the valid packs");
+Check(themeCatalog.Skipped == 10, "theme catalogue skips every malformed entry");
+Check(themeCatalog.Packs[0].Id == "v-classic" && themeCatalog.Packs[1].Id == "vi-classic",
+    "theme catalogue sorts packs by display name");
+var viCatalogPack = themeCatalog.Packs.Single(pack => pack.Id == "vi-classic");
+Check(viCatalogPack.Url.AbsoluteUri == "https://dl.ramirinko.top/theme-packs/vi-classic/20261203_1/vi-classic.vitheme",
+    "a relative pack URL resolves against the catalogue origin");
+Check(viCatalogPack.PreviewImage == "https://dl.ramirinko.top/theme-packs/vi-classic/preview.webp",
+    "a relative preview image resolves against the catalogue origin");
+var vCatalogPack = themeCatalog.Packs.Single(pack => pack.Id == "v-classic");
+Check(vCatalogPack.Description.Count == 1 && vCatalogPack.Label("ja") == "洛圣都",
+    "a missing locale falls back to zh-CN");
+Check(vCatalogPack.PreviewImage is null, "a cross-host preview image is dropped without dropping the pack");
+
+foreach (string broken in new[] { "{ not json", "[]", "{\"packs\":{}}", "{\"schemaVersion\":2,\"packs\":[]}" })
+{
+    threw = false;
+    try { LauncherThemeCatalog.Parse(broken, themeOrigin); }
+    catch (InvalidDataException) { threw = true; }
+    Check(threw, "a broken catalogue document is refused: " + broken);
+}
+
+// ---- 主题包下载：体积 / SHA-256 校验 + 取消 + 交给 store 安装 ---------------
+byte[] themePackage = BuildThemePackage("good");
+string themePackageSha = Sha256(themePackage);
+string themeRoot = Path.Combine(Path.GetTempPath(), "launcher-theme-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(themeRoot);
+
+string themeDownloadCatalog = $$"""
+{
+  "schemaVersion": 1,
+  "packs": [
+    { "id": "good", "displayName": "Good theme", "gameVariant": "vi", "version": "20261203_1",
+      "sizeBytes": {{themePackage.Length}}, "sha256": "{{themePackageSha}}",
+      "url": "theme-packs/good/20261203_1/good.vitheme",
+      "description": { "zh-CN": "测试主题" } },
+    { "id": "tampered", "displayName": "Tampered theme", "gameVariant": "vi", "version": "20261203_1",
+      "sizeBytes": {{themePackage.Length}}, "sha256": "{{themePackageSha}}",
+      "url": "theme-packs/tampered/20261203_1/tampered.vitheme" },
+    { "id": "short", "displayName": "Short theme", "gameVariant": "vi", "version": "20261203_1",
+      "sizeBytes": {{themePackage.Length}}, "sha256": "{{themePackageSha}}",
+      "url": "theme-packs/short/20261203_1/short.vitheme" }
+  ]
+}
+""";
+
+try
+{
+    await using var themeServer = new TestEndpoint(request =>
+    {
+        string path = request.Path;
+        if (path.EndsWith("/themes.json", StringComparison.Ordinal))
+            return TestResponse.Json(themeDownloadCatalog);
+        if (path.Contains("/tampered/", StringComparison.Ordinal))
+            return TestResponse.Bytes(200, "application/octet-stream",
+                themePackage.Select(value => (byte)(value ^ 0xFF)).ToArray());
+        if (path.Contains("/short/", StringComparison.Ordinal))
+            return TestResponse.Bytes(200, "application/octet-stream", themePackage[..100]);
+        return TestResponse.Bytes(200, "application/octet-stream", themePackage);
+    });
+
+    var themeClient = new LauncherThemeCatalogClient(new HttpClient(),
+        themeServer.BaseUrl + "/theme-packs/themes.json");
+    var remoteThemeCatalog = await themeClient.FetchAsync(CancellationToken.None);
+    Check(remoteThemeCatalog.Packs.Count == 3, "the served catalogue parses into three packs");
+
+    string downloadDir = Path.Combine(themeRoot, "downloads");
+    long progressReports = 0;
+    var themeProgress = new InlineProgress<LauncherThemeDownloadProgress>(_ => progressReports += 1);
+    var goodCatalogPack = remoteThemeCatalog.Packs.Single(pack => pack.Id == "good");
+    string downloadedPack = await themeClient.DownloadAsync(goodCatalogPack, downloadDir, themeProgress,
+        CancellationToken.None);
+    Check(File.ReadAllBytes(downloadedPack).SequenceEqual(themePackage), "the downloaded pack matches the served bytes");
+    Check(downloadedPack.EndsWith(".vitheme", StringComparison.Ordinal), "a finished download is renamed to .vitheme");
+    Check(Directory.GetFiles(downloadDir, "*.part").Length == 0, "no .part file survives a clean download");
+    Check(progressReports > 0, "download progress is reported");
+
+    string rejectedDir = Path.Combine(themeRoot, "rejected");
+    threw = false;
+    try
+    {
+        await themeClient.DownloadAsync(remoteThemeCatalog.Packs.Single(pack => pack.Id == "tampered"), rejectedDir,
+            null, CancellationToken.None);
+    }
+    catch (LauncherThemeDownloadException error)
+    {
+        threw = error.Failure == LauncherThemeDownloadFailure.HashMismatch;
+    }
+    Check(threw, "a SHA-256 mismatch is refused");
+    Check(!Directory.EnumerateFileSystemEntries(rejectedDir).Any(), "a hash-mismatched download leaves no file behind");
+
+    threw = false;
+    try
+    {
+        await themeClient.DownloadAsync(remoteThemeCatalog.Packs.Single(pack => pack.Id == "short"), rejectedDir,
+            null, CancellationToken.None);
+    }
+    catch (LauncherThemeDownloadException error)
+    {
+        threw = error.Failure == LauncherThemeDownloadFailure.SizeMismatch;
+    }
+    Check(threw, "a size mismatch is refused");
+    Check(!Directory.EnumerateFileSystemEntries(rejectedDir).Any(), "a short download leaves no file behind");
+
+    string copyPath = Path.Combine(themeRoot, "verify-copy.vitheme");
+    File.WriteAllBytes(copyPath, themePackage);
+    threw = false;
+    try
+    {
+        await LauncherThemeCatalogClient.VerifyAsync(copyPath, themePackage.Length + 1, themePackageSha,
+            CancellationToken.None);
+    }
+    catch (LauncherThemeDownloadException error)
+    {
+        threw = error.Failure == LauncherThemeDownloadFailure.SizeMismatch;
+    }
+    Check(threw, "verification rejects a wrong length");
+
+    threw = false;
+    try
+    {
+        await LauncherThemeCatalogClient.VerifyAsync(copyPath, themePackage.Length, new string('0', 64),
+            CancellationToken.None);
+    }
+    catch (LauncherThemeDownloadException error)
+    {
+        threw = error.Failure == LauncherThemeDownloadFailure.HashMismatch;
+    }
+    Check(threw, "verification rejects a wrong hash");
+
+    using var cancelSource = new CancellationTokenSource();
+    int cancelReports = 0;
+    var cancellingProgress = new InlineProgress<LauncherThemeDownloadProgress>(value =>
+    {
+        if (value.Received > 0 && Interlocked.Increment(ref cancelReports) == 1)
+            cancelSource.Cancel();
+    });
+    string cancelDir = Path.Combine(themeRoot, "cancelled");
+    threw = false;
+    try
+    {
+        await themeClient.DownloadAsync(goodCatalogPack, cancelDir, cancellingProgress, cancelSource.Token);
+    }
+    catch (OperationCanceledException)
+    {
+        threw = true;
+    }
+    Check(threw, "a cancelled download surfaces as OperationCanceledException");
+    Check(!Directory.EnumerateFileSystemEntries(cancelDir).Any(), "a cancelled download removes its .part file");
+
+    string themeStorePath = Path.Combine(themeRoot, "store");
+    Environment.SetEnvironmentVariable("LAUNCHER_THEME_DIR", themeStorePath);
+    try
+    {
+        var themeStore = new LauncherThemePackStore();
+        var installedTheme = await themeStore.InstallArchiveAsync(downloadedPack);
+        Check(installedTheme.Id == "good" && installedTheme.GameVariant == "vi",
+            "a verified download installs through the theme store");
+        Check(themeStore.LoadInstalled().Single().Id == "good", "the store lists the freshly installed pack");
+        Check(themeStore.Uninstall("good"), "the freshly installed pack uninstalls");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("LAUNCHER_THEME_DIR", null);
+    }
+
+    var installRecords = new LauncherThemeInstallRecords(Path.Combine(themeRoot, "records", "installed.json"));
+    installRecords.Record("good", "20261203_1", DateTimeOffset.UtcNow);
+    Check(installRecords.Version("good") == "20261203_1", "the install record remembers the catalogue version");
+    installRecords.Prune(Array.Empty<string>());
+    Check(installRecords.Version("good") is null, "pruning drops records for removed themes");
+    var missingRecords = new LauncherThemeInstallRecords(Path.Combine(themeRoot, "records", "absent.json"));
+    Check(missingRecords.Version("good") is null, "a missing record file reads as empty");
+}
+finally
+{
+    Directory.Delete(themeRoot, recursive: true);
+}
+
+// 有效 .vitheme（ZIP）：theme.json + 两张「不可压缩」的帧，保证下载跨越多次读取，
+// 这样进度与取消才不会因为一次读完而测不到。
+static byte[] BuildThemePackage(string id)
+{
+    var random = new Random(20261203);
+    using var memory = new MemoryStream();
+    using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+    {
+        var manifest = new
+        {
+            schemaVersion = 1,
+            id,
+            displayName = "GTA VI Store Test",
+            gameVariant = "vi",
+            loadingTextLayout = "VI",
+            frameDurationMilliseconds = 100,
+            buttonSounds = Array.Empty<object>(),
+            launcherIntroFrames = new[] { "intro.webp" },
+            gameLaunchLoopFrames = new[] { "loop.webp" }
+        };
+        using (var writer = new StreamWriter(archive.CreateEntry("theme.json").Open(), new UTF8Encoding(false)))
+            writer.Write(JsonSerializer.Serialize(manifest));
+        foreach (string name in new[] { "intro.webp", "loop.webp" })
+        {
+            byte[] frame = new byte[180_000];
+            random.NextBytes(frame);
+            using var stream = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+            stream.Write(frame);
+        }
+    }
+
+    return memory.ToArray();
+}
+
 Console.WriteLine($"PASS: {passed} repository build checks");
 if (failures > 0)
 {
@@ -379,7 +649,6 @@ if (failures > 0)
 return 0;
 
 internal sealed record TestRequest(string Path, long? RangeStart);
-
 internal sealed record TestResponse(int Status, string ContentType, byte[] Body,
     (string Name, string Value)[] Headers)
 {
@@ -500,4 +769,14 @@ internal sealed class TestEndpoint : IAsyncDisposable
         try { await _loop; } catch (OperationCanceledException) { }
         _stop.Dispose();
     }
+}
+
+/// <summary>同步上报的进度实现：Progress&lt;T&gt; 会 post 到线程池，检查里等不到。</summary>
+internal sealed class InlineProgress<T> : IProgress<T>
+{
+    private readonly Action<T> _report;
+
+    internal InlineProgress(Action<T> report) => _report = report;
+
+    public void Report(T value) => _report(value);
 }
