@@ -134,6 +134,7 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, new KeyEventHandler(Pane_KeyDown), true);
+        SizeChanged += (_, _) => UpdateSplitLayout();
         DeleteShadersCheckBox.IsChecked = _deleteShaders;
         DeleteShadersCheckBox.Checked += (_, _) => _deleteShaders = true;
         DeleteShadersCheckBox.Unchecked += (_, _) => _deleteShaders = false;
@@ -686,6 +687,7 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _focusRepo));
         DetailCard.Visibility = repository is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSplitLayout();
         if (repository is null)
             return;
 
@@ -725,6 +727,47 @@ public sealed partial class RepositoryManagePane : UserControl
             repository.Versions.Count > 1 ? _loc("repoManageSwitchVersionHint") : _loc("repoManageSwitchVersionSingle"));
         UninstallButton.IsEnabled = repository.CurrentVersion.Length > 0 || repository.Versions.Count > 0;
         DeleteShadersCheckBox.IsEnabled = repository.ShaderDirectories.Count > 0;
+    }
+
+    /// <summary>横屏下列表与详情并排（列表为空时列表撑满整行）；窄宽度时自动上下堆叠。</summary>
+    private void UpdateSplitLayout()
+    {
+        if (SplitLayout is null)
+            return;
+
+        bool detailVisible = DetailCard.Visibility == Visibility.Visible;
+        bool stacked = ActualWidth > 0 && ActualWidth < 680;
+        if (!detailVisible)
+        {
+            SplitCol0.Width = new GridLength(1, GridUnitType.Star);
+            SplitCol1.Width = new GridLength(0);
+            Grid.SetRow(ListCard, 0);
+            Grid.SetColumn(ListCard, 0);
+            Grid.SetColumnSpan(ListCard, 2);
+            return;
+        }
+
+        if (stacked)
+        {
+            SplitCol0.Width = new GridLength(1, GridUnitType.Star);
+            SplitCol1.Width = new GridLength(0);
+            Grid.SetRow(ListCard, 0);
+            Grid.SetColumn(ListCard, 0);
+            Grid.SetColumnSpan(ListCard, 2);
+            Grid.SetRow(DetailCard, 1);
+            Grid.SetColumn(DetailCard, 0);
+            Grid.SetColumnSpan(DetailCard, 2);
+            return;
+        }
+
+        SplitCol0.Width = new GridLength(1.05, GridUnitType.Star);
+        SplitCol1.Width = new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(ListCard, 0);
+        Grid.SetColumn(ListCard, 0);
+        Grid.SetColumnSpan(ListCard, 1);
+        Grid.SetRow(DetailCard, 0);
+        Grid.SetColumn(DetailCard, 1);
+        Grid.SetColumnSpan(DetailCard, 1);
     }
 
     // ---------------------------------------------------------------- 层级

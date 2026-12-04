@@ -47,11 +47,22 @@ public sealed partial class SettingsPane
             if (creators.Count > 0)
             {
                 AboutPeopleHost.Children.Add(SectionHeading(_text("aboutCreatorsHeading")));
-                // 三张窄卡并排；宽度固定，靠左，不会互相挤出去。
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                foreach (var creator in creators)
-                    row.Children.Add(await CreatorCardAsync(creator).ConfigureAwait(true));
-                AboutPeopleHost.Children.Add(row);
+                int cols = Math.Min(3, creators.Count);
+                var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+                for (int c = 0; c < cols; c++)
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int rows = (creators.Count + cols - 1) / cols;
+                for (int r = 0; r < rows; r++)
+                    grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                for (int i = 0; i < creators.Count; i++)
+                {
+                    var card = await CreatorCardAsync(creators[i]).ConfigureAwait(true);
+                    Grid.SetRow(card, i / cols);
+                    Grid.SetColumn(card, i % cols);
+                    grid.Children.Add(card);
+                }
+                AboutPeopleHost.Children.Add(grid);
             }
 
             AboutPeopleHost.Children.Add(SectionHeading(_text("aboutContributorsHeading")));
@@ -67,11 +78,25 @@ public sealed partial class SettingsPane
             }
             else
             {
-                var list = new StackPanel { Spacing = 6 };
-                foreach (var person in contributors)
-                    list.Children.Add(await ContributorCardAsync(person).ConfigureAwait(true));
-                AboutPeopleHost.Children.Add(list);
+                const int contributorCols = 2;
+                var grid = new Grid { ColumnSpacing = 10, RowSpacing = 8 };
+                for (int c = 0; c < contributorCols; c++)
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int rows = (contributors.Count + contributorCols - 1) / contributorCols;
+                for (int r = 0; r < rows; r++)
+                    grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                for (int i = 0; i < contributors.Count; i++)
+                {
+                    var card = await ContributorCardAsync(contributors[i]).ConfigureAwait(true);
+                    Grid.SetRow(card, i / contributorCols);
+                    Grid.SetColumn(card, i % contributorCols);
+                    grid.Children.Add(card);
+                }
+                AboutPeopleHost.Children.Add(grid);
             }
+
+            LauncherCornerStyle.Sweep(AboutPeopleHost);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
                                           or OperationCanceledException or TaskCanceledException or KeyNotFoundException)
@@ -193,11 +218,8 @@ public sealed partial class SettingsPane
         var card = new Border
         {
             Style = CardStyle(),
-            // 固定宽度、靠左：套了 AppearanceCardStyle 的 Border 默认横向拉满，
-            // 横排里会被撑爆。156×3 + 8×2 = 484，正好塞进设置页内容区（147% 缩放下实测 495）。
-            Width = 156,
-            Padding = new Thickness(10, 14, 10, 14),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(14, 14, 14, 14),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Child = stack,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(card, "Creator_" + person.Login);

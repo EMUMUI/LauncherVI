@@ -877,10 +877,12 @@ public sealed partial class SettingsPane : UserControl
             card.CornerRadius = surface;
         foreach (var card in _generalAppearanceCards)
             card.CornerRadius = surface;
-        AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = surface;
+        AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = AboutVersionCard.CornerRadius = surface;
+        AboutVersionBadge.CornerRadius = new CornerRadius(rounded ? 4 : 0);
         BackButton.CornerRadius = AccountActionButton.CornerRadius = OpenAuthorizationButton.CornerRadius =
             AccountPreferencesSaveButton.CornerRadius = PortCheckNowButton.CornerRadius = PortUpdateAllButton.CornerRadius = control;
         UpdateControl.ApplyCornerRadius(control);
+        LauncherCornerStyle.Sweep(AboutPeopleHost, rounded);
         _focusFrost.SyncAllCornerRadii();
 
         // 只在档位真的变了时记一行：没有截图能力时，这是设置页也跟着变直角的唯一凭据。
