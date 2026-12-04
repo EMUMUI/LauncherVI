@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
         // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
         RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
+        RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
         RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
         // 面板与按钮的过渡都尊重系统“减少动画”设置。
         RepositoryPicker.ReduceMotion = _reduceMotion;
@@ -64,8 +65,6 @@ public sealed partial class MainWindow : Window
         ShowGreetingPresence(null, loading: true);
         InitializeAppearance();
         InitializeThemeSystem();
-        // 仓库面板的圆角跟窗口风格走；ApplyWindowStyle 只在外观变化时才跑，启动这里要先对一次。
-        RepositoryPickerPanel.ApplyCornerStyle(_appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         ApplyConfiguration(_configuration, deferPanelLoad: true);
         // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
         // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
@@ -387,7 +386,7 @@ public sealed partial class MainWindow : Window
         {
             AnimateEntrance(TitleBarContent, TimeSpan.Zero, fadeFrom: 1);
             AnimateEntrance(GreetingPanel, TimeSpan.Zero, fadeFrom: 0.75);
-            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(40), fadeFrom: 0.75);
+            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(20), fadeFrom: 0.75);
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
@@ -468,12 +467,12 @@ public sealed partial class MainWindow : Window
         var storyboard = new Storyboard();
         if (fadeFrom < 1)
         {
-            var opacity = new DoubleAnimation { From = fadeFrom, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(220), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            var opacity = new DoubleAnimation { From = fadeFrom, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             Storyboard.SetTarget(opacity, element);
             Storyboard.SetTargetProperty(opacity, "Opacity");
             storyboard.Children.Add(opacity);
         }
-        var movement = new DoubleAnimation { From = 6, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        var movement = new DoubleAnimation { From = 6, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         Storyboard.SetTarget(movement, translation);
         Storyboard.SetTargetProperty(movement, "Y");
         storyboard.Children.Add(movement);
@@ -534,7 +533,7 @@ public sealed partial class MainWindow : Window
     {
         _spatialControls.AddRange(new Control[]
         {
-            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ForceStopButton, ParamsButton
+            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ForceStopButton, ParamsButton, GameDirectoryShortcut
         });
         _mainFocusFrost.Attach(GreetingAvatarButton);
         _mainFocusFrost.Attach(RepositoryPicker.FocusTargetButton);
@@ -542,6 +541,7 @@ public sealed partial class MainWindow : Window
         _mainFocusFrost.Attach(LaunchButton, isPrimaryAccent: true);
         _mainFocusFrost.Attach(ForceStopButton);
         _mainFocusFrost.Attach(ParamsButton);
+        _mainFocusFrost.Attach(GameDirectoryShortcut);
         _mainFocusFrost.Attach(SettingsRailButton);
         Stage.PreviewKeyDown += SpatialControl_PreviewKeyDown;
         foreach (Control control in _spatialControls)
@@ -682,7 +682,7 @@ public sealed partial class MainWindow : Window
             return;
 
         if (!_reduceMotion)
-            AnimateFocus(element, 1.035, TimeSpan.FromMilliseconds(230));
+            AnimateFocus(element, 1.025, TimeSpan.FromMilliseconds(150));
     }
 
     private void FocusControl_LostFocus(object sender, RoutedEventArgs args)
@@ -735,19 +735,7 @@ public sealed partial class MainWindow : Window
         LauncherRuntime.Save();
     }
 
-    private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args)
-    {
-        string repo = RepositoryPickerPanel.SelectedRepo;
-        if (repo.Length > 0)
-            RepositoryPicker.ShowSelection(repo,
-                LauncherRuntime.Catalog.Find(repo)?.Title ?? repo,
-                DescribeRepositoryDetail(repo),
-                LauncherRuntime.Catalog.Find(repo)?.IconPath ?? string.Empty,
-                _text.Get("repository"));
-        UpdateLaunchHint();
-        UpdateLaunchAvailability();
-        PersistSelectedRepository();
-    }
+    private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args) => RefreshSelectionAfterCatalog();
 
     private async void LaunchButton_Click(object sender, RoutedEventArgs args)
     {
