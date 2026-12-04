@@ -31,7 +31,7 @@ public sealed partial class MainWindow
     private bool _settingsRailShown;
     private bool _cloudArchiveRefreshStarted;
     private SolidColorBrush? _settingsRailSurfaceBrush;
-    private AcrylicBrush? _settingsRailImageAcrylic;
+    private AcrylicBrush? _settingsRailAcrylic;
     private string _renderedRailKey = string.Empty;
 
     /// <summary>
@@ -69,31 +69,33 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Updates the rail's isolated backdrop layer without stacking an in-app AcrylicBrush
-    /// over a translucent window backdrop (DesktopAcrylic / Mica). Stacking two Acrylic layers
-    /// causes DirectComposition backdrop re-sampling and FallbackColor flashes on hover/focus.
+    /// 侧栏的独立背景层。「完整」档保留原来的毛玻璃做法：只有铺了自定义背景图时才叠一层 in-app
+    /// AcrylicBrush，否则让窗口自己的 Mica / DesktopAcrylic 透上来（叠两层会重新采样合成器背景，
+    /// hover/focus 时会闪）。「极速」档两种面都不许有毛玻璃：自定义背景图那一路也直接走半透明实色 tint。
+    /// 高对比度或纯色材质下始终用实色。
     /// </summary>
     private void UpdateSettingsRailSurface()
     {
-        bool solid = _highContrast || _appearance.Material == AppearanceMaterial.Solid;
+        bool solid = _highContrast || _appearance.EffectiveMaterial == AppearanceMaterial.Solid;
+        bool fullEffects = !_highContrast && _appearance.MotionEffects == AppearanceMotionEffects.Full;
         bool hasCustomBackdropImage = !_highContrast && BackdropLayer.Visibility == Visibility.Visible;
 
-        if (!solid && hasCustomBackdropImage)
+        if (!solid && fullEffects && hasCustomBackdropImage)
         {
-            _settingsRailImageAcrylic ??= new AcrylicBrush();
+            _settingsRailAcrylic ??= new AcrylicBrush();
             double targetTintOpacity = _palette.IsDark ? 0.78 : 0.76;
             double targetLuminosity = _palette.IsDark ? 0.84 : 0.90;
             var fallback = LauncherPalette.WithAlpha(_palette.Surface, _palette.IsDark ? (byte)216 : (byte)224);
-            if (_settingsRailImageAcrylic.TintColor != _palette.Surface)
-                _settingsRailImageAcrylic.TintColor = _palette.Surface;
-            if (Math.Abs(_settingsRailImageAcrylic.TintOpacity - targetTintOpacity) > 0.001)
-                _settingsRailImageAcrylic.TintOpacity = targetTintOpacity;
-            if (_settingsRailImageAcrylic.TintLuminosityOpacity is not double lum || Math.Abs(lum - targetLuminosity) > 0.001)
-                _settingsRailImageAcrylic.TintLuminosityOpacity = targetLuminosity;
-            if (_settingsRailImageAcrylic.FallbackColor != fallback)
-                _settingsRailImageAcrylic.FallbackColor = fallback;
-            if (!ReferenceEquals(SettingsRailSurface.Background, _settingsRailImageAcrylic))
-                SettingsRailSurface.Background = _settingsRailImageAcrylic;
+            if (_settingsRailAcrylic.TintColor != _palette.Surface)
+                _settingsRailAcrylic.TintColor = _palette.Surface;
+            if (Math.Abs(_settingsRailAcrylic.TintOpacity - targetTintOpacity) > 0.001)
+                _settingsRailAcrylic.TintOpacity = targetTintOpacity;
+            if (_settingsRailAcrylic.TintLuminosityOpacity is not double lum || Math.Abs(lum - targetLuminosity) > 0.001)
+                _settingsRailAcrylic.TintLuminosityOpacity = targetLuminosity;
+            if (_settingsRailAcrylic.FallbackColor != fallback)
+                _settingsRailAcrylic.FallbackColor = fallback;
+            if (!ReferenceEquals(SettingsRailSurface.Background, _settingsRailAcrylic))
+                SettingsRailSurface.Background = _settingsRailAcrylic;
             return;
         }
 
@@ -227,6 +229,8 @@ public sealed partial class MainWindow
                     AutomationProperties.SetName(button, label);
                     AutomationProperties.SetAutomationId(button, $"SettingsRail_{page.Id}");
                     ToolTipService.SetToolTip(button, label);
+                    // 侧栏按钮是代码建的，写死的 10 也要跟着窗口风格走（Win10 档直角）。
+                    LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, new CornerRadius(10));
                     _mainFocusFrost.Attach(button);
                     SettingsRailItems.Children.Add(button);
                 }

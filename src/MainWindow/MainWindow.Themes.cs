@@ -504,9 +504,13 @@ public sealed partial class MainWindow
 
         // Native drop-downs route keys through the popup tree, not always through Root.
         if (sender is ComboBox { XamlRoot: { } xamlRoot })
+        {
+            // 下拉候选是独立的可视树，主树遍历到不了；窗口风格是 Win10 档时这里补一次直角。
+            SyncCornerRadiiForDropDown();
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
                 if (popup.Child is { } child)
                     AttachThemeSoundKeyScope(child);
+        }
     }
 
     private void ThemeSound_Click(object sender, RoutedEventArgs args)

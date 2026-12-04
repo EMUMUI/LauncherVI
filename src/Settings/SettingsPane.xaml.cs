@@ -1,4 +1,5 @@
 using System.Linq;
+using LauncherVI.Engine;
 using LauncherVI.Updates;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -61,6 +62,8 @@ public sealed partial class SettingsPane : UserControl
     private string? _statusKey;
     private bool _pending;
     private bool _authorizationPageReady;
+    // 上一次落过的圆角档位：只在真的切换时记一行日志，换主题不该刷屏。
+    private bool? _roundedSettingsApplied;
     private LauncherAppearanceSettings _appearance = LauncherAppearanceSettings.Defaults;
     private LauncherAccountPreferencesResponse? _accountPreferences;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sliderRepeatTimer;
@@ -109,13 +112,13 @@ public sealed partial class SettingsPane : UserControl
         _focusFrost.Attach(ThemePackInstallButton);
         _focusFrost.Attach(ThemePackRemoveButton);
         // 个性化页的控件与卡片顺序必须和 SettingsPane.xaml 一致：
-        // 主题色 → 外观模式 → 窗口风格 → 材质 → UI 音效 → 主题包 → 界面缩放。
+        // 主题色 → 外观模式 → 窗口风格 → 动态效果 → 材质 → UI 音效 → 主题包 → 界面缩放。
         // Up/Down 与 Tab 都直接读这两个数组，任何一处顺序变化都要同步另一处。
-        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MaterialComboBox, ThemeKeySoundComboBox,
+        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MotionEffectsComboBox, MaterialComboBox, ThemeKeySoundComboBox,
             ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle,
             ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackInstallButton, ThemePackRemoveButton,
             ThemeStatusBarScaleSlider, UiScaleModeComboBox, UiScaleNumberBox];
-        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
+        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MotionEffectsCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
         // 左侧快捷栏与窗口比例已移到通用页，这里只保留圆角与弹出层检测需要的引用。
         // 端口更新的控件也在通用页，一并纳入 Tab 顺序与圆角处理。
         // 顺序与 GeneralSettingsContent 的视觉顺序一致：语言 → 快捷栏 → 窗口比例 → 端口更新。
@@ -139,7 +142,6 @@ public sealed partial class SettingsPane : UserControl
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
-        SidebarVersionValue.Text = "v" + LauncherBuildInfo.DisplayVersion;
     }
 
     public event EventHandler? Dismissed;
@@ -174,10 +176,56 @@ public sealed partial class SettingsPane : UserControl
         UpdateAccountDanmakuStyle();
     }
 
+    private readonly SolidColorBrush _backdropSpeedTint = new();
+    private readonly SolidColorBrush _detailSpeedTint = new();
+    private readonly SolidColorBrush _navigationSpeedTint = new();
+
+    /// <summary>
+    /// 「完整」把设置面板三层面板还原成毛玻璃；「极速」换成等效的半透明实色压暗。
+    /// 高对比度下毛玻璃本来就该退化成纯色，按完整档处理即可。
+    /// </summary>
+    private void ApplyMotionEffects(AppearanceMotionEffects effects, bool highContrast)
+    {
+        bool full = effects == AppearanceMotionEffects.Full || highContrast;
+        // 遮罩层保持半透明压暗（``背景继续保持半透明压暗``），只有抽屉本身要不透明。
+        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full, opaque: false);
+        ApplyPaneTint(DetailPane, DetailPaneAcrylic, _detailSpeedTint, full, opaque: true);
+        ApplyPaneTint(NavigationSurface, PaneAcrylic, _navigationSpeedTint, full, opaque: true);
+    }
+
+    private static void ApplyPaneTint(Grid surface, AcrylicBrush acrylic, SolidColorBrush tint, bool full, bool opaque)
+    {
+        if (full)
+        {
+            if (!ReferenceEquals(surface.Background, acrylic))
+                surface.Background = acrylic;
+            return;
+        }
+
+        tint.Color = opaque ? LauncherPalette.OpaqueSpeedTint(acrylic) : LauncherPalette.SpeedTint(acrylic);
+        if (!ReferenceEquals(surface.Background, tint))
+            surface.Background = tint;
+    }
+
+    private static void ApplyPaneTint(Border surface, AcrylicBrush acrylic, SolidColorBrush tint, bool full, bool opaque)
+    {
+        if (full)
+        {
+            if (!ReferenceEquals(surface.Background, acrylic))
+                surface.Background = acrylic;
+            return;
+        }
+
+        tint.Color = opaque ? LauncherPalette.OpaqueSpeedTint(acrylic) : LauncherPalette.SpeedTint(acrylic);
+        if (!ReferenceEquals(surface.Background, tint))
+            surface.Background = tint;
+    }
+
     internal void ApplyAppearance(LauncherAppearanceSettings settings, LauncherPalette palette, LauncherText text,
         bool highContrast, bool signedIn, LauncherDanmakuStyle? style)
     {
         _appearance = settings;
+        ApplyMotionEffects(settings.MotionEffects, highContrast);
         _highContrast = highContrast;
         _text = text.Get;
         _launcherText = text;
@@ -257,10 +305,9 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         ApplyRoundedSettings();
-        RepositoryManageControl.ApplyCornerStyle(true);
-        // 设置面板滑动时曾经叠着三层 Acrylic：整个遮罩、抽屉、详情页一起做位移，
-        // Win10 上每帧都要重算模糊，动画再短也会发涩。这里改成静态纯色，
-        // 只保留轻微的透明层次；不放大面积模糊，滑动交给合成器。
+        RepositoryManageControl.ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources());
+        // 设置面板三层：完整档保留毛玻璃（TintColor 跟随调色板），极速档换成等效半透明实色。
+        // 两种档位的着色值都从调色板算，切换档位只需要换画笔，不必重算颜色。
         Color backdropTint = highContrast
             ? palette.Background
             : WithAlpha(LauncherPalette.Mix(palette.Background, palette.Surface, 0.34), 210);
@@ -270,15 +317,14 @@ public sealed partial class SettingsPane : UserControl
         Color detailTint = highContrast
             ? palette.Background
             : WithAlpha(LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.25 : 0.65), 247);
-        BackdropAcrylic.Color = backdropTint;
-        PaneAcrylic.Color = paneTint;
-        DetailPaneAcrylic.Color = detailTint;
-        Backdrop.Background = BackdropAcrylic;
-        NavigationSurface.Background = highContrast ? Brush(palette.Surface) : PaneAcrylic;
-        DetailPane.Background = highContrast ? Brush(palette.Background) : DetailPaneAcrylic;
+        BackdropAcrylic.TintColor = backdropTint;
+        PaneAcrylic.TintColor = paneTint;
+        DetailPaneAcrylic.TintColor = detailTint;
+        ApplyMotionEffects(settings.MotionEffects, highContrast);
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
         DetailPane.BorderBrush = (Brush)Resources["LineBrush"];
         _focusFrost.UpdateTheme(palette, highContrast, _reduceMotion);
+        _focusFrost.SetMotionEffects(settings.MotionEffects);
         // 语言 / 调色板变化时文案必须重设，这里显式标记为已应用。
         SetCategoryText();
         UpdateAppearanceLabels();
@@ -466,12 +512,22 @@ public sealed partial class SettingsPane : UserControl
         _isClosing = false;
         _isOpen = true;
         _pageTransitioning = false;
-        string targetCategory = string.IsNullOrWhiteSpace(initialCategory) ? "general" : initialCategory;
-        _selectedIndex = Array.FindIndex(_categories, button => string.Equals(button.Tag as string, targetCategory, StringComparison.Ordinal));
-        if (_selectedIndex < 0)
+// 不指定分类时停在二级列表，不要直接钻进某一页：点「设置」应该先看到分类，
+        // 而不是一开门就站在「通用」的详情里。只有从具体入口（主题包、游戏目录等）
+        // 调进来时才带 initialCategory 直接跳页。
+        if (string.IsNullOrWhiteSpace(initialCategory))
+        {
             _selectedIndex = -1;
+        }
         else
-            _lastCategoryIndex = _selectedIndex;
+        {
+            _selectedIndex = Array.FindIndex(_categories,
+                button => string.Equals(button.Tag as string, initialCategory, StringComparison.Ordinal));
+            if (_selectedIndex < 0)
+                _selectedIndex = -1;
+            else
+                _lastCategoryIndex = _selectedIndex;
+        }
         // ── 第一段：只做零 IO、零重建的轻量赋值，让面板立刻可见并开始滑入。
         // 内容填充（分类页 Refresh、列表重建、响应式布局）放到第二段，否则用户
         // 点开设置后要等整棵内容填完才看到面板，表现为「点了没反应，1~2 秒后突然出现」。
@@ -623,12 +679,15 @@ public sealed partial class SettingsPane : UserControl
         ThemeColorLabel.Text = _text("appearanceAccountThemeColor");
         ThemeLabel.Text = _text("appearanceTheme");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
+        MotionEffectsLabel.Text = _text("appearanceMotionEffects");
+        MotionEffectsDescription.Text = _text("appearanceMotionEffectsDescription");
         MaterialLabel.Text = _text("appearanceMaterial");
         ScaleLabel.Text = _text("appearanceScale");
         WindowRatioLabel.Text = _text("appearanceWindowRatio");
         AutomationProperties.SetLabeledBy(ThemeColorComboBox, ThemeColorLabel);
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
+        AutomationProperties.SetLabeledBy(MotionEffectsComboBox, MotionEffectsLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
         AutomationProperties.SetLabeledBy(UiScaleModeComboBox, ScaleLabel);
         AutomationProperties.SetName(UiScaleNumberBox, _text("appearanceScalePercent"));
@@ -638,6 +697,7 @@ public sealed partial class SettingsPane : UserControl
         ApplyPersonalizationDescription();
         SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
+        SetItemText(MotionEffectsComboBox, ["appearanceMotionFull", "appearanceMotionSpeed"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
         ApplyThemePackLabels();
     }
@@ -729,6 +789,9 @@ public sealed partial class SettingsPane : UserControl
         WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle == AppearanceWindowStyle.Windows10 ? 0 : 1;
         ApplyThemeColorOptions();
         MaterialComboBox.SelectedIndex = _appearance.Material switch { AppearanceMaterial.Mica => 0, AppearanceMaterial.MicaAlt => 1, AppearanceMaterial.AcrylicThin => 2, AppearanceMaterial.AcrylicBase => 3, _ => 4 };
+        MotionEffectsComboBox.SelectedIndex = _appearance.MotionEffects == AppearanceMotionEffects.Speed ? 1 : 0;
+        // 极速档只是临时把「生效材质」压成纯色，用户选的那一项仍然记着；下拉因此只置灰、不改选值。
+        MaterialComboBox.IsEnabled = _appearance.MotionEffects == AppearanceMotionEffects.Full;
         WindowRatioComboBox.SelectedIndex = _appearance.WindowRatio == AppearanceAspectRatio.Ratio16x10 ? 1 : 0;
         SettingsRailToggle.IsOn = _appearance.EnableSettingsRail;
         var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
@@ -790,9 +853,11 @@ public sealed partial class SettingsPane : UserControl
     private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
     private void ApplyRoundedSettings()
     {
-        // The window style changes native chrome, not the shape of settings cards or controls.
-        var surface = new CornerRadius(10);
-        var control = new CornerRadius(6);
+        // 窗口风格选 Win10 时整窗直角：外壳已经把 ControlCornerRadius 写成 0，
+        // 这里沿用同一个判据，设置页的卡片 / 字段才不会和主界面两套观感。
+        bool rounded = LauncherDialogTheme.RoundedFromResources();
+        var surface = new CornerRadius(rounded ? 10 : 0);
+        var control = new CornerRadius(rounded ? 6 : 0);
         foreach (var button in _categories)
             button.CornerRadius = control;
         foreach (var field in _appearanceFields)
@@ -809,6 +874,14 @@ public sealed partial class SettingsPane : UserControl
             AccountPreferencesSaveButton.CornerRadius = PortCheckNowButton.CornerRadius = PortUpdateAllButton.CornerRadius = control;
         UpdateControl.ApplyCornerRadius(control);
         _focusFrost.SyncAllCornerRadii();
+
+        // 只在档位真的变了时记一行：没有截图能力时，这是设置页也跟着变直角的唯一凭据。
+        if (_roundedSettingsApplied != rounded)
+        {
+            _roundedSettingsApplied = rounded;
+            LauncherLog.Write("appearance", $"设置页{(rounded ? "圆角" : "直角")}：卡片 " +
+                $"{ThemePacksCard.CornerRadius.TopLeft:0} · 返回按钮 {BackButton.CornerRadius.TopLeft:0}");
+        }
     }
 
     private void SetScaleFieldVisibility(bool show)
@@ -1011,6 +1084,15 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_isOpen || _isClosing || _pageTransitioning)
             return;
+        // 二级页按返回先回一级分类列表，再按一次才退出设置；
+        // 以前是一步退到底，在二级页里想换分类必须整块重开。
+        if (_selectedIndex >= 0)
+        {
+            BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+            ShowCategoryList();
+            return;
+        }
+
         BackNavigationRequested?.Invoke(this, EventArgs.Empty);
         RequestDismiss();
     }
@@ -1094,6 +1176,24 @@ public sealed partial class SettingsPane : UserControl
             Storyboard.SetTargetProperty(animation, property);
             storyboard.Children.Add(animation);
         }
+    }
+
+    /// <summary>
+    /// 从二级页退回一级分类列表（不带动画，用于返回键的第一段）。
+    /// 与 <see cref="CompletePageTransition"/> 的收起分支保持同样的收尾动作，
+    /// 免得两条路径的焦点与选中态不一致。
+    /// </summary>
+    private void ShowCategoryList()
+    {
+        StopSliderRepeatSound();
+        _selectedIndex = -1;
+        CategoryHeading.Text = string.Empty;
+        AutomationProperties.SetName(BackButton, _text("close"));
+        UpdateCategoryContent();
+        UpdateSelectionVisuals();
+        UpdateResponsiveLayout();
+        if (_lastCategoryIndex >= 0 && _lastCategoryIndex < _categories.Length)
+            FocusControl(_categories[_lastCategoryIndex]);
     }
 
     private void CompletePageTransition(bool show)
@@ -1787,6 +1887,12 @@ public sealed partial class SettingsPane : UserControl
     }
     private void WindowStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(WindowStyleComboBox) is string tag && Enum.TryParse<AppearanceWindowStyle>(tag, true, out var value)) Commit(_appearance with { WindowStyle = value }); }
     private void MaterialComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(MaterialComboBox) is string tag && Enum.TryParse<AppearanceMaterial>(tag, true, out var value)) Commit(_appearance with { Material = value }); }
+    private void MotionEffectsComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_appearanceReady && GetTag(MotionEffectsComboBox) is string tag &&
+            Enum.TryParse<AppearanceMotionEffects>(tag, true, out var value))
+            Commit(_appearance with { MotionEffects = value });
+    }
     private void WindowRatioComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_appearanceReady && GetTag(WindowRatioComboBox) is string tag && Enum.TryParse<AppearanceAspectRatio>(tag, out var ratio))

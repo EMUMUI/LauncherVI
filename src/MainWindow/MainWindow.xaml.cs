@@ -625,8 +625,14 @@ public sealed partial class MainWindow : Window
                 return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
             return null;
         }
+        // 快捷栏关闭时，设置按钮占的就是最左那一格 —— 此时从「一键部署」往左应该先落在设置上，
+        // 再往左才到账号；直接跳到账号等于把设置那一格跳过去了。
         if (ReferenceEquals(source, LaunchButton) && direction == FocusNavigationDirection.Left)
+        {
+            if (!_appearance.EnableSettingsRail && SettingsButton.Visibility == Visibility.Visible)
+                return SettingsButton;
             return GreetingAvatarButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
+        }
         if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
             return SettingsButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
 

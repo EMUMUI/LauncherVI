@@ -45,7 +45,14 @@ internal static class LauncherPaths
     internal static string DashboardCacheFile => Path.Combine(CacheDir, "dashboard.json");
     internal static string DashboardMetaFile => Path.Combine(CacheDir, "dashboard.meta.json");
     internal static string RemoteAdaptersFile => Path.Combine(CacheDir, "adapters.remote.json");
+    /// <summary>本次会话（这次启动）的日志。启动时把上一次的这份折进历史。</summary>
     internal static string LogFile => Path.Combine(LogDir, "launcher.log");
+
+    /// <summary>
+    /// 历史日志：按会话分段追加，每段以「===== session 时间 =====」开头。
+    /// 文件名是用户要的 launcherlog_old.txt，别改 —— 群友按这个名字发文件。
+    /// </summary>
+    internal static string LogHistoryFile => Path.Combine(LogDir, "launcherlog_old.txt");
 
     private static string ResolveDefaultDataDir()
     {

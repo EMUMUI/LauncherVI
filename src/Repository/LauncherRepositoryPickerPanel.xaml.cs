@@ -115,7 +115,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private CornerRadius SheetCorner => RoundedCorners ? new CornerRadius(10) : new CornerRadius(0);
     private CornerRadius FieldCorner => RoundedCorners ? new CornerRadius(7) : new CornerRadius(0);
-    private CornerRadius RowCorner => RoundedCorners ? new CornerRadius(6) : new CornerRadius(0);
+    /// <summary>行容器的设计圆角；实际落值统一走 <see cref="LauncherCornerStyle"/>。</summary>
+    private const double RowDesignCornerRadius = 6;
     private CornerRadius ChipCorner => RoundedCorners ? new CornerRadius(4) : new CornerRadius(0);
     private CornerRadius FrameCorner => RoundedCorners ? new CornerRadius(6) : new CornerRadius(0);
 
@@ -978,7 +979,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (args.InRecycleQueue)
             return;
 
-        args.ItemContainer.CornerRadius = RowCorner;
+        // 列表容器是 ListView 动态生成的，主树遍历抓不到它，所以在这里按「设计原值 + 当前档位」落值：
+        // 选中/聚焦时的高亮走 ContentPresenter 的 TemplateBinding，写在容器上就够。
+        // 直接赋 RowCorner 会把 Win10 的 0 当成设计值记下来，切回 Win11 就再也回不去圆角。
+        LauncherCornerStyle.Apply(args.ItemContainer, Control.CornerRadiusProperty,
+            new CornerRadius(RowDesignCornerRadius));
         if (args.Item is LauncherRepositoryPickerItem item)
         {
             AutomationProperties.SetAutomationId(args.ItemContainer, item.AutomationId);

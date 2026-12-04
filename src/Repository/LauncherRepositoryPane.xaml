@@ -124,7 +124,7 @@
                         <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <Border Width="34" Height="34" CornerRadius="9" Background="{StaticResource RepositoryAccentSoftBrush}"
                                 VerticalAlignment="Top">
-                            <FontIcon x:Name="SavesIcon" Glyph="&#xE8D5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                            <FontIcon x:Name="SavesIcon" Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="17" Tag="KeepLegacyIconFont"
                                       Foreground="{StaticResource RepositoryAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="4">

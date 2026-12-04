@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Runtime.InteropServices;
+using LauncherVI.Engine;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -32,6 +33,7 @@ public sealed partial class MainWindow
     private ISystemBackdropControllerWithTargets? _backdropController;
     private SystemBackdropConfiguration? _backdropConfiguration;
     private AppearanceMaterial _appliedMaterial;
+    private AppearanceMotionEffects? _appliedMotionEffects;
     private bool _windowActive;
     private bool _highContrast;
 
@@ -46,6 +48,15 @@ public sealed partial class MainWindow
         PreferencesPane.AppearanceChanged += AppearanceChanged;
         _systemColors.ColorValuesChanged += SystemColorsChanged;
         ContentViewport.SizeChanged += AdaptiveViewportChanged;
+        // 圆角同步要补几次：构造期那一遍跑在首次布局之前，XAML 里的字面角这时候有的还没进
+        // 可视树；Root.Loaded 补一次，各覆盖层（设置页 / 画面参数 / 运行日志 / 仓库面板）
+        // 每次展开再补一次 —— UserControl 的模板要到那时才实例化，否则 Win10 档会留着圆角。
+        Root.Loaded += (_, _) => SyncCornerRadii(Root);
+        PreferencesPane.Opened += (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
+        PreferencesPane.Loaded += (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
+        ParamsFlyout.Loaded += (_, _) => SyncCornerRadiiAfterLayout(ParamsFlyout);
+        ConsolePane.Loaded += (_, _) => SyncCornerRadiiAfterLayout(ConsolePane);
+        RepositoryPickerPanel.Loaded += (_, _) => SyncCornerRadiiAfterLayout(RepositoryPickerPanel);
         Activated += (_, args) =>
         {
             _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
@@ -144,7 +155,7 @@ public sealed partial class MainWindow
         }
         Root.RequestedTheme = requestedTheme;
 
-        ApplyWindowMaterial(_highContrast ? AppearanceMaterial.Solid : _appearance.Material);
+        ApplyWindowMaterial(_highContrast ? AppearanceMaterial.Solid : _appearance.EffectiveMaterial);
         bool translucent = _backdropController is not null;
 
         SetBrush(Root.Resources, "SurfaceBrush", _palette.Surface);
@@ -189,6 +200,7 @@ public sealed partial class MainWindow
             _appearance = _appearance with { UiScale = _appearance.EffectiveScalePercent(ContentViewport.ActualWidth, ContentViewport.ActualHeight) };
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         PreferencesPane.ApplyAppearance(_appearance, _palette, _text, _highContrast, _account is not null, accountStyle);
+        ApplyMotionEffects();
         ApplyConsolePalette();
         ApplyParamsFlyoutPalette();
         ApplySettingsRail();
@@ -235,6 +247,29 @@ public sealed partial class MainWindow
             new SolidColorBrush(_palette.AccentSoft), new SolidColorBrush(_palette.AccentText),
             new SolidColorBrush(_palette.Background), _palette.IsDark, _highContrast);
         ParamsFlyout.SetReduceMotion(_reduceMotion);
+    }
+
+    /// <summary>
+    /// 「启动器动态效果」在窗口这一层的落点。
+    /// 完整：所有 in-app 面继续用 AcrylicBrush 毛玻璃，窗口材质按用户选的原样生效。
+    /// 极速：窗口材质已经由 <see cref="LauncherAppearanceSettings.EffectiveMaterial"/> 降级成纯色，
+    /// 这里再把日志页、参数浮层、按钮焦点霜化这类 in-app 毛玻璃一起换成等效的半透明实色 tint。
+    /// 切换立即生效：本方法只改笔刷引用，不重建控件，也不要求重启。
+    /// </summary>
+    private void ApplyMotionEffects()
+    {
+        var effects = _appearance.MotionEffects;
+        ConsolePane.SetMotionEffects(effects);
+        ParamsFlyout.SetMotionEffects(effects);
+        _mainFocusFrost.SetMotionEffects(effects);
+
+        if (_appliedMotionEffects == effects)
+            return;
+
+        _appliedMotionEffects = effects;
+        LauncherLog.Write("appearance", effects == AppearanceMotionEffects.Speed
+            ? "动态效果：极速（全部压暗，材质临时改为纯色）"
+            : "动态效果：完整（毛玻璃）");
     }
 
     private void ApplySystemAccentResources()
@@ -284,7 +319,12 @@ public sealed partial class MainWindow
         if (root is null)
             return;
         if (root is FontIcon icon)
-            icon.FontFamily = family;
+        {
+            // Tag="KeepLegacyIconFont" 的图标固定用 MDL2：同一个码位在 Fluent Icons 里
+            // 是实心字形，跟着窗口风格切换会变成实心，和设计稿对不上。
+            if (!string.Equals(icon.Tag as string, "KeepLegacyIconFont", StringComparison.Ordinal))
+                icon.FontFamily = family;
+        }
         int children = VisualTreeHelper.GetChildrenCount(root);
         for (int index = 0; index < children; index++)
             ApplyIconFontTo(VisualTreeHelper.GetChild(root, index), family);
@@ -299,28 +339,11 @@ public sealed partial class MainWindow
         // 图标字体跟着窗口风格走：Win11 用 Fluent 图标字体（带回退），Win10 上的
         // Fluent Icons 字体不一定存在，退回纯 MDL2，才不会出现方框或错位字形。
         ApplyWindowStyleIconFont(rounded);
-        var controlRadius = new CornerRadius(rounded ? 7 : 0);
-        var badgeRadius = new CornerRadius(rounded ? 4 : 0);
-        // Launcher controls and overlays keep their rounded design in either window chrome mode.
-        var resources = Application.Current.Resources;
-        resources["ControlCornerRadius"] = new CornerRadius(6);
-        resources["OverlayCornerRadius"] = new CornerRadius(10);
+        // 圆角同理：Win10 档整窗直角，Win11 档回到设计稿的圆角。资源级 + 代码级 + 元素级一起改，
+        // 原值登记在 MainWindow.CornerRadii.cs，切回 Win11 能逐元素还原。
+        ApplyCornerRadii(rounded);
 
-        foreach (var control in _spatialControls)
-        {
-            if (!ReferenceEquals(control, GreetingAvatarButton))
-                control.CornerRadius = controlRadius;
-        }
-        // The main dock uses the launcher’s own shape; the window preference still controls system chrome.
-        // 设置按钮不再画圆形底：它就是一个图标按钮，圆形遮罩会把齿轮裹成一颗胶囊。
-        SettingsButton.CornerRadius = new CornerRadius(7);
-        LaunchButton.CornerRadius = ForceStopButton.CornerRadius = new CornerRadius(14);
-        ParamsButton.CornerRadius = new CornerRadius(11);
-        RepositoryPicker.FocusTargetButton.CornerRadius = new CornerRadius(12);
-        RepositoryPickerPanel.ApplyCornerStyle(true);
-        _mainFocusFrost.SyncAllCornerRadii();
-        VersionBadge.CornerRadius = badgeRadius;
-
+        // 窗口外框的 DWM 圆角只跟系统版本有关，和界面直角是两件事，保持原样。
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
             int cornerPreference = rounded ? 2 : 1; // DWMWCP_ROUND / DWMWCP_DONOTROUND
@@ -455,8 +478,14 @@ public sealed partial class MainWindow
         // Operator-supplied media and OS contrast settings take precedence over the default artwork.
         bool showImage = !_highContrast && BackdropImage.Source is not null;
         BackdropLayer.Visibility = showImage ? Visibility.Visible : Visibility.Collapsed;
-        bool showArtwork = !_highContrast && !showImage && !hasColor && _appearance.Material == AppearanceMaterial.Solid;
+        // 极速档的材质生效值是纯色，背景也要跟着变成纯色：不铺渐变底图。
+        // 完整档保留原来的渐变熏陶底图（就是那层随主题色走的背景）。
+        bool speedEffects = _appearance.MotionEffects == AppearanceMotionEffects.Speed;
+        bool showArtwork = !speedEffects && !_highContrast && !showImage && !hasColor &&
+            _appearance.EffectiveMaterial == AppearanceMaterial.Solid;
         BrandArtwork.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
+        if (speedEffects)
+            Stage.Background = new SolidColorBrush(_palette.Background);
         if (showArtwork)
         {
             BrandArtwork.Background = VerticalGradient(

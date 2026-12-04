@@ -404,6 +404,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         _focusStops.Add(row.VersionBox);
         _focusStops.Add(row.BuildBox);
         _focusStops.Add(row.InstallButton);
+        // 仓库行是代码 new 的（卡片 6、图标框 5、品牌标签 3），建完按当前窗口风格落一次圆角。
+        LauncherCornerStyle.Sweep(row.Card);
         return row;
     }
 
@@ -885,6 +887,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
             };
             AutomationProperties.SetName(card, $"{displayTitle} · {metaText}");
             AutomationProperties.SetAutomationId(card, $"SaveSlot_{slot.Id}");
+            // 存档卡片是代码 new 的：建完按当前窗口风格落一次圆角（Win10 档直角）。
+            LauncherCornerStyle.Sweep(card);
             _saveRowStops.Add(card);
             SavesSlotsPanel.Children.Add(card);
         }

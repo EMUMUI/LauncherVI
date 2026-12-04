@@ -48,6 +48,10 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     private bool _isClosing;
     private bool _reduceMotion;
     private bool _loading = true;
+    private AppearanceMotionEffects _motionEffects = AppearanceMotionEffects.Full;
+    private bool _highContrast;
+    private SolidColorBrush? _backdropSpeedTint;
+    private SolidColorBrush? _paneSpeedTint;
     private int _animationGeneration;
     private Func<string, string> _text = key => key;
     private Control? _returnFocus;
@@ -151,6 +155,48 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         // 不查控件自己的 Resources，写在控件里完全不生效（主页启动按钮就是这种无效写法）。
         SetBrushColor("FpApplyHoverBrush", new SolidColorBrush(hoverColor));
         SetBrushColor("FpApplyPressedBrush", new SolidColorBrush(pressedColor));
+
+        _highContrast = highContrast;
+        ApplySurfaceEffects();
+    }
+
+    /// <summary>
+    /// 「启动器动态效果」的极速档：遮罩和参数面板改用等效半透明实色，不再留下任何
+    /// in-app 毛玻璃。高对比度路径本来就强制实色，档位只决定非高对比度时的笔刷。
+    /// </summary>
+    internal void SetMotionEffects(AppearanceMotionEffects effects)
+    {
+        _motionEffects = effects;
+        ApplySurfaceEffects();
+    }
+
+    private void ApplySurfaceEffects()
+    {
+        if (_highContrast)
+            return;
+
+        if (_motionEffects == AppearanceMotionEffects.Full)
+        {
+            if (!ReferenceEquals(Backdrop.Background, BackdropAcrylic))
+                Backdrop.Background = BackdropAcrylic;
+            if (!ReferenceEquals(PaneSurface.Background, PaneAcrylic))
+                PaneSurface.Background = PaneAcrylic;
+            return;
+        }
+
+        _backdropSpeedTint ??= new SolidColorBrush();
+        var backdropTint = LauncherPalette.SpeedTint(BackdropAcrylic);
+        if (_backdropSpeedTint.Color != backdropTint)
+            _backdropSpeedTint.Color = backdropTint;
+        if (!ReferenceEquals(Backdrop.Background, _backdropSpeedTint))
+            Backdrop.Background = _backdropSpeedTint;
+
+        _paneSpeedTint ??= new SolidColorBrush();
+        var paneTint = LauncherPalette.SpeedTint(PaneAcrylic);
+        if (_paneSpeedTint.Color != paneTint)
+            _paneSpeedTint.Color = paneTint;
+        if (!ReferenceEquals(PaneSurface.Background, _paneSpeedTint))
+            PaneSurface.Background = _paneSpeedTint;
     }
 
     /// <summary>把资源里的 SolidColorBrush 改成目标颜色（保持对象标识不变）。</summary>
