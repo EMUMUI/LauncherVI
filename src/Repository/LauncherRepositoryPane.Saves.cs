@@ -20,7 +20,8 @@ public sealed partial class LauncherRepositoryPane
     private string _selectedSaveId = string.Empty;
     private string _selectedSaveDir = string.Empty;
     private string _selectedSaveTitle = string.Empty;
-    private Border? _selectedSaveCard;
+    private Button? _selectedSaveCard;
+    private readonly List<Control> _saveRowStops = [];
 
     private void InitSavesActions()
     {
@@ -30,25 +31,26 @@ public sealed partial class LauncherRepositoryPane
         SavesBackupButton.Click += SavesBackup_Click;
         SavesRefreshButton.Click += SavesRefresh_Click;
         SavesBrowseButton.Click += SavesBrowseButton_Click;
-        SavesRevealButton.Click += SavesRevealButton_Click;
-        SavesSetActiveButton.Click += SavesSetActiveButton_Click;
-        SavesDeleteButton.Click += SavesDeleteButton_Click;
+        SaveRevealActionButton.Click += SaveRevealActionButton_Click;
+        SaveSetActiveActionButton.Click += SaveSetActiveActionButton_Click;
+        SaveDeleteActionButton.Click += SaveDeleteActionButton_Click;
     }
 
-    private void SavesRevealButton_Click(object sender, RoutedEventArgs args)
+    private void SaveRevealActionButton_Click(object sender, RoutedEventArgs args)
     {
         if (_selectedSaveDir.Length > 0)
             LauncherPaths.RevealInExplorer(_selectedSaveDir);
     }
 
-    private void SavesSetActiveButton_Click(object sender, RoutedEventArgs args)
+    private void SaveSetActiveActionButton_Click(object sender, RoutedEventArgs args)
     {
-        if (_selectedSaveId.Length == 0)
+        if (_selectedSaveId.Length == 0
+            || string.Equals(ActiveSlotForCurrentRepo(), _selectedSaveId, StringComparison.OrdinalIgnoreCase))
             return;
         MarkActiveSlot(_selectedSaveRoot, _selectedSaveId);
     }
 
-    private async void SavesDeleteButton_Click(object sender, RoutedEventArgs args)
+    private async void SaveDeleteActionButton_Click(object sender, RoutedEventArgs args)
     {
         if (_selectedSaveId.Length == 0)
             return;
@@ -58,7 +60,7 @@ public sealed partial class LauncherRepositoryPane
         ClearSaveSelection();
     }
 
-    private void SelectSave(string root, string id, string dir, string title, Border card)
+    private void SelectSave(string root, string id, string dir, string title, Button card)
     {
         if (_selectedSaveCard is not null)
         {
@@ -94,13 +96,10 @@ public sealed partial class LauncherRepositoryPane
     {
         bool has = _selectedSaveId.Length > 0;
         bool active = has && string.Equals(ActiveSlotForCurrentRepo(), _selectedSaveId, StringComparison.OrdinalIgnoreCase);
-        SavesRevealButton.IsEnabled = has;
-        SavesSetActiveButton.IsEnabled = has && !active;
-        SavesDeleteButton.IsEnabled = has;
-        SavesSetActiveButton.Content = Get(active ? "savesActiveAction" : "savesSetActiveAction");
-        AutomationProperties.SetName(SavesRevealButton, Get("savesRevealAction"));
-        AutomationProperties.SetName(SavesSetActiveButton, Get(active ? "savesActiveAction" : "savesSetActiveAction"));
-        AutomationProperties.SetName(SavesDeleteButton, Get("savesDeleteAction"));
+        SaveSetActiveActionButton.Content = Get(active ? "savesActiveAction" : "savesSetActiveAction");
+        AutomationProperties.SetName(SaveRevealActionButton, Get("savesRevealAction"));
+        AutomationProperties.SetName(SaveSetActiveActionButton, Get(active ? "savesActiveAction" : "savesSetActiveAction"));
+        AutomationProperties.SetName(SaveDeleteActionButton, Get("savesDeleteAction"));
     }
 
     private string SavesDirNow()

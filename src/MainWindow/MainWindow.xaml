@@ -289,7 +289,12 @@
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="SettingsButton" RenderTransformOrigin="0.5,0.5" Click="SettingsButton_Click">
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="21" />
+                        <FontIcon x:Name="SettingsGearIcon" Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="21"
+                                  RenderTransformOrigin="0.5,0.5">
+                            <FontIcon.RenderTransform>
+                                <RotateTransform x:Name="SettingsGearRotation" />
+                            </FontIcon.RenderTransform>
+                        </FontIcon>
                     </Button>
 
                     <!-- 画面参数入口：取代原来的「更多」按钮。箭头朝左指向启动按钮，

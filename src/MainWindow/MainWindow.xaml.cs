@@ -517,8 +517,28 @@ public sealed partial class MainWindow : Window
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
         RepositoryPickerPanel.Dismiss();
+        AnimateSettingsGear();
         SetMainInteractive(false);
         PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get);
+    }
+
+    private void AnimateSettingsGear()
+    {
+        if (_reduceMotion)
+            return;
+
+        SettingsGearRotation.Angle = 0;
+        var turn = new DoubleAnimation
+        {
+            To = 90,
+            Duration = TimeSpan.FromMilliseconds(360),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(turn, SettingsGearRotation);
+        Storyboard.SetTargetProperty(turn, "Angle");
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(turn);
+        storyboard.Begin();
     }
 
     private void SetMainInteractive(bool enabled)
