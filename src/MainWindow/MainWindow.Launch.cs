@@ -232,7 +232,10 @@ public sealed partial class MainWindow
     private string? SelectedRepository => RepositoryPicker.SelectedRepository;
 
     /// <summary>缓存目录里编译好的着色器属于哪个版本（空 = 还没编译过）。</summary>
-    private bool ShadersReady(string repo, string version) => LauncherRuntime.Settings.IsShaderCompiled(repo, version);
+    // 「已翻译」和「这个版本本来就没有预编译」都算可用：否则没有契约的仓库
+    // 会永远停在「编译着色器」，点了也只是跳过，进不去游戏。
+    private bool ShadersReady(string repo, string version) =>
+        LauncherRuntime.Settings.ShadersUsable(repo, version);
 
     /// <summary>端口管线目录里的三本台账：它们记录过程，不代表预热出了东西。</summary>
     private static readonly string[] PipelineLedgerFiles = ["slow-pipelines.txt", "warm-bad.txt", "warm-done.txt"];
@@ -774,6 +777,15 @@ public sealed partial class MainWindow
                 job.Log(version is null
                     ? $"仓库目录里还查不到 {repo} {installed.Version} 的契约，本次跳过着色器预热（下次启动会重试）"
                     : "该仓库这一个版本没有声明 shaderCache.precompile，本次跳过着色器预热（下次启动会重试）", "warn");
+                // 版本在目录里、但 supported=false 且没有预编译契约 —— 这是「这个仓库本来就不需要预热」，
+                // 不是临时故障（mandy 那种）。必须记下来，否则已编译标记永远写不进，
+                // 启动按钮就永远停在「编译着色器」，点了也只跳过，进不去游戏。
+                if (version is not null && !version.ShaderCache.Supported)
+                {
+                    settings.MarkPrecompileUnsupported(repo, installed.Version);
+                    LauncherRuntime.Save();
+                    job.Log($"该版本声明不支持着色器缓存，已记为「无需预热」，后续启动直接进游戏");
+                }
                 return true;
             }
 

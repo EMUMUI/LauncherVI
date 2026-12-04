@@ -109,6 +109,14 @@ internal sealed class PrecompileSettings
     /// 管线那一半（几万条）再也补不上。尝试次数一边允许补跑，一边挡住"每次启动都空跑一遍"。
     /// </summary>
     public Dictionary<string, string> PipelineWarm { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 这个版本没有预编译可做：仓库 → 版本。
+    /// 契约里 <c>shaderCache.supported=false</c> 且适配器也没声明 preload 时记一笔，
+    /// 免得「已编译」标记永远写不进去、启动按钮永远停在「编译着色器」。
+    /// 与 <see cref="Compiled"/> 分开：一个是"跑完了"，一个是"没得跑"。
+    /// </summary>
+    public Dictionary<string, string> Unsupported { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class BuildSettings
@@ -428,6 +436,31 @@ internal sealed class LauncherSettings
         && Precompile.Compiled.TryGetValue(repo, out string? marked)
         && marked.StartsWith(version + "|", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 这个版本压根没有预编译这回事（契约里 supported=false、适配器也没有）。
+    /// <para>
+    /// 必须单独记一笔：不记的话「已编译」标记永远写不进去，启动按钮就永远停在
+    /// 「编译着色器」，点了也只是跳过 —— 群友反馈的「卡在编译着色器进不去游戏」就是这个。
+    /// 和 <see cref="Compiled"/> 分开放，是因为语义不同：一个是"跑完了"，一个是"没得跑"。
+    /// </para>
+    /// </summary>
+    internal bool IsPrecompileUnsupported(string repo, string version) =>
+        repo.Length > 0 && version.Length > 0
+        && Precompile.Unsupported.TryGetValue(repo, out string? marked)
+        && string.Equals(marked, version, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>记下「这个版本没有预编译」，让启动判定不再卡在编译阶段。</summary>
+    internal void MarkPrecompileUnsupported(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return;
+        Precompile.Unsupported[repo] = version;
+    }
+
+    /// <summary>着色器可以直接用了：翻译完了，或者压根不需要。</summary>
+    internal bool ShadersUsable(string repo, string version) =>
+        IsShaderCompiled(repo, version) || IsPrecompileUnsupported(repo, version);
+
     /// <summary>预编译成功时打标，供启动按钮与后续启动判断。</summary>
     internal void MarkShaderCompiled(string repo, string version)
     {
@@ -444,10 +477,13 @@ internal sealed class LauncherSettings
         if (version.Length == 0)
         {
             Precompile.Compiled.Remove(repo);
+            // 版本未知时一并清掉「无需预热」：新版本可能就带上契约了。
+            Precompile.Unsupported.Remove(repo);
             return;
         }
         if (IsShaderCompiled(repo, version))
             Precompile.Compiled.Remove(repo);
+        Precompile.Unsupported.Remove(repo);
     }
 
     /// <summary>
