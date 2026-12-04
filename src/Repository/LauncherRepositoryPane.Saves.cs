@@ -16,6 +16,11 @@ namespace LauncherVI;
 public sealed partial class LauncherRepositoryPane
 {
     private bool _savesBusy;
+    private string _selectedSaveRoot = string.Empty;
+    private string _selectedSaveId = string.Empty;
+    private string _selectedSaveDir = string.Empty;
+    private string _selectedSaveTitle = string.Empty;
+    private Border? _selectedSaveCard;
 
     private void InitSavesActions()
     {
@@ -25,6 +30,77 @@ public sealed partial class LauncherRepositoryPane
         SavesBackupButton.Click += SavesBackup_Click;
         SavesRefreshButton.Click += SavesRefresh_Click;
         SavesBrowseButton.Click += SavesBrowseButton_Click;
+        SavesRevealButton.Click += SavesRevealButton_Click;
+        SavesSetActiveButton.Click += SavesSetActiveButton_Click;
+        SavesDeleteButton.Click += SavesDeleteButton_Click;
+    }
+
+    private void SavesRevealButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_selectedSaveDir.Length > 0)
+            LauncherPaths.RevealInExplorer(_selectedSaveDir);
+    }
+
+    private void SavesSetActiveButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_selectedSaveId.Length == 0)
+            return;
+        MarkActiveSlot(_selectedSaveRoot, _selectedSaveId);
+    }
+
+    private async void SavesDeleteButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_selectedSaveId.Length == 0)
+            return;
+        string root = _selectedSaveRoot;
+        string id = _selectedSaveId;
+        await DeleteSlotAsync(root, id);
+        ClearSaveSelection();
+    }
+
+    private void SelectSave(string root, string id, string dir, string title, Border card)
+    {
+        if (_selectedSaveCard is not null)
+        {
+            _selectedSaveCard.Background = _cardBrush;
+            _selectedSaveCard.BorderBrush = _lineBrush;
+        }
+        _selectedSaveRoot = root;
+        _selectedSaveId = id;
+        _selectedSaveDir = dir;
+        _selectedSaveTitle = title;
+        _selectedSaveCard = card;
+        card.Background = _accentSoftBrush;
+        card.BorderBrush = _accentBrush;
+        UpdateSaveSelectionActions();
+    }
+
+    private void ClearSaveSelection()
+    {
+        if (_selectedSaveCard is not null)
+        {
+            _selectedSaveCard.Background = _cardBrush;
+            _selectedSaveCard.BorderBrush = _lineBrush;
+        }
+        _selectedSaveRoot = string.Empty;
+        _selectedSaveId = string.Empty;
+        _selectedSaveDir = string.Empty;
+        _selectedSaveTitle = string.Empty;
+        _selectedSaveCard = null;
+        UpdateSaveSelectionActions();
+    }
+
+    private void UpdateSaveSelectionActions()
+    {
+        bool has = _selectedSaveId.Length > 0;
+        bool active = has && string.Equals(ActiveSlotForCurrentRepo(), _selectedSaveId, StringComparison.OrdinalIgnoreCase);
+        SavesRevealButton.IsEnabled = has;
+        SavesSetActiveButton.IsEnabled = has && !active;
+        SavesDeleteButton.IsEnabled = has;
+        SavesSetActiveButton.Content = Get(active ? "savesActiveAction" : "savesSetActiveAction");
+        AutomationProperties.SetName(SavesRevealButton, Get("savesRevealAction"));
+        AutomationProperties.SetName(SavesSetActiveButton, Get(active ? "savesActiveAction" : "savesSetActiveAction"));
+        AutomationProperties.SetName(SavesDeleteButton, Get("savesDeleteAction"));
     }
 
     private string SavesDirNow()
