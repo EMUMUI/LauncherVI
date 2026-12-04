@@ -54,11 +54,20 @@ internal sealed class LauncherThemeSoundPlayer : IDisposable
                 player.MediaEnded += (_, _) => Release(instance);
                 player.MediaFailed += (_, args) =>
                 {
+                    // 以前只写 Debug 输出，进程一关就没了 —— 用户报"没声音"时无从判断是
+                    // 文件坏了、解码失败还是没接线。写进启动器日志，能直接看到 MediaFailed。
+                    Engine.LauncherLog.Write("sound", $"播放失败 {Path.GetFileName(path)}：{args.ErrorMessage}");
                     Debug.WriteLine($"Theme UI sound could not play: {args.ErrorMessage}");
                     Release(instance);
                 };
+                // 「起播了但没声音」时，光看 played=true 分辨不出来：要知道 MediaOpened
+                // 有没有到、PlaybackState 是不是 Playing、时长是多少、音量是不是 1。
+                player.MediaOpened += (_, _) => Engine.LauncherLog.Write("sound",
+                    $"已打开 {Path.GetFileName(path)} 时长={player.PlaybackSession.NaturalDuration.TotalSeconds:0.00}s 音量={player.Volume}");
                 player.Source = source;
                 player.Play();
+                Engine.LauncherLog.Write("sound",
+                    $"已起播 {Path.GetFileName(path)} 状态={player.PlaybackSession.PlaybackState} 音量={player.Volume}");
             }
 
             return true;
