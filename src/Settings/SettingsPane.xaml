@@ -102,7 +102,7 @@
                 </Border.Background>
                 <Border.RenderTransform><TranslateTransform x:Name="PageTranslation" /></Border.RenderTransform>
                 <Grid>
-                    <Grid x:Name="ContentArea" Margin="64,30,64,30" MinWidth="0" MaxWidth="880" HorizontalAlignment="Center">
+                    <Grid x:Name="ContentArea" Margin="32,30,72,30" MinWidth="0" HorizontalAlignment="Stretch">
                         <Grid.Resources>
                             <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
                             <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />

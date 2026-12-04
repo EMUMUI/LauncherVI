@@ -951,14 +951,21 @@ public sealed partial class SettingsPane : UserControl
         // 宽屏时详情页不再一路铺到窗口右缘：给它一个上限，紧挨一级栏右侧显示，
         // 右边留出窗口底色。窄窗口仍然铺满，否则卡片会被挤成一列。
         double detailHostWidth = Math.Min(remaining, MaxDetailPaneWidth);
+        // 注意：XAML 里 DetailHost/DetailPane 是 Stretch，一旦给了 Width，
+        // Stretch + 固定宽度在 WinUI 里是按"居中"处理的 —— 看起来就是
+        // "在一级菜单剩下的空间里居中"，而不是贴着它。所以这里显式改成靠左。
+        DetailHost.HorizontalAlignment = HorizontalAlignment.Left;
+        DetailPane.HorizontalAlignment = HorizontalAlignment.Left;
         DetailHost.Width = detailHostWidth;
         DetailPane.Width = detailHostWidth;
         DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, detailHostWidth, Math.Max(0, ActualHeight));
         bool shortPane = ActualHeight is > 0 and < 445;
-        // 侧边留白跟着可用宽度走：窄的时候收一点（别把内容挤扁），宽的时候给足。
-        double sideMargin = detailHostWidth < 900 ? 32 : detailHostWidth < 1300 ? 56 : 72;
-        ContentArea.Margin = new Thickness(sideMargin, 30, sideMargin, 30);
-        double detailWidth = Math.Max(0, detailHostWidth - ContentArea.Margin.Left - ContentArea.Margin.Right);
+        // 左边小、右边大：详情页要贴着一级栏的右缘开始，而不是整体居中 ——
+        // 居中会让宽屏下左边凭空多出一块空白，看着像「页面还是窄」。
+        double leftMargin = detailHostWidth < 900 ? 24 : 32;
+        double rightMargin = detailHostWidth < 900 ? 32 : detailHostWidth < 1300 ? 56 : 72;
+        ContentArea.Margin = new Thickness(leftMargin, 30, rightMargin, 30);
+        double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin);
         bool stackCards = !navigationOnly && detailWidth < 450;
         PaneHeader.Margin = new Thickness(16, shortPane ? 8 : 11, 14, shortPane ? 4 : 6);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
@@ -2038,5 +2045,5 @@ public sealed partial class SettingsPane : UserControl
     /// 详情页宽度上限。超过这个宽度就"紧挨一级栏右侧显示"，右边留窗口底色 ——
     /// 卡片拉得太宽，一行文字会跑到很难扫读的长度。
     /// </summary>
-    private const double MaxDetailPaneWidth = 1120;
+    private const double MaxDetailPaneWidth = 1280;
 }
