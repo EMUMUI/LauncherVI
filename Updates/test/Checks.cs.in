@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
@@ -11,6 +12,7 @@ string root = Path.Combine(Path.GetFullPath(args.Single()), Guid.NewGuid().ToStr
 Directory.CreateDirectory(root);
 try
 {
+    if (OperatingSystem.IsWindows()) await CheckParentExitAsync();
     using RSA rsa = RSA.Create(2048);
     string publicKey = rsa.ExportSubjectPublicKeyInfoPem();
     byte[] zip = Archive("LauncherVI.exe");
@@ -97,6 +99,30 @@ UpdateRelease release = (await client.CheckAsync("0.1.1.0"))!;
     }
 }
 finally { Directory.Delete(root, recursive: true); }
+
+static async Task CheckParentExitAsync()
+{
+    string shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    using var child = Process.Start(new ProcessStartInfo(shell, "/d /q /c set /p ready=")
+    {
+        UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true
+    })!;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    try
+    {
+        using var lookup = Process.GetProcessById(child.Id);
+        long ticks = child.StartTime.ToUniversalTime().Ticks;
+        Assert(!await UpdateParentProcess.WaitForExitAsync(lookup, ticks + 1, shell, timeout.Token), "reject a different live process start time");
+        Assert(!await UpdateParentProcess.WaitForExitAsync(lookup, ticks, shell + ".other", timeout.Token), "reject a different live executable");
+        using var lateLookup = Process.GetProcessById(child.Id);
+        var waiting = UpdateParentProcess.WaitForExitAsync(lookup, ticks, shell, timeout.Token);
+        Assert(!waiting.IsCompleted, "wait for the matching live parent");
+        await child.StandardInput.WriteLineAsync("ready");
+        Assert(await waiting, "matching parent exited");
+        Assert(await UpdateParentProcess.WaitForExitAsync(lateLookup, ticks, shell, timeout.Token), "parent exited between lookup and inspection");
+    }
+    finally { child.StandardInput.Close(); }
+}
 
 static HttpResponseMessage Response(byte[] body) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
 static byte[] Archive(string name)
