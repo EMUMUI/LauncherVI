@@ -469,9 +469,9 @@ public sealed partial class MainWindow
                 await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
             }
 
-            // 端口首次启动可能缺可选文件（Darner 的 DLSS / FidelityFX）。它自己在终端里问，
-            // 启动器的子进程没有终端，所以改由启动器弹窗问，再跑端口自己的下载子命令。
-            if (!await RunExtrasAsync(job, installed, settings, repo, token).ConfigureAwait(true))
+            // 端口的可选文件（DLSS / FidelityFX 这类）在部署阶段就该装好了，这里是一次兜底：
+            // 已装好的端口不会再走部署分支，缺文件时仍然要有人补上。全程不弹窗。
+            if (!await EnsureExtrasAsync(job, installed, repo, token).ConfigureAwait(true))
             {
                 job.Finish(LauncherJobState.Cancelled);
                 SetLaunchHint(null);
@@ -682,6 +682,12 @@ public sealed partial class MainWindow
         var port = RegisterInstalledPort(adapter, repo, result.Build!);
         settings.ForgetShaderCompiled(repo);
         LauncherRuntime.Save();
+
+        // 组件（DLSS / FidelityFX 这类）在部署阶段就装好：用户可能只部署不启动，
+        // 而放在启动链路里"缺就弹窗问一次"正是要修掉的老毛病。装失败只记日志，不判部署失败 ——
+        // 端口本身已经装好了，缺厂商文件时它会退回自带的升采样。
+        if (!await EnsureExtrasAsync(job, port, repo, token).ConfigureAwait(true))
+            return null;
 
         // 装完就把选择对齐到实际这个版本，并落盘：否则下次打开仍然拿着旧版本名，
         // 按钮会一直显示「切换版本」。
@@ -958,33 +964,19 @@ public sealed partial class MainWindow
         return await RepositoryOptionDialog.ShowAsync(xamlRoot, repo, version, _text, optionsTheme).ConfigureAwait(true);
     }
 
-    // ---------------------------------------------------------------- 端口的可选文件（extras）
+    // ---------------------------------------------------------------- 端口的可选组件（extras）
 
-    /// <summary>用户在本次会话里对这个 optional 文件的选择（存进这个仓库的配置档）。</summary>
-    private static string ExtraStateKey(string id) => "extra." + id;
+    /// <summary>
+    /// 一条 extras 的结算状态键（存在这个仓库的配置档里）：<c>skip</c> / <c>done</c> /
+    /// <c>failed@&lt;秒&gt;</c>。语义全在 <see cref="RepositoryExtras"/> 里，这里只负责读写，
+    /// 不认任何具体 id。
+    /// </summary>
+    private static string ExtraStateKey(string id) => RepositoryExtras.StateKey(id);
 
-    private static bool IsExtraSkipped(LauncherSettings settings, string repo, string id) =>
+    private static string ExtraState(LauncherSettings settings, string repo, string id) =>
         settings.LaunchProfileFor(repo).TryGetValue(ExtraStateKey(id), out string? state)
-        && string.Equals(state, "skip", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsExtraMarkerPresent(string target, string marker)
-    {
-        if (marker.Length == 0 || target.Length == 0)
-            return false;
-        try
-        {
-            if (File.Exists(Path.Combine(target, marker)))
-                return true;
-            if (!Directory.Exists(target))
-                return false;
-            // Darner 等端口会把 Streamline 解压到 target/Streamline/bin/x64/<marker> 这类子目录里。
-            return Directory.EnumerateFiles(target, marker, SearchOption.AllDirectories).Any();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return false;
-        }
-    }
+            ? state ?? string.Empty
+            : string.Empty;
 
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state)
     {
@@ -996,22 +988,60 @@ public sealed partial class MainWindow
         LauncherRuntime.Save();
     }
 
+    /// <summary>日志里写清楚这条 extras 走哪条路装，省得用户以为又在让端口裸连。</summary>
+    private static string DescribeExtra(RepositoryExtra extra)
+    {
+        if (extra.Source is { IsUsable: true } source)
+        {
+            var urls = new List<string>();
+            if (source.Files.Count > 0)
+            {
+                foreach (RepositoryExtraFile file in source.Files)
+                    urls.Add(file.Url);
+            }
+            else
+            {
+                urls.Add(source.Url);
+            }
+            var shown = urls.Select(url => url.Length > 72 ? url[..72] + "…" : url);
+            return $"启动器下载（{string.Join("、", shown)}）";
+        }
+
+        return extra.Command.Count > 0
+            ? $"端口自己的下载命令 {string.Join(' ', extra.Command)}"
+            : "契约没有可用的安装方式";
+    }
+
     /// <summary>
-    /// 端口的 <c>extras[]</c>：首次启动缺文件时用自己的弹窗问，再跑端口自己的下载子命令。
-    /// 返回 false 表示用户取消或下载失败。
+    /// 端口的可选组件（<c>version.json</c> 的 <c>extras[]</c>）：部署完就装好，启动前再补一次。
+    /// <para>
+    /// 为什么不再弹窗问：以前每次启动发现缺文件就弹一次「要不要现在下载」，而端口自己的下载子命令
+    /// 自己联网、不认启动器的代理和镜像，网络差时永远下不完 —— 文件一直不在，于是每次启动都问一遍，
+    /// 用户看到的就是"点了下载，下次还问"。现在缺就自动装、装完记成已结算；
+    /// 只有用户明确点过「跳过」、或者契约声明该档位不用（<c>skipWhen</c>）才不装。
+    /// </para>
+    /// <para>
+    /// 装不上不拦启动：端口缺这些文件会退回自带的升采样，让用户连游戏都进不去更糟。
+    /// 但失败必须在日志和提示里说清楚，不能像以前那样悄悄留到下一次再问。
+    /// </para>
     /// </summary>
-    private async Task<bool> RunExtrasAsync(LauncherJob job, InstalledPort installed, LauncherSettings settings,
-        string repo, CancellationToken token)
+    private async Task<bool> EnsureExtrasAsync(LauncherJob job, InstalledPort installed, string repo,
+        CancellationToken token)
     {
         if (VersionFor(repo, installed.Version) is not { Extras.Count: > 0 } version)
             return true;
 
+        var settings = LauncherRuntime.Settings;
         var context = BuildContractContext(installed, version);
         var resolved = LauncherVersionContract.ResolveSettings(version, context);
-        bool loadingHidden = false;
+        var contractEnvironment = LauncherVersionContract.BuildLaunchEnvironment(version, context, resolved);
+        string exe = Path.Combine(installed.PortDir, installed.Exe);
 
         foreach (RepositoryExtra extra in version.Extras)
         {
+            token.ThrowIfCancellationRequested();
+
+            // 契约说这个档位用不着（dlss = off、fgType = off 之类），那就别下。
             if (extra.SettingKey.Length > 0
                 && resolved.TryGetValue(extra.SettingKey, out string? current)
                 && extra.SkipWhen.Any(skip => string.Equals(skip, current, StringComparison.OrdinalIgnoreCase)))
@@ -1019,149 +1049,72 @@ public sealed partial class MainWindow
 
             string target = LauncherVersionContract.Expand(extra.Target, context);
             if (target.Length == 0)
-                continue;
-            if (IsExtraMarkerPresent(target, extra.Marker))
-                continue;
-            if (IsExtraSkipped(settings, repo, extra.Id))
-                continue;
-
-            if (!loadingHidden)
             {
-                await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-                loadingHidden = true;
+                job.Log($"可选文件 {extra.Id}：契约的 target 展开为空（{extra.Target}），跳过", "warn");
+                continue;
             }
 
-            int choice = await AskExtraAsync(extra).ConfigureAwait(true);
-            if (choice == 0)
+            string state = ExtraState(settings, repo, extra.Id);
+            if (RepositoryExtras.MarkerPresent(target, extra.Marker))
+            {
+                // 文件已经在就算结算过；顺手补一条 done，下次连目录都不用扫。
+                // 记 debug 级：每次启动都写一行 info 太吵，但排查"到底检没检查"需要它。
+                job.Log($"可选文件 {extra.Id}：已就绪（{target} 里有 {extra.Marker}）", "debug");
+                if (!RepositoryExtras.IsSettledState(state, target))
+                    MarkExtraState(settings, repo, extra.Id, RepositoryExtras.DoneState);
+                continue;
+            }
+
+            if (RepositoryExtras.IsSkipState(state))
+            {
+                job.Log($"可选文件 {extra.Id}：之前选了跳过，不再自动安装" +
+                        $"（要装就把设置里的 {ExtraStateKey(extra.Id)} 删掉）");
+                continue;
+            }
+
+            if (RepositoryExtras.IsSettledState(state, target))
+                continue;
+
+            if (RepositoryExtras.InFailureBackoff(state))
+            {
+                job.Log($"可选文件 {extra.Id}：刚装过一次没成功（{state}），这次不再重试，下次启动会再试", "warn");
+                continue;
+            }
+
+            string caption = Localized(extra.Downloading, _text.Get("extraDownloading"));
+            StartStage(caption);
+            SetGameLaunchLoadingStatus(caption, null);
+            job.Log($"可选文件 {extra.Id}：{target} 里还没有 {extra.Marker}，开始安装 —— {DescribeExtra(extra)}");
+
+            var outcome = await RepositoryExtras.EnsureAsync(extra, target, exe, installed.PortDir,
+                contractEnvironment,
+                (line, level) => job.Log(line, level),
+                (text, percent) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_inlineLaunchLoading || _launchLoadingScreenOpen)
+                        SetGameLaunchLoadingStatus(text, percent);
+                }),
+                token).ConfigureAwait(true);
+
+            if (outcome.Ok)
+            {
+                MarkExtraState(settings, repo, extra.Id, RepositoryExtras.DoneState);
+                job.Log($"可选文件 {extra.Id}：装好了 —— {outcome.Message}");
+                continue;
+            }
+
+            if (token.IsCancellationRequested)
                 return false;
-            if (choice == 2)
-            {
-                MarkExtraState(settings, repo, extra.Id, "skip");
-                continue;
-            }
 
-            // 先切回加载态再跑下载子命令，让用户能实时看到下载文案、进度条和「强行停止」按钮。
-            if (loadingHidden)
-            {
-                await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
-                loadingHidden = false;
-            }
-
-            bool ok = await FetchExtraAsync(job, installed, version, extra, context, resolved, token).ConfigureAwait(true);
-            MarkExtraState(settings, repo, extra.Id, ok ? "done" : "failed");
-            if (!ok)
-            {
-                token.ThrowIfCancellationRequested();
-                await FailAsync(_text.Get("launchFailedTitle"), _text.Get("extraDownloadFailed")).ConfigureAwait(true);
-                return false;
-            }
+            // 失败要留痕：状态记成 failed@<时间>（30 分钟内不再重试），日志和提示都给一句话，
+            // 而不是像以前那样把"缺文件"原样留给下一次启动再问一遍。
+            MarkExtraState(settings, repo, extra.Id, RepositoryExtras.FailureState());
+            job.Log($"可选文件 {extra.Id}：安装失败 —— {outcome.Message}", "error");
+            SetLaunchHint(string.Format(CultureInfo.CurrentCulture, _text.Get("extraInstallFailedFormat"), extra.Id));
         }
 
-        if (loadingHidden)
-            await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
+        StopStage();
         return true;
-    }
-
-    /// <summary>0 = 取消启动，1 = 现在下载，2 = 跳过。</summary>
-    private async Task<int> AskExtraAsync(RepositoryExtra extra)
-    {
-        if (_closed || Root.XamlRoot is not { } xamlRoot)
-            return 2;
-
-        var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
-        var dialog = LauncherDialog.Create(xamlRoot, theme, Localized(extra.Titles, extra.Id),
-            LauncherDialog.Text(Localized(extra.Bodies, string.Empty), theme),
-            primaryButtonText: _text.Get("extraDownloadNow"),
-            secondaryButtonText: _text.Get("extraSkip"),
-            closeButtonText: _text.Get("launchProfileCancel"),
-            defaultButton: ContentDialogButton.Primary);
-
-        var result = await dialog.ShowAsync();
-        return result switch
-        {
-            ContentDialogResult.Primary => 1,
-            ContentDialogResult.Secondary => 2,
-            _ => 0,
-        };
-    }
-
-    /// <summary>跑端口自己的下载子命令（例如 <c>get-dlss</c>），传入契约环境变量并同步显示进度与日志。</summary>
-    private async Task<bool> FetchExtraAsync(LauncherJob job, InstalledPort installed, RepositoryVersion version,
-        RepositoryExtra extra, VersionContractContext context, IReadOnlyDictionary<string, string> resolved,
-        CancellationToken token)
-    {
-        string exe = Path.Combine(installed.PortDir, installed.Exe);
-        if (!File.Exists(exe))
-            return false;
-
-        string baseCaption = Localized(extra.Downloading, _text.Get("extraDownloading"));
-        StartStage(baseCaption);
-        SetGameLaunchLoadingStatus(baseCaption, null);
-        job.Log($"下载可选文件：{extra.Id}（{string.Join(' ', extra.Command)}）");
-
-        var env = LauncherVersionContract.BuildLaunchEnvironment(version, context, resolved);
-        Process? process = null;
-        try
-        {
-            process = LauncherExe.StartTracked(exe, extra.Command, installed.PortDir, env, line =>
-            {
-                job.Log(line);
-                ApplyExtraProgressLine(line, baseCaption);
-            }, LauncherRuntime.Settings.Ui.LogMode);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromMinutes(20));
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(true);
-            // 端口自己的下载子命令失败时，它只打自己的输出；把退出码也记下来，免得全靠猜。
-            job.Log(process.ExitCode == 0
-                ? $"可选文件 {extra.Id} 下载完成"
-                : $"可选文件 {extra.Id} 下载失败（退出码 {process.ExitCode}）", process.ExitCode == 0 ? "info" : "error");
-            return process.ExitCode == 0;
-        }
-        catch (OperationCanceledException)
-        {
-            if (process is { HasExited: false })
-                LauncherJob.KillTree(process);
-            return false;
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException
-                                          or System.ComponentModel.Win32Exception)
-        {
-            job.Log(error.Message, "error");
-            return false;
-        }
-        finally
-        {
-            process?.Dispose();
-        }
-    }
-
-    private void ApplyExtraProgressLine(string line, string baseCaption)
-    {
-        if (string.IsNullOrWhiteSpace(line))
-            return;
-
-        var parsed = LauncherPrecompile.ParseProgress(line);
-        if (parsed is { } progress)
-        {
-            double percent = Math.Clamp(progress.Percent, 0, 100);
-            string caption = $"{baseCaption} ({percent:0}%)";
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_inlineLaunchLoading || _launchLoadingScreenOpen)
-                    SetGameLaunchLoadingStatus(caption, percent);
-            });
-            return;
-        }
-
-        string trimmed = line.Trim();
-        if (trimmed.Length > 60)
-            trimmed = trimmed[..60] + "…";
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_inlineLaunchLoading || _launchLoadingScreenOpen)
-                UpdateStageCaption($"{baseCaption} · {trimmed}");
-        });
     }
 
     /// <summary>四语文案：按当前语言，退回简中，再退回给定兜底。</summary>
