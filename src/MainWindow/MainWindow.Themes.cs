@@ -798,10 +798,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，重建 launcher 渲染器（{reason}）");
-        // 复用启动那条渲染器路径（assets/themeplayer 的 mode=launcher），不再另写一套。
-        // 但不能 await：PlayStartupThemeIntroAsync 要等整段开场播完，等下去下一次切换会被堵在这里。
-        _ = PlayLauncherRendererAsync();
+        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，换掉 launcher 渲染器但不重播开场");
+        // 这里以前是复用启动那条路径（PlayStartupThemeIntroAsync）重建，结果每换一次主题包
+        // 就把整段开场动画又放一遍 —— 用户看到的就是「退出设置时突然开始播启动动画」。
+        // 换包只需要换背景：静态底（主题色/底图）由 ApplyAppearance 立刻换好，
+        // 动画那一层等下次启动自然播。所以这里只保留「收掉旧渲染器」这一步。
+        _launcherRendererDeferred = false;
     }
 
     private async Task PlayLauncherRendererAsync()
