@@ -55,7 +55,6 @@ public sealed partial class LaunchParamsPane : UserControl
         ExtraArgsHint.Text = _loc("launchParamsArgsHint");
         PreviewTitle.Text = _loc("launchParamsPreviewTitle");
         AddSetButton.Content = _loc("launchParamsAddSet");
-        ApplySilentLocalization();
         ApplySeriesSRetryLocalization();
         FillSelectors();
         Refresh();
@@ -84,14 +83,12 @@ public sealed partial class LaunchParamsPane : UserControl
         ((SolidColorBrush)Resources["PaneMutedBrush"]).Color = ((SolidColorBrush)muted).Color;
         ((SolidColorBrush)Resources["PaneAccentBrush"]).Color = ((SolidColorBrush)accent).Color;
         ((SolidColorBrush)Resources["PaneAccentSoftBrush"]).Color = ((SolidColorBrush)accentSoft).Color;
-        ((SolidColorBrush)Resources["PaneBadgeBrush"]).Color = ((SolidColorBrush)accentSoft).Color;
     }
 
     internal Control[] FocusStops()
     {
         Control[] stops = [RepositoryOptionsButton, ResSelector, DlssSelector, FramegenSelector, FpsBox,
             SeriesSToggle, SeriesSRetryToggle,
-            SilentToggle, SilentDetectButton, SilentPickButton, SilentResetButton,
             NewSetName, NewSetValue, AddSetButton, ExtraArgsBox];
         return stops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible).ToArray();
     }
@@ -110,7 +107,6 @@ public sealed partial class LaunchParamsPane : UserControl
         ExtraArgsBox.Text = string.Join(Environment.NewLine, parameters.ExtraArgs);
         _loading = false;
         RebuildSets();
-        RefreshSilent();
         SyncSeriesSRetry();
         UpdatePreview();
     }
