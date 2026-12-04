@@ -14,19 +14,20 @@
         <SolidColorBrush x:Key="RepositoryAccentSoftBrush" Color="Transparent" />
         <SolidColorBrush x:Key="RepositoryOnAccentSoftBrush" Color="Transparent" />
         <Style x:Key="RepositoryCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="13,11" />
+            <Setter Property="Padding" Value="14,12" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BorderBrush" Value="{StaticResource RepositoryLineBrush}" />
             <Setter Property="Background" Value="{StaticResource RepositoryCardBrush}" />
-            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="CornerRadius" Value="10" />
         </Style>
         <Style x:Key="SavesActionButtonStyle" TargetType="Button">
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="8,4" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="Background" Value="{StaticResource RepositoryAccentSoftBrush}" />
             <Setter Property="Foreground" Value="{StaticResource RepositoryOnAccentSoftBrush}" />
         </Style>
@@ -49,7 +50,7 @@
                     <Border.RenderTransform><TranslateTransform x:Name="DemoBannerMotion" /></Border.RenderTransform>
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="22" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <FontIcon x:Name="DemoBannerIcon" Glyph="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                        <FontIcon x:Name="DemoBannerIcon" Glyph="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="16"
                                   Foreground="{StaticResource RepositoryOnAccentSoftBrush}" VerticalAlignment="Top" />
                         <StackPanel Grid.Column="1" Spacing="2">
                             <TextBlock x:Name="DemoBannerTitle" FontSize="12" FontWeight="SemiBold"
@@ -80,7 +81,7 @@
                                 Background="Transparent" BorderBrush="{StaticResource RepositoryLineBrush}" BorderThickness="1"
                                 CornerRadius="5" Click="DemoCancelButton_Click" AutomationProperties.AutomationId="StopRepositoryDemo">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" />
+                                <FontIcon Glyph="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="11" />
                                 <TextBlock x:Name="DemoCancelText" FontSize="11" />
                             </StackPanel>
                         </Button>
@@ -119,61 +120,81 @@
                 </StackPanel>
                 <Border x:Name="SavesStatusCard" Style="{StaticResource RepositoryCardStyle}">
                     <Border.RenderTransform><TranslateTransform x:Name="SavesStatusMotion" /></Border.RenderTransform>
-                    <Grid ColumnSpacing="11">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <FontIcon x:Name="SavesIcon" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17"
-                                  Foreground="{StaticResource RepositoryAccentBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="34" Height="34" CornerRadius="9" Background="{StaticResource RepositoryAccentSoftBrush}"
+                                VerticalAlignment="Top">
+                            <FontIcon x:Name="SavesIcon" Glyph="&#xE8D5;" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                                      Foreground="{StaticResource RepositoryAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock x:Name="SavesUnavailableTitle" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{StaticResource RepositoryTextBrush}" TextWrapping="Wrap" />
                             <TextBlock x:Name="SavesUnavailableBody" FontSize="11" Foreground="{StaticResource RepositoryMutedBrush}"
                                        TextWrapping="Wrap" />
-                            <Grid ColumnSpacing="8" RowSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Button x:Name="SavesBrowseButton" Grid.Row="0" Grid.Column="0"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesBrowseButton" />
-                                <Button x:Name="SavesBackupButton" Grid.Row="0" Grid.Column="1"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesBackupButton" />
-                                <Button x:Name="SavesRefreshButton" Grid.Row="0" Grid.Column="2"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesRefreshButton" />
-                                <Button x:Name="SavesImportButton" Grid.Row="1" Grid.Column="0"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesImportButton" />
-                                <Button x:Name="SavesExportButton" Grid.Row="1" Grid.Column="1"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesExportButton" />
-                                <Button x:Name="SavesRestoreButton" Grid.Row="1" Grid.Column="2"
-                                        Style="{StaticResource SavesActionButtonStyle}"
-                                        AutomationProperties.AutomationId="SavesRestoreButton" />
-                            </Grid>
                             <TextBlock x:Name="SavesActionNoticeText" FontSize="11" Foreground="{StaticResource RepositoryOnAccentSoftBrush}"
-                                       TextWrapping="Wrap" Visibility="Collapsed" Opacity="0">
+                                       TextWrapping="Wrap" Visibility="Collapsed" Opacity="0" Margin="0,2,0,0">
                                 <TextBlock.RenderTransform><TranslateTransform x:Name="SavesActionNoticeMotion" /></TextBlock.RenderTransform>
                             </TextBlock>
                         </StackPanel>
                     </Grid>
                 </Border>
-                <StackPanel x:Name="SavesSlotsPanel" Spacing="7" />
-                <Border x:Name="SavesEmptyCard" Padding="15,13" Background="{StaticResource RepositoryCardBrush}"
-                        BorderBrush="{StaticResource RepositoryLineBrush}" BorderThickness="1" CornerRadius="7">
+                <StackPanel x:Name="SavesSlotsPanel" Spacing="8" XYFocusKeyboardNavigation="Enabled" />
+                <Border x:Name="SavesEmptyCard" Padding="18,16" Background="{StaticResource RepositoryCardBrush}"
+                        BorderBrush="{StaticResource RepositoryLineBrush}" BorderThickness="1" CornerRadius="10">
                     <StackPanel Spacing="5">
-                        <TextBlock x:Name="SavesEmptyTitle" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="SavesEmptyTitle" FontSize="13" FontWeight="SemiBold"
                                    Foreground="{StaticResource RepositoryMutedBrush}" TextWrapping="Wrap" />
                         <TextBlock x:Name="SavesEmptyBody" FontSize="11" Foreground="{StaticResource RepositoryMutedBrush}"
                                    TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
+                <StackPanel x:Name="SavesActionBar" Spacing="8">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="SavesRevealButton" Grid.Column="0" IsEnabled="False"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesRevealButton" />
+                        <Button x:Name="SavesSetActiveButton" Grid.Column="1" IsEnabled="False"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesSetActiveButton" />
+                        <Button x:Name="SavesDeleteButton" Grid.Column="2" IsEnabled="False"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesDeleteButton" />
+                    </Grid>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="SavesBrowseButton" Grid.Column="0"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesBrowseButton" />
+                        <Button x:Name="SavesBackupButton" Grid.Column="1"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesBackupButton" />
+                        <Button x:Name="SavesRestoreButton" Grid.Column="2"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesRestoreButton" />
+                        <Button x:Name="SavesImportButton" Grid.Column="3"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesImportButton" />
+                        <Button x:Name="SavesExportButton" Grid.Column="4"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesExportButton" />
+                        <Button x:Name="SavesRefreshButton" Grid.Column="5"
+                                Style="{StaticResource SavesActionButtonStyle}"
+                                AutomationProperties.AutomationId="SavesRefreshButton" />
+                    </Grid>
+                </StackPanel>
             </StackPanel>
         </Grid>
     </ScrollViewer>
