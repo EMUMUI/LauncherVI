@@ -948,11 +948,17 @@ public sealed partial class SettingsPane : UserControl
         PaneSurface.Width = navigationWidth;
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -navigationWidth, 0);
         DetailHost.Margin = new Thickness(navigationWidth, 0, 0, 0);
-        DetailHost.Width = remaining;
-        DetailPane.Width = remaining;
-        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, remaining, Math.Max(0, ActualHeight));
+        // 宽屏时详情页不再一路铺到窗口右缘：给它一个上限，紧挨一级栏右侧显示，
+        // 右边留出窗口底色。窄窗口仍然铺满，否则卡片会被挤成一列。
+        double detailHostWidth = Math.Min(remaining, MaxDetailPaneWidth);
+        DetailHost.Width = detailHostWidth;
+        DetailPane.Width = detailHostWidth;
+        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, detailHostWidth, Math.Max(0, ActualHeight));
         bool shortPane = ActualHeight is > 0 and < 445;
-        double detailWidth = Math.Max(0, remaining - ContentArea.Margin.Left - ContentArea.Margin.Right);
+        // 侧边留白跟着可用宽度走：窄的时候收一点（别把内容挤扁），宽的时候给足。
+        double sideMargin = detailHostWidth < 900 ? 32 : detailHostWidth < 1300 ? 56 : 72;
+        ContentArea.Margin = new Thickness(sideMargin, 30, sideMargin, 30);
+        double detailWidth = Math.Max(0, detailHostWidth - ContentArea.Margin.Left - ContentArea.Margin.Right);
         bool stackCards = !navigationOnly && detailWidth < 450;
         PaneHeader.Margin = new Thickness(16, shortPane ? 8 : 11, 14, shortPane ? 4 : 6);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
@@ -2027,4 +2033,10 @@ public sealed partial class SettingsPane : UserControl
     private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : NavigationPaneWidth;
     private double DetailWidth => DetailPane.Width > 0 ? DetailPane.Width : 680;
     private const double NavigationPaneWidth = 264;
+
+    /// <summary>
+    /// 详情页宽度上限。超过这个宽度就"紧挨一级栏右侧显示"，右边留窗口底色 ——
+    /// 卡片拉得太宽，一行文字会跑到很难扫读的长度。
+    /// </summary>
+    private const double MaxDetailPaneWidth = 1120;
 }
