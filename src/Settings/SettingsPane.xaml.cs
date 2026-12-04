@@ -1047,6 +1047,8 @@ public sealed partial class SettingsPane : UserControl
                 ? RepositorySettingsControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, RepositoryButton)
                     ? RepositoryManageControl.FocusStops().FirstOrDefault() ?? BackButton
+                : index == Array.IndexOf(_categories, PrecompileButton)
+                    ? PrecompileControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, UpdatesButton) ? UpdateControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, GeneralButton) ? GeneralSettingsFocusStops().FirstOrDefault() ?? BackButton
                 : BackButton;
@@ -1866,6 +1868,8 @@ public sealed partial class SettingsPane : UserControl
             stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, RepositoryButton))
             stops.AddRange(RepositoryManageControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, PrecompileButton))
+            stops.AddRange(PrecompileControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
             stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, ConnectionButton))
