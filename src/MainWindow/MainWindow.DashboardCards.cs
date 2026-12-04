@@ -136,7 +136,9 @@ public sealed partial class MainWindow
     private void UpdateDashboardCards(LauncherDashboardCardOptions options)
     {
         _dashboardCardOptions = options;
-        if (options.AnyEnabled)
+        // A plugin that draws the home surface replaces these cards; two renderers of the
+        // same data would stack on each other.
+        if (options.AnyEnabled && _pluginSurfaceElement is null)
         {
             DashboardCardsHost.Visibility = Visibility.Visible;
             DashboardCardsHost.IsHitTestVisible = true;

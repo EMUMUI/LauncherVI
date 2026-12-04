@@ -45,3 +45,11 @@ themepack/
 # Local scratch (dotnet CLI home, ad-hoc probes)
 .tmp/
 
+
+# Plugin deploys must never carry WinUI: the host loads it once and shares it.
+# A plugin with its own copy would produce a second set of FrameworkElement types.
+plugins/**/runtimes/
+plugins/**/Microsoft.Web.WebView2.*
+plugins/**/Microsoft.Windows.SDK.NET.dll
+plugins/**/WinRT.Runtime.dll
+plugins/**/*.pri

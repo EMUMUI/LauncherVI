@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         ParamsFlyout.ParamsChanged += (_, _) => UpdateLaunchHint();
         InitializeUpdateSupport();
         InitializePortUpdates();
+        InitializeHomeCanvas();
         StartIconPrefetch();
         _greetingTimer = DispatcherQueue.CreateTimer();
         _greetingTimer.Interval = TimeSpan.FromSeconds(30);

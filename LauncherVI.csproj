@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <UseWinUI>true</UseWinUI>
-    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**;bootstrap/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;themepack/**;InfoHost/**;Updates/**;tests/**;bootstrap/**;LauncherVI.PluginApi/**;plugins/**</DefaultItemExcludes>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
@@ -36,6 +36,11 @@
     <Page Remove="InfoHost/**/*.xaml" />
     <None Update="assets/launcher-vi.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="assets/themeplayer/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Plugins are folder-droppable: whatever sits in plugins/ ships next to the exe.
+         Source folders and build leftovers are not part of a deployed plugin. -->
+    <None Include="plugins/**/*"
+          Exclude="plugins/**/src/**;plugins/**/bin/**;plugins/**/obj/**;plugins/**/runtimes/**;plugins/**/*.pri;plugins/**/Microsoft.Web.WebView2.*;plugins/**/Microsoft.Windows.SDK.NET.dll;plugins/**/WinRT.Runtime.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!--
       The JSON payloads are embedded gzip-compressed. Shipping them as plain text
       made the assembly look like a script dropper to static heuristic scanners
@@ -53,6 +58,8 @@
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
+    <!-- The plugin contract. Plugins compile against this assembly only, never the launcher. -->
+    <ProjectReference Include="LauncherVI.PluginApi/LauncherVI.PluginApi.csproj" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0" PrivateAssets="all" />
     <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
