@@ -295,20 +295,20 @@ internal static class LauncherPaths
             string current = stack.Pop();
             try
             {
-                foreach (string file in Directory.EnumerateFiles(current))
+                var info = new DirectoryInfo(current);
+                foreach (var file in info.EnumerateFiles())
                 {
                     seen += 1;
                     if (seen >= maxEntries)
                         break;
-                    try { total += new FileInfo(file).Length; }
+                    try { total += file.Length; }
                     catch (IOException) { }
                 }
-                foreach (string child in Directory.EnumerateDirectories(current))
+                foreach (var child in info.EnumerateDirectories())
                 {
-                    var info = new DirectoryInfo(child);
-                    if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    if (child.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;
-                    stack.Push(child);
+                    stack.Push(child.FullName);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
