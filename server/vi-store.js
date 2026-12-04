@@ -8,6 +8,12 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = ['zh-CN', 'zh-Hant', 'en', 'ja'];
 const MAX_NOTES = 100;
 const clone = value => JSON.parse(JSON.stringify(value));
+function requireNotesEtag(notes, expected) {
+  if (expected === makeEtag(notes)) return;
+  const error = new Error('The release notes changed since they were read.');
+  error.code = 'etag_mismatch';
+  throw error;
+}
 function validNote(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).sort().join(',') !== 'id,text,version') throw new Error('note_fields');
@@ -17,7 +23,7 @@ function validNote(input) {
     || Object.keys(input.text).sort().join(',') !== [...LANGS].sort().join(',')) throw new Error('invalid_note');
   for (const lang of LANGS) {
     const value = input.text[lang];
-    if (typeof value !== 'string' || !value.trim() || value.length > 4000 || /[\u0000-\u001f\u007f]/u.test(value)) throw new Error('invalid_note');
+    if (typeof value !== 'string' || !value.trim() || value.length > 4000 || /[\u0000-\u0009\u000b-\u000c\u000e-\u001f\u007f]/u.test(value)) throw new Error('invalid_note');
   }
   return { id: input.id, version: input.version, text: Object.fromEntries(LANGS.map(lang => [lang, input.text[lang].trim()])) };
 }
@@ -88,7 +94,7 @@ class ConsoleStore {
   }
   async draft(actor, input, etag) {
     return this.mutate(actor, `note:draft:${input?.id || 'invalid'}`, data => {
-      if (etag !== makeEtag(data.notes)) throw Error('etag_mismatch');
+      requireNotesEtag(data.notes, etag);
       const note = validNote(input);
       const index = data.notes.findIndex(item => item.id === note.id);
       if (index < 0 && data.notes.length >= MAX_NOTES) throw Error('notes_limit');
@@ -99,7 +105,7 @@ class ConsoleStore {
   }
   async publish(actor, id, etag) {
     return this.mutate(actor, `note:publish:${id}`, data => {
-      if (etag !== makeEtag(data.notes)) throw Error('etag_mismatch');
+      requireNotesEtag(data.notes, etag);
       const note = data.notes.find(item => item.id === id && item.status === 'draft');
       if (!note) throw Error('not_found');
       note.status = 'published'; note.publishedAt = new Date().toISOString();

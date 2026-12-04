@@ -15,6 +15,8 @@ const SESSION_LIMIT = 64;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_FAILURE_LIMIT = 8;
 const MAX_LOGIN_BYTES = 4096;
+// Four translations of 4000 UTF-16 code units plus JSON encoding and metadata.
+const MAX_NOTE_BYTES = 128 * 1024;
 const LOOPBACK_NAMES = ['localhost', '127.0.0.1', '[::1]'];
 const MIME_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -304,7 +306,7 @@ async function createLauncherServer(options = {}) {
       }
       if (action === 'notes' && request.method === 'GET') return sendJson(response,request,200,{version:1,notes:viStore.snapshotNotes()},{ ETag:viStore.etagNotes() });
       if (action === 'notes' && request.method === 'PUT') {
-        const match=etagRequired(); const body=await readJsonBody(request,32768);
+        const match=etagRequired(); const body=await readJsonBody(request,MAX_NOTE_BYTES);
         try { await viStore.draft(principal.id,body,match); return sendJson(response,request,200,{version:1,notes:viStore.snapshotNotes()},{ETag:viStore.etagNotes()}); } catch(error) { fail(error); }
       }
       if (!isAgent && action.startsWith('notes/') && action.endsWith('/publish') && request.method === 'POST') {
