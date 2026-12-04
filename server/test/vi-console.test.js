@@ -29,6 +29,50 @@ async function login(s) {
   assert.equal(response.status, 200);
   return response.headers.get('set-cookie').split(';', 1)[0];
 }
+test('release note editor values survive saving and publishing', async t => {
+  const s = await start(t);
+  const owner = { Cookie: await login(s) };
+  const route = '/api/launcher/admin/vi/notes';
+  for (const [id, value] of [
+    ['paragraphs', '第一段\n\n第二段'],
+    ['full-length', '界'.repeat(4000)],
+  ]) {
+    await t.test(id, async () => {
+      const initial = await s.request(route, { headers: owner });
+      const text = Object.fromEntries(['zh-CN', 'zh-Hant', 'en', 'ja'].map(lang => [lang, value]));
+      const saved = await s.request(route, {
+        method: 'PUT', headers: { ...owner, 'If-Match': initial.headers.get('etag') },
+        body: JSON.stringify({ id, version: '0.1.2-alpha.4', text }),
+      });
+      assert.equal(saved.status, 200);
+      const published = await s.request(`${route}/${id}/publish`, {
+        method: 'POST', headers: { ...owner, 'If-Match': saved.headers.get('etag') },
+      });
+      assert.equal(published.status, 200);
+      const feed = await (await s.request('/api/launcher/notes')).json();
+      assert.deepEqual(feed.notes.find(note => note.id === id).text, text);
+    });
+  }
+});
+
+test('stale release note edits and publishes return a conflict', async t => {
+  const s = await start(t);
+  const owner = { Cookie: await login(s) };
+  const route = '/api/launcher/admin/vi/notes';
+  const initial = await s.request(route, { headers: owner });
+  const headers = { ...owner, 'If-Match': initial.headers.get('etag') };
+  const body = JSON.stringify({ id: 'release', version: '0.1.2', text: { 'zh-CN': '甲', 'zh-Hant': '乙', en: 'A', ja: 'あ' } });
+  assert.equal((await s.request(route, { method: 'PUT', headers, body })).status, 200);
+  for (const [url, options] of [
+    [route, { method: 'PUT', headers, body }],
+    [route + '/release/publish', { method: 'POST', headers }],
+  ]) {
+    const response = await s.request(url, options);
+    assert.equal(response.status, 412);
+    assert.equal((await response.json()).error, 'version_conflict');
+  }
+  assert.deepEqual((await (await s.request('/api/launcher/notes')).json()).notes, []);
+});
 test('console routes and intro injection point preserve public /vi/ ownership', async t => {
   const s = await start(t);
   for (const [route, expectedType] of [['/vi/console/', 'text/html'], ['/vi/console/vi.js', 'text/javascript'], ['/vi/console/api/', 'text/html'], ['/vi/console/openapi.json', 'application/json']]) {
