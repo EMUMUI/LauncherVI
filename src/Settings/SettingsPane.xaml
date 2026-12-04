@@ -8,7 +8,7 @@
     PreviewKeyDown="Pane_PreviewKeyDown" PreviewKeyUp="Pane_PreviewKeyUp" SizeChanged="Pane_SizeChanged">
     <UserControl.Resources>
         <SolidColorBrush x:Key="CategoryButtonBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#FF2F1D2C" />
+        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#1AFF7AA3" />
         <SolidColorBrush x:Key="CategoryTextBrush" Color="#FF96A1BE" />
         <SolidColorBrush x:Key="SelectedCategoryTextBrush" Color="#FFF3F5FB" />
         <SolidColorBrush x:Key="CategoryMarkerBrush" Color="#FFFF7AA3" />
@@ -25,17 +25,17 @@
         <SolidColorBrush x:Key="OnAccentSoftBrush" Color="#FFFF9EBC" />
         <SolidColorBrush x:Key="TransparentBrush" Color="Transparent" />
         <Style x:Key="CategoryButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="32" />
+            <Setter Property="Height" Value="36" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="{StaticResource CategoryButtonBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="{StaticResource CategoryTextBrush}" />
-            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="9" />
             <Setter Property="UseSystemFocusVisuals" Value="False" />
         </Style>
         <Style x:Key="AppearanceComboBoxStyle" TargetType="ComboBox">
@@ -45,20 +45,21 @@
             <Setter Property="FocusVisualSecondaryBrush" Value="{StaticResource AccentSoftBrush}" />
         </Style>
         <Style x:Key="CategoryGroupStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="{StaticResource AccentStrongBrush}" />
-            <Setter Property="Opacity" Value="0.82" />
-            <Setter Property="Margin" Value="8,4,0,0" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="CharacterSpacing" Value="80" />
+            <Setter Property="Margin" Value="12,10,0,4" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
         <Style x:Key="AppearanceCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="16,10" />
-            <Setter Property="MinHeight" Value="50" />
+            <Setter Property="Padding" Value="18,14" />
+            <Setter Property="MinHeight" Value="60" />
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style x:Key="PreviewActionStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="36" />
@@ -86,7 +87,7 @@
     <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
         <!-- Layer 0: Full-height clickable frosted blur over the live home shell -->
         <Grid x:Name="Backdrop" Canvas.ZIndex="0" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="SettingsBackdrop">
-            <Grid.Background><AcrylicBrush x:Name="BackdropAcrylic" TintColor="#FF120E16" TintOpacity="0.46" TintLuminosityOpacity="0.60" FallbackColor="#CC120E16" /></Grid.Background>
+            <Grid.Background><SolidColorBrush x:Name="BackdropAcrylic" Color="#CC120E16" /></Grid.Background>
         </Grid>
 
         <!-- Layer 1: Stage 2 GTA 6 frosted sub-page gliding out from behind the left parent drawer
@@ -97,11 +98,11 @@
             <Border x:Name="DetailPane" HorizontalAlignment="Stretch" Visibility="Collapsed"
                     BorderThickness="0">
                 <Border.Background>
-                    <AcrylicBrush x:Name="DetailPaneAcrylic" TintColor="#FF16121A" TintOpacity="0.88" TintLuminosityOpacity="0.92" FallbackColor="#F216121A" />
+                    <SolidColorBrush x:Name="DetailPaneAcrylic" Color="#F216121A" />
                 </Border.Background>
                 <Border.RenderTransform><TranslateTransform x:Name="PageTranslation" /></Border.RenderTransform>
                 <Grid>
-                    <Grid x:Name="ContentArea" Margin="28,18,28,18" MinWidth="0">
+                    <Grid x:Name="ContentArea" Margin="40,26,40,26" MinWidth="0" MaxWidth="820" HorizontalAlignment="Stretch">
                         <Grid.Resources>
                             <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
                             <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />
@@ -154,8 +155,12 @@
                             <StaticResource x:Key="ProgressBarForeground" ResourceKey="DetailAccent" />
                         </Grid.Resources>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
-                                   Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
+                        <StackPanel Margin="0,0,0,18" Spacing="4">
+                            <TextBlock Text="LAUNCHER SETTINGS" FontSize="10" FontWeight="SemiBold"
+                                       CharacterSpacing="150" Foreground="{StaticResource AccentStrongBrush}" />
+                            <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="28" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
                         <ScrollViewer x:Name="GeneralSettingsScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,8,0">
@@ -278,7 +283,7 @@
                             <Grid.RenderTransform><TranslateTransform x:Name="EmptyTranslation" Y="8" /></Grid.RenderTransform>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="340" Margin="24">
                                 <Border Width="58" Height="58" HorizontalAlignment="Center" Background="{StaticResource AccentSoftBrush}" CornerRadius="29">
-                                    <FontIcon x:Name="EmptySectionIcon" Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="24"
+                                    <FontIcon x:Name="EmptySectionIcon" Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="24"
                                               Foreground="{StaticResource OnAccentSoftBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
                                 <TextBlock x:Name="EmptySectionMessage" FontSize="14" Foreground="{StaticResource MutedBrush}"
@@ -297,7 +302,7 @@
                                       Padding="0,0,8,0">
                             <Grid x:Name="AccountContent" MinWidth="0">
                                 <Grid.RenderTransform><TranslateTransform x:Name="AccountTranslation" Y="10" /></Grid.RenderTransform>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                 <Grid x:Name="AccountProfile" Grid.Row="0" ColumnSpacing="16" MinWidth="0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <PersonPicture x:Name="AccountAvatar" Width="76" Height="76" VerticalAlignment="Top" />
@@ -334,7 +339,25 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="AccountPreferencesCard" Grid.Row="2" Margin="0,16,0,0" Padding="16,14"
+                                <Border x:Name="AccountLauncherAccentCard" Grid.Row="2" Margin="0,16,0,0"
+                                        Style="{StaticResource AppearanceCardStyle}" Visibility="Collapsed">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="10" RowSpacing="6">
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Ellipse Width="16" Height="16" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource LineBrush}"
+                                                     StrokeThickness="1" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                            <TextBlock x:Name="AccountLauncherAccentLabel" Grid.Column="1" Style="{StaticResource AppearanceLabelStyle}" />
+                                            <ComboBox x:Name="AccountLauncherAccentComboBox" Grid.Row="1" Grid.ColumnSpan="2" CornerRadius="6" HorizontalAlignment="Left" MinWidth="320"
+                                                      Style="{StaticResource AppearanceComboBoxStyle}" DisplayMemberPath="Label" SelectedValuePath="Id"
+                                                      SelectionChanged="ThemeColorComboBox_SelectionChanged"
+                                                      AutomationProperties.AutomationId="AccountLauncherAccentComboBox" />
+                                        </Grid>
+                                        <TextBlock x:Name="AccountLauncherAccentSaveStatus" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                                   TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="AccountPreferencesCard" Grid.Row="3" Margin="0,16,0,0" Padding="16,14"
                                         Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Visibility="Collapsed">
                                     <Border.Transitions><TransitionCollection><EntranceThemeTransition FromVerticalOffset="8" /></TransitionCollection></Border.Transitions>
                                     <StackPanel Spacing="12">
@@ -385,14 +408,14 @@
                                         </Grid>
                                     </StackPanel>
                                 </Border>
-                                <StackPanel x:Name="AccountActions" Grid.Row="3" Orientation="Horizontal" Margin="0,20,0,0" Spacing="10">
+                                <StackPanel x:Name="AccountActions" Grid.Row="4" Orientation="Horizontal" Margin="0,20,0,0" Spacing="10">
                                     <Button x:Name="OpenAuthorizationButton" MaxWidth="360" MinHeight="48" Padding="16,8"
                                             Background="{StaticResource AccentBrush}" Foreground="{StaticResource SurfaceBrush}" BorderThickness="0" CornerRadius="6"
                                             FocusVisualPrimaryBrush="{StaticResource AccentStrongBrush}" FocusVisualSecondaryBrush="{StaticResource AccentSoftBrush}"
                                             Click="OpenAuthorizationButton_Click" Visibility="Collapsed"
                                             AutomationProperties.AutomationId="OpenAuthorizationButton">
                                         <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                                            <FontIcon Glyph="&#xE8A7;" FontFamily="Segoe Fluent Icons" FontSize="15" VerticalAlignment="Center" />
+                                            <FontIcon Glyph="&#xE8A7;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
                                             <TextBlock x:Name="OpenAuthorizationText" Text="Open authorization page" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -401,7 +424,7 @@
                                             FocusVisualPrimaryBrush="{StaticResource AccentBrush}" FocusVisualSecondaryBrush="{StaticResource AccentSoftBrush}" Click="AccountActionButton_Click" Visibility="Collapsed"
                                             AutomationProperties.AutomationId="AccountActionButton">
                                         <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                                            <FontIcon x:Name="AccountActionIcon" Glyph="&#xE774;" FontFamily="Segoe Fluent Icons" FontSize="15" VerticalAlignment="Center" />
+                                            <FontIcon x:Name="AccountActionIcon" Glyph="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
                                             <TextBlock x:Name="AccountActionText" Text="使用网站账号登录" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -597,20 +620,20 @@
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <Border x:Name="NavigationSurface" Grid.RowSpan="2">
-                    <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF16121A" TintOpacity="0.86" TintLuminosityOpacity="0.90" FallbackColor="#F216121A" /></Border.Background>
+                    <Border.Background><SolidColorBrush x:Name="PaneAcrylic" Color="#F216121A" /></Border.Background>
                 </Border>
-                <Grid x:Name="PaneHeader" Margin="16,11,14,6">
+                <Grid x:Name="PaneHeader" Margin="18,18,16,10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <Button x:Name="BackButton" Width="36" Height="36" Margin="0,0,10,0" Padding="0"
+                    <Button x:Name="BackButton" Width="34" Height="34" Margin="0,0,12,0" Padding="0"
                             Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}"
-                            CornerRadius="8" UseSystemFocusVisuals="False"
+                            CornerRadius="17" UseSystemFocusVisuals="False"
                             AutomationProperties.Name="返回" AutomationProperties.AutomationId="SettingsBackButton"
                             Click="BackButton_Click">
-                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="15" />
+                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="15" />
                     </Button>
-                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                        <TextBlock x:Name="PaneHeading" Text="设置" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TitleBrush}" />
-                        <Border x:Name="HeadingAccent" Height="3" Width="30" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" CornerRadius="2" />
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="PaneHeading" Text="设置" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TitleBrush}" />
+                        <Border x:Name="HeadingAccent" Height="2" Width="26" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" CornerRadius="1" />
                     </StackPanel>
                 </Grid>
                 <Grid x:Name="CategoryNavigation" Grid.Row="1" Margin="12,0,12,8">
@@ -623,36 +646,36 @@
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="GeneralMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="GeneralIcon" Grid.Column="1" Glyph="&#xE9E9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="GeneralIcon" Grid.Column="1" Glyph="&#xE9E9;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="GeneralText" Grid.Column="2" Text="通用" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="GeneralChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="GeneralChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="AccountButton" Tag="account" Click="CategoryButton_Click" AutomationProperties.Name="账号" AutomationProperties.AutomationId="SettingsAccountButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="AccountMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="AccountIcon" Grid.Column="1" Glyph="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="AccountIcon" Grid.Column="1" Glyph="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="AccountText" Grid.Column="2" Text="账号" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="AccountChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="AccountChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="PersonalizationButton" Tag="personalization" Click="CategoryButton_Click" AutomationProperties.Name="个性化" AutomationProperties.AutomationId="SettingsPersonalizationButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="PersonalizationMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="PersonalizationIcon" Grid.Column="1" Glyph="&#xE790;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="PersonalizationIcon" Grid.Column="1" Glyph="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="PersonalizationText" Grid.Column="2" Text="个性化" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="PersonalizationChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="PersonalizationChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="ConnectionButton" Tag="connection" Click="CategoryButton_Click" AutomationProperties.Name="连接" AutomationProperties.AutomationId="SettingsConnectionButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="ConnectionMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="ConnectionIcon" Grid.Column="1" Glyph="&#xE839;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="ConnectionIcon" Grid.Column="1" Glyph="&#xE839;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="ConnectionText" Grid.Column="2" Text="连接" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="ConnectionChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="ConnectionChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <TextBlock x:Name="CategoryGroupGame" Style="{StaticResource CategoryGroupStyle}" />
@@ -660,45 +683,45 @@
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="GameDirectoryMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="GameDirectoryIcon" Grid.Column="1" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="GameDirectoryIcon" Grid.Column="1" Glyph="&#xE8D5;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="GameDirectoryText" Grid.Column="2" Text="游戏目录" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="GameDirectoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="GameDirectoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="LaunchParamsButton" Tag="launchParams" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsLaunchParamsButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="LaunchParamsMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="LaunchParamsIcon" Grid.Column="1" Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="LaunchParamsIcon" Grid.Column="1" Glyph="&#xE9E9;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="LaunchParamsText" Grid.Column="2" Text="启动参数" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="LaunchParamsChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="LaunchParamsChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="SavesButton" Tag="savesSection" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsSavesButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="SavesMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="SavesIcon" Grid.Column="1" Glyph="&#xE74E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="SavesIcon" Grid.Column="1" Glyph="&#xE74E;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="SavesText" Grid.Column="2" Text="存档" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="SavesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="SavesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="RepositoryButton" Tag="repositorySection" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsRepositoryButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="RepositoryMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="RepositoryIcon" Grid.Column="1" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="RepositoryIcon" Grid.Column="1" Glyph="&#xE7B8;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="RepositoryText" Grid.Column="2" Text="仓库" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="RepositoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="RepositoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="PrecompileButton" Tag="precompile" Click="CategoryButton_Click" AutomationProperties.AutomationId="SettingsPrecompileButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="PrecompileMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="PrecompileIcon" Grid.Column="1" Glyph="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="PrecompileIcon" Grid.Column="1" Glyph="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="PrecompileText" Grid.Column="2" Text="预编译" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="PrecompileChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="PrecompileChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <TextBlock x:Name="CategoryGroupDeploy" Style="{StaticResource CategoryGroupStyle}" />
@@ -706,18 +729,18 @@
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="UpdatesMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="UpdatesIcon" Grid.Column="1" Glyph="&#xE895;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="UpdatesIcon" Grid.Column="1" Glyph="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="UpdatesText" Grid.Column="2" Text="更新" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="UpdatesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="UpdatesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="AboutButton" Tag="about" Click="CategoryButton_Click" AutomationProperties.Name="关于" AutomationProperties.AutomationId="SettingsAboutButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="AboutMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="AboutIcon" Grid.Column="1" Glyph="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="AboutIcon" Grid.Column="1" Glyph="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="AboutText" Grid.Column="2" Text="关于" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <FontIcon x:Name="AboutChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                    <FontIcon x:Name="AboutChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                         </StackPanel>

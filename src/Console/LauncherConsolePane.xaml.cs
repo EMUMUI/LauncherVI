@@ -240,7 +240,6 @@ public sealed partial class LauncherConsolePane : UserControl
             To = opening ? 0 : PaneWidthValue,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(slide, PaneTranslation);
         Storyboard.SetTargetProperty(slide, "X");
@@ -252,7 +251,6 @@ public sealed partial class LauncherConsolePane : UserControl
             To = opening ? 1 : 0,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, OverlayRoot);
         Storyboard.SetTargetProperty(fade, "Opacity");

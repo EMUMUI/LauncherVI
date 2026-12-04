@@ -99,7 +99,7 @@
                             FocusVisualPrimaryBrush="{StaticResource FpAccentBrush}"
                             FocusVisualSecondaryBrush="{StaticResource FpAccentSoftBrush}"
                             AutomationProperties.AutomationId="ParamsCloseButton" Click="CloseButton_Click">
-                        <FontIcon Glyph="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" />
+                        <FontIcon Glyph="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
                     </Button>
                 </Grid>
 
