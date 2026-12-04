@@ -1139,7 +1139,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             To = target,
             Duration = TimeSpan.FromMilliseconds(opening ? 300 : 240),
             EasingFunction = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(fade, PlaybackRoot);
         Storyboard.SetTargetProperty(fade, "Opacity");

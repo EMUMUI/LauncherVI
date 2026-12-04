@@ -158,7 +158,7 @@ public sealed partial class LauncherRepositoryPicker : UserControl
             return;
 
         var storyboard = new Storyboard();
-        var down = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        var down = new DoubleAnimationUsingKeyFrames { };
         down.KeyFrames.Add(new EasingDoubleKeyFrame
         {
             KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = 1,
@@ -177,7 +177,7 @@ public sealed partial class LauncherRepositoryPicker : UserControl
         Storyboard.SetTargetProperty(down, "ScaleX");
         storyboard.Children.Add(down);
 
-        var downY = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        var downY = new DoubleAnimationUsingKeyFrames { };
         downY.KeyFrames.Add(new EasingDoubleKeyFrame
         {
             KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = 1,

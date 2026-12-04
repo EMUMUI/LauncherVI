@@ -315,7 +315,6 @@ internal sealed class LauncherFocusFrost
             To = targetOpacity,
             Duration = TimeSpan.FromMilliseconds(active ? 185 : 150),
             EasingFunction = new CubicEase { EasingMode = active ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(animation, entry.FrostLayer);
         Storyboard.SetTargetProperty(animation, "Opacity");

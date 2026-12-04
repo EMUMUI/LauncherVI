@@ -172,6 +172,11 @@ public sealed partial class MainWindow
             LauncherPalette.Mix(_palette.Accent, _palette.AccentText, 0.12));
         SetBrush(LaunchButton.Resources, "ButtonForegroundPointerOver", _palette.AccentText);
         SetBrush(LaunchButton.Resources, "ButtonForegroundPressed", _palette.AccentText);
+        // Keep the gradient on the normal state; native hover/press/disabled and focus stay intact.
+        var awayFromText = _palette.AccentText.R > 128 ? Colors.Black : Colors.White;
+        LaunchButton.Background = _highContrast
+            ? new SolidColorBrush(_palette.Accent)
+            : VerticalGradient(_palette.Accent, LauncherPalette.Mix(_palette.Accent, awayFromText, 0.22));
         Root.Background = new SolidColorBrush(translucent ? Colors.Transparent : _palette.Background);
         TitleBar.Background = new SolidColorBrush(translucent ? LauncherPalette.WithAlpha(_palette.Title, 96) : _palette.Title);
         SetCaptionColors();
@@ -257,18 +262,22 @@ public sealed partial class MainWindow
         _appliedWindowStyle = _appearance.WindowStyle;
         var controlRadius = new CornerRadius(rounded ? 7 : 0);
         var badgeRadius = new CornerRadius(rounded ? 4 : 0);
-        var overlayRadius = new CornerRadius(rounded ? 8 : 0);
+        // Launcher controls and overlays keep their rounded design in either window chrome mode.
         var resources = Application.Current.Resources;
-        resources["ControlCornerRadius"] = new CornerRadius(rounded ? 4 : 0);
-        resources["OverlayCornerRadius"] = overlayRadius;
+        resources["ControlCornerRadius"] = new CornerRadius(6);
+        resources["OverlayCornerRadius"] = new CornerRadius(10);
 
         foreach (var control in _spatialControls)
         {
             if (!ReferenceEquals(control, GreetingAvatarButton))
                 control.CornerRadius = controlRadius;
         }
-        RepositoryPicker.FocusTargetButton.CornerRadius = controlRadius;
-        RepositoryPickerPanel.ApplyCornerStyle(rounded);
+        // The main dock uses the launcher’s own shape; the window preference still controls system chrome.
+        SettingsButton.CornerRadius = new CornerRadius(24);
+        LaunchButton.CornerRadius = ForceStopButton.CornerRadius = new CornerRadius(14);
+        ParamsButton.CornerRadius = GameDirectoryShortcut.CornerRadius = new CornerRadius(11);
+        RepositoryPicker.FocusTargetButton.CornerRadius = new CornerRadius(12);
+        RepositoryPickerPanel.ApplyCornerStyle(true);
         _mainFocusFrost.SyncAllCornerRadii();
         VersionBadge.CornerRadius = badgeRadius;
 
@@ -403,9 +412,25 @@ public sealed partial class MainWindow
 
         Stage.Background = !hasColor ? null : new SolidColorBrush(_backdropController is null ? baseColor
             : LauncherPalette.WithAlpha(baseColor, 145));
-        // 官网配置的背景图（BackdropImage）是唯一的自定义背景，不再有壁纸层或调暗遮罩。
+        // Operator-supplied media and OS contrast settings take precedence over the default artwork.
         bool showImage = !_highContrast && BackdropImage.Source is not null;
         BackdropLayer.Visibility = showImage ? Visibility.Visible : Visibility.Collapsed;
+        bool showArtwork = !_highContrast && !showImage && !hasColor && _appearance.Material == AppearanceMaterial.Solid;
+        BrandArtwork.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
+        if (showArtwork)
+        {
+            BrandArtwork.Background = VerticalGradient(
+                LauncherPalette.Mix(_palette.Background, _palette.Line, 0.40),
+                LauncherPalette.Mix(_palette.Background, _palette.Accent, _palette.IsDark ? 0.16 : 0.06));
+        }
+    }
+
+    private static LinearGradientBrush VerticalGradient(Color top, Color bottom)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+        brush.GradientStops.Add(new GradientStop { Color = top, Offset = 0 });
+        brush.GradientStops.Add(new GradientStop { Color = bottom, Offset = 1 });
+        return brush;
     }
 
     [DllImport("dwmapi.dll", ExactSpelling = true)]

@@ -19,8 +19,8 @@ public sealed partial class MainWindow
         ("account", "\uE77B", ""),
         ("personalization", "\uE790", ""),
         ("connection", "\uE839", ""),
-        ("gameDirectory", "\uE8B7", "settingsGroupGame"),
-        ("launchParams", "\uE9D9", "settingsGroupGame"),
+        ("gameDirectory", "\uE8D5", "settingsGroupGame"),
+        ("launchParams", "\uE9E9", "settingsGroupGame"),
         ("savesSection", "\uE74E", "settingsGroupGame"),
         ("precompile", "\uE945", "settingsGroupGame"),
         ("updates", "\uE895", "settingsGroupLauncher"),
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
                 stack.Children.Add(new FontIcon
                 {
                     Glyph = page.Glyph,
-                    FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                    FontFamily = new FontFamily("Segoe MDL2 Assets"),
                     FontSize = 16,
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
@@ -238,7 +238,6 @@ public sealed partial class MainWindow
             To = visible ? 1 : 0,
             Duration = TimeSpan.FromMilliseconds(visible ? 240 : 150),
             EasingFunction = new CubicEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(opacity, SettingsRail);
         Storyboard.SetTargetProperty(opacity, "Opacity");
@@ -250,7 +249,6 @@ public sealed partial class MainWindow
             To = visible ? 0 : -14,
             Duration = TimeSpan.FromMilliseconds(visible ? 280 : 170),
             EasingFunction = new CubicEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(slide, SettingsRailTranslation);
         Storyboard.SetTargetProperty(slide, "X");

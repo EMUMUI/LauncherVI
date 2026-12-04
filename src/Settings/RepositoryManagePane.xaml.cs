@@ -1029,7 +1029,6 @@ public sealed partial class RepositoryManagePane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(230),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, PaneBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -1039,7 +1038,6 @@ public sealed partial class RepositoryManagePane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(290),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(move, PaneMotion);
         Storyboard.SetTargetProperty(move, "Y");

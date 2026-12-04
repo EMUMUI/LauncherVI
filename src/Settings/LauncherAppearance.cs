@@ -37,7 +37,7 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
         "gameDirectory", "launchParams", "savesSection", "precompile",
         "updates", "about",
     ];
-    internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
+    internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Dark,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
         AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System,
         null, false, false, false, null, 100, false, DefaultPinnedSettingsPages, null);
@@ -257,28 +257,28 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
         // A local theme color controls emphasis only; keep the launcher surfaces neutral.
         var background = hasThemeAccent
             ? (dark ? Rgb(0x181A1E) : Rgb(0xF6F7F8))
-            : (dark ? Rgb(0x16121A) : Rgb(0xF8F5F8));
+            : (dark ? Rgb(0x0B1924) : Rgb(0xF8F5F8));
         var surface = hasThemeAccent
             ? (dark ? Rgb(0x23262B) : Colors.White)
-            : (dark ? Rgb(0x211B27) : Colors.White);
+            : (dark ? Rgb(0x152735) : Colors.White);
         var title = hasThemeAccent
             ? (dark ? Rgb(0x1D2025) : Rgb(0xFBFCFD))
-            : (dark ? Rgb(0x1B1620) : Rgb(0xFCF9FC));
+            : (dark ? Rgb(0x112332) : Rgb(0xFCF9FC));
         var text = hasThemeAccent
             ? (dark ? Rgb(0xF1F3F5) : Rgb(0x24272B))
-            : (dark ? Rgb(0xFBF2F7) : Rgb(0x241822));
+            : (dark ? Rgb(0xF4F8FB) : Rgb(0x241822));
         var muted = hasThemeAccent
             ? (dark ? Rgb(0xB4BBC3) : Rgb(0x606872))
-            : (dark ? Rgb(0xBCA6B6) : Rgb(0x6C5566));
+            : (dark ? Rgb(0xBBCBD6) : Rgb(0x6C5566));
         var line = hasThemeAccent
             ? (dark ? Rgb(0x3F454D) : Rgb(0xDDE1E6))
-            : (dark ? Rgb(0x3E3147) : Rgb(0xE8D6E1));
+            : (dark ? Rgb(0x3C5366) : Rgb(0xE8D6E1));
         bool hasLauncherAccent = TryGetAccentPresetColor(launcherAccentId, out var launcherAccent);
-        // Default accent: GTA Vice City Pink (vibrant rose-magenta with crisp white text in Light >=4.5:1, neon pink in Dark).
+        // Keep the Vice City preset distinct from the default crimson.
         var defaultVicePink = dark ? Rgb(0xFF5C9D) : Rgb(0xD62B6C);
         if (hasLauncherAccent && string.Equals(launcherAccentId, "vice-city-pink", StringComparison.Ordinal))
             launcherAccent = defaultVicePink;
-        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : defaultVicePink;
+        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : (dark ? Rgb(0xD12A45) : Rgb(0xB91D39));
         if (hasAccountAccent && !hasThemeAccent && !hasLauncherAccent)
         {
             background = Mix(background, accent, dark ? 0.05 : 0.08);

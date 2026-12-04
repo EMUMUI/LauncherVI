@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -31,6 +30,9 @@ public sealed partial class MainWindow
         string paramsLabel = _text.Get("paramsFlyoutHeading");
         AutomationProperties.SetName(ParamsButton, paramsLabel);
         ToolTipService.SetToolTip(ParamsButton, paramsLabel);
+        string directoryLabel = _text.Get("gameDirectory");
+        AutomationProperties.SetName(GameDirectoryShortcut, directoryLabel);
+        ToolTipService.SetToolTip(GameDirectoryShortcut, directoryLabel);
         string consoleLabel = _text.Get("consoleHeading");
         AutomationProperties.SetName(ConsoleButton, consoleLabel);
         ToolTipService.SetToolTip(ConsoleButton, consoleLabel);
@@ -94,9 +96,15 @@ public sealed partial class MainWindow
 
     private void UpdateGreeting()
     {
-        var now = DateTime.Now;
-        var entry = _configuration.Greetings.FirstOrDefault(item => item is not null && item.Matches(now));
-        var greeting = NormalizeGreeting(entry is null ? _text.Get("unknownGreeting") : _text.Greeting(entry));
+        var greeting = _text.Get(DateTime.Now.Hour switch
+        {
+            < 5 => "greetingLateNight",
+            < 11 => "greetingMorning",
+            < 14 => "greetingNoon",
+            < 18 => "greetingAfternoon",
+            < 23 => "greetingEvening",
+            _ => "greetingLateNight",
+        });
         if (GreetingText.Text != greeting)
         {
             bool animate = !_reduceMotion && GreetingText.IsLoaded && GreetingText.Text.Length != 0;
@@ -104,23 +112,6 @@ public sealed partial class MainWindow
             if (animate)
                 AnimateEntrance(GreetingText, TimeSpan.Zero);
         }
-    }
-
-    private string NormalizeGreeting(string value)
-    {
-        const int compactLimit = 6;
-        var words = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length == 0)
-            return _text.Get("unknownGreeting");
-
-        var line = new StringInfo(string.Join(' ', words));
-        // Legacy console entries can still be long. Preserve complete graphemes
-        // in CJK and substitute a short phrase rather than chopping English words.
-        if (_text.Language == "en")
-            return words.Length <= compactLimit && line.LengthInTextElements <= 30 ? line.String : _text.Get("unknownGreeting");
-
-        return line.LengthInTextElements <= compactLimit ? line.String
-            : line.SubstringByTextElements(0, compactLimit).TrimEnd();
     }
 
     private void UpdateLaunchHint()
