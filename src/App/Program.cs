@@ -32,10 +32,12 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if !LAUNCHER_SELF_CONTAINED
         if (!HasWindowsAppRuntime(out string runtimeState))
         {
             return ReportMissingRuntime(runtimeState);
         }
+#endif
 
         try
         {
