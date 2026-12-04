@@ -120,6 +120,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         var outgoingMotion = previousSaves ? SavesHeaderMotion : RepositoryHeaderMotion;
         _showSaves = showSaves;
         _hasSelectedSection = true;
+        // The save scan is synchronous and can block the UI thread while the settings
+        // pane is opening; leave the initial render to the explicit refresh button.
         PaneScroller.ChangeView(null, 0, null, true);
         incoming.IsHitTestVisible = true;
         if (outgoing is not null)
@@ -202,9 +204,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
         SavesImportButton.Content = Get("savesImportAction");
         SavesExportButton.Content = Get("savesExportAction");
         SavesRestoreButton.Content = Get("savesRestoreAction");
-        SavesRevealButton.Content = Get("savesRevealAction");
-        SavesSetActiveButton.Content = Get("savesSetActiveAction");
-        SavesDeleteButton.Content = Get("savesDeleteAction");
+        SaveRevealActionButton.Content = Get("savesRevealAction");
+        SaveSetActiveActionButton.Content = Get("savesSetActiveAction");
+        SaveDeleteActionButton.Content = Get("savesDeleteAction");
         SavesActionNoticeText.Text = string.Empty;
 
         foreach (var row in _rows)
@@ -249,6 +251,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         DemoBannerIcon.Foreground = onAccentSoft;
         foreach (var button in new[]
                  {
+                     SaveRevealActionButton, SaveSetActiveActionButton, SaveDeleteActionButton,
                      SavesBrowseButton, SavesBackupButton, SavesRefreshButton,
                      SavesImportButton, SavesExportButton, SavesRestoreButton,
                  })
@@ -308,7 +311,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
     }
 
     internal Control[] FocusStops() => _showSaves
-        ? [SavesRevealButton, SavesSetActiveButton, SavesDeleteButton,
+        ? [.. _saveRowStops, SaveRevealActionButton, SaveSetActiveActionButton, SaveDeleteActionButton,
            SavesBrowseButton, SavesBackupButton, SavesRestoreButton, SavesImportButton, SavesExportButton, SavesRefreshButton]
         : _focusStops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible && control.IsTabStop).ToArray();
 
@@ -706,6 +709,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
     internal void RefreshSaves()
     {
         SavesSlotsPanel.Children.Clear();
+        _saveRowStops.Clear();
         var settings = LauncherRuntime.Settings;
         var roots = LauncherSaves.DiscoverRoots();
         var slots = new List<(SaveRoot Root, SaveSlot Slot)>();
@@ -740,9 +744,11 @@ public sealed partial class LauncherRepositoryPane : UserControl
             }
         }
 
-        SavesEmptyCard.Visibility = slots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        SavesEmptyTitle.Text = roots.Count == 0 ? Get("savesUnavailableTitle") : Get("savesEmptyTitle");
-        SavesEmptyBody.Text = roots.Count == 0 ? Get("savesUnavailableBody") : Get("savesEmptyBody");
+        bool hasRoots = roots.Count > 0;
+        SavesStatusCard.Visibility = hasRoots ? Visibility.Collapsed : Visibility.Visible;
+        SavesEmptyCard.Visibility = hasRoots && slots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SavesEmptyTitle.Text = Get("savesEmptyTitle");
+        SavesEmptyBody.Text = Get("savesEmptyBody");
         ClearSaveSelection();
 
         foreach (var (root, slot) in slots.Take(30))
@@ -758,13 +764,16 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 : $"{root.Label} · {slot.ModifiedLabel} · {slot.SizeLabel}";
             bool isActive = string.Equals(ActiveSlotForCurrentRepo(), slot.Id, StringComparison.OrdinalIgnoreCase);
 
-            var card = new Border
+            var card = new Button
             {
                 Padding = new Thickness(12, 10, 12, 10),
                 BorderThickness = new Thickness(1),
                 BorderBrush = _lineBrush,
                 Background = _cardBrush,
                 CornerRadius = new CornerRadius(10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
             };
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
@@ -862,8 +871,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
             Grid.SetColumn(tail, 2);
             grid.Children.Add(tail);
 
-            card.Child = grid;
-            card.Tapped += (_, _) => SelectSave(root.SavesDir, slot.Id, slot.Dir, displayTitle, card);
+            card.Content = grid;
+            card.Click += (_, _) => SelectSave(root.SavesDir, slot.Id, slot.Dir, displayTitle, card);
             card.PointerEntered += (_, _) =>
             {
                 if (!ReferenceEquals(_selectedSaveCard, card))
@@ -876,6 +885,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             };
             AutomationProperties.SetName(card, $"{displayTitle} · {metaText}");
             AutomationProperties.SetAutomationId(card, $"SaveSlot_{slot.Id}");
+            _saveRowStops.Add(card);
             SavesSlotsPanel.Children.Add(card);
         }
     }

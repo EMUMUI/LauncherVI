@@ -149,52 +149,47 @@
                                    TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
-                <StackPanel x:Name="SavesActionBar" Spacing="8">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="SavesRevealButton" Grid.Column="0" IsEnabled="False"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesRevealButton" />
-                        <Button x:Name="SavesSetActiveButton" Grid.Column="1" IsEnabled="False"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesSetActiveButton" />
-                        <Button x:Name="SavesDeleteButton" Grid.Column="2" IsEnabled="False"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesDeleteButton" />
-                    </Grid>
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="SavesBrowseButton" Grid.Column="0"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesBrowseButton" />
-                        <Button x:Name="SavesBackupButton" Grid.Column="1"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesBackupButton" />
-                        <Button x:Name="SavesRestoreButton" Grid.Column="2"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesRestoreButton" />
-                        <Button x:Name="SavesImportButton" Grid.Column="3"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesImportButton" />
-                        <Button x:Name="SavesExportButton" Grid.Column="4"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesExportButton" />
-                        <Button x:Name="SavesRefreshButton" Grid.Column="5"
-                                Style="{StaticResource SavesActionButtonStyle}"
-                                AutomationProperties.AutomationId="SavesRefreshButton" />
-                    </Grid>
-                </StackPanel>
+                <Grid x:Name="SavesActionBar" RowSpacing="8" ColumnSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SaveRevealActionButton" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SaveRevealActionButton" />
+                    <Button x:Name="SaveSetActiveActionButton" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SaveSetActiveActionButton" />
+                    <Button x:Name="SaveDeleteActionButton" Grid.Row="1" Grid.Column="4" Grid.ColumnSpan="2"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SaveDeleteActionButton" />
+                    <Button x:Name="SavesBrowseButton" Grid.Row="0" Grid.Column="0"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesBrowseButton" />
+                    <Button x:Name="SavesBackupButton" Grid.Row="0" Grid.Column="1"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesBackupButton" />
+                    <Button x:Name="SavesRestoreButton" Grid.Row="0" Grid.Column="2"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesRestoreButton" />
+                    <Button x:Name="SavesImportButton" Grid.Row="0" Grid.Column="3"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesImportButton" />
+                    <Button x:Name="SavesExportButton" Grid.Row="0" Grid.Column="4"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesExportButton" />
+                    <Button x:Name="SavesRefreshButton" Grid.Row="0" Grid.Column="5"
+                            Style="{StaticResource SavesActionButtonStyle}"
+                            AutomationProperties.AutomationId="SavesRefreshButton" />
+                </Grid>
             </StackPanel>
         </Grid>
     </ScrollViewer>
