@@ -437,18 +437,24 @@
                                       Padding="0,0,18,0">
                             <StackPanel x:Name="AboutContent" Spacing="14" Padding="3,4,12,18">
                                 <StackPanel.RenderTransform><TranslateTransform x:Name="AboutTranslation" /></StackPanel.RenderTransform>
-                                <Border x:Name="AboutVersionCard" Style="{StaticResource AppearanceCardStyle}" Padding="20,18">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="LAUNCHER VI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
-                                        <TextBlock Text="Launcher VI" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource TitleBrush}" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border x:Name="AboutVersionCard" Style="{StaticResource AppearanceCardStyle}" Padding="22,18">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="LAUNCHER VI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
+                                            <TextBlock Text="Launcher VI" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource TitleBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <TextBlock x:Name="AboutVersionLabel" FontSize="13" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
-                                            <Border Background="{StaticResource AccentSoftBrush}" Padding="9,4" CornerRadius="4">
+                                            <Border x:Name="AboutVersionBadge" Background="{StaticResource AccentSoftBrush}" Padding="10,5" CornerRadius="4">
                                                 <TextBlock x:Name="AboutVersionValue" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource OnAccentSoftBrush}"
                                                            TextWrapping="Wrap" AutomationProperties.AutomationId="AboutVersionValue" />
                                             </Border>
                                         </StackPanel>
-                                    </StackPanel>
+                                    </Grid>
                                 </Border>
                                 <!-- 创作者与贡献者：名单来自 GitHub contributors，缓存一天。 -->
                                 <StackPanel x:Name="AboutPeopleHost" Spacing="10" AutomationProperties.AutomationId="AboutPeopleHost" />
