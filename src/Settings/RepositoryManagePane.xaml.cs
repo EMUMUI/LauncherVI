@@ -49,7 +49,8 @@ public sealed partial class RepositoryManagePane : UserControl
         internal List<string> ShaderDirectories { get; } = [];
 
         internal bool Current { get; set; }
-        internal bool FolderMissing => Directory.Length == 0 || !System.IO.Directory.Exists(Directory);
+        internal bool FolderExists { get; set; } = true;
+        internal bool FolderMissing => Directory.Length == 0 || !FolderExists;
     }
 
     /// <summary>一个本地仓库：登记过的端口 + 磁盘上还留着的构建。</summary>
@@ -69,9 +70,27 @@ public sealed partial class RepositoryManagePane : UserControl
         internal List<LocalVersion> Versions { get; } = [];
         internal List<string> ShaderDirectories { get; } = [];
 
-        internal bool FolderMissing => PrimaryDirectory.Length == 0 || !System.IO.Directory.Exists(PrimaryDirectory);
+        internal bool PrimaryFolderExists { get; set; } = true;
+        internal bool FolderMissing => PrimaryDirectory.Length == 0 || !PrimaryFolderExists;
         internal bool HasUpdate => LatestVersion.Length > 0 && CurrentVersion.Length > 0
                                    && !string.Equals(LatestVersion, CurrentVersion, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class DiskScanInput
+    {
+        internal string Repo { get; init; } = string.Empty;
+        internal string PrimaryDirectory { get; init; } = string.Empty;
+        internal List<(string Version, List<string> Directories, List<string> CandidateShaders)> Versions { get; } = [];
+    }
+
+    private sealed class DiskScanResult
+    {
+        internal string Repo { get; init; } = string.Empty;
+        internal bool PrimaryFolderExists { get; init; }
+        internal long ShaderBytes { get; init; }
+        internal List<string> ShaderDirectories { get; } = [];
+        internal Dictionary<string, (long SizeBytes, bool FolderExists, List<string> ShaderDirectories)> Versions { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly List<LauncherRepositoryPickerItem> _items = [];
@@ -97,6 +116,7 @@ public sealed partial class RepositoryManagePane : UserControl
     private bool _fetching;
     private bool _deleteShaders = true;
     private bool _busy;
+    private int _reloadGeneration;
 
     /// <summary>卸载 / 切换版本之后通知设置页：首页按钮与仓库选择要跟着重算。</summary>
     internal event EventHandler? RepositoryStateChanged;
@@ -179,7 +199,9 @@ public sealed partial class RepositoryManagePane : UserControl
     }
 
     /// <summary>跟随启动器的圆角 / 直角设置：搜索框、按钮、行与状态标签一起换。</summary>
-    internal void ApplyCornerStyle(bool rounded)
+    internal void ApplyCornerStyle(bool rounded) => ApplyCornerStyle(rounded, rebuild: true);
+
+    private void ApplyCornerStyle(bool rounded, bool rebuild)
     {
         _rounded = rounded;
         SearchBox.CornerRadius = FieldCorner;
@@ -189,14 +211,15 @@ public sealed partial class RepositoryManagePane : UserControl
         UninstallButton.CornerRadius = FieldCorner;
         ChooseRepositoryButton.CornerRadius = FieldCorner;
         BackButton.CornerRadius = FieldCorner;
-        RebuildRows();
+        if (rebuild)
+            RebuildRows();
     }
 
     /// <summary>页面被切到前台：重新扫一遍本地状态并播进场动画。</summary>
     internal void Activate(bool reduceMotion)
     {
         _reduceMotion = reduceMotion;
-        ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources());
+        ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources(), rebuild: false);
         Reload();
         AnimateEntrance(reduceMotion);
         // 站点目录只用来补标题 / 图标 / "有更新"，拿不到照常显示仓库 id；失败下次进页再试一次。
@@ -204,7 +227,7 @@ public sealed partial class RepositoryManagePane : UserControl
     }
 
     /// <summary>后台补完图标之后重建行（设置页的图标回调会调它）。</summary>
-    internal void ReloadRows() => Reload();
+    internal void ReloadRows() => Reload(scanDisk: false);
 
     /// <summary>设置页 Tab 导航用的焦点站顺序（与视觉顺序一致）。</summary>
     internal Control[] FocusStops()
@@ -248,11 +271,17 @@ public sealed partial class RepositoryManagePane : UserControl
 
     // ---------------------------------------------------------------- 数据
 
-    /// <summary>重新读设置与磁盘：本地仓库、已装版本、体积、着色器缓存。</summary>
-    private void Reload()
+    /// <summary>
+    /// 重新读设置与磁盘：先用内存/记录里的体积秒开列表，再把耗时的目录遍历（DirSize）
+    /// 放到后台线程异步回填，避免已装项目或着色器缓存很大时把设置页主线程卡死。
+    /// </summary>
+    private void Reload(bool scanDisk = true)
     {
         if (!_ready)
             return;
+
+        _catalog ??= LauncherRuntime.RepositoryCatalog;
+        var previousRepos = _repositories.ToDictionary(entry => entry.Repo, StringComparer.OrdinalIgnoreCase);
 
         var settings = LauncherRuntime.Settings;
         var builds = LauncherInstalledBuilds.Load();
@@ -275,8 +304,10 @@ public sealed partial class RepositoryManagePane : UserControl
         foreach (var build in builds)
             Remember(build.Repo);
 
+        var scanInputs = new List<DiskScanInput>(keys.Count);
         foreach (string repo in keys)
         {
+            previousRepos.TryGetValue(repo, out var previousRepo);
             var record = _catalog?.Find(repo);
             var port = settings.FindInstalled(repo);
             var repository = new LocalRepository
@@ -335,40 +366,47 @@ public sealed partial class RepositoryManagePane : UserControl
                 repository.Versions.Add(orphan);
             }
 
+            repository.PrimaryDirectory = repository.Versions
+                .Where(version => version.Directory.Length > 0)
+                .OrderByDescending(version => Same(version.Version, repository.CurrentVersion))
+                .Select(version => version.Directory)
+                .FirstOrDefault() ?? port?.PortDir ?? string.Empty;
+
+            var input = new DiskScanInput
+            {
+                Repo = repo,
+                PrimaryDirectory = repository.PrimaryDirectory,
+            };
             foreach (var version in repository.Versions)
             {
                 version.Current = Same(version.Version, repository.CurrentVersion);
-                version.SizeBytes = version.Directories
-                    .Where(System.IO.Directory.Exists)
-                    .Sum(directory => LauncherPaths.DirSize(directory, 50_000));
-                foreach (string shader in ShaderDirectoriesFor(settings, repo, version.Version))
+                var prevVersion = previousRepo?.Versions.FirstOrDefault(v => Same(v.Version, version.Version));
+                if (prevVersion is not null)
                 {
-                    // 只记真实存在的缓存目录：开关的可用性与体积都要跟着磁盘走，
-                    // 免得"显示有缓存、点删除却什么也没删"。
-                    if (!System.IO.Directory.Exists(shader))
-                        continue;
-                    if (!version.ShaderDirectories.Any(existing => Same(existing, shader)))
-                        version.ShaderDirectories.Add(shader);
-                    if (repository.ShaderDirectories.Any(existing => Same(existing, shader)))
-                        continue;
-                    repository.ShaderDirectories.Add(shader);
+                    version.SizeBytes = prevVersion.SizeBytes;
+                    version.FolderExists = prevVersion.FolderExists;
+                    version.ShaderDirectories.AddRange(prevVersion.ShaderDirectories);
                 }
+                var candidates = ShaderDirectoriesFor(settings, repo, version.Version)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                input.Versions.Add((version.Version, [.. version.Directories], candidates));
             }
 
-            repository.PrimaryDirectory = repository.Versions
-                .Where(version => version.Directory.Length > 0)
-                .OrderByDescending(version => version.Current)
-                .Select(version => version.Directory)
-                .FirstOrDefault() ?? port?.PortDir ?? string.Empty;
+            if (previousRepo is not null)
+            {
+                repository.PrimaryFolderExists = previousRepo.PrimaryFolderExists;
+                repository.ShaderBytes = previousRepo.ShaderBytes;
+                repository.ShaderDirectories.AddRange(previousRepo.ShaderDirectories);
+            }
             repository.InstallBytes = repository.Versions.Sum(version => version.SizeBytes);
-            repository.ShaderBytes = repository.ShaderDirectories.Sum(dir => LauncherPaths.DirSize(dir, 50_000));
             if (repository.InstalledAt.Length == 0)
                 repository.InstalledAt = repository.Versions
                     .Select(version => version.InstalledAt)
                     .FirstOrDefault(value => value.Length > 0) ?? string.Empty;
 
-            // 登记过端口的排在前面，其余按标题。
             _repositories.Add(repository);
+            scanInputs.Add(input);
         }
 
         _repositories.Sort((left, right) =>
@@ -386,6 +424,90 @@ public sealed partial class RepositoryManagePane : UserControl
             _focusRepo = _repositories.FirstOrDefault()?.Repo ?? string.Empty;
 
         ApplyLevelChrome();
+        RebuildRows();
+
+        if (scanDisk && scanInputs.Count > 0)
+        {
+            int generation = ++_reloadGeneration;
+            _ = MeasureDiskUsageAsync(generation, scanInputs);
+        }
+    }
+
+    private async Task MeasureDiskUsageAsync(int generation, List<DiskScanInput> inputs)
+    {
+        var results = await Task.Run(() =>
+        {
+            var list = new List<DiskScanResult>(inputs.Count);
+            foreach (var input in inputs)
+            {
+                var allShaders = new List<string>();
+                var seenShaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var result = new DiskScanResult
+                {
+                    Repo = input.Repo,
+                    PrimaryFolderExists = input.PrimaryDirectory.Length > 0
+                                          && System.IO.Directory.Exists(input.PrimaryDirectory),
+                };
+
+                foreach (var (version, directories, candidateShaders) in input.Versions)
+                {
+                    bool folderExists = directories.Any(System.IO.Directory.Exists);
+                    long sizeBytes = directories
+                        .Where(System.IO.Directory.Exists)
+                        .Sum(directory => LauncherPaths.DirSize(directory, 50_000));
+                    var existingShaders = new List<string>();
+                    foreach (string shader in candidateShaders)
+                    {
+                        if (!System.IO.Directory.Exists(shader))
+                            continue;
+                        existingShaders.Add(shader);
+                        if (seenShaders.Add(shader))
+                            allShaders.Add(shader);
+                    }
+                    result.Versions[version] = (sizeBytes, folderExists, existingShaders);
+                }
+
+                result.ShaderDirectories.AddRange(allShaders);
+                long shaderBytes = allShaders.Sum(dir => LauncherPaths.DirSize(dir, 50_000));
+                list.Add(new DiskScanResult
+                {
+                    Repo = result.Repo,
+                    PrimaryFolderExists = result.PrimaryFolderExists,
+                    ShaderBytes = shaderBytes,
+                });
+                list[^1].ShaderDirectories.AddRange(result.ShaderDirectories);
+                foreach (var pair in result.Versions)
+                    list[^1].Versions[pair.Key] = pair.Value;
+            }
+            return list;
+        }).ConfigureAwait(true);
+
+        if (generation != _reloadGeneration || !_ready)
+            return;
+
+        foreach (var result in results)
+        {
+            var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, result.Repo));
+            if (repository is null)
+                continue;
+
+            repository.PrimaryFolderExists = result.PrimaryFolderExists;
+            repository.ShaderDirectories.Clear();
+            repository.ShaderDirectories.AddRange(result.ShaderDirectories);
+            repository.ShaderBytes = result.ShaderBytes;
+
+            foreach (var version in repository.Versions)
+            {
+                if (!result.Versions.TryGetValue(version.Version, out var measured))
+                    continue;
+                version.SizeBytes = measured.SizeBytes;
+                version.FolderExists = measured.FolderExists;
+                version.ShaderDirectories.Clear();
+                version.ShaderDirectories.AddRange(measured.ShaderDirectories);
+            }
+            repository.InstallBytes = repository.Versions.Sum(version => version.SizeBytes);
+        }
+
         RebuildRows();
     }
 
@@ -901,7 +1023,7 @@ public sealed partial class RepositoryManagePane : UserControl
         }
 
         if (_catalog is not null)
-            Reload();
+            Reload(scanDisk: false);
     }
 
     private static IEnumerable<string> BrandTagsOf(RepositoryRecord repository) => repository.Category switch
