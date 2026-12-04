@@ -12,6 +12,16 @@ namespace LauncherVI;
 
 public sealed partial class SettingsPane : UserControl
 {
+    /// <summary>Forwards the plugin host to the 插件 page.</summary>
+    internal void AttachPluginHost(LauncherPluginHost host) => PluginsControl.AttachHost(host);
+
+    /// <summary>Bubbles the 插件 page's change notifications up to the window.</summary>
+    internal event EventHandler? PluginsChanged
+    {
+        add => PluginsControl.PluginsChanged += value;
+        remove => PluginsControl.PluginsChanged -= value;
+    }
+
     private bool _highContrast;
     private bool _accountPreferencesReady;
     private bool _accountPreferenceBusy;
@@ -84,15 +94,20 @@ public sealed partial class SettingsPane : UserControl
         // so the Up/Down and Tab order never disagrees with what the user sees.
         // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
         _categories = [GeneralButton, AccountButton, PersonalizationButton, ConnectionButton,
-            GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton, UpdatesButton, AboutButton];
+            GameDirectoryButton, LaunchParamsButton, SavesButton, PrecompileButton, UpdatesButton,
+            PluginsButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, ConnectionMarker,
-            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker, UpdatesMarker, AboutMarker];
+            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, PrecompileMarker, UpdatesMarker,
+            PluginsMarker, AboutMarker];
         _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, ConnectionIcon,
-            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon, UpdatesIcon, AboutIcon];
+            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, PrecompileIcon, UpdatesIcon,
+            PluginsIcon, AboutIcon];
         _categoryTexts = [GeneralText, AccountText, PersonalizationText, ConnectionText,
-            GameDirectoryText, LaunchParamsText, SavesText, PrecompileText, UpdatesText, AboutText];
+            GameDirectoryText, LaunchParamsText, SavesText, PrecompileText, UpdatesText,
+            PluginsText, AboutText];
         _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, ConnectionChevron,
-            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron, UpdatesChevron, AboutChevron];
+            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, PrecompileChevron, UpdatesChevron,
+            PluginsChevron, AboutChevron];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
         _focusFrost.Attach(BackButton);
@@ -202,6 +217,7 @@ public sealed partial class SettingsPane : UserControl
         _appearance = settings;
         _highContrast = highContrast;
         _text = text.Get;
+        PluginsControl.ApplyLocalization(text);
         _launcherText = text;
         ConnectionSettingsControl.ApplyLocalization(text);
         GameDirectoryControl.ApplyLocalization(text);
@@ -227,6 +243,9 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
         DashboardCardsSettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        PluginsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
         Color backdropTint = palette.Background;
@@ -1113,6 +1132,7 @@ public sealed partial class SettingsPane : UserControl
         bool launchParams = Is(LaunchParamsButton);
         bool precompile = Is(PrecompileButton);
         bool updates = Is(UpdatesButton);
+        bool plugins = Is(PluginsButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
@@ -1126,6 +1146,7 @@ public sealed partial class SettingsPane : UserControl
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
         UpdatesScrollViewer.Visibility = updates ? Visibility.Visible : Visibility.Collapsed;
+        PluginsControl.Visibility = plugins ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateCategoryContent()
@@ -1142,6 +1163,7 @@ public sealed partial class SettingsPane : UserControl
         var launchParams = _selectedIndex == Array.IndexOf(_categories, LaunchParamsButton);
         var precompile = _selectedIndex == Array.IndexOf(_categories, PrecompileButton);
         var updates = _selectedIndex == Array.IndexOf(_categories, UpdatesButton);
+        var plugins = _selectedIndex == Array.IndexOf(_categories, PluginsButton);
 
         // 仓库分类已移除：这个控件只剩「存档」一个入口，永远按存档段显示。
         if (saves)

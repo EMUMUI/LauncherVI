@@ -38,6 +38,15 @@ public sealed partial class MainWindow
         _pluginHost = new LauncherPluginHost(services);
         _pluginHost.CleanupRemoved();
         _pluginHost.Start();
+        PreferencesPane.AttachPluginHost(_pluginHost);
+
+        // A plugin can be enabled, disabled, installed or removed from settings; any of
+        // those can change which surface is on screen.
+        PreferencesPane.PluginsChanged += (_, _) =>
+        {
+            ApplyPluginSurface();
+            ApplySurfaceShell();
+        };
 
         ApplyPluginSurface();
         ApplySurfaceShell();
