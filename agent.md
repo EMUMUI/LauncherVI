@@ -1,128 +1,186 @@
-# 启动器前端改动约定（agent.md）
+# agent.md · 界面控件开发约定
 
-本文件约束 Launcher VI（WinUI 3，`LauncherVI.csproj`）的所有界面改动。改界面前先读完，再动手。
+给以后动前端的人（和 AI）看的。这里只写**必须遵守的硬约定**和它们对应的真实 API，
+不写设计理念。违反其中任何一条，界面上都会出现肉眼可见的不一致：
 
-## 1. 必须先加载的技能
+- 圆角不跟窗口风格（Win10 还留着圆角）
+- 图标在 Win11 上变成实心/方框
+- 换了主题色但某个面板还是旧色
+- 键盘走位跳格、按 Enter 打不开
+- 面板开了没声音、或连按 ESC 叠音
 
-改界面前先加载这两个技能（各 agent 按自己的技能目录安装；名字一致）：
+---
 
-- `winui-design`：控制选择、布局、主题、无障碍、XAML 陷阱。
-- `winapp-ui-automation`：用 `winapp ui` 实测键盘与控件状态，而不是"看着像对"。
+## 1. 创建按钮与容器
 
-没装技能时：
+**用现成样式，别自己拼**：
 
-1. 先用本机技能管理器安装同名技能（DSH / Codex 都提供技能目录与安装入口），不要凭记忆手写；
-2. 暂时装不上就按本文件第 2–5 节执行，并用 `winapp` CLI 做第 6 节的验证；
-3. 在提交说明里写清"技能未加载，按 agent.md 手工执行"，别假装加载过。
-
-工具版本要求：.NET 8 SDK（`dotnet --list-sdks` 能看到 8.0.x）、WinApp CLI 0.7+（`winapp --version`）。缺了先装，不要改项目去迁就旧工具链。
-
-加载后按技能正文执行：`winapp find-ui` 先找控件样例，`winapp find-api --project-dir .` 核对 API，最后才写 XAML。
-
-## 2. 键盘是第一交互，不是补充
-
-每个页面（含弹出面板）都要满足：
-
-| 按键 | 行为 |
+| 用途 | 用什么 |
 |---|---|
-| ↑ / ↓ | 在当前列表或控件组里移动焦点，不允许跳格 |
-| → / Enter | 进入下一层（仓库 → 构建日期页 → 版本/构建） |
-| ← | 返回上一层；没有上一层时才落到关闭 |
-| Esc | 返回上一层；最外层再关闭面板/页面 |
-| Backspace | 与 Esc 同义，只在焦点不在文本框时生效 |
-| Tab | 保持平台默认，不拦截 |
+| 主界面实心按钮 | `Template="{StaticResource SolidSurfaceButtonTemplate}"` |
+| 设置页卡片 | `Style="{StaticResource AppearanceCardStyle}"` |
+| 设置左栏分类按钮 | `Style="{StaticResource CategoryButtonStyle}"` |
+| 设置页标签文字 | `Style="{StaticResource AppearanceLabelStyle}"` |
+| 设置页下拉 | `Style="{StaticResource AppearanceComboBoxStyle}"` |
+| 日志页按钮 | `Style="{StaticResource SavesActionButtonStyle}"`（仓库页同名风格） |
 
-细节要求：
+**颜色一律从调色板取**，不要写死色值：
 
-- 文本框、搜索框获得焦点时，← / → / Backspace **不得**被页面拦截，交给 `TextBox` 自己处理。
-- 面板里维护"当前层"状态；切层后焦点必须落到该层第一项，并播放对应音效。
-- `FocusStops()` / `FindHorizontalStop()` 一类现有导航辅助要同步更新，别让新控件成为键盘孤岛。
-- 焦点必须可见（现有 `LauncherFocusFrost` / `FocusVisual*`），高对比度下同样可见。
-
-## 3. 音效：按控件语义选，不是每下都响
-
-音效系统是 `LauncherThemeSoundPlayer`，入口 `PlayThemeSound("select" | "back" | "progress")`。
-
-| 交互 | 音效 |
-|---|---|
-| 进入下一层、确认选择、切换分类 | `select` |
-| 返回上一层、关闭面板、取消 | `back` |
-| 滑块拖动、进度推进、连续调节（节流） | `progress` |
-
-- 禁用态、校验失败、空列表不发声。
-- 快速连按要节流，别叠成噪音；同一动作不要既 `select` 又 `back`。
-- 面板通过 `SoundRequested`（`EventHandler<string>`）抛给外壳，由 `MainWindow` 调 `PlayThemeSound`，面板自身不 new 播放器。
-- 静音/主题音效关闭时，所有声音必须一起消失。
-
-## 4. 视觉与主题
-
-- 颜色一律走调色板：外壳 `ApplyPalette(...)` 传入的 surface / line / text / muted / accent / accentSoft；状态色用系统语义刷（`SystemFillColorSuccessBrush`、`SystemFillColorCautionBrush`），不写 `#RRGGBB`。
-- 每页实现 `ApplyPalette` + `ApplyLocalization`，切主题、切语言不重建页面也能刷新。
-- 文案四语齐全（zh-CN / zh-Hant / en / ja），键加进 `launcher-strings.json` 四个 locale，缺一个都算没做完。
-- 遵循 `prefers-reduced-motion` 的等价物：`ReduceMotion = true` 时不播 Storyboard、不做错峰入场。
-- 布局沿用现有卡片/间距/字号，不要为单页发明新栅格；窄宽度下先保内容不横向溢出。
-
-## 5. 动画：按 WinUI 动效规范做，该动的必须动
-
-界面不是静态图。凡是状态变化、层级切换、列表更新，都要有符合 Fluent 动效语言的过渡；反过来，别给纯装饰加动画。
-
-必须做动画的场景：
-
-- **进页 / 退页 / 换分类**：内容淡入 + 小幅位移（现有 `ShowSection` / 分类切换的 Storyboard），退场先淡出再换内容，不能"啪"地替换。
-- **打开 / 关闭面板**：遮罩淡入到固定不透明度（现有 `ScrimTargetOpacity`），面板本体位移 + 透明度收放，关闭要等动画结束再隐藏。
-- **列表重建 / 搜索过滤**：保留错峰入场（每项 18ms 左右、延迟封顶 ~120ms），但只在面板首次打开时播；打字过滤时立即重排，不做逐项动画。
-- **悬停 / 按下 / 获得焦点**：按钮缩放与颜色过渡走共享的 `Control` 动画，不要自绘关键帧。
-- **进入下一层（仓库 → 构建日期页）**：用横向位移 + 淡入表达前进，返回反向；有 `ConnectedAnimation` 合适时就地复用元素。
-- **下载进度**：进度条数值变化用缓动，不用瞬时跳变；完成时给一次轻量的确认动画。
-
-硬性约束：
-
-- 时长：微交互 120–220ms，面板/页面 240–320ms；缓动优先 `CubicEase` / 平台默认 Fluent 曲线，不用线性。
-- 只动 `Opacity` / `TranslateTransform` / `ScaleTransform` 等合成友好属性，动画期间不触发重新布局。
-- `ReduceMotion`（系统"减少动态效果"）为真时：所有 Storyboard 直接落到终态，只保留状态变化本身；错峰入场、位移、缩放一律跳过。
-- 动画不得延迟可操作性：进入动画期间键盘输入仍要立即生效。
-- 同一元素不要叠加互相抢的属性动画；重入时先停旧 Storyboard。
-- 动画结束后清理 `RenderTransform`、`Opacity` 等临时值，避免影响后续布局与命中测试。
-
-## 6. 数据与工程边界
-
-- 仓库/版本/构建数据只来自 `https://api.ramirinko.top/repos`，下载只走 `console.vi.ramirinko.top/api/launcher/downloads/<assetId>`；不要把 `storagePath` 当 URL。
-- 安装目录用 `LauncherRuntime.Settings.RepoDirFor(repo, version, buildId)`，着色器用 `ShaderDirFor(repo, version)`，不要自己拼路径。
-- 界面不直接发 HTTP：用 `RepositoryDownloader`（已含 Range 续传、429 额度、401 授权、SHA-256 校验）。
-- 不改 `src/Engine/LauncherRepositories.cs`、`LauncherGpuInventory.cs`、`LauncherInstalledBuilds.cs` 的公开契约；需要新字段先改引擎并补 `tests/repository-builds/`。
-- 不提交 `bin/`、`obj/`、`.build-state/`，不写死本机绝对路径。
-
-## 7. 验收（缺一不可）
-
-```powershell
-dotnet build LauncherVI.csproj -c Debug
-dotnet run --project tests/repository-builds/RepositoryBuildChecks.csproj -c Release
-dotnet run --project tests/adapter-contract/AdapterContractChecks.csproj -c Release
+```csharp
+SetBrush(Root.Resources, "LineBrush", _palette.Line);      // MainWindow.Appearance.cs
+var line = (Brush)Root.Resources["LineBrush"];
 ```
 
-要求：0 错误；两个检查工程打印 `PASS`。SDK 不在 PATH 时按本机方式解析（`dotnet --list-sdks`、`global.json`、Visual Studio 的 MSBuild），不要把某个人的绝对路径写进仓库。
+调色板来源是 `LauncherPalette`，主题色由 `LauncherAppearanceSettings` 决定。
+写死颜色在切换主题色（罪城粉 / 蓝调 / 用户自选）时会被漏掉。
 
-实机键盘验收（必须给记录，不能只写"应该可以"）：
+**AutomationId 必须给**，且要稳定：
 
-```powershell
-$env:WINAPP_UI_WORKFLOW_ID = [guid]::NewGuid().ToString()
-winapp ui list-windows -a LauncherVI
-winapp ui inspect -a LauncherVI --interactive --depth 8
-winapp ui send-keys "down right" -a LauncherVI --via send-input   # WinUI 必须 send-input
-winapp ui search "2026" -a LauncherVI
-winapp ui screenshot -a LauncherVI --output .preview/ui-check.png
-winapp ui yield
+```xml
+AutomationProperties.AutomationId="SettingsGeneralButton"
 ```
 
-- 交付说明写清：改了哪些文件、键盘路径走通到哪一层、哪些没验。看不到图就明说"观感未验收"，不要拿截图充数。
-- 仓库会公开发布：不提交绝对路径、机器名、私有目录、账号信息、日志与运行数据；`.preview/` 只作本地证据，不进提交。
+不要依赖自动生成的 `btn-xxx-1a2b`（每次运行都会变，UI 自动化会失效）。
 
-- 新控件要有稳定 `AutomationProperties.AutomationId`，行控件还要 `AutomationProperties.Name`（含仓库名/版本号），否则键盘与读屏都读不出来。
-- 交付说明写清楚：改了哪些文件、键盘路径走通到哪一层、哪些没验（例如无法看图时明说观感未验收）。
+---
 
-## 8. 不要做
+## 2. 圆角：一律不写死
 
-- 不为了好看引入自定义 ControlTemplate 替代平台控件。
-- 不在 XAML 里写死颜色、字号魔法数字、绝对路径。
-- 不用 `ContentDialog` 做非阻塞提示（用 `InfoBar` / 行内状态）。
-- 不删旧逻辑的同时把新逻辑留成半截：删掉旧数据源就要同时接上新数据源、新空态与新错误态。
+窗口风格切 Win10 时全局要变直角，切 Win11 恢复设计圆角。硬编码 `CornerRadius` 是
+漏网的主要原因。
+
+**XAML 里**：能不加就不加。需要卡片/按钮造型时用样式，不要逐个元素写 `CornerRadius`。
+确实必须写死的（例如图标底、标记条），保持字面量即可 —— 圆角引擎会把它当"设计值"登记。
+
+**代码里动态创建的控件**，建完立刻过一遍：
+
+```csharp
+LauncherCornerStyle.Sweep(row.Card);                 // 整棵子树
+LauncherCornerStyle.Apply(badge, Border.CornerRadiusProperty, 6);  // 单个属性
+```
+
+`LauncherCornerStyle`（`src/MainWindow/LauncherCornerStyle.cs`）只登记**设计值**，
+Win11 切回来靠这张表还原；主题资源与 `TemplateBinding` 驱动的元素不进表，跟着
+`ControlCornerRadius` / `OverlayCornerRadius` 走。
+
+**弹出层**（Popup / Flyout / 覆盖层）不在主可视树上，要在打开时补一次：
+参考 `MainWindow.Tasks.cs` 里 `SyncCornerRadiiAfterLayout(ParamsFlyout)`、
+`MainWindow.Themes.cs` 的 `DropDownOpened` 补扫。
+
+---
+
+## 3. 图标字体
+
+```xml
+<FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="21" />
+```
+
+- **必须**写这个带回退的字体栈，不要写死 `Segoe MDL2 Assets`
+- 运行时会按窗口风格覆盖：Win11 → Fluent Icons，Win10 → 纯 MDL2
+- **要"两种风格看起来一致"的图标**（例如存档图标，同一码位在 Fluent 里是实心），
+  加 `Tag="KeepLegacyIconFont"`，表示不要跟随窗口风格：
+
+```xml
+<FontIcon x:Name="SavesIcon" Glyph="&#xE8B7" FontFamily="Segoe MDL2 Assets"
+          Tag="KeepLegacyIconFont" />
+```
+
+---
+
+## 4. 音效接入
+
+面板不自己播声音，只发事件，由主窗口统一播：
+
+```csharp
+// 面板侧
+public event EventHandler<string>? SoundRequested;
+SoundRequested?.Invoke(this, "selected");
+
+// 主窗口侧（已接好，新增面板照抄一行）
+ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
+```
+
+**action id 语义**（`src/Theme/LauncherThemeSoundPlayer.cs` 的 `FindSound`）：
+
+| id | 用在哪 |
+|---|---|
+| `selected` | 按下/点击，**含一级进二级** |
+| `select` | 同层内移动选中项 |
+| `progress` | 拖动进度 |
+| `back` | 返回 / 关闭 / ESC |
+| `toggle` | 开关 |
+
+规则：
+
+- 换层：一级 → 二级用 `selected`，二级 → 一级用 `back`
+- 不要在同一次交互里叠发两声音效
+- 面板已在关闭中时不要再发（连按 ESC 不许叠音）
+- 确认/提交类操作不套 `back`
+
+---
+
+## 5. 键盘与焦点
+
+**主界面**的走位是登记制的：
+
+```csharp
+_spatialControls.AddRange(new Control[] { GreetingAvatarButton, RepositoryPicker,
+    SettingsButton, LaunchButton, ForceStopButton, ParamsButton });
+_mainFocusFrost.Attach(control);        // 焦点霜化，否则键盘焦点没视觉
+```
+
+新增可聚焦控件要同时做三件事，少一件就会跳格或没焦点框：
+
+1. 加进 `_spatialControls`
+2. `_mainFocusFrost.Attach(...)`
+3. 需要特例走向时在 `FindSpatialNeighbor` 里显式返回（例如快捷栏关闭时
+   「一键部署 ← 设置 ← 账号」这条链）
+
+**面板**打开后要把焦点交给第一个可操作项，且必须延后到布局之后
+（刚撕掉 `Collapsed` 的元素立刻 `Focus` 会被丢掉）：
+
+```csharp
+DeferFocus(SearchToggle, FocusState.Programmatic);   // LauncherRepositoryPickerPanel
+```
+
+**Enter 打开**：自定义 `ControlTemplate` 的按钮要自己处理 `KeyDown`，不要指望
+默认行为；处理完把 `args.Handled = true`，否则同一个键会被下层再消费一次。
+
+**返回键**：二级页面先回一级，再退出（见 `SettingsPane.ShowCategoryList()`）。
+不要一步退到底。
+
+---
+
+## 6. 文案本地化
+
+四条语言表都要加：`launcher-strings.json` 的 `zh-CN` / `en` / `ja` / `zh-Hant`，
+键名风格跟随现有前缀（`settingsXxx` / `appearanceXxx` / `repositoryXxx` / `consoleXxx`）。
+
+改完**必须重压内嵌资源**，否则界面显示的是原始键名：
+
+```powershell
+pwsh -NoProfile -File tools/Compress-Resources.ps1 -Root "."
+```
+
+`Resources/compiled/*.gz` 是内嵌资源，是要提交的（不是构建产物）。
+
+---
+
+## 7. 提交前自检
+
+```
+dotnet build LauncherVI.csproj -c Debug            # 0 error 0 warning
+dotnet run --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug
+dotnet run --project tests/adapter-contract/AdapterContractChecks.csproj -c Debug
+pwsh -NoProfile -File tools/Compress-Resources.ps1 -Root "."
+```
+
+然后真机看一眼：**Win11 与 Win10 各切一次**，确认这张表里没有一项是坏的：
+
+| 检查项 | 期望 |
+|---|---|
+| 圆角 | Win10 全直角，切回 Win11 恢复设计圆角 |
+| 图标 | 两个风格都不出现方框/实心错位 |
+| 主题色 | 换成罪城粉/其它预设，面板颜色跟着变 |
+| 键盘 | Tab/方向键不跳格，Enter 能打开，ESC 能退一层 |
+| 音效 | 按下有声、返回有声，连按 ESC 不叠音 |
