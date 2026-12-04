@@ -23,7 +23,7 @@ namespace LauncherVI.Portable
         private const string PayloadResource = "LauncherVI.Payload.zip";
         private const string AppFolderPrefix = "app-";
         internal const string DesktopRuntimeUrl =
-            "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe";
+            "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.11/windowsdesktop-runtime-8.0.11-win-x64.exe";
 
         [STAThread]
         private static int Main(string[] args)
@@ -36,6 +36,8 @@ namespace LauncherVI.Portable
             string appDir = Path.Combine(baseDir, AppFolderPrefix + buildId);
             string exe = Path.Combine(appDir, "LauncherVI.exe");
             string ready = Path.Combine(appDir, ".ready");
+
+            CleanupOldExtractions(baseDir, appDir);
 
             // The payload is self-contained, but the optional console host is not.
             // Keep the machine usable without a manual .NET 8 install: detect the
@@ -117,6 +119,52 @@ namespace LauncherVI.Portable
                 }
             }
             return false;
+        }
+
+        private static void CleanupOldExtractions(string baseDir, string currentDir)
+        {
+            try
+            {
+                if (!Directory.Exists(baseDir))
+                    return;
+
+                string[] dirs = Directory.GetDirectories(baseDir, AppFolderPrefix + "*");
+                Array.Sort(dirs, (a, b) =>
+                    Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a)));
+
+                int keptOld = 0;
+                foreach (string dir in dirs)
+                {
+                    if (string.Equals(Path.GetFullPath(dir), Path.GetFullPath(currentDir),
+                            StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    // Keep the current build plus the newest previous extraction for rollback.
+                    if (keptOld == 0)
+                    {
+                        keptOld++;
+                        continue;
+                    }
+
+                    try
+                    {
+                        Directory.Delete(dir, true);
+                    }
+                    catch (IOException)
+                    {
+                        // A running old build can still hold files; retry on the next start.
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         internal static int RunInstaller(string path)

@@ -69,6 +69,9 @@ if ($LASTEXITCODE -ne 0) { throw "csc failed with exit code $LASTEXITCODE" }
 
 $size = (Get-Item -LiteralPath $stub).Length
 $hash = (Get-FileHash -LiteralPath $stub -Algorithm SHA256).Hash
+$shaFile = "$stub.sha256"
+Set-Content -LiteralPath $shaFile -Value ("{0}  {1}" -f $hash, (Split-Path $stub -Leaf)) -Encoding ASCII
 Write-Host ("Portable EXE: {0}" -f $stub)
 Write-Host ("Size: {0:N1} MB" -f ($size / 1MB))
 Write-Host ("SHA256: {0}" -f $hash)
+Write-Host ("Checksum file: {0}" -f $shaFile)
