@@ -22,15 +22,14 @@
     <AssemblyName>LauncherVI</AssemblyName>
     <RootNamespace>LauncherVI</RootNamespace>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <Version>0.1.2-alpha.4</Version>
+    <Version>0.2.0-alpha.1</Version>
     <!--
-      AssemblyVersion 刻意压在 0.1.0.0：更新客户端把发布标签归一成四段时
-      （0.1.2-alpha.1 → 0.1.2.0，alpha 的序号不参与），只有「本机版本 < 0.1.1.0」
-      才会被认为有更新。之前写成 0.1.1.0 等于跟清单打平，老安装永远收不到更新。
+      版本号规则见 agent.md：标签 0.2.0-alpha.1 ⇔ 四段 0.2.0.1，第四段就是预发布序号本身。
+      清单里的 version 必须与 FileVersion 一致 —— 更新助手装完要拿它校验新 exe。
     -->
-    <AssemblyVersion>0.1.2.3</AssemblyVersion>
-    <FileVersion>0.1.2.3</FileVersion>
-    <InformationalVersion>0.1.2-alpha.4</InformationalVersion>
+    <AssemblyVersion>0.2.0.1</AssemblyVersion>
+    <FileVersion>0.2.0.1</FileVersion>
+    <InformationalVersion>0.2.0-alpha.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>

@@ -184,3 +184,60 @@ pwsh -NoProfile -File tools/Compress-Resources.ps1 -Root "."
 | 主题色 | 换成罪城粉/其它预设，面板颜色跟着变 |
 | 键盘 | Tab/方向键不跳格，Enter 能打开，ESC 能退一层 |
 | 音效 | 按下有声、返回有声，连按 ESC 不叠音 |
+
+---
+
+## 8. 版本号规则
+
+三处数字必须对得上，别凭感觉填：
+
+| 位置 | 取值 | 例子 |
+|---|---|---|
+| `<Version>` / `<InformationalVersion>` | 发布标签 | `0.2.0-alpha.1` |
+| `<AssemblyVersion>` / `<FileVersion>` | 四段内部版本 | `0.2.0.1` |
+| 清单 `version` / 包文件名 | 与 `FileVersion` 一致 | `0.2.0.1` |
+
+**映射规则（`Updates/UpdateVersion.MapReleaseLabel`）**：
+
+```
+X.Y.Z-alpha.N  →  X.Y.Z.N
+X.Y.Z-rc.N     →  X.Y.Z.N
+X.Y.Z-alpha    →  X.Y.Z.1     （不写序号按 1）
+```
+
+第四段就是预发布序号本身，**不区分 alpha / rc**。所以：
+
+- 出包时标签 `0.2.0-alpha.1` 对应的四段版本一律是 `0.2.0.1`，不用心算
+- 下一个预发布 → `0.2.0-alpha.2` / `0.2.0.2`，依次递增
+- 更新客户端靠这个比较：清单标签先归一成四段，再和本机 `FileVersion` 比
+
+出包命令（`-Version` 必须给**四段**版本，因为更新包的包名要匹配
+`LauncherVI-[四段].zip`，更新助手会按这个正则校验）：
+
+```powershell
+pwsh -File tools\build-installer.ps1 -Version 0.2.0.1
+pwsh -File tools\publish-update.ps1 -Version 0.2.0.1 -Channel alpha -Proxy http://127.0.0.1:7890
+pwsh -File tools\sync-gtahub.ps1 -Action release -Version 0.2.0.1 -Prerelease -ChangelogFile <说明.md>
+```
+
+GitHub / gtahub 的 release 标签用**发布标签**：`v0.2.0-alpha.1`。
+---
+
+## 9. 运行时依赖：能不变就不变（铁律）
+
+启动器是**框架依赖**发布的：.NET 与 Windows App Runtime 装在用户机器上，不随包分发。
+所以这两样一旦变动，老用户升级后可能直接起不来，得先去补装运行时。
+
+因此：
+
+- **不要为了尝鲜升级 .NET**：现在是 `net8.0-windows10.0.22621.0`，保持 8。测试工程也不许写 `net9.0`
+  （`Updates/test/UpdateChecks.csproj` 原来写的就是 net9.0，本机 SDK 跑不了，已对齐回 8.0）
+- **Windows App SDK 版本按需不动**：`Microsoft.WindowsAppSDK` 现在钉在 `1.8.260710003`，
+  它要求的运行库下限是 `8000.921.1539.0` —— 这是官方 `aka.ms/.../latest` 真正能装到的版本。
+  往上跳会让「安装器补齐运行时」补不上，出现装完还弹「缺运行时」
+- 真要动，必须先确认：**官方安装包能装到对应版本**、`bootstrap/Prereq` 的下限跟着改、
+  老用户不需要手动装任何东西
+- 只在两种情况下允许动手：安全修复，或者当前运行时确实装不上（后者要把新版本一起验证）
+
+同理，`bootstrap/Prereq` 里的运行时下载地址也别随便换：优先直链，
+`aka.ms/.../latest` 只作兜底（它曾经长期指向旧包，装出来的 DDLM 版本不够）。
