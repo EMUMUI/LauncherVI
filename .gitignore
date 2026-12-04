@@ -16,6 +16,10 @@ server/.test-tmp/
 server/.runtime/
 .preview/
 **/.preview/
+.preview*/
+**/.preview*/
+.ssh-tmp/
+**/.ssh-tmp/
 
 # Local deployment settings, credentials and signed update output
 **/.env
