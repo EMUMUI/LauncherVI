@@ -90,6 +90,55 @@ try
     Check(await File.ReadAllTextAsync(Path.Combine(tarOutput, "tar-file.txt")) == "tar payload",
         "extract a valid TAR.GZ through the bounded external extractor");
 
+    foreach (var (ext, expectedKind) in new[]
+             {
+                 ("saves.zip", "zip"),
+                 ("saves.7z", "7z"),
+                 ("saves.rar", "rar"),
+                 ("saves.tar", "tar"),
+                 ("saves.tar.gz", "tar.gz"),
+                 ("saves.tgz", "tar.gz"),
+                 ("saves.tar.bz2", "tar.bz2"),
+                 ("saves.tbz2", "tar.bz2"),
+                 ("saves.tar.xz", "tar.xz"),
+                 ("saves.txz", "tar.xz"),
+                 ("saves.tar.zst", "tar.zst"),
+                 ("saves.tzst", "tar.zst"),
+                 ("saves.cab", "cab"),
+                 ("saves.iso", "iso"),
+             })
+    {
+        Check(LauncherArchive.KindOf(ext) == expectedKind && LauncherArchive.IsExtractable(ext),
+            $"recognize mainstream archive format {ext} -> {expectedKind}");
+    }
+
+    string sourceDir = Path.Combine(root, "pack-src");
+    Directory.CreateDirectory(sourceDir);
+    await File.WriteAllTextAsync(Path.Combine(sourceDir, "slot.txt"), "archive payload");
+    string tarTool = LauncherProcess.SystemTool("tar.exe") ?? "tar";
+    foreach (var (fileName, flag) in new[]
+             {
+                 ("pack.tar.bz2", "-cjf"),
+                 ("pack.tar.xz", "-cJf"),
+                 ("pack.tar.zst", "--zstd -cf"),
+             })
+    {
+        string archivePath = Path.Combine(root, fileName);
+        var tarArgs = flag.Split(' ', StringSplitOptions.RemoveEmptyEntries).Concat([archivePath, "-C", sourceDir, "slot.txt"]);
+        using var pack = System.Diagnostics.Process.Start(LauncherProcess.StartInfo(tarTool, tarArgs));
+        if (pack is not null)
+        {
+            await pack.WaitForExitAsync();
+            if (pack.ExitCode == 0)
+            {
+                string outDir = Path.Combine(root, "out-" + fileName);
+                await LauncherArchive.ExtractAsync(archivePath, outDir, null, CancellationToken.None);
+                Check(await File.ReadAllTextAsync(Path.Combine(outDir, "slot.txt")) == "archive payload",
+                    $"extract {fileName} via LauncherArchive");
+            }
+        }
+    }
+
     Console.WriteLine($"PASS: {passed} engine operation checks");
 }
 finally
