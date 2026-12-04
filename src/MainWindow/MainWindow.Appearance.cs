@@ -154,6 +154,10 @@ public sealed partial class MainWindow
             LauncherPalette.Mix(_palette.Surface, _palette.Accent, _palette.IsDark ? 0.18 : 0.10));
         SetBrush(Root.Resources, "SurfaceHoverBorderBrush", _highContrast ? _palette.Accent :
             LauncherPalette.Mix(_palette.Line, _palette.AccentStrong, _palette.IsDark ? 0.35 : 0.28));
+        SetBrush(Root.Resources, "RailButtonHoverBrush", _palette.AccentSoft);
+        SetBrush(Root.Resources, "RailButtonPressedBrush", _highContrast ? _palette.AccentSoft :
+            LauncherPalette.Mix(_palette.AccentSoft, _palette.Accent, _palette.IsDark ? 0.22 : 0.16));
+        SetBrush(Root.Resources, "RailButtonHoverForegroundBrush", _palette.OnAccentSoft);
         SetBrush(Root.Resources, "LineBrush", _palette.Line);
         SetBrush(Root.Resources, "TextBrush", _palette.Text);
         SetBrush(Root.Resources, "MutedBrush", _palette.Muted);
@@ -423,6 +427,7 @@ public sealed partial class MainWindow
                 LauncherPalette.Mix(_palette.Background, _palette.Line, 0.40),
                 LauncherPalette.Mix(_palette.Background, _palette.Accent, _palette.IsDark ? 0.16 : 0.06));
         }
+        UpdateSettingsRailSurface();
     }
 
     private static LinearGradientBrush VerticalGradient(Color top, Color bottom)

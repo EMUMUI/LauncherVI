@@ -10,6 +10,9 @@
             <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#FCF3F7" />
             <SolidColorBrush x:Key="SurfacePressedBrush" Color="#F7E4EC" />
             <SolidColorBrush x:Key="SurfaceHoverBorderBrush" Color="#DFA6BE" />
+            <SolidColorBrush x:Key="RailButtonHoverBrush" Color="#FCE4EE" />
+            <SolidColorBrush x:Key="RailButtonPressedBrush" Color="#F7C9DC" />
+            <SolidColorBrush x:Key="RailButtonHoverForegroundBrush" Color="#B1255C" />
             <SolidColorBrush x:Key="LineBrush" Color="#E8D6E1" />
             <SolidColorBrush x:Key="TextBrush" Color="#241822" />
             <SolidColorBrush x:Key="MutedBrush" Color="#6C5566" />
@@ -69,6 +72,53 @@
                                 </Storyboard>
                             </VisualState>
                             <VisualState x:Name="Disabled" />
+                        </VisualStateGroup>
+                    </VisualStateManager.VisualStateGroups>
+                </ContentPresenter>
+            </ControlTemplate>
+            <!-- Flicker-free template for left quick-access rail buttons: removes WinUI's default
+                 BrushTransition crossfade and semi-transparent PointerOver/BorderBrush resources
+                 that trigger DirectComposition backdrop re-sampling over translucent surfaces. -->
+            <ControlTemplate x:Key="RailButtonTemplate" TargetType="Button">
+                <ContentPresenter x:Name="ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  Padding="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}">
+                    <VisualStateManager.VisualStateGroups>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverForegroundBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Pressed">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonPressedBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverForegroundBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Opacity" To="0.45" Duration="0" />
+                                </Storyboard>
+                            </VisualState>
                         </VisualStateGroup>
                     </VisualStateManager.VisualStateGroups>
                 </ContentPresenter>
@@ -391,7 +441,9 @@
         <Grid x:Name="SettingsRail" Grid.Row="1" Width="80" HorizontalAlignment="Left" VerticalAlignment="Stretch"
               Canvas.ZIndex="10" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
             <Grid.RenderTransform><TranslateTransform x:Name="SettingsRailTranslation" X="-14" /></Grid.RenderTransform>
-            <Grid.Background><AcrylicBrush x:Name="SettingsRailAcrylic" TintColor="#FF131724" TintOpacity="0.84" TintLuminosityOpacity="0.90" FallbackColor="#F2131724" /></Grid.Background>
+            <!-- Separate non-interactive surface layer behind the rail controls so pointer hover states
+                 on rail buttons never invalidate a backdrop brush attached to their ancestor Grid. -->
+            <Border x:Name="SettingsRailSurface" IsHitTestVisible="False" />
             <Border x:Name="SettingsRailBorder" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -407,6 +459,7 @@
                                 Margin="0,0,0,2" />
                         <Button x:Name="SettingsRailButton" Width="62" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
                                 Foreground="{StaticResource MutedBrush}" CornerRadius="10"
+                                Template="{StaticResource RailButtonTemplate}"
                                 UseSystemFocusVisuals="False"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="SettingsRailButton"

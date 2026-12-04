@@ -30,6 +30,9 @@ public sealed partial class MainWindow
     private Storyboard? _settingsRailStoryboard;
     private bool _settingsRailShown;
     private bool _cloudArchiveRefreshStarted;
+    private SolidColorBrush? _settingsRailSurfaceBrush;
+    private AcrylicBrush? _settingsRailImageAcrylic;
+    private string _renderedRailKey = string.Empty;
 
     /// <summary>
     /// The cloud archive and the remote adapter manifest are fixed read-only sources:
@@ -65,109 +68,184 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Updates the rail's isolated backdrop layer without stacking an in-app AcrylicBrush
+    /// over a translucent window backdrop (DesktopAcrylic / Mica). Stacking two Acrylic layers
+    /// causes DirectComposition backdrop re-sampling and FallbackColor flashes on hover/focus.
+    /// </summary>
+    private void UpdateSettingsRailSurface()
+    {
+        bool solid = _highContrast || _appearance.Material == AppearanceMaterial.Solid;
+        bool hasCustomBackdropImage = !_highContrast && BackdropLayer.Visibility == Visibility.Visible;
+
+        if (!solid && hasCustomBackdropImage)
+        {
+            _settingsRailImageAcrylic ??= new AcrylicBrush();
+            double targetTintOpacity = _palette.IsDark ? 0.78 : 0.76;
+            double targetLuminosity = _palette.IsDark ? 0.84 : 0.90;
+            var fallback = LauncherPalette.WithAlpha(_palette.Surface, _palette.IsDark ? (byte)216 : (byte)224);
+            if (_settingsRailImageAcrylic.TintColor != _palette.Surface)
+                _settingsRailImageAcrylic.TintColor = _palette.Surface;
+            if (Math.Abs(_settingsRailImageAcrylic.TintOpacity - targetTintOpacity) > 0.001)
+                _settingsRailImageAcrylic.TintOpacity = targetTintOpacity;
+            if (_settingsRailImageAcrylic.TintLuminosityOpacity is not double lum || Math.Abs(lum - targetLuminosity) > 0.001)
+                _settingsRailImageAcrylic.TintLuminosityOpacity = targetLuminosity;
+            if (_settingsRailImageAcrylic.FallbackColor != fallback)
+                _settingsRailImageAcrylic.FallbackColor = fallback;
+            if (!ReferenceEquals(SettingsRailSurface.Background, _settingsRailImageAcrylic))
+                SettingsRailSurface.Background = _settingsRailImageAcrylic;
+            return;
+        }
+
+        Windows.UI.Color surfaceColor;
+        if (solid || _backdropController is null)
+        {
+            surfaceColor = _palette.Surface;
+        }
+        else
+        {
+            // Let the window's hardware-composited DesktopAcrylic / Mica shine cleanly through a
+            // tinted translucent surface (matching TitleBar) with zero in-app Acrylic flicker.
+            byte alpha = _appearance.Material switch
+            {
+                AppearanceMaterial.AcrylicThin => _palette.IsDark ? (byte)132 : (byte)148,
+                AppearanceMaterial.AcrylicBase => _palette.IsDark ? (byte)160 : (byte)176,
+                _ => _palette.IsDark ? (byte)172 : (byte)188
+            };
+            surfaceColor = LauncherPalette.WithAlpha(_palette.Surface, alpha);
+        }
+
+        _settingsRailSurfaceBrush ??= new SolidColorBrush(surfaceColor);
+        if (_settingsRailSurfaceBrush.Color != surfaceColor)
+            _settingsRailSurfaceBrush.Color = surfaceColor;
+        if (!ReferenceEquals(SettingsRailSurface.Background, _settingsRailSurfaceBrush))
+            SettingsRailSurface.Background = _settingsRailSurfaceBrush;
+    }
+
     private void ApplySettingsRail(bool reconcileDismissFocus = true)
     {
         bool enabled = _appearance.EnableSettingsRail;
-        SettingsRailAcrylic.TintColor = _palette.Surface;
-        SettingsRailAcrylic.FallbackColor = _palette.Surface;
-        SettingsRail.Background = _highContrast || _appearance.Material == AppearanceMaterial.Solid
-            ? new SolidColorBrush(_palette.Surface) : SettingsRailAcrylic;
-        SettingsRailBorder.BorderBrush = (Brush)(_highContrast ? Root.Resources["LineBrush"] : PreferencesPane.Resources["LineBrush"]);
-        var railForeground = (Brush)(_highContrast ? Root.Resources["TextBrush"] : PreferencesPane.Resources["CategoryTextBrush"]);
+        UpdateSettingsRailSurface();
+
+        // Read directly from Root.Resources (updated synchronously in ApplyAppearance) rather than
+        // PreferencesPane.Resources, which defers palette updates while the settings pane is closed.
+        var lineBrush = (Brush)Root.Resources["LineBrush"];
+        var railForeground = (Brush)(_highContrast ? Root.Resources["TextBrush"] : Root.Resources["MutedBrush"]);
+        var focusPrimary = (Brush)Root.Resources["FocusBrush"];
+        var focusSecondary = (Brush)(_highContrast ? Root.Resources["FocusHaloBrush"] : Root.Resources["BadgeBrush"]);
+
+        SettingsRailBorder.BorderBrush = lineBrush;
         SettingsRailButton.Foreground = railForeground;
-        SettingsRailButton.FocusVisualPrimaryBrush = (Brush)(_highContrast ? Root.Resources["FocusBrush"] : PreferencesPane.Resources["AccentStrongBrush"]);
-        SettingsRailButton.FocusVisualSecondaryBrush = (Brush)(_highContrast ? Root.Resources["FocusHaloBrush"] : PreferencesPane.Resources["AccentSoftBrush"]);
+        SettingsRailButton.FocusVisualPrimaryBrush = focusPrimary;
+        SettingsRailButton.FocusVisualSecondaryBrush = focusSecondary;
         SettingsButton.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         ControlPanel.ColumnDefinitions[0].Width = new GridLength(enabled ? 0 : 60);
-        SettingsRailButton.Resources["ButtonBackgroundPointerOver"] = _highContrast ? Root.Resources["BadgeBrush"] : PreferencesPane.Resources["AccentSoftBrush"];
-        SettingsRailButton.Resources["ButtonBackgroundPressed"] = SettingsRailButton.Resources["ButtonBackgroundPointerOver"];
-        SettingsRailButton.Resources["ButtonForegroundPointerOver"] = _highContrast ? Root.Resources["BadgeLabelBrush"] : PreferencesPane.Resources["OnAccentSoftBrush"];
-        SettingsRailButton.Resources["ButtonForegroundPressed"] = SettingsRailButton.Resources["ButtonForegroundPointerOver"];
         if (ContentViewport.ActualWidth > 0)
             UpdateLayoutWidth(ScaledContent.Width);
-        foreach (var child in SettingsRailItems.Children)
-        {
-            if (child is Button existingButton)
-                _mainFocusFrost.Detach(existingButton);
-        }
-        SettingsRailItems.Children.Clear();
 
-        if (enabled)
+        string railKey = enabled
+            ? $"1|{_text.Language}|{string.Join(',', _appearance.PinnedSettingsPages)}"
+            : "0";
+        if (!string.Equals(_renderedRailKey, railKey, StringComparison.Ordinal))
         {
-            var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
-            string lastGroup = string.Empty;
-            foreach (var page in SettingsRailPages)
+            _renderedRailKey = railKey;
+            foreach (var child in SettingsRailItems.Children)
             {
-                if (!pinned.Contains(page.Id))
-                    continue;
+                if (child is Button existingButton)
+                    _mainFocusFrost.Detach(existingButton);
+            }
+            SettingsRailItems.Children.Clear();
 
-                // A hairline separates groups; the first visible item never gets one.
-                if (page.Group.Length > 0 && lastGroup.Length > 0 && page.Group != lastGroup)
+            if (enabled)
+            {
+                var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
+                var railButtonTemplate = (ControlTemplate)Root.Resources["RailButtonTemplate"];
+                string lastGroup = string.Empty;
+                foreach (var page in SettingsRailPages)
                 {
-                    SettingsRailItems.Children.Add(new Border
+                    if (!pinned.Contains(page.Id))
+                        continue;
+
+                    // A hairline separates groups; the first visible item never gets one.
+                    if (page.Group.Length > 0 && lastGroup.Length > 0 && page.Group != lastGroup)
                     {
-                        Width = 32,
-                        Height = 1,
-                        Margin = new Thickness(0, 4, 0, 4),
-                        Background = (Brush)PreferencesPane.Resources["LineBrush"],
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        IsHitTestVisible = false,
-                    });
-                }
-                if (page.Group.Length > 0)
-                    lastGroup = page.Group;
+                        SettingsRailItems.Children.Add(new Border
+                        {
+                            Width = 32,
+                            Height = 1,
+                            Margin = new Thickness(0, 4, 0, 4),
+                            Background = lineBrush,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            IsHitTestVisible = false,
+                        });
+                    }
+                    if (page.Group.Length > 0)
+                        lastGroup = page.Group;
 
-                string label = _text.Get(page.Id);
-                var stack = new StackPanel
+                    string label = _text.Get(page.Id);
+                    var stack = new StackPanel
+                    {
+                        Spacing = 2,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    stack.Children.Add(new FontIcon
+                    {
+                        Glyph = page.Glyph,
+                        FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                        FontSize = 16,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    });
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = label,
+                        FontSize = 10,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        TextAlignment = TextAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxLines = 1,
+                        MaxWidth = 58
+                    });
+                    var button = new Button
+                    {
+                        Width = 62,
+                        Height = 48,
+                        Padding = new Thickness(0),
+                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        BorderThickness = new Thickness(0),
+                        Foreground = railForeground,
+                        CornerRadius = new CornerRadius(10),
+                        Template = railButtonTemplate,
+                        UseSystemFocusVisuals = false,
+                        Tag = page.Id,
+                        Content = stack,
+                        FocusVisualPrimaryBrush = focusPrimary,
+                        FocusVisualSecondaryBrush = focusSecondary
+                    };
+                    button.Click += SettingsRailPage_Click;
+                    AutomationProperties.SetName(button, label);
+                    AutomationProperties.SetAutomationId(button, $"SettingsRail_{page.Id}");
+                    ToolTipService.SetToolTip(button, label);
+                    _mainFocusFrost.Attach(button);
+                    SettingsRailItems.Children.Add(button);
+                }
+            }
+        }
+        else if (enabled)
+        {
+            foreach (var child in SettingsRailItems.Children)
+            {
+                if (child is Button existingButton)
                 {
-                    Spacing = 2,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                stack.Children.Add(new FontIcon
+                    existingButton.Foreground = railForeground;
+                    existingButton.FocusVisualPrimaryBrush = focusPrimary;
+                    existingButton.FocusVisualSecondaryBrush = focusSecondary;
+                }
+                else if (child is Border divider)
                 {
-                    Glyph = page.Glyph,
-                    FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                    FontSize = 16,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-                stack.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = 10,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    TextAlignment = TextAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxLines = 1,
-                    MaxWidth = 58
-                });
-                var button = new Button
-                {
-                    Width = 62,
-                    Height = 48,
-                    Padding = new Thickness(0),
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Foreground = railForeground,
-                    CornerRadius = new CornerRadius(10),
-                    UseSystemFocusVisuals = false,
-                    Tag = page.Id,
-                    Content = stack,
-                    FocusVisualPrimaryBrush = SettingsRailButton.FocusVisualPrimaryBrush,
-                    FocusVisualSecondaryBrush = SettingsRailButton.FocusVisualSecondaryBrush
-                };
-                object railHoverBrush = _highContrast ? Root.Resources["BadgeBrush"] : PreferencesPane.Resources["AccentSoftBrush"];
-                button.Resources["ButtonBackgroundPointerOver"] = railHoverBrush;
-                button.Resources["ButtonBackgroundPressed"] = railHoverBrush;
-                button.Resources["ButtonForegroundPointerOver"] = _highContrast ? Root.Resources["BadgeLabelBrush"] : PreferencesPane.Resources["OnAccentSoftBrush"];
-                button.Resources["ButtonForegroundPressed"] = button.Resources["ButtonForegroundPointerOver"];
-                button.Click += SettingsRailPage_Click;
-                AutomationProperties.SetName(button, label);
-                AutomationProperties.SetAutomationId(button, $"SettingsRail_{page.Id}");
-                ToolTipService.SetToolTip(button, label);
-                _mainFocusFrost.Attach(button);
-                SettingsRailItems.Children.Add(button);
+                    divider.Background = lineBrush;
+                }
             }
         }
 
