@@ -254,12 +254,47 @@ public sealed partial class MainWindow
         caption.ButtonPressedForegroundColor = _palette.AccentText;
     }
 
+    private static readonly FontFamily FluentIconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly FontFamily LegacyIconFont = new("Segoe MDL2 Assets");
+    private FontFamily _iconFontFamily = FluentIconFont;
+
+    /// <summary>
+    /// Win11 用自己的那套图标（Fluent Icons，带 MDL2 回退），Win10 换成纯 MDL2。
+    /// <para>
+    /// 逐元素改而不是换资源字典：FontIcon 的 FontFamily 是静态资源，换字典不会重解析；
+    /// 而窗口风格是运行时切换的，只能遍历可视树补一次。风格切换很少发生，代价可以忽略。
+    /// 弹出层里的图标（菜单、下拉候选）挂在自己的可视树上，单独走一遍。
+    /// </para>
+    /// </summary>
+    private void ApplyWindowStyleIconFont(bool windows11)
+    {
+        _iconFontFamily = windows11 ? FluentIconFont : LegacyIconFont;
+        ApplyIconFontTo(Root, _iconFontFamily);
+    }
+
+    /// <summary>弹出层不挂在主可视树上，打开时单独补一次。</summary>
+    internal void ApplyIconFontToFlyout(DependencyObject? flyoutRoot) => ApplyIconFontTo(flyoutRoot, _iconFontFamily);
+
+    private void ApplyIconFontTo(DependencyObject? root, FontFamily family)
+    {
+        if (root is null)
+            return;
+        if (root is FontIcon icon)
+            icon.FontFamily = family;
+        int children = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < children; index++)
+            ApplyIconFontTo(VisualTreeHelper.GetChild(root, index), family);
+    }
+
     private bool ApplyWindowStyle(bool rounded)
     {
         if (_appliedWindowStyle == _appearance.WindowStyle)
             return false;
 
         _appliedWindowStyle = _appearance.WindowStyle;
+        // 图标字体跟着窗口风格走：Win11 用 Fluent 图标字体（带回退），Win10 上的
+        // Fluent Icons 字体不一定存在，退回纯 MDL2，才不会出现方框或错位字形。
+        ApplyWindowStyleIconFont(rounded);
         var controlRadius = new CornerRadius(rounded ? 7 : 0);
         var badgeRadius = new CornerRadius(rounded ? 4 : 0);
         // Launcher controls and overlays keep their rounded design in either window chrome mode.
@@ -273,9 +308,10 @@ public sealed partial class MainWindow
                 control.CornerRadius = controlRadius;
         }
         // The main dock uses the launcher’s own shape; the window preference still controls system chrome.
-        SettingsButton.CornerRadius = new CornerRadius(24);
+        // 设置按钮不再画圆形底：它就是一个图标按钮，圆形遮罩会把齿轮裹成一颗胶囊。
+        SettingsButton.CornerRadius = new CornerRadius(7);
         LaunchButton.CornerRadius = ForceStopButton.CornerRadius = new CornerRadius(14);
-        ParamsButton.CornerRadius = GameDirectoryShortcut.CornerRadius = new CornerRadius(11);
+        ParamsButton.CornerRadius = new CornerRadius(11);
         RepositoryPicker.FocusTargetButton.CornerRadius = new CornerRadius(12);
         RepositoryPickerPanel.ApplyCornerStyle(true);
         _mainFocusFrost.SyncAllCornerRadii();

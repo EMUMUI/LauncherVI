@@ -8,15 +8,6 @@ public sealed partial class MainWindow
 {
     private void ConsoleButton_Click(object sender, RoutedEventArgs args) => OpenConsolePane();
 
-    private void GameDirectoryShortcut_Click(object sender, RoutedEventArgs args)
-    {
-        if (PreferencesPane.IsOpen || ConsolePane.IsOpen || _launchLoadingScreenOpen)
-            return;
-        RepositoryPickerPanel.Dismiss();
-        SetMainInteractive(false);
-        PreferencesPane.Open(GameDirectoryShortcut, _reduceMotion, _text.Get, "gameDirectory");
-    }
-
     private void ParamsButton_Click(object sender, RoutedEventArgs args)
     {
         if (_launchLoadingScreenOpen)

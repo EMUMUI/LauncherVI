@@ -61,7 +61,7 @@
                             FocusVisualPrimaryBrush="{StaticResource ConsoleAccentBrush}"
                             FocusVisualSecondaryBrush="{StaticResource ConsoleAccentSoftBrush}"
                             AutomationProperties.AutomationId="ConsoleBackButton" Click="BackButton_Click">
-                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="14" />
+                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                         <TextBlock x:Name="PaneHeading" Text="运行日志" FontSize="20" FontWeight="SemiBold"

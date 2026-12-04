@@ -30,9 +30,6 @@ public sealed partial class MainWindow
         string paramsLabel = _text.Get("paramsFlyoutHeading");
         AutomationProperties.SetName(ParamsButton, paramsLabel);
         ToolTipService.SetToolTip(ParamsButton, paramsLabel);
-        string directoryLabel = _text.Get("gameDirectory");
-        AutomationProperties.SetName(GameDirectoryShortcut, directoryLabel);
-        ToolTipService.SetToolTip(GameDirectoryShortcut, directoryLabel);
         string consoleLabel = _text.Get("consoleHeading");
         AutomationProperties.SetName(ConsoleButton, consoleLabel);
         ToolTipService.SetToolTip(ConsoleButton, consoleLabel);

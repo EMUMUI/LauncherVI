@@ -81,7 +81,7 @@
 
             <Grid Width="22" Height="22" VerticalAlignment="Center">
                 <Border x:Name="IconFallback" CornerRadius="5" Background="{StaticResource PickerAccentSoftBrush}">
-                    <FontIcon x:Name="FallbackGlyph" Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets"
+                    <FontIcon x:Name="FallbackGlyph" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                               FontSize="12" Foreground="{StaticResource PickerAccentBrush}" />
                 </Border>
                 <Image x:Name="IconImage" Stretch="UniformToFill" Visibility="Collapsed"
@@ -98,7 +98,7 @@
             </StackPanel>
 
             <FontIcon x:Name="Chevron" Grid.Column="2" Glyph="&#xE70D;"
-                      FontFamily="Segoe MDL2 Assets" FontSize="11"
+                      FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"
                       Foreground="{StaticResource PickerMutedBrush}" VerticalAlignment="Center"
                       AutomationProperties.AccessibilityView="Raw" />
         </Grid>

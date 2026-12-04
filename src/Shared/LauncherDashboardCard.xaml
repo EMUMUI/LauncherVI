@@ -25,7 +25,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <FontIcon x:Name="CardIcon" Grid.RowSpan="5" Grid.Column="0" FontFamily="Segoe MDL2 Assets"
+            <FontIcon x:Name="CardIcon" Grid.RowSpan="5" Grid.Column="0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                       FontSize="14" VerticalAlignment="Top" Margin="0,2,0,0"
                       Foreground="{StaticResource DashboardAccentBrush}" AutomationProperties.AccessibilityView="Raw" />
             <Grid Grid.Column="1" ColumnSpacing="6">

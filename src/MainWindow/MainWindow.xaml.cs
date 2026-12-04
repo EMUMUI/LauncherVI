@@ -533,7 +533,7 @@ public sealed partial class MainWindow : Window
     {
         _spatialControls.AddRange(new Control[]
         {
-            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ForceStopButton, ParamsButton, GameDirectoryShortcut
+            GreetingAvatarButton, RepositoryPicker, SettingsButton, LaunchButton, ForceStopButton, ParamsButton
         });
         _mainFocusFrost.Attach(GreetingAvatarButton);
         _mainFocusFrost.Attach(RepositoryPicker.FocusTargetButton);
@@ -541,7 +541,6 @@ public sealed partial class MainWindow : Window
         _mainFocusFrost.Attach(LaunchButton, isPrimaryAccent: true);
         _mainFocusFrost.Attach(ForceStopButton);
         _mainFocusFrost.Attach(ParamsButton);
-        _mainFocusFrost.Attach(GameDirectoryShortcut);
         _mainFocusFrost.Attach(SettingsRailButton);
         Stage.PreviewKeyDown += SpatialControl_PreviewKeyDown;
         foreach (Control control in _spatialControls)

@@ -98,7 +98,7 @@
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="UpdateChip" Click="UpdateChip_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                            <FontIcon Glyph="&#xE895;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
                             <TextBlock x:Name="UpdateChipText" FontSize="10" FontWeight="Medium" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -114,16 +114,16 @@
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="ConsoleButton" Click="ConsoleButton_Click"
                             ToolTipService.ToolTip="运行日志">
-                        <FontIcon Glyph="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="15" />
+                        <FontIcon Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />
                     </Button>
                     <StackPanel x:Name="FallbackCaptionButtons" Orientation="Horizontal" Visibility="Collapsed">
                     <Button x:Name="FallbackMinimizeButton" Style="{StaticResource FallbackCaptionButtonStyle}"
                             AutomationProperties.AutomationId="FallbackMinimizeButton" Click="FallbackMinimize_Click">
-                        <FontIcon FontFamily="Segoe MDL2 Assets" FontSize="11" Glyph="&#xE921;" />
+                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Glyph="&#xE921;" />
                     </Button>
                     <Button x:Name="FallbackCloseButton" Style="{StaticResource FallbackCaptionButtonStyle}"
                             AutomationProperties.AutomationId="FallbackCloseButton" Click="FallbackClose_Click">
-                        <FontIcon FontFamily="Segoe MDL2 Assets" FontSize="11" Glyph="&#xE8BB;" />
+                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Glyph="&#xE8BB;" />
                     </Button>
                     </StackPanel>
                 </StackPanel>
@@ -243,17 +243,17 @@
                             <Button.Flyout>
                                 <MenuFlyout x:Name="GreetingAvatarMenu" Placement="TopEdgeAlignedLeft" Opening="GreetingAvatarMenu_Opening">
                                     <MenuFlyoutItem x:Name="GreetingSignInItem" Click="GreetingSignInItem_Click" AutomationProperties.AutomationId="GreetingSignInItem">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" FontFamily="Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                     <MenuFlyoutItem x:Name="GreetingAccountItem" Click="GreetingAccountItem_Click" AutomationProperties.AutomationId="GreetingAccountItem">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" FontFamily="Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                     <MenuFlyoutItem x:Name="GreetingPersonalCenterItem" Click="GreetingPersonalCenterItem_Click" AutomationProperties.AutomationId="GreetingPersonalCenterItem">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" FontFamily="Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                     <MenuFlyoutItem x:Name="GreetingSignOutItem" Click="GreetingSignOutItem_Click" AutomationProperties.AutomationId="GreetingSignOutItem"
                                                     Foreground="{ThemeResource SystemFillColorCriticalBrush}">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xF3B1;" FontFamily="Segoe MDL2 Assets"
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xF3B1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                 </MenuFlyout>
@@ -262,7 +262,7 @@
                     </Grid>
                 </StackPanel>
 
-                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="416" Width="416"
+                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="378" Width="378"
                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       ColumnSpacing="8" RowSpacing="8" XYFocusKeyboardNavigation="Enabled">
                     <Grid.RowDefinitions>
@@ -273,23 +273,22 @@
                         <ColumnDefinition Width="60" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="44" />
-                        <ColumnDefinition Width="44" />
                     </Grid.ColumnDefinitions>
 
-                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="1" Grid.ColumnSpan="3"
+                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="1" Grid.ColumnSpan="2"
                                                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                                     RenderTransformOrigin="0.5,0.5">
                         <local:LauncherRepositoryPicker.RenderTransform><ScaleTransform /></local:LauncherRepositoryPicker.RenderTransform>
                     </local:LauncherRepositoryPicker>
 
-                    <Button x:Name="SettingsButton" Grid.Row="1" Width="48" Height="48" Padding="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}"
+                    <Button x:Name="SettingsButton" Grid.Row="1" Width="48" Height="48" Padding="0" Background="Transparent"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            BorderThickness="1" Foreground="{StaticResource MutedBrush}" CornerRadius="24" Template="{StaticResource SolidSurfaceButtonTemplate}"
+                            BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="SettingsButton" RenderTransformOrigin="0.5,0.5" Click="SettingsButton_Click">
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="21" />
+                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="21" />
                     </Button>
 
                     <!-- 画面参数入口：取代原来的「更多」按钮。箭头朝左指向启动按钮，
@@ -304,20 +303,9 @@
                             AutomationProperties.AutomationId="ParamsButton" Click="ParamsButton_Click"
                             ToolTipService.ToolTip="画面参数">
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon Glyph="&#xE9E9;" FontFamily="Segoe MDL2 Assets" FontSize="15" />
+                        <FontIcon Glyph="&#xE76B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />
                     </Button>
 
-                    <Button x:Name="GameDirectoryShortcut" Grid.Row="1" Grid.Column="3" Padding="0"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                            Foreground="{StaticResource TextBrush}" CornerRadius="7" RenderTransformOrigin="0.5,0.5"
-                            Template="{StaticResource SolidSurfaceButtonTemplate}"
-                            FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
-                            AutomationProperties.AutomationId="GameDirectoryShortcut" Click="GameDirectoryShortcut_Click">
-                        <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon Glyph="&#xE8D5;" FontFamily="Segoe MDL2 Assets" FontSize="17" />
-                    </Button>
                     <Grid x:Name="LaunchActionHost" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -367,7 +355,7 @@
                                 Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
                             <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
                             <StackPanel Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE71A;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                <FontIcon Glyph="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
                                           HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock x:Name="ForceStopLabel" FontSize="11" FontWeight="SemiBold"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
@@ -412,7 +400,7 @@
                                 AutomationProperties.AutomationId="SettingsRailButton"
                                 Click="SettingsRailButton_Click">
                             <StackPanel Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" />
+                                <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" />
                                 <TextBlock x:Name="SettingsRailButtonLabel" Text="设置" FontSize="10" FontWeight="SemiBold"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
                             </StackPanel>
