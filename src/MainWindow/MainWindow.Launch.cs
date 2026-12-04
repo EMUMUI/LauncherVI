@@ -201,6 +201,15 @@ public sealed partial class MainWindow
             RepositoryPicker.ShowSelection(repo, project?.Title ?? repo,
                 DescribeRepositoryDetail(repo), project?.IconPath ?? string.Empty, placeholder);
         }
+
+        // 当前选中的仓库有没有更新的构建：角标跟着选中项走，不看别的仓库。
+        string? latest = LauncherRuntime.Settings.Updates.LastResult?.Updates
+            .FirstOrDefault(candidate => string.Equals(candidate.Repo, repo, StringComparison.OrdinalIgnoreCase))
+            ?.LatestVersion;
+        bool newer = latest is { Length: > 0 }
+            && LauncherRuntime.Settings.FindInstalled(repo) is { } installed
+            && !string.Equals(installed.Version, latest, StringComparison.OrdinalIgnoreCase);
+        RepositoryPicker.SetUpdateAvailable(newer);
     }
 
     /// <summary>

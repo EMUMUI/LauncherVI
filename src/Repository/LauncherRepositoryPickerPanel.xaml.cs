@@ -218,7 +218,12 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             AnimateSheet(opening: true, _generation);
 
         // 刚撕掉 Collapsed 的元素还没参与布局，立刻 Focus 会被丢掉（焦点会留在外壳按钮上）。
-        DeferFocus(SearchToggle, FocusState.Programmatic);
+        // 打开后焦点直接落在第一个仓库上：键盘用户按回车就能选，不用先 Tab 过搜索按钮；
+        // 列表为空时才退回搜索按钮，保证焦点不落空（否则方向键/回车全打在外壳上）。
+        if (_items.Count > 0)
+            FocusList();
+        else
+            DeferFocus(SearchToggle, FocusState.Programmatic);
     }
 
     /// <summary>

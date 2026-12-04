@@ -433,7 +433,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 bool installed = LauncherInstalledBuilds.Find(repository.Repo, version.Name, build.Id) is not null;
                 var item = new ComboBoxItem
                 {
-                    Content = $"{build.Label(TitleLocale)} · {VendorsOf(build)} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
+                    // 「构建时间 · 描述」：时间取版本级的 builtAt（UTC），换成本地时区显示。
+                    // 构建级没有独立时间戳，所以同一版本下多个构建会显示同一个时间，这是数据本身如此。
+                    Content = $"{BuiltAtText(version.BuiltAt)} · {build.Label(TitleLocale)} · {VendorsOf(build)} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
                     Tag = build,
                     FontSize = 11,
                     Foreground = installed ? _installedBrush : _availableBrush,
@@ -463,6 +465,21 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
     private static string VendorsOf(RepositoryBuild build) =>
         build.Vendors.Count == 0 ? "NVIDIA / AMD" : string.Join(" + ", build.Vendors);
+
+    /// <summary>
+    /// 目录里的 <c>builtAt</c> 是 UTC ISO 串（例如 2026-12-04T04:08:18Z），
+    /// 显示成本地时区的「2026.12.04 12:08」—— 直接截字符串会让用户看到 UTC 时间，
+    /// 和他本机对不上。解析失败就原样不显示，不要显示一个错的时间。
+    /// </summary>
+    private static string BuiltAtText(string builtAt)
+    {
+        if (string.IsNullOrWhiteSpace(builtAt))
+            return string.Empty;
+        if (!DateTimeOffset.TryParse(builtAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed))
+            return string.Empty;
+        return parsed.ToLocalTime().ToString("yyyy.MM.dd HH:mm", CultureInfo.InvariantCulture);
+    }
 
     private static IReadOnlyList<string> BrandsOf(RepositoryRecord repository) =>
         repository.Category switch
