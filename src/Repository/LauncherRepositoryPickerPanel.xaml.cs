@@ -221,6 +221,19 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         DeferFocus(SearchToggle, FocusState.Programmatic);
     }
 
+    /// <summary>
+    /// 用户发起的关闭：仓库页的 Esc / 返回按钮 / 点遮罩，以及外壳在焦点漏出面板时兜的 Esc。
+    /// 先出声再收面板。已经在关闭中就整段退出 —— Dismiss() 自己虽然也拒绝重复关闭，
+    /// 但音效必须在它前面挡一下，否则连按 Esc 第二下仍会先响一声。
+    /// </summary>
+    internal void RequestBack()
+    {
+        if (Visibility != Visibility.Visible || _closing)
+            return;
+        SoundRequested?.Invoke(this, "back");
+        Dismiss();
+    }
+
     internal void Dismiss()
     {
         if (Visibility != Visibility.Visible || _closing)
@@ -612,7 +625,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         Rebuild();
         FocusList();
         AnimateLevel(forward);
-        SoundRequested?.Invoke(this, forward ? "select" : "back");
+        // 换层：进版本列表是「按下」（selected），退回来是「返回」（back）。
+        // select 留给同层移动选中项（品牌筛选那种），别在换层时混着发两声。
+        SoundRequested?.Invoke(this, forward ? "selected" : "back");
     }
 
     /// <summary>面包屑只在构建日期页出现。</summary>
@@ -894,10 +909,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     {
         if (_level == Level.Versions)
         {
+            // 退出日期页：SwitchLevel 已经发过 "back"，这里不再补一声。
             ExitVersions();
             return;
         }
-        Dismiss();
+        RequestBack();
     }
 
     /// <summary>Enter / Space / 单击都走这里：仓库页往下钻，构建日期页提交选择。</summary>
@@ -1113,7 +1129,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private void Scrim_Tapped(object sender, TappedRoutedEventArgs args)
     {
         args.Handled = true;
-        Dismiss();
+        // 点遮罩 = 退出面板，和 Esc 同一个手势，同样出声。
+        RequestBack();
     }
 
     // ---------------------------------------------------------------- 打开 / 关闭动画

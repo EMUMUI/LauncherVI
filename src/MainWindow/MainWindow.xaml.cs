@@ -54,6 +54,9 @@ public sealed partial class MainWindow : Window
         RepositoryPicker.OpenRequested += (_, _) => RepositoryPickerPanel.Show(SelectedRepository);
         // 面板里的进入/返回走主题音效，和键盘导航保持一致。
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
+        // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
+        ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
+        ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
         // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
         RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
         RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
@@ -510,7 +513,9 @@ public sealed partial class MainWindow : Window
             return;
 
         args.Handled = true;
-        RepositoryPickerPanel.Dismiss();
+        // 焦点漏到外壳时也是用户在按 Esc 关面板，所以走面板自己的返回入口，
+        // 免得这条兜底路径关得掉面板却没有声音。
+        RepositoryPickerPanel.RequestBack();
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs args)    {

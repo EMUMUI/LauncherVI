@@ -104,6 +104,12 @@ public sealed partial class RepositoryManagePane : UserControl
     /// <summary>空状态里的「前往选择仓库」：请外壳收起设置页并打开首页仓库面板。</summary>
     internal event EventHandler? RepositoryPickerRequested;
 
+    /// <summary>退回报表（Esc / ← / 返回按钮）。播放归设置页，这里只报告手势。</summary>
+    internal event EventHandler? BackRequested;
+
+    /// <summary>进入版本列表（前进 / 一级进二级）。播放走设置页的「按下」（selected）。</summary>
+    internal event EventHandler? ForwardRequested;
+
     public RepositoryManagePane()
     {
         InitializeComponent();
@@ -613,6 +619,7 @@ public sealed partial class RepositoryManagePane : UserControl
         ApplyLevelChrome();
         RebuildRows();
         FocusList();
+        ForwardRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void GoBack()
@@ -627,6 +634,7 @@ public sealed partial class RepositoryManagePane : UserControl
         // 返回时回到刚才那个仓库那一行，而不是回到列表第一行。
         TryRestore(repo);
         FocusList();
+        BackRequested?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>面包屑只在版本列表出现。</summary>

@@ -82,6 +82,10 @@ public sealed partial class SettingsPane : UserControl
         // 首页按钮的状态由外壳按真实登记重算，设置页不自己去改按钮。
         RepositoryManageControl.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         RepositoryManageControl.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
+        // 「仓库」页自己那层两级列表（仓库 ⇄ 版本）也要出声：退回报表 = 返回（back），
+        // 进版本列表 = 按下（selected）。复用本页已有的两个事件，不另开一套播放路径。
+        RepositoryManageControl.BackRequested += (_, _) => BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        RepositoryManageControl.ForwardRequested += (_, _) => EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         // 「更新」面板只发出意图，真正的检查 / 安装仍由外壳执行；事件名与外壳订阅保持不变。
         UpdateControl.CheckRequested += (_, _) => UpdateCheckRequested?.Invoke(this, EventArgs.Empty);
         UpdateControl.InstallRequested += (_, _) => UpdateInstallRequested?.Invoke(this, EventArgs.Empty);
@@ -147,7 +151,11 @@ public sealed partial class SettingsPane : UserControl
     public event EventHandler? Dismissed;
     internal event EventHandler? Opened;
     internal event EventHandler? BackNavigationRequested;
-    internal event EventHandler? KeyboardCategorySoundRequested;
+    /// <summary>
+    /// 进入二级页（一级分类列表 → 某一页、仓库列表 → 版本列表）。它对应音效里的
+    /// 「按下」（selected），不是同层移动选中项用的 select —— 换层和换选中项是两种手势。
+    /// </summary>
+    internal event EventHandler? EnterLevelSoundRequested;
     internal event EventHandler? SliderProgressSoundRequested;
     public event EventHandler? AccountActionRequested;
     public event EventHandler? AccountPreferencesLoadRequested;
@@ -1005,7 +1013,7 @@ public sealed partial class SettingsPane : UserControl
 
         _selectedIndex = _lastCategoryIndex = index;
         if (focusDetail)
-            KeyboardCategorySoundRequested?.Invoke(this, EventArgs.Empty);
+            EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         _focusDetailAfterTransition = focusDetail;
         CategoryHeading.Text = _text((string)_categories[index].Tag);
         UpdateCategoryContent();

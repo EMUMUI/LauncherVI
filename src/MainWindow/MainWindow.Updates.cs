@@ -250,7 +250,9 @@ public sealed partial class MainWindow
             secondaryButtonText: _text.Get("updateDialogLater"),
             closeButtonText: _text.Get("updateDialogIgnore"),
             defaultButton: ContentDialogButton.Primary);
-
+        // Esc / 「稍后」「忽略」「取消」都只是把这次更新提示推掉，算返回手势；
+        // 「立即安装」是提交，不接音效。
+        AttachDialogBackSound(dialog);
 
         CancellationTokenSource? download = null;
         bool installing = false;

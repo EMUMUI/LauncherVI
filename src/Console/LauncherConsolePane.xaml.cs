@@ -110,6 +110,13 @@ public sealed partial class LauncherConsolePane : UserControl
 
     internal event EventHandler? Dismissed;
 
+    /// <summary>
+    /// 面板请求一声界面音效（当前只有 "back"）。播放器、音效档位和包查找都只在外壳
+    /// （MainWindow.PlayThemeSound）里有一份，这里只报告「用户做了这个手势」，
+    /// 免得每个面板自己造一套播放逻辑。
+    /// </summary>
+    internal event EventHandler<string>? SoundRequested;
+
     internal bool IsOpen => _isOpen;
 
     private string Text(string key) => _text(key);
@@ -276,6 +283,19 @@ public sealed partial class LauncherConsolePane : UserControl
         BeginLoad();
         Animate(opening: true, _animationGeneration);
         BackButton.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>
+    /// 用户发起的返回：Esc、返回按钮、关闭按钮、点背板都走这里。
+    /// 关闭中（<see cref="_isClosing"/>）直接退出 —— 连按 Esc 时音效只响一次，
+    /// 不会跟着每次按键叠上一层。
+    /// </summary>
+    private void RequestBack()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        SoundRequested?.Invoke(this, "back");
+        Dismiss();
     }
 
     internal void Dismiss()
@@ -664,9 +684,10 @@ public sealed partial class LauncherConsolePane : UserControl
 
     // ── 交互 ────────────────────────────────────────────────────────────────
 
-    private void BackButton_Click(object sender, RoutedEventArgs args) => Dismiss();
+    // 返回 / 关闭 / 点背板都算「退出这一页」：和 Esc 走同一个入口，音效于是只有一处发。
+    private void BackButton_Click(object sender, RoutedEventArgs args) => RequestBack();
 
-    private void CloseButton_Click(object sender, RoutedEventArgs args) => Dismiss();
+    private void CloseButton_Click(object sender, RoutedEventArgs args) => RequestBack();
 
     private void CancelAllButton_Click(object sender, RoutedEventArgs args)
     {
@@ -688,14 +709,14 @@ public sealed partial class LauncherConsolePane : UserControl
         ApplyHint();
     }
 
-    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => Dismiss();
+    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => RequestBack();
 
     private void Pane_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape || _isClosing)
             return;
         args.Handled = true;
-        Dismiss();
+        RequestBack();
     }
 
     private void CopyButton_Click(object sender, RoutedEventArgs args)

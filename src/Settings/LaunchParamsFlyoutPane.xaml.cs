@@ -66,6 +66,12 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     /// <summary>参数被改动并落盘后触发，外壳据此刷新主页的启动参数摘要。</summary>
     internal event EventHandler? ParamsChanged;
 
+    /// <summary>
+    /// 面板请求一声界面音效（当前只有 "back"）。播放器与音效档位只在外壳
+    /// （MainWindow.PlayThemeSound）里有一份，这里只说「用户做了返回手势」。
+    /// </summary>
+    internal event EventHandler<string>? SoundRequested;
+
     internal bool IsOpen => _isOpen;
 
     private string Text(string key) => _text(key);
@@ -227,6 +233,18 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         PaneTranslation.X = PaneWidthValue;
         Animate(opening: true, _animationGeneration);
         CloseButton.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>
+    /// 用户发起的返回：Esc、关闭按钮、点背板。关闭中（<see cref="_isClosing"/>）直接退出，
+    /// 连按 Esc 只响一声。<c>ApplyButton</c> 不走这里 —— 那是确认，不是返回。
+    /// </summary>
+    private void RequestBack()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        SoundRequested?.Invoke(this, "back");
+        Dismiss();
     }
 
     internal void Dismiss()
@@ -442,17 +460,18 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         ParamsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // ApplyButton 保持 Dismiss()：它是「确认」，按规矩不套返回音效。
     private void ApplyButton_Click(object sender, RoutedEventArgs args) => Dismiss();
 
-    private void CloseButton_Click(object sender, RoutedEventArgs args) => Dismiss();
+    private void CloseButton_Click(object sender, RoutedEventArgs args) => RequestBack();
 
-    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => Dismiss();
+    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => RequestBack();
 
     private void Pane_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape || _isClosing)
             return;
         args.Handled = true;
-        Dismiss();
+        RequestBack();
     }
 }
