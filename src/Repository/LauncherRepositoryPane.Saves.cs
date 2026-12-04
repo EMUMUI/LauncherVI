@@ -132,13 +132,19 @@ public sealed partial class LauncherRepositoryPane
         return file?.Path;
     }
 
+    private static readonly string[] SaveArchiveExtensions =
+    [
+        ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".tbz",
+        ".xz", ".txz", ".zst", ".tzst", ".lzma", ".tlz", ".cab", ".iso", ".lzh", ".lha", ".cpio",
+    ];
+
     private async Task ImportSavesAsync()
     {
         if (_savesBusy)
             return;
         try
         {
-            string? archive = await PickOpenFileAsync([".zip", ".7z"]);
+            string? archive = await PickOpenFileAsync(SaveArchiveExtensions);
             if (archive is null)
                 return;
 
