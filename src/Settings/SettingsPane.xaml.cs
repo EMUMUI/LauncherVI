@@ -464,6 +464,7 @@ public sealed partial class SettingsPane : UserControl
         WorkshopControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        WorkshopControl.ApplyExtendedPalette((Brush)Resources["SurfaceBrush"], (Brush)Resources["OnAccentSoftBrush"], highContrast);
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
@@ -474,6 +475,7 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        ModsControl.ApplyExtendedPalette((Brush)Resources["SurfaceBrush"], (Brush)Resources["OnAccentSoftBrush"], highContrast);
         ApplyRoundedSettings();
         RepositoryManageControl.ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources());
         // 设置面板三层：完整档保留毛玻璃（按深浅主题调校 TintOpacity / Luminosity / FallbackColor，
@@ -1161,6 +1163,8 @@ public sealed partial class SettingsPane : UserControl
             LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, rounded);
         UpdateControl.ApplyCornerRadius(control);
         LaunchParamsControl.ApplyCornerRadius(control);
+        ModsControl.ApplyCornerRadius(control);
+        WorkshopControl.ApplyCornerRadius(control);
         LauncherCornerStyle.Sweep(AboutPeopleHost, rounded);
         _focusFrost.SyncAllCornerRadii();
 
