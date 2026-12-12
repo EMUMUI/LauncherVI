@@ -19,19 +19,28 @@ public sealed partial class ModsPane : UserControl
     private readonly List<Control> _dynamicToggles = [];
     private readonly List<ModFolderOption> _folders = [];
     private bool _syncingCombo;
+    private bool _rounded = true;
     private LauncherText? _text;
     private string _language = "zh-CN";
 
-    private Brush _cardBrush = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-    private Brush _lineBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private Brush _textBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xF3, 0xF5, 0xFB));
-    private Brush _mutedBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x96, 0xA1, 0xBE));
-    private Brush _accentBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x7A, 0xA3));
-    private Brush _accentSoftBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x2F, 0x1D, 0x2C));
+    private readonly Brush _cardBrush;
+    private readonly Brush _lineBrush;
+    private readonly Brush _textBrush;
+    private readonly Brush _mutedBrush;
+    private readonly Brush _accentBrush;
+    private readonly Brush _accentSoftBrush;
+    private readonly Brush _onAccentSoftBrush;
 
     public ModsPane()
     {
         InitializeComponent();
+        _cardBrush = (Brush)Resources["ModsCardBrush"];
+        _lineBrush = (Brush)Resources["ModsLineBrush"];
+        _textBrush = (Brush)Resources["ModsTextBrush"];
+        _mutedBrush = (Brush)Resources["ModsMutedBrush"];
+        _accentBrush = (Brush)Resources["ModsAccentBrush"];
+        _accentSoftBrush = (Brush)Resources["ModsAccentSoftBrush"];
+        _onAccentSoftBrush = (Brush)Resources["ModsOnAccentSoftBrush"];
     }
 
     internal event EventHandler? OpenWorkshopRequested;
@@ -62,23 +71,29 @@ public sealed partial class ModsPane : UserControl
 
     internal void ApplyPalette(Brush card, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
-        _cardBrush = card;
-        _lineBrush = line;
-        _textBrush = text;
-        _mutedBrush = muted;
-        _accentBrush = accent;
-        _accentSoftBrush = accentSoft;
-        Resources["ModsCardBrush"] = card;
-        Resources["ModsLineBrush"] = line;
-        Resources["ModsTextBrush"] = text;
-        Resources["ModsMutedBrush"] = muted;
-        Resources["ModsAccentBrush"] = accent;
-        Resources["ModsAccentSoftBrush"] = accentSoft;
-        HeaderCard.Background = card;
-        HeaderCard.BorderBrush = line;
-        LocalFilesCard.Background = card;
-        LocalFilesCard.BorderBrush = line;
+        PaneAdaptivePalette.ApplyBase(Resources, "Mods", card, line, text, muted, accent, accentSoft);
         Refresh();
+    }
+
+    internal void ApplyExtendedPalette(Brush surface, Brush onAccentSoft, bool highContrast = false)
+    {
+        PaneAdaptivePalette.ApplyExtended(Resources, "Mods", surface, onAccentSoft, highContrast);
+        Refresh();
+    }
+
+    internal void ApplyCornerRadius(CornerRadius radius)
+    {
+        _rounded = radius.TopLeft > 0;
+        var cardDesign = new CornerRadius(8);
+        var controlDesign = new CornerRadius(6);
+
+        LauncherCornerStyle.Apply(HeaderCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        LauncherCornerStyle.Apply(LocalFilesCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        foreach (var button in new[] { ImportLocalButton, OpenWorkshopButton, RefreshButton, OpenFolderButton })
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
+        foreach (var button in _dynamicButtons)
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
+        LauncherCornerStyle.Sweep(WorkshopModsHost, _rounded);
     }
 
     internal Control[] FocusStops()
@@ -210,7 +225,7 @@ public sealed partial class ModsPane : UserControl
                     TextWrapping = TextWrapping.Wrap,
                 },
             };
-            LauncherCornerStyle.Sweep(emptyCard);
+            LauncherCornerStyle.Sweep(emptyCard, _rounded);
             WorkshopModsHost.Children.Add(emptyCard);
             return;
         }
@@ -278,7 +293,7 @@ public sealed partial class ModsPane : UserControl
             {
                 Text = isLocal ? T("modsSourceLocal", "本地导入") : T("modsSourceWorkshop", "创意工坊"),
                 FontSize = 10.5,
-                Foreground = _accentBrush,
+                Foreground = _onAccentSoftBrush,
             },
         });
         titleStack.Children.Add(nameRow);
@@ -395,7 +410,7 @@ public sealed partial class ModsPane : UserControl
         });
 
         card.Child = stack;
-        LauncherCornerStyle.Sweep(card);
+        LauncherCornerStyle.Sweep(card, _rounded);
         return card;
     }
 
@@ -477,14 +492,12 @@ public sealed partial class ModsPane : UserControl
         var btn = new Button
         {
             Content = label,
+            Style = Resources["ModsSecondaryButtonStyle"] as Style,
             MinHeight = 28,
             Padding = new Thickness(10, 3, 10, 3),
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
-            BorderBrush = _lineBrush,
-            BorderThickness = new Thickness(1),
-            Foreground = _textBrush,
             FontSize = 12,
         };
+        LauncherCornerStyle.Apply(btn, Control.CornerRadiusProperty, new CornerRadius(6), _rounded);
         AutomationProperties.SetAutomationId(btn, automationId);
         AutomationProperties.SetName(btn, label);
         _dynamicButtons.Add(btn);

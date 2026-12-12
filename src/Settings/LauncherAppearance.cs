@@ -362,7 +362,7 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
     /// <summary>语义色铺 13% 不透明度在表面上的合成色（与面板画标签底用的是同一个算式）。</summary>
     private Color TintedSurface(Color tint) => Mix(Surface, tint, StatusTintAlpha / 255d);
 
-    private static Color ReadableAccent(Color accent, Color surface, Color text)
+    internal static Color ReadableAccent(Color accent, Color surface, Color text)
     {
         for (var i = 0; i < 10; i++)
         {
