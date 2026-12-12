@@ -186,8 +186,21 @@ public sealed partial class MainWindow : Window
         StartActivationListener();
         Root.SizeChanged += (_, args) => VersionBadge.Visibility = args.NewSize.Width >= 380 ? Visibility.Visible : Visibility.Collapsed;
         ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
-        ControlPanel.Loaded += (_, _) => UpdateFocusTargets();
-        ControlPanel.SizeChanged += (_, _) => UpdateFocusTargets();
+        RepositoryPickerPanel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        {
+            if (RepositoryPickerPanel.Visibility == Visibility.Visible)
+                SyncRepositoryPickerAnchor();
+        });
+        ControlPanel.Loaded += (_, _) =>
+        {
+            UpdateFocusTargets();
+            SyncRepositoryPickerAnchor();
+        };
+        ControlPanel.SizeChanged += (_, _) =>
+        {
+            UpdateFocusTargets();
+            SyncRepositoryPickerAnchor();
+        };
     }
 
     /// <summary>
@@ -355,17 +368,45 @@ public sealed partial class MainWindow : Window
         DashboardCardsHost.Width = compact ? 264 : 300;
         // 插件画布也要让出左侧快捷栏，否则默认卡片会直接叠在快捷栏下面。
         PluginSurfaceHost.Margin = new Thickness(railGutter, 0, 0, 0);
-        if (_compactLayout == compact)
-            return;
+        if (_compactLayout != compact)
+        {
+            _compactLayout = compact;
+            BottomDock.ColumnSpacing = compact ? 0 : 14;
+            Grid.SetRow(ControlPanel, compact ? 0 : 1);
+            Grid.SetColumn(ControlPanel, compact ? 0 : 1);
+            Grid.SetColumnSpan(ControlPanel, compact ? 2 : 1);
+            Grid.SetColumnSpan(GreetingPanel, compact ? 2 : 1);
+            ControlPanel.Width = compact ? double.NaN : ControlPanel.MaxWidth;
+            ControlPanel.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        }
+        SyncRepositoryPickerAnchor();
+    }
 
-        _compactLayout = compact;
-        BottomDock.ColumnSpacing = compact ? 0 : 14;
-        Grid.SetRow(ControlPanel, compact ? 0 : 1);
-        Grid.SetColumn(ControlPanel, compact ? 0 : 1);
-        Grid.SetColumnSpan(ControlPanel, compact ? 2 : 1);
-        Grid.SetColumnSpan(GreetingPanel, compact ? 2 : 1);
-        ControlPanel.Width = compact ? double.NaN : ControlPanel.MaxWidth;
-        ControlPanel.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+    private void SyncRepositoryPickerAnchor()
+    {
+        double width = ControlPanel.ActualWidth > 0
+            ? ControlPanel.ActualWidth
+            : !double.IsNaN(ControlPanel.Width) && ControlPanel.Width > 0
+                ? ControlPanel.Width
+                : ControlPanel.MaxWidth;
+        double rightMargin = BottomDock.Margin.Right;
+        if (ControlPanel.IsLoaded && ControlPanel.ActualWidth > 0 && ScaledContent.ActualWidth > 0)
+        {
+            try
+            {
+                var bounds = ControlPanel.TransformToVisual(ScaledContent)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, ControlPanel.ActualWidth, ControlPanel.ActualHeight));
+                if (bounds.Width > 0)
+                {
+                    width = bounds.Width;
+                    rightMargin = Math.Max(0, ScaledContent.ActualWidth - bounds.Right);
+                }
+            }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+            {
+            }
+        }
+        RepositoryPickerPanel.SetDockAnchor(width, rightMargin);
     }
 
     private void Root_Loaded(object sender, RoutedEventArgs args)
