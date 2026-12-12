@@ -62,23 +62,38 @@ public sealed partial class ModsPane : UserControl
 
     internal void ApplyPalette(Brush card, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
-        _cardBrush = card;
-        _lineBrush = line;
-        _textBrush = text;
-        _mutedBrush = muted;
-        _accentBrush = accent;
-        _accentSoftBrush = accentSoft;
-        Resources["ModsCardBrush"] = card;
-        Resources["ModsLineBrush"] = line;
-        Resources["ModsTextBrush"] = text;
-        Resources["ModsMutedBrush"] = muted;
-        Resources["ModsAccentBrush"] = accent;
-        Resources["ModsAccentSoftBrush"] = accentSoft;
-        HeaderCard.Background = card;
-        HeaderCard.BorderBrush = line;
-        LocalFilesCard.Background = card;
-        LocalFilesCard.BorderBrush = line;
+        // 这里必须「改颜色」而不是「换资源实例」：XAML 里的静态元素用的是
+        // {StaticResource ModsTextBrush} 这类绑定，StaticResource 在资源被替换后不会重新解析，
+        // 于是浅色主题下标题、说明、下拉框、按钮仍停留在 XAML 里写死的暗色（#F3F5FB 近白）。
+        // 让资源画刷保持同一个实例、只改 Color，静态绑定与动态元素就一起跟着变。
+        _cardBrush = Recolor("ModsCardBrush", card);
+        _lineBrush = Recolor("ModsLineBrush", line);
+        _textBrush = Recolor("ModsTextBrush", text);
+        _mutedBrush = Recolor("ModsMutedBrush", muted);
+        _accentBrush = Recolor("ModsAccentBrush", accent);
+        _accentSoftBrush = Recolor("ModsAccentSoftBrush", accentSoft);
+
+        HeaderCard.Background = _cardBrush;
+        HeaderCard.BorderBrush = _lineBrush;
+        LocalFilesCard.Background = _cardBrush;
+        LocalFilesCard.BorderBrush = _lineBrush;
         Refresh();
+    }
+
+    /// <summary>
+    /// Pushes <paramref name="source"/>'s colour into the existing resource brush and returns it,
+    /// so everything bound to that resource (XAML included) updates in place.
+    /// Falls back to the source brush when either side is not a plain solid colour.
+    /// </summary>
+    private SolidColorBrush Recolor(string key, Brush source)
+    {
+        if (Resources[key] is SolidColorBrush target && source is SolidColorBrush solid)
+        {
+            if (target.Color != solid.Color)
+                target.Color = solid.Color;
+            return target;
+        }
+        return source as SolidColorBrush ?? new SolidColorBrush(Microsoft.UI.Colors.White);
     }
 
     internal Control[] FocusStops()
