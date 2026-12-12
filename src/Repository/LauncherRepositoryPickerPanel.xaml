@@ -56,7 +56,7 @@
             </Grid.Background>
         </Grid>
 
-        <Border x:Name="Sheet" Width="420" MaxHeight="468" MinHeight="0"
+        <Border x:Name="Sheet" Width="384" MaxHeight="468" MinHeight="0"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,88"
                 BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1" CornerRadius="10"
                 RenderTransformOrigin="0.5,1">
@@ -69,7 +69,7 @@
                     <TranslateTransform x:Name="SheetMotion" Y="12" />
                 </TransformGroup>
             </Border.RenderTransform>
-            <Grid RowSpacing="9" Padding="12,11,12,10">
+            <Grid RowSpacing="9" Padding="10,11,10,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -150,7 +150,7 @@
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="MinHeight" Value="0" />
-                                <Setter Property="Padding" Value="8,6,8,6" />
+                                <Setter Property="Padding" Value="7,6,7,6" />
                                 <Setter Property="Margin" Value="0,0,0,3" />
                                 <Setter Property="CornerRadius" Value="6" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -163,7 +163,7 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:LauncherRepositoryPickerItem">
-                                <Grid ColumnSpacing="9">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="26" />
                                         <ColumnDefinition Width="*" />
@@ -248,13 +248,13 @@
                                Foreground="{StaticResource PanelMutedBrush}" />
                 </Grid>
 
-                <Grid Grid.Row="3" ColumnSpacing="8">
+                <Grid Grid.Row="3" ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="SummaryText" Margin="2,0" FontSize="10"
+                    <TextBlock x:Name="SummaryText" Margin="1,0" FontSize="10"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
                                Foreground="{StaticResource PanelMutedBrush}" />
                     <!-- 重新拉取仓库目录：走面板自己那条加载路径，不另开一套请求。
@@ -273,7 +273,7 @@
                                           Foreground="{StaticResource PanelAccentBrush}" />
                         </Grid>
                     </Button>
-                    <Button x:Name="CustomRepositoryButton" Grid.Column="2" Padding="10,4" MinHeight="32"
+                    <Button x:Name="CustomRepositoryButton" Grid.Column="2" Padding="9,4" MinHeight="32"
                             CornerRadius="8" AutomationProperties.AutomationId="CustomRepositoryButton"
                             Click="CustomRepositoryButton_Click" />
                 </Grid>
