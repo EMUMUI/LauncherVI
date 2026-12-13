@@ -19,19 +19,28 @@ public sealed partial class ModsPane : UserControl
     private readonly List<Control> _dynamicToggles = [];
     private readonly List<ModFolderOption> _folders = [];
     private bool _syncingCombo;
+    private bool _rounded = true;
     private LauncherText? _text;
     private string _language = "zh-CN";
 
-    private Brush _cardBrush = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-    private Brush _lineBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private Brush _textBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xF3, 0xF5, 0xFB));
-    private Brush _mutedBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x96, 0xA1, 0xBE));
-    private Brush _accentBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x7A, 0xA3));
-    private Brush _accentSoftBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x2F, 0x1D, 0x2C));
+    private readonly Brush _cardBrush;
+    private readonly Brush _lineBrush;
+    private readonly Brush _textBrush;
+    private readonly Brush _mutedBrush;
+    private readonly Brush _accentBrush;
+    private readonly Brush _accentSoftBrush;
+    private readonly Brush _onAccentSoftBrush;
 
     public ModsPane()
     {
         InitializeComponent();
+        _cardBrush = (Brush)Resources["ModsCardBrush"];
+        _lineBrush = (Brush)Resources["ModsLineBrush"];
+        _textBrush = (Brush)Resources["ModsTextBrush"];
+        _mutedBrush = (Brush)Resources["ModsMutedBrush"];
+        _accentBrush = (Brush)Resources["ModsAccentBrush"];
+        _accentSoftBrush = (Brush)Resources["ModsAccentSoftBrush"];
+        _onAccentSoftBrush = (Brush)Resources["ModsOnAccentSoftBrush"];
     }
 
     internal event EventHandler? OpenWorkshopRequested;
@@ -62,38 +71,29 @@ public sealed partial class ModsPane : UserControl
 
     internal void ApplyPalette(Brush card, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
-        // 这里必须「改颜色」而不是「换资源实例」：XAML 里的静态元素用的是
-        // {StaticResource ModsTextBrush} 这类绑定，StaticResource 在资源被替换后不会重新解析，
-        // 于是浅色主题下标题、说明、下拉框、按钮仍停留在 XAML 里写死的暗色（#F3F5FB 近白）。
-        // 让资源画刷保持同一个实例、只改 Color，静态绑定与动态元素就一起跟着变。
-        _cardBrush = Recolor("ModsCardBrush", card);
-        _lineBrush = Recolor("ModsLineBrush", line);
-        _textBrush = Recolor("ModsTextBrush", text);
-        _mutedBrush = Recolor("ModsMutedBrush", muted);
-        _accentBrush = Recolor("ModsAccentBrush", accent);
-        _accentSoftBrush = Recolor("ModsAccentSoftBrush", accentSoft);
-
-        HeaderCard.Background = _cardBrush;
-        HeaderCard.BorderBrush = _lineBrush;
-        LocalFilesCard.Background = _cardBrush;
-        LocalFilesCard.BorderBrush = _lineBrush;
+        PaneAdaptivePalette.ApplyBase(Resources, "Mods", card, line, text, muted, accent, accentSoft);
         Refresh();
     }
 
-    /// <summary>
-    /// Pushes <paramref name="source"/>'s colour into the existing resource brush and returns it,
-    /// so everything bound to that resource (XAML included) updates in place.
-    /// Falls back to the source brush when either side is not a plain solid colour.
-    /// </summary>
-    private SolidColorBrush Recolor(string key, Brush source)
+    internal void ApplyExtendedPalette(Brush surface, Brush onAccentSoft, bool highContrast = false)
     {
-        if (Resources[key] is SolidColorBrush target && source is SolidColorBrush solid)
-        {
-            if (target.Color != solid.Color)
-                target.Color = solid.Color;
-            return target;
-        }
-        return source as SolidColorBrush ?? new SolidColorBrush(Microsoft.UI.Colors.White);
+        PaneAdaptivePalette.ApplyExtended(Resources, "Mods", surface, onAccentSoft, highContrast);
+        Refresh();
+    }
+
+    internal void ApplyCornerRadius(CornerRadius radius)
+    {
+        _rounded = radius.TopLeft > 0;
+        var cardDesign = new CornerRadius(8);
+        var controlDesign = new CornerRadius(6);
+
+        LauncherCornerStyle.Apply(HeaderCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        LauncherCornerStyle.Apply(LocalFilesCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        foreach (var button in new[] { ImportLocalButton, OpenWorkshopButton, RefreshButton, OpenFolderButton })
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
+        foreach (var button in _dynamicButtons)
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
+        LauncherCornerStyle.Sweep(WorkshopModsHost, _rounded);
     }
 
     internal Control[] FocusStops()
@@ -225,7 +225,7 @@ public sealed partial class ModsPane : UserControl
                     TextWrapping = TextWrapping.Wrap,
                 },
             };
-            LauncherCornerStyle.Sweep(emptyCard);
+            LauncherCornerStyle.Sweep(emptyCard, _rounded);
             WorkshopModsHost.Children.Add(emptyCard);
             return;
         }
@@ -293,7 +293,7 @@ public sealed partial class ModsPane : UserControl
             {
                 Text = isLocal ? T("modsSourceLocal", "本地导入") : T("modsSourceWorkshop", "创意工坊"),
                 FontSize = 10.5,
-                Foreground = _accentBrush,
+                Foreground = _onAccentSoftBrush,
             },
         });
         titleStack.Children.Add(nameRow);
@@ -410,7 +410,7 @@ public sealed partial class ModsPane : UserControl
         });
 
         card.Child = stack;
-        LauncherCornerStyle.Sweep(card);
+        LauncherCornerStyle.Sweep(card, _rounded);
         return card;
     }
 
@@ -492,14 +492,12 @@ public sealed partial class ModsPane : UserControl
         var btn = new Button
         {
             Content = label,
+            Style = Resources["ModsSecondaryButtonStyle"] as Style,
             MinHeight = 28,
             Padding = new Thickness(10, 3, 10, 3),
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
-            BorderBrush = _lineBrush,
-            BorderThickness = new Thickness(1),
-            Foreground = _textBrush,
             FontSize = 12,
         };
+        LauncherCornerStyle.Apply(btn, Control.CornerRadiusProperty, new CornerRadius(6), _rounded);
         AutomationProperties.SetAutomationId(btn, automationId);
         AutomationProperties.SetName(btn, label);
         _dynamicButtons.Add(btn);

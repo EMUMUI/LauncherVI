@@ -41,18 +41,27 @@ public sealed partial class WorkshopPane : UserControl
     private bool _loadedOnce;
     private string? _highlightedKey;
     private bool _scrollToHighlighted;
+    private bool _rounded = true;
     private string? _catalogNotice;
 
-    private Brush _cardBrush = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-    private Brush _lineBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private Brush _textBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xF3, 0xF5, 0xFB));
-    private Brush _mutedBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x96, 0xA1, 0xBE));
-    private Brush _accentBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x7A, 0xA3));
-    private Brush _accentSoftBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x2F, 0x1D, 0x2C));
+    private readonly Brush _cardBrush;
+    private readonly Brush _lineBrush;
+    private readonly Brush _textBrush;
+    private readonly Brush _mutedBrush;
+    private readonly Brush _accentBrush;
+    private readonly Brush _accentSoftBrush;
+    private readonly Brush _onAccentSoftBrush;
 
     public WorkshopPane()
     {
         InitializeComponent();
+        _cardBrush = (Brush)Resources["WorkshopCardBrush"];
+        _lineBrush = (Brush)Resources["WorkshopLineBrush"];
+        _textBrush = (Brush)Resources["WorkshopTextBrush"];
+        _mutedBrush = (Brush)Resources["WorkshopMutedBrush"];
+        _accentBrush = (Brush)Resources["WorkshopAccentBrush"];
+        _accentSoftBrush = (Brush)Resources["WorkshopAccentSoftBrush"];
+        _onAccentSoftBrush = (Brush)Resources["WorkshopOnAccentSoftBrush"];
         UpdateKindFilterVisuals();
     }
 
@@ -128,35 +137,36 @@ public sealed partial class WorkshopPane : UserControl
 
     internal void ApplyPalette(Brush card, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
-        // 与 ModsPane 同一个坑：XAML 用 {StaticResource WorkshopTextBrush} 这类静态绑定，
-        // 而 StaticResource 在资源被替换后不会重新解析。必须改颜色、复用同一实例，
-        // 否则浅色主题下标题、说明、搜索框、筛选标签、卡片正文会停在写死的暗色上。
-        _cardBrush = Recolor("WorkshopCardBrush", card);
-        _lineBrush = Recolor("WorkshopLineBrush", line);
-        _textBrush = Recolor("WorkshopTextBrush", text);
-        _mutedBrush = Recolor("WorkshopMutedBrush", muted);
-        _accentBrush = Recolor("WorkshopAccentBrush", accent);
-        _accentSoftBrush = Recolor("WorkshopAccentSoftBrush", accentSoft);
-
-        HeaderCard.Background = _cardBrush;
-        HeaderCard.BorderBrush = _lineBrush;
+        PaneAdaptivePalette.ApplyBase(Resources, "Workshop", card, line, text, muted, accent, accentSoft);
         UpdateKindFilterVisuals();
         RenderList();
     }
 
-    /// <summary>
-    /// Pushes <paramref name="source"/>'s colour into the existing resource brush and returns it,
-    /// so everything bound to that resource (XAML included) updates in place.
-    /// </summary>
-    private SolidColorBrush Recolor(string key, Brush source)
+    internal void ApplyExtendedPalette(Brush surface, Brush onAccentSoft, bool highContrast = false)
     {
-        if (Resources[key] is SolidColorBrush target && source is SolidColorBrush solid)
+        PaneAdaptivePalette.ApplyExtended(Resources, "Workshop", surface, onAccentSoft, highContrast);
+        UpdateKindFilterVisuals();
+        RenderList();
+    }
+
+    internal void ApplyCornerRadius(CornerRadius radius)
+    {
+        _rounded = radius.TopLeft > 0;
+        var cardDesign = new CornerRadius(8);
+        var controlDesign = new CornerRadius(6);
+
+        LauncherCornerStyle.Apply(HeaderCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        foreach (var button in new[]
+                 {
+                     RefreshButton, SubmitWebButton, DocsWebButton,
+                     FilterAllButton, FilterPluginButton, FilterModButton, FilterThemeButton,
+                 })
         {
-            if (target.Color != solid.Color)
-                target.Color = solid.Color;
-            return target;
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
         }
-        return source as SolidColorBrush ?? new SolidColorBrush(Microsoft.UI.Colors.White);
+        foreach (var button in _dynamicButtons)
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, _rounded);
+        LauncherCornerStyle.Sweep(ItemsHost, _rounded);
     }
 
     internal Control[] FocusStops()
@@ -322,12 +332,12 @@ public sealed partial class WorkshopPane : UserControl
 
     private void UpdateKindFilterVisuals()
     {
+        var controlDesign = new CornerRadius(6);
         foreach (var btn in new[] { FilterAllButton, FilterPluginButton, FilterModButton, FilterThemeButton })
         {
             bool active = string.Equals(btn.Tag as string, _kindFilter, StringComparison.OrdinalIgnoreCase);
-            btn.Background = active ? _accentSoftBrush : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
-            btn.BorderBrush = active ? _accentBrush : _lineBrush;
-            btn.Foreground = active ? _accentBrush : _textBrush;
+            btn.Style = Resources[active ? "WorkshopFilterActiveButtonStyle" : "WorkshopSecondaryButtonStyle"] as Style;
+            LauncherCornerStyle.Apply(btn, Control.CornerRadiusProperty, controlDesign, _rounded);
         }
     }
 
@@ -396,7 +406,7 @@ public sealed partial class WorkshopPane : UserControl
         {
             var installState = LauncherWorkshopStore.ComputeState(item, _installedRecords, builtIns, _themeRecordMap, _installedThemeIds);
             var card = BuildCard(item, installState);
-            LauncherCornerStyle.Sweep(card);
+            LauncherCornerStyle.Sweep(card, _rounded);
             ItemsHost.Children.Add(card);
             if (highlightedCard is null && string.Equals(ItemKey(item.Kind, item.Id), _highlightedKey, StringComparison.OrdinalIgnoreCase))
                 highlightedCard = card;
@@ -496,7 +506,7 @@ public sealed partial class WorkshopPane : UserControl
             {
                 Text = KindLabel(item.Kind),
                 FontSize = 11,
-                Foreground = _accentBrush,
+                Foreground = _onAccentSoftBrush,
             },
         };
         Grid.SetColumn(kindBadge, 1);
@@ -614,7 +624,7 @@ public sealed partial class WorkshopPane : UserControl
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(10, 5, 10, 5),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = T("workshopBuiltIn", "随启动器内置"), FontSize = 12, Foreground = _accentBrush },
+                Child = new TextBlock { Text = T("workshopBuiltIn", "随启动器内置"), FontSize = 12, Foreground = _onAccentSoftBrush },
             });
             var manageBtn = CreateActionButton(T("workshopOpenPlugins", "前往插件管理"), primary: true, enabled: !busy, $"WorkshopOpenPlugins_{item.Id}");
             manageBtn.Click += (_, _) =>
@@ -678,7 +688,7 @@ public sealed partial class WorkshopPane : UserControl
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(10, 5, 10, 5),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = T("workshopRepoExtra", "随仓库可选组件部署"), FontSize = 12, Foreground = _mutedBrush },
+                Child = new TextBlock { Text = T("workshopRepoExtra", "随仓库可选组件部署"), FontSize = 12, Foreground = _onAccentSoftBrush },
             });
             string? preferredRepo = item.TargetRepos.FirstOrDefault();
             var repoBtn = CreateActionButton(T("workshopOpenRepo", "选择适配仓库"), primary: true, enabled: !busy, $"WorkshopOpenRepo_{item.Id}");
@@ -764,14 +774,12 @@ public sealed partial class WorkshopPane : UserControl
         {
             Content = label,
             IsEnabled = enabled,
+            Style = Resources[primary ? "WorkshopAccentButtonStyle" : "WorkshopSecondaryButtonStyle"] as Style,
             MinHeight = 30,
             Padding = new Thickness(12, 4, 12, 4),
-            Background = primary ? _accentSoftBrush : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
-            BorderBrush = primary ? _accentBrush : _lineBrush,
-            BorderThickness = new Thickness(1),
-            Foreground = primary ? _accentBrush : _textBrush,
             FontSize = 12,
         };
+        LauncherCornerStyle.Apply(btn, Control.CornerRadiusProperty, new CornerRadius(6), _rounded);
         AutomationProperties.SetAutomationId(btn, automationId);
         AutomationProperties.SetName(btn, label);
         _dynamicButtons.Add(btn);
