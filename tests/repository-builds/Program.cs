@@ -3118,6 +3118,333 @@ try
           && rvOverlayReloaded.Get("", "frame_interval_ms") == "16.667"
           && File.ReadAllText(rvOverlayPath).Contains("# existing overlay", StringComparison.Ordinal),
         "ReVIctory overlay.txt sync updates existing file losslessly");
+
+    // 5. 全仓库专项适配修复回归断言：larp-upstream / revictory / mandy / larp-d / vodka。
+    var larpUpstreamProfile = LauncherPortProfiles.FindById("larp-upstream")!;
+    Check(larpUpstreamProfile.FindOption("console") is { CliFlag: "--console", FirstLaunch: true, DefaultValue: "default" },
+        "larp-upstream exposes --console (XSX/XSS) option with firstLaunch=true and default=default");
+    var luDefaultPlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        larpUpstreamProfile, vodkaBasePlan, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(!luDefaultPlan.Args.Contains("--console") && !luDefaultPlan.Env.ContainsKey("LARP_AMD_GLASS_PREPASS"),
+        "larp-upstream default values omit --console (preserve F10 choice) and LARP_AMD_GLASS_PREPASS");
+    var luOverridePlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        larpUpstreamProfile, vodkaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["console"] = "series-s",
+            ["amdGlassPrepass"] = "1",
+        },
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(luOverridePlan.Args.Contains("--console") && luOverridePlan.Args.Contains("series-s")
+          && luOverridePlan.Env.GetValueOrDefault("LARP_AMD_GLASS_PREPASS") == "1",
+        "larp-upstream emits --console series-s and LARP_AMD_GLASS_PREPASS=1");
+
+    Check(revictoryProfile.FindOption("seriesS") is null
+          && revictoryProfile.FindOption("console") is { CliFlag: "--console", DefaultValue: "series-x" },
+        "revictory replaces invalid --series-s with binary-verified --console");
+    var rvConsolePlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        revictoryProfile, vidaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["console"] = "series-s" },
+        @"C:\port\rv", rvDataDir, @"D:\Games\GTA6", applySidecars: false);
+    Check(rvConsolePlan.Args.Contains("--console") && rvConsolePlan.Args.Contains("series-s")
+          && !rvConsolePlan.Args.Contains("--series-s"),
+        "revictory emits --console series-s and never invalid --series-s");
+
+    var mandyProfile = LauncherPortProfiles.FindById("mandy")!;
+    Check(mandyProfile.FindOption("console") is { CliFlag: "--console", FirstLaunch: true, DefaultValue: "series-x" },
+        "mandy exposes binary-verified --console selector");
+    var mandyConsolePlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        mandyProfile, vidaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["console"] = "series-s" },
+        @"C:\port\mandy", rvDataDir, @"D:\Games\GTA6", applySidecars: false);
+    Check(mandyConsolePlan.Args.Contains("--console") && mandyConsolePlan.Args.Contains("series-s"),
+        "mandy emits --console series-s");
+
+    var larpDExtraPlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        larpDProfile, vodkaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["cardBudget"] = "8192",
+            ["gameLanguage"] = "zh-CN",
+        },
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(larpDExtraPlan.Args.Contains("--card-budget") && larpDExtraPlan.Args.Contains("8192")
+          && larpDExtraPlan.Env.GetValueOrDefault("LARP_GAME_LANGUAGE") == "zh-CN",
+        "larp-d emits --card-budget and LARP_GAME_LANGUAGE");
+
+    var vodkaGlassPlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        vodkaProfile, vodkaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["amdGlassPrepass"] = "0" },
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(vodkaGlassPlan.Env.GetValueOrDefault("LARP_AMD_GLASS_PREPASS") == "0",
+        "vodka emits LARP_AMD_GLASS_PREPASS=0 when overridden");
+
+    // 6. checkbox / radio 控件类型与 extends addOptions / removePages / SidecarRule 继承。
+    const string ControlKindsProfileJson = """
+    {
+      "schemaVersion": 1,
+      "profiles": [
+        {
+          "id": "cloud-demo",
+          "matchRepos": ["cloud/demo-port"],
+          "title": { "zh-CN": "云端演示配置", "zh-Hant": "雲端演示設定", "en": "Cloud Demo", "ja": "クラウドデモ" },
+          "pages": [
+            {
+              "id": "main",
+              "title": { "zh-CN": "核心选项", "zh-Hant": "核心選項", "en": "Core", "ja": "コア" },
+              "iconGlyph": "\uE7F4",
+              "sections": [
+                {
+                  "id": "sec-main",
+                  "title": { "zh-CN": "控件测试", "zh-Hant": "控制項測試", "en": "Controls", "ja": "コントロール" },
+                  "options": [
+                    {
+                      "key": "useStrict",
+                      "kind": "checkbox",
+                      "label": { "zh-CN": "严格模式", "zh-Hant": "嚴格模式", "en": "Strict Mode", "ja": "厳格モード" },
+                      "default": "false",
+                      "target": "cli",
+                      "cliFlag": "--strict",
+                      "emitWhen": "truthy"
+                    },
+                    {
+                      "key": "useHdrFlag",
+                      "kind": "checkbox",
+                      "label": { "zh-CN": "HDR 标志", "zh-Hant": "HDR 標誌", "en": "HDR Flag", "ja": "HDR フラグ" },
+                      "default": "false",
+                      "target": "env",
+                      "targetKey": "DEMO_HDR",
+                      "emitWhen": "truthy",
+                      "envTrueValue": "yes",
+                      "envFalseValue": "no"
+                    },
+                    {
+                      "key": "consoleRadio",
+                      "kind": "radio",
+                      "layout": "horizontal",
+                      "label": { "zh-CN": "主机型号", "zh-Hant": "主機型號", "en": "Console", "ja": "コンソール" },
+                      "default": "series-x",
+                      "target": "cli",
+                      "cliFlag": "--console",
+                      "emitWhen": "nonDefault",
+                      "choices": [
+                        { "value": "series-x", "label": { "zh-CN": "XSX", "zh-Hant": "XSX", "en": "XSX", "ja": "XSX" } },
+                        { "value": "series-s", "label": { "zh-CN": "XSS", "zh-Hant": "XSS", "en": "XSS", "ja": "XSS" } }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "extra-removable",
+              "title": { "zh-CN": "附加页", "zh-Hant": "附加頁", "en": "Extra", "ja": "追加" },
+              "sections": [
+                {
+                  "id": "sec-extra",
+                  "title": { "zh-CN": "附加节", "zh-Hant": "附加節", "en": "Extra Sec", "ja": "追加節" },
+                  "options": [
+                    { "key": "extraNote", "kind": "text", "label": { "zh-CN": "备注", "zh-Hant": "備註", "en": "Note", "ja": "メモ" }, "default": "", "target": "none" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+    """;
+    var controlCatalog = LauncherPortProfiles.ParseCatalog(ControlKindsProfileJson);
+    var cloudDemo = LauncherPortProfiles.FindById("cloud-demo", controlCatalog)!;
+    Check(LauncherPortProfiles.IsBooleanKind("checkbox") && LauncherPortProfiles.IsBooleanKind("toggle")
+          && cloudDemo.FindOption("consoleRadio")?.Layout == "horizontal",
+        "checkbox recognized as boolean kind and radio layout parsed from JSON");
+    var controlPlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        cloudDemo, vodkaBasePlan,
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["useStrict"] = "true",
+            ["useHdrFlag"] = "true",
+            ["consoleRadio"] = "series-s",
+        },
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(controlPlan.Args.Contains("--strict")
+          && controlPlan.Args.Contains("--console") && controlPlan.Args.Contains("series-s")
+          && controlPlan.Env.GetValueOrDefault("DEMO_HDR") == "yes",
+        "checkbox and radio options emit CLI flags and env vars identically to native kinds");
+
+    var addPatchRepo = RepositoryCatalog.Parse("""
+    {
+      "repos": [
+        {
+          "repo": "cloud/demo-patched",
+          "launchProfile": {
+            "extends": "cloud-demo",
+            "removePages": ["extra-removable"],
+            "addOptions": [
+              {
+                "pageId": "main",
+                "sectionId": "sec-main",
+                "position": "start",
+                "option": {
+                  "key": "injectedFirst",
+                  "kind": "text",
+                  "label": { "zh-CN": "注入项", "zh-Hant": "注入項", "en": "Injected", "ja": "注入" },
+                  "default": "",
+                  "target": "env",
+                  "targetKey": "DEMO_INJECTED",
+                  "emitWhen": "nonEmpty"
+                }
+              }
+            ]
+          },
+          "versions": [
+            {
+              "name": "v1",
+              "builds": [{ "id": "u", "executable": { "assetId": "a", "fileName": "a.exe", "sizeBytes": 10 } }]
+            }
+          ]
+        }
+      ]
+    }
+    """).Find("cloud/demo-patched")!;
+    var patchedDemo = LauncherPortProfiles.ResolveForRepo(addPatchRepo.Repo, controlCatalog, null, addPatchRepo);
+    Check(patchedDemo is not null
+          && patchedDemo.Pages.Count == 1
+          && patchedDemo.Pages[0].Sections[0].Options[0].Key == "injectedFirst",
+        "extends patch supports removePages and addOptions(position=start)");
+
+    // 7. 云端 launch-profiles.json 条件同步、磁盘持久化、ETag 304、哈希去重、404/超时/畸形回退、升级基线覆盖。
+    string cloudCacheDir = Path.Combine(portProfileTestRoot, "cloud-profiles-cache");
+    Directory.CreateDirectory(cloudCacheDir);
+    try
+    {
+        LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
+        Check(LauncherPortProfiles.BuiltInProfiles.Count == 6,
+            "initial state loads 6 embedded profiles when cloud cache absent");
+
+        int cloudUpdatedEvents = 0;
+        EventHandler onCloudUpdated = (_, _) => cloudUpdatedEvents++;
+        LauncherPortProfiles.CloudCatalogUpdated += onCloudUpdated;
+        try
+        {
+            int serverMode = 0;
+            string? capturedIfNoneMatch = null;
+            using var mockClient = new HttpClient(new FixtureHttpHandler(async (req, ct) =>
+            {
+                capturedIfNoneMatch = req.Headers.IfNoneMatch.FirstOrDefault()?.Tag;
+                if (serverMode == 0)
+                {
+                    var resp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(ControlKindsProfileJson, Encoding.UTF8, "application/json"),
+                    };
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1-cloud\"");
+                    return resp;
+                }
+                if (serverMode == 1)
+                {
+                    var resp = new HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1-cloud\"");
+                    return resp;
+                }
+                if (serverMode == 2)
+                {
+                    // Same body without ETag -> ContentHash deduplicates.
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(ControlKindsProfileJson, Encoding.UTF8, "application/json"),
+                    };
+                }
+                if (serverMode == 3)
+                {
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+                }
+                if (serverMode == 4)
+                {
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{ invalid json", Encoding.UTF8, "application/json"),
+                    };
+                }
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            }));
+
+            var r1 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            Check(r1.Updated && !r1.NotModified && !r1.UsedFallback && r1.ProfileCount == 1
+                  && cloudUpdatedEvents == 1
+                  && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is { Id: "cloud-demo" },
+                "cloud 200 OK hot-swaps BuiltInProfiles, fires CloudCatalogUpdated, and writes cache");
+
+            // Simulate process restart reading from persisted cloud cache.
+            LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
+            Check(LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is { Id: "cloud-demo" },
+                "persisted launch-profiles-cache.json loads immediately on next startup");
+
+            serverMode = 1;
+            var r2 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            Check(!r2.Updated && r2.NotModified && !r2.UsedFallback && capturedIfNoneMatch == "\"v1-cloud\"",
+                "conditional GET sends persisted ETag via If-None-Match and handles 304 Not Modified");
+
+            serverMode = 2;
+            var r3 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            Check(!r3.Updated && r3.NotModified && !r3.UsedFallback && cloudUpdatedEvents == 1,
+                "identical 200 OK body deduplicates via SHA-256 ContentHash without spurious reload");
+
+            serverMode = 3;
+            var r4 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            Check(!r4.Updated && r4.UsedFallback && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is { Id: "cloud-demo" },
+                "404 falls back cleanly without clobbering active cached profiles");
+
+            serverMode = 4;
+            var r5 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            Check(!r5.Updated && r5.UsedFallback && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is { Id: "cloud-demo" },
+                "malformed cloud JSON falls back cleanly without clobbering active profiles");
+
+            serverMode = 5;
+            var r6 = await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                mockClient, CancellationToken.None, TimeSpan.FromMilliseconds(120), "https://test.local/launch-profiles.json");
+            Check(!r6.Updated && r6.UsedFallback && r6.Error == "请求超时",
+                "short timeout falls back cleanly");
+
+            using var callerCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
+            bool callerCanceled = false;
+            try
+            {
+                await LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+                    mockClient, callerCts.Token, TimeSpan.FromSeconds(4), "https://test.local/launch-profiles.json");
+            }
+            catch (OperationCanceledException)
+            {
+                callerCanceled = true;
+            }
+            Check(callerCanceled, "explicit caller cancellation propagates OperationCanceledException");
+
+            // Simulate newer launcher version with changed bundledHash -> stale cache must not shadow embedded JSON.
+            string metaPath = Path.Combine(cloudCacheDir, "launch-profiles-cache.meta.json");
+            File.WriteAllText(metaPath, """{"etag":"\"old\"","contentHash":"abc","bundledHash":"OUTDATED_BUNDLED_HASH"}""", new UTF8Encoding(false));
+            LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
+            Check(LauncherPortProfiles.BuiltInProfiles.Count == 6
+                  && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is null
+                  && LauncherPortProfiles.ResolveForRepo("skuza-oss/vodka") is { Id: "vodka" },
+                "stale cloud cache from older bundledHash never shadows newer embedded launch-profiles.json");
+        }
+        finally
+        {
+            LauncherPortProfiles.CloudCatalogUpdated -= onCloudUpdated;
+        }
+    }
+    finally
+    {
+        LauncherPortProfiles.ResetCatalogStateForTesting(null);
+    }
 }
 finally
 {

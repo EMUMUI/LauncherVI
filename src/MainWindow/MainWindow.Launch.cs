@@ -1741,16 +1741,21 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>每次启动前轻量对比云端仓库目录：有变更就刷新本地契约，304 零开销复用，404/断网沿用本地。</summary>
+    /// <summary>每次启动前并发轻量对比云端仓库目录与端口专项配置档：有变更就刷新本地快照，304 零开销复用，404/断网沿用本地。</summary>
     private async Task EnsureRepositoryCatalogAsync(LauncherJob job, CancellationToken token)
     {
         RepositoryCatalog? current = ActiveRepositoryCatalog;
         _repositoryCatalog = current;
 
         var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
-        CatalogRefreshResult result = await downloader
-            .RefreshCatalogIfChangedAsync(current, token, RepositoryDownloader.DefaultLaunchRefreshTimeout)
-            .ConfigureAwait(true);
+        Task<CatalogRefreshResult> repoTask = downloader.RefreshCatalogIfChangedAsync(
+            current, token, RepositoryDownloader.DefaultLaunchRefreshTimeout);
+        Task<PortProfileCatalogRefreshResult> profileTask = LauncherPortProfiles.RefreshCloudCatalogIfChangedAsync(
+            LauncherHttpAccess.Client, token, LauncherPortProfiles.DefaultCloudRefreshTimeout, markAutoRefresh: true);
+        await Task.WhenAll(repoTask, profileTask).ConfigureAwait(true);
+
+        CatalogRefreshResult result = await repoTask.ConfigureAwait(true);
+        PortProfileCatalogRefreshResult profileResult = await profileTask.ConfigureAwait(true);
 
         if (result.Catalog is not null)
         {
@@ -1764,6 +1769,9 @@ public sealed partial class MainWindow
             job.Log(result.Catalog is not null
                 ? $"云端契约对比未成功（{result.Error}），继续使用本地契约"
                 : $"云端契约读取失败（{result.Error}），且无本地契约快照", "warn");
+
+        if (profileResult.Updated)
+            job.Log($"检测到云端端口专项配置档更新，已同步 {profileResult.ProfileCount} 套配置");
     }
 
     private RepositoryVersion? VersionFor(string repo, string version) =>

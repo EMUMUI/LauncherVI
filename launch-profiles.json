@@ -3722,6 +3722,58 @@
                   "envFalseValue": ""
                 },
                 {
+                  "key": "amdGlassPrepass",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "AMD 玻璃预通道规避",
+                    "zh-Hant": "AMD 玻璃預通道規避",
+                    "en": "AMD Glass Prepass Workaround",
+                    "ja": "AMD ガラスプリパス回避策"
+                  },
+                  "description": {
+                    "zh-CN": "通过 LARP_AMD_GLASS_PREPASS 控制 AMD RX 6000/7000 显卡透明玻璃预通道规避开关（自动交由 VODKA 判定，遇到玻璃闪烁或崩溃可强制开启或关闭）。",
+                    "zh-Hant": "透過 LARP_AMD_GLASS_PREPASS 控制 AMD RX 6000/7000 顯示卡透明玻璃預通道規避開關（自動交由 VODKA 判定，遇到玻璃閃爍或當機可強制開啟或關閉）。",
+                    "en": "Controls LARP_AMD_GLASS_PREPASS for AMD RX 6000/7000 glass shader prepass handling (Auto lets VODKA detect; force 1 or 0 if glass artifacts or crashes occur).",
+                    "ja": "AMD RX 6000/7000 向けのガラスプリパス処理（LARP_AMD_GLASS_PREPASS）を制御します（既定は自動判定、描画異常やクラッシュ時に 1/0 を強制指定）。"
+                  },
+                  "default": "auto",
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "env",
+                  "targetKey": "LARP_AMD_GLASS_PREPASS",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动（默认）",
+                        "zh-Hant": "自動（預設）",
+                        "en": "Auto (Default)",
+                        "ja": "自動（デフォルト）"
+                      }
+                    },
+                    {
+                      "value": "1",
+                      "label": {
+                        "zh-CN": "强制开启 (1)",
+                        "zh-Hant": "強制開啟 (1)",
+                        "en": "Force On (1)",
+                        "ja": "強制オン (1)"
+                      }
+                    },
+                    {
+                      "value": "0",
+                      "label": {
+                        "zh-CN": "强制关闭 (0)",
+                        "zh-Hant": "強制關閉 (0)",
+                        "en": "Force Off (0)",
+                        "ja": "強制オフ (0)"
+                      }
+                    }
+                  ]
+                },
+                {
                   "key": "upscaler_mode",
                   "kind": "select",
                   "label": {
@@ -12588,6 +12640,156 @@
                   ]
                 },
                 {
+                  "key": "gameLanguage",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "游戏语言",
+                    "zh-Hant": "遊戲語言",
+                    "en": "Game Language",
+                    "ja": "ゲーム内言語"
+                  },
+                  "description": {
+                    "zh-CN": "通过 LARP_GAME_LANGUAGE 覆盖游戏内文本与字幕语言（默认跟随 Windows 系统语言）。",
+                    "zh-Hant": "透過 LARP_GAME_LANGUAGE 覆蓋遊戲內文本與字幕語言（預設跟隨 Windows 系統語言）。",
+                    "en": "Overrides in-game text and subtitle language via LARP_GAME_LANGUAGE (System Default matches Windows).",
+                    "ja": "LARP_GAME_LANGUAGE でゲーム内テキスト・字幕の言語を上書きします（既定はシステム言語に追従）。"
+                  },
+                  "default": "auto",
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "env",
+                  "targetKey": "LARP_GAME_LANGUAGE",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "跟随系统",
+                        "zh-Hant": "跟隨系統",
+                        "en": "System Default",
+                        "ja": "システム既定"
+                      }
+                    },
+                    {
+                      "value": "zh-CN",
+                      "label": {
+                        "zh-CN": "简体中文",
+                        "zh-Hant": "簡體中文",
+                        "en": "Simplified Chinese",
+                        "ja": "簡体字中国語"
+                      }
+                    },
+                    {
+                      "value": "zh-TW",
+                      "label": {
+                        "zh-CN": "繁體中文",
+                        "zh-Hant": "繁體中文",
+                        "en": "Traditional Chinese",
+                        "ja": "繁体字中国語"
+                      }
+                    },
+                    {
+                      "value": "en-US",
+                      "label": {
+                        "zh-CN": "English (en-US)",
+                        "zh-Hant": "English (en-US)",
+                        "en": "English (US)",
+                        "ja": "英語 (en-US)"
+                      }
+                    },
+                    {
+                      "value": "fr-FR",
+                      "label": {
+                        "zh-CN": "Français (fr-FR)",
+                        "zh-Hant": "Français (fr-FR)",
+                        "en": "Français",
+                        "ja": "フランス語 (fr-FR)"
+                      }
+                    },
+                    {
+                      "value": "de-DE",
+                      "label": {
+                        "zh-CN": "Deutsch (de-DE)",
+                        "zh-Hant": "Deutsch (de-DE)",
+                        "en": "Deutsch",
+                        "ja": "ドイツ語 (de-DE)"
+                      }
+                    },
+                    {
+                      "value": "it-IT",
+                      "label": {
+                        "zh-CN": "Italiano (it-IT)",
+                        "zh-Hant": "Italiano (it-IT)",
+                        "en": "Italiano",
+                        "ja": "イタリア語 (it-IT)"
+                      }
+                    },
+                    {
+                      "value": "es-ES",
+                      "label": {
+                        "zh-CN": "Español (es-ES)",
+                        "zh-Hant": "Español (es-ES)",
+                        "en": "Español (España)",
+                        "ja": "スペイン語 (es-ES)"
+                      }
+                    },
+                    {
+                      "value": "es-MX",
+                      "label": {
+                        "zh-CN": "Español (es-MX)",
+                        "zh-Hant": "Español (es-MX)",
+                        "en": "Español (México)",
+                        "ja": "スペイン語 (es-MX)"
+                      }
+                    },
+                    {
+                      "value": "pt-BR",
+                      "label": {
+                        "zh-CN": "Português (pt-BR)",
+                        "zh-Hant": "Português (pt-BR)",
+                        "en": "Português (Brasil)",
+                        "ja": "ポルトガル語 (pt-BR)"
+                      }
+                    },
+                    {
+                      "value": "pt-PT",
+                      "label": {
+                        "zh-CN": "Português (pt-PT)",
+                        "zh-Hant": "Português (pt-PT)",
+                        "en": "Português (Portugal)",
+                        "ja": "ポルトガル語 (pt-PT)"
+                      }
+                    },
+                    {
+                      "value": "ru-RU",
+                      "label": {
+                        "zh-CN": "Русский (ru-RU)",
+                        "zh-Hant": "Русский (ru-RU)",
+                        "en": "Русский",
+                        "ja": "ロシア語 (ru-RU)"
+                      }
+                    },
+                    {
+                      "value": "pl-PL",
+                      "label": {
+                        "zh-CN": "Polski (pl-PL)",
+                        "zh-Hant": "Polski (pl-PL)",
+                        "en": "Polski",
+                        "ja": "ポーランド語 (pl-PL)"
+                      }
+                    },
+                    {
+                      "value": "ko-KR",
+                      "label": {
+                        "zh-CN": "한국어 (ko-KR)",
+                        "zh-Hant": "한국어 (ko-KR)",
+                        "en": "한국어",
+                        "ja": "韓国語 (ko-KR)"
+                      }
+                    }
+                  ]
+                },
+                {
                   "key": "vsync",
                   "kind": "select",
                   "label": {
@@ -12932,6 +13134,40 @@
                   "max": 65536,
                   "step": 256,
                   "unit": "MiB"
+                },
+                {
+                  "key": "cardBudget",
+                  "kind": "number",
+                  "label": {
+                    "zh-CN": "显卡显存预算 (MB)",
+                    "zh-Hant": "顯示卡VRAM預算 (MB)",
+                    "en": "Card VRAM Budget",
+                    "ja": "GPU メモリ予算 (MB)"
+                  },
+                  "description": {
+                    "zh-CN": "通过命令行 --card-budget 限制兼容层可见显存上限（MB，留空由系统自动决定）。",
+                    "zh-Hant": "透過命令行 --card-budget 限制兼容層可見VRAM上限（MB，留空由系統自動決定）。",
+                    "en": "Caps the VRAM budget reported to the layer via --card-budget in MB (blank = automatic).",
+                    "ja": "--card-budget で互換レイヤーに伝える GPU メモリ予算 (MB) を制限します（空欄＝自動）。"
+                  },
+                  "default": "",
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "cli",
+                  "targetKey": "cardBudget",
+                  "emitWhen": "nonEmpty",
+                  "cliFlag": "--card-budget",
+                  "nullable": true,
+                  "placeholder": {
+                    "zh-CN": "默认 / 自动",
+                    "zh-Hant": "預設 / 自動",
+                    "en": "Default / Auto",
+                    "ja": "デフォルト / 自動"
+                  },
+                  "min": 512,
+                  "max": 65536,
+                  "step": 512,
+                  "unit": "MB"
                 },
                 {
                   "key": "lowVramEnabled",
@@ -22440,29 +22676,47 @@
                   ]
                 },
                 {
-                  "key": "seriesS",
-                  "kind": "toggle",
+                  "key": "console",
+                  "kind": "select",
                   "label": {
-                    "zh-CN": "Xbox Series S 模式",
-                    "zh-Hant": "Xbox Series S 模式",
-                    "en": "Xbox Series S Mode",
-                    "ja": "Xbox Series S モード"
+                    "zh-CN": "主机模式",
+                    "zh-Hant": "主機模式",
+                    "en": "Console Mode",
+                    "ja": "コンソールモード"
                   },
                   "description": {
-                    "zh-CN": "以 Series S 主机配置启动，降低显存占用。",
-                    "zh-Hant": "以 Series S 主機設定啟動，降低VRAM占用。",
-                    "en": "On Series S, outputs above 1920x1080 clamp to VICTORY_OUTPUT=1920x1080.",
-                    "ja": "Xbox Series S モード — On Series S, outputs above 1920x1080 clamp to VICTORY_OUTPUT=1920x1080."
+                    "zh-CN": "通过 --console 指定启动的主机配置：Series X 为默认画质，Series S 显存占用更低（分辨率高于 1080p 时自动钳制为 1920x1080）。",
+                    "zh-Hant": "透過 --console 指定啟動的主機設定：Series X 為預設畫質，Series S VRAM 占用更低（解析度高於 1080p 時自動鉗制為 1920x1080）。",
+                    "en": "Selects the console profile via --console: Series X (default) or Series S for lower VRAM usage (clamps output above 1920x1080 to 1080p).",
+                    "ja": "--console で起動時のコンソール設定を切り替えます。Series X が既定、Series S は VRAM 消費を抑えます（1080p 超の出力は 1920x1080 に制限）。"
                   },
-                  "default": "false",
+                  "default": "series-x",
                   "atLaunch": true,
                   "firstLaunch": true,
                   "target": "cli",
-                  "targetKey": "seriesS",
-                  "emitWhen": "truthy",
-                  "envTrueValue": "1",
-                  "envFalseValue": "0",
-                  "cliFlag": "--series-s"
+                  "targetKey": "console",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "series-x",
+                      "label": {
+                        "zh-CN": "Xbox Series X",
+                        "zh-Hant": "Xbox Series X",
+                        "en": "Xbox Series X",
+                        "ja": "Xbox Series X"
+                      }
+                    },
+                    {
+                      "value": "series-s",
+                      "label": {
+                        "zh-CN": "Xbox Series S",
+                        "zh-Hant": "Xbox Series S",
+                        "en": "Xbox Series S",
+                        "ja": "Xbox Series S"
+                      }
+                    }
+                  ],
+                  "cliFlag": "--console"
                 },
                 {
                   "key": "borderless",
@@ -26958,6 +27212,49 @@
                 "ja": "LEONIDA_* 環境変数経由で適用。"
               },
               "options": [
+                {
+                  "key": "console",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "主机模式",
+                    "zh-Hant": "主機模式",
+                    "en": "Console Mode",
+                    "ja": "コンソールモード"
+                  },
+                  "description": {
+                    "zh-CN": "通过 --console 选择 Xbox Series X（默认）或 Xbox Series S（更低显存占用、更容易稳帧）。",
+                    "zh-Hant": "透過 --console 選擇 Xbox Series X（預設）或 Xbox Series S（更低VRAM占用、更容易穩幀）。",
+                    "en": "Selects Xbox Series X (default) or Xbox Series S (lower VRAM usage) via --console.",
+                    "ja": "--console で Xbox Series X（既定）または低 VRAM 向けの Xbox Series S を選択します。"
+                  },
+                  "default": "series-x",
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "cli",
+                  "targetKey": "console",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "series-x",
+                      "label": {
+                        "zh-CN": "Xbox Series X",
+                        "zh-Hant": "Xbox Series X",
+                        "en": "Xbox Series X",
+                        "ja": "Xbox Series X"
+                      }
+                    },
+                    {
+                      "value": "series-s",
+                      "label": {
+                        "zh-CN": "Xbox Series S",
+                        "zh-Hant": "Xbox Series S",
+                        "en": "Xbox Series S",
+                        "ja": "Xbox Series S"
+                      }
+                    }
+                  ],
+                  "cliFlag": "--console"
+                },
                 {
                   "key": "output",
                   "kind": "select",
@@ -37234,6 +37531,58 @@
               },
               "options": [
                 {
+                  "key": "console",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "主机模式 (XSX / XSS)",
+                    "zh-Hant": "主機模式 (XSX / XSS)",
+                    "en": "Console Mode (XSX / XSS)",
+                    "ja": "コンソールモード (XSX / XSS)"
+                  },
+                  "description": {
+                    "zh-CN": "通过命令行 --console 指定游戏识别的 Xbox 主机型号。保持默认将沿用游戏内 F10 菜单所选配置（未选时默认为 Series X）；显存紧张建议选 Series S。",
+                    "zh-Hant": "透過命令行 --console 指定遊戲識別的 Xbox 主機型號。保持預設將沿用遊戲內 F10 選單所選設定（未選時預設為 Series X）；VRAM 緊張建議選 Series S。",
+                    "en": "Overrides the Xbox console model via --console. Leave on default to follow the in-game F10 menu (defaults to Series X); pick Series S to reduce VRAM usage.",
+                    "ja": "--console でゲームが認識する Xbox 本体を切り替えます。既定のままならゲーム内 F10 メニューの設定を優先（未選択時は Series X）、VRAM 節約には Series S を推奨します。"
+                  },
+                  "default": "default",
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "cli",
+                  "targetKey": "console",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随游戏内设置（默认 Series X）",
+                        "zh-Hant": "跟隨遊戲內設定（預設 Series X）",
+                        "en": "Follow In-Game Menu (Default: Series X)",
+                        "ja": "ゲーム内設定に従う（既定: Series X）"
+                      }
+                    },
+                    {
+                      "value": "series-x",
+                      "label": {
+                        "zh-CN": "Xbox Series X",
+                        "zh-Hant": "Xbox Series X",
+                        "en": "Xbox Series X",
+                        "ja": "Xbox Series X"
+                      }
+                    },
+                    {
+                      "value": "series-s",
+                      "label": {
+                        "zh-CN": "Xbox Series S",
+                        "zh-Hant": "Xbox Series S",
+                        "en": "Xbox Series S",
+                        "ja": "Xbox Series S"
+                      }
+                    }
+                  ],
+                  "cliFlag": "--console"
+                },
+                {
                   "key": "resolution",
                   "kind": "select",
                   "label": {
@@ -39485,6 +39834,58 @@
                   "section": "picture",
                   "targetKey": "upscaler",
                   "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "amdGlassPrepass",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "AMD 玻璃预通道规避",
+                    "zh-Hant": "AMD 玻璃預通道規避",
+                    "en": "AMD Glass Prepass Workaround",
+                    "ja": "AMD ガラスプリパス回避策"
+                  },
+                  "description": {
+                    "zh-CN": "通过 LARP_AMD_GLASS_PREPASS 控制 AMD RX 6000/7000 显卡透明玻璃预通道规避开关（留默认自动判定，遇到玻璃异常或崩溃可强制开启或关闭）。",
+                    "zh-Hant": "透過 LARP_AMD_GLASS_PREPASS 控制 AMD RX 6000/7000 顯示卡透明玻璃預通道規避開關（留預設自動判定，遇到玻璃異常或當機可強制開啟或關閉）。",
+                    "en": "Controls LARP_AMD_GLASS_PREPASS for AMD RX 6000/7000 glass shader prepass handling (Auto by default; force 1 or 0 if glass artifacts or crashes occur).",
+                    "ja": "AMD RX 6000/7000 向けのガラスプリパス処理（LARP_AMD_GLASS_PREPASS）を制御します（既定は自動、描画異常やクラッシュ時は 1/0 を強制指定）。"
+                  },
+                  "default": "auto",
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "env",
+                  "targetKey": "LARP_AMD_GLASS_PREPASS",
+                  "emitWhen": "nonDefault",
+                  "choices": [
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动（默认）",
+                        "zh-Hant": "自動（預設）",
+                        "en": "Auto (Default)",
+                        "ja": "自動（デフォルト）"
+                      }
+                    },
+                    {
+                      "value": "1",
+                      "label": {
+                        "zh-CN": "强制开启 (1)",
+                        "zh-Hant": "強制開啟 (1)",
+                        "en": "Force On (1)",
+                        "ja": "強制オン (1)"
+                      }
+                    },
+                    {
+                      "value": "0",
+                      "label": {
+                        "zh-CN": "强制关闭 (0)",
+                        "zh-Hant": "強制關閉 (0)",
+                        "en": "Force Off (0)",
+                        "ja": "強制オフ (0)"
+                      }
+                    }
+                  ]
                 },
                 {
                   "key": "upscaler_mode",
