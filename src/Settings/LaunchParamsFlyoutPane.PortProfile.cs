@@ -37,6 +37,7 @@ public sealed partial class LaunchParamsFlyoutPane
     private PortIniDocument? _flyoutSettingsIni;
     private ControlsIniDocument? _flyoutControlsIni;
     private bool _flyoutProfileLoading;
+    private int _flyoutCloudRefreshInFlight;
     private readonly List<FlyoutOptionEntry> _flyoutBindings = [];
     private readonly List<Control> _flyoutHeaderFocusStops = [];
     private readonly List<Control> _flyoutFocusStops = [];
@@ -72,6 +73,7 @@ public sealed partial class LaunchParamsFlyoutPane
     /// </summary>
     private bool RefreshPortProfileMode(string repo)
     {
+        TriggerFlyoutCloudProfileRefresh();
         PortLaunchProfile? profile = ResolveFlyoutProfile(repo);
         if (profile is null)
         {
@@ -156,14 +158,67 @@ public sealed partial class LaunchParamsFlyoutPane
         return count;
     }
 
+    private void TriggerFlyoutCloudProfileRefresh()
+    {
+        if (!LauncherPortProfiles.ShouldAutoRefreshCloud(TimeSpan.FromSeconds(30)))
+            return;
+        if (System.Threading.Interlocked.CompareExchange(ref _flyoutCloudRefreshInFlight, 1, 0) != 0)
+            return;
+
+        _ = RefreshFlyoutCloudProfilesAsync();
+    }
+
+    private async Task RefreshFlyoutCloudProfilesAsync()
+    {
+        try
+        {
+            PortProfileCatalogRefreshResult result = await LauncherPortProfiles
+                .RefreshCloudCatalogIfChangedAsync(
+                    LauncherHttpAccess.Client,
+                    CancellationToken.None,
+                    LauncherPortProfiles.DefaultCloudRefreshTimeout,
+                    markAutoRefresh: true)
+                .ConfigureAwait(false);
+
+            if (result.Updated)
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (_isOpen && !_isClosing)
+                        Refresh();
+                });
+            }
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("port-profiles", $"浮层后台同步云端配置档异常：{error.Message}");
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _flyoutCloudRefreshInFlight, 0);
+        }
+    }
+
     private static bool IsFlyoutOptionModified(PortProfileOption option, string effectiveValue)
     {
         string def = option.Nullable ? string.Empty : option.DefaultValue;
+        if (LauncherPortProfiles.IsBooleanKind(option.Kind))
+            return IsFlyoutTruthy(effectiveValue) != IsFlyoutTruthy(def);
+        if (string.Equals(option.Kind, "number", StringComparison.OrdinalIgnoreCase)
+            && double.TryParse(effectiveValue.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double a)
+            && double.TryParse(def.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double b))
+        {
+            return Math.Abs(a - b) >= 1e-9;
+        }
         return !string.Equals(effectiveValue.Trim(), def.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveFlyoutPageGlyph(PortProfilePage page) =>
-        page.Id.ToLowerInvariant() switch
+    private static string ResolveFlyoutPageGlyph(PortProfilePage page)
+    {
+        if (!string.IsNullOrWhiteSpace(page.IconGlyph) && page.IconGlyph != "\uE713")
+            return page.IconGlyph;
+
+        return page.Id.ToLowerInvariant() switch
         {
             "graphics" or "display" or "video" => "\uE7F4",
             "performance" or "fps" => "\uE945",
@@ -172,6 +227,7 @@ public sealed partial class LaunchParamsFlyoutPane
             "launch" or "general" or "basic" => "\uE713",
             _ => "\uE713",
         };
+    }
 
     private void RebuildFlyoutProfileUi(PortLaunchProfile profile, IReadOnlyList<PortProfilePage> pages, string locale)
     {
@@ -640,8 +696,180 @@ public sealed partial class LaunchParamsFlyoutPane
             return grid;
         }
 
+        if (kind == "checkbox")
+        {
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var textStack = new StackPanel { Spacing = 3 };
+            textStack.Children.Add(titleRow);
+            if (desc.Length > 0)
+                textStack.Children.Add(new TextBlock { Text = desc, Style = hintStyle });
+            grid.Children.Add(textStack);
+
+            var checkBox = new CheckBox
+            {
+                MinWidth = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsChecked = IsFlyoutTruthy(currentValue),
+            };
+            AutomationProperties.SetName(checkBox, label);
+            checkBox.GotFocus += FocusStop_GotFocus;
+            Grid.SetColumn(checkBox, 1);
+            grid.Children.Add(checkBox);
+
+            var entry = new FlyoutOptionEntry
+            {
+                Option = option,
+                InputControl = checkBox,
+                ModifiedDot = modifiedDot,
+                ResetButton = resetBtn,
+                SyncControl = val => checkBox.IsChecked = IsFlyoutTruthy(val),
+            };
+            checkBox.Click += (_, _) =>
+            {
+                if (_flyoutProfileLoading)
+                    return;
+                SoundRequested?.Invoke(this, "toggle");
+                CommitFlyoutOptionValue(profile, entry, FormatFlyoutToggleValue(option, checkBox.IsChecked == true));
+            };
+            resetBtn.Click += (_, _) => ResetFlyoutOption(profile, entry);
+            _flyoutBindings.Add(entry);
+            _flyoutFocusStops.Add(checkBox);
+            return grid;
+        }
+
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(titleRow);
+
+        if (kind == "radio" && option.Choices.Count > 0)
+        {
+            bool horizontal = string.Equals(option.Layout, "horizontal", StringComparison.OrdinalIgnoreCase)
+                || (option.Layout.Length == 0 && option.Choices.Count <= 3
+                    && option.Choices.All(c => c.Label(locale).Length <= 16));
+            var radios = new RadioButtons
+            {
+                MaxColumns = horizontal ? Math.Max(1, option.Choices.Count) : 1,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetName(radios, label);
+            radios.GotFocus += FocusStop_GotFocus;
+            Brush textBrush = (Brush)Resources["FpTextBrush"];
+            int selectedIndex = 0;
+            for (int i = 0; i < option.Choices.Count; i++)
+            {
+                PortProfileChoice choice = option.Choices[i];
+                radios.Items.Add(new RadioButton
+                {
+                    Content = choice.Label(locale),
+                    Tag = choice.Value,
+                    Foreground = textBrush,
+                    FontSize = 12.5,
+                    MinWidth = 0,
+                });
+                if (string.Equals(choice.Value, currentValue, StringComparison.OrdinalIgnoreCase))
+                    selectedIndex = i;
+            }
+            radios.SelectedIndex = selectedIndex;
+            stack.Children.Add(radios);
+            if (desc.Length > 0)
+                stack.Children.Add(new TextBlock { Text = desc, Style = hintStyle });
+
+            var entry = new FlyoutOptionEntry
+            {
+                Option = option,
+                InputControl = radios,
+                ModifiedDot = modifiedDot,
+                ResetButton = resetBtn,
+                SyncControl = val =>
+                {
+                    for (int i = 0; i < radios.Items.Count; i++)
+                    {
+                        if (radios.Items[i] is RadioButton { Tag: string tag }
+                            && string.Equals(tag, val, StringComparison.OrdinalIgnoreCase))
+                        {
+                            radios.SelectedIndex = i;
+                            return;
+                        }
+                    }
+                    if (radios.Items.Count > 0)
+                        radios.SelectedIndex = 0;
+                },
+            };
+            radios.SelectionChanged += (_, _) =>
+            {
+                if (_flyoutProfileLoading)
+                    return;
+                if (radios.SelectedItem is RadioButton { Tag: string selected })
+                {
+                    SoundRequested?.Invoke(this, "select");
+                    CommitFlyoutOptionValue(profile, entry, selected);
+                }
+            };
+            resetBtn.Click += (_, _) => ResetFlyoutOption(profile, entry);
+            _flyoutBindings.Add(entry);
+            _flyoutFocusStops.Add(radios);
+            return stack;
+        }
+
+        if (kind == "number")
+        {
+            var numberBox = new NumberBox
+            {
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                PlaceholderText = option.Placeholder(locale),
+            };
+            if (option.Min is { } min) numberBox.Minimum = min;
+            if (option.Max is { } max) numberBox.Maximum = max;
+            if (option.Step is { } step && step > 0) numberBox.SmallChange = step;
+            numberBox.Value = double.TryParse(currentValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+                && double.IsFinite(parsed)
+                ? parsed
+                : double.NaN;
+            AutomationProperties.SetName(numberBox, label);
+            numberBox.GotFocus += FocusStop_GotFocus;
+            stack.Children.Add(numberBox);
+            if (desc.Length > 0)
+                stack.Children.Add(new TextBlock { Text = desc, Style = hintStyle });
+
+            var numEntry = new FlyoutOptionEntry
+            {
+                Option = option,
+                InputControl = numberBox,
+                ModifiedDot = modifiedDot,
+                ResetButton = resetBtn,
+                SyncControl = val => numberBox.Value =
+                    double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v)
+                        ? v
+                        : double.NaN,
+            };
+            numberBox.ValueChanged += (_, args) =>
+            {
+                if (_flyoutProfileLoading)
+                    return;
+                if (double.IsNaN(args.NewValue))
+                {
+                    if (option.Nullable)
+                        CommitFlyoutOptionValue(profile, numEntry, string.Empty);
+                    return;
+                }
+                double clamped = args.NewValue;
+                if (option.Min is { } lo) clamped = Math.Max(lo, clamped);
+                if (option.Max is { } hi) clamped = Math.Min(hi, clamped);
+                string formatted = option.Step is { } s && s > 0 && s < 1
+                    ? clamped.ToString("0.####", CultureInfo.InvariantCulture)
+                    : (Math.Abs(clamped - Math.Round(clamped)) < 1e-6
+                        ? ((long)Math.Round(clamped)).ToString(CultureInfo.InvariantCulture)
+                        : clamped.ToString("0.####", CultureInfo.InvariantCulture));
+                CommitFlyoutOptionValue(profile, numEntry, formatted);
+            };
+            resetBtn.Click += (_, _) => ResetFlyoutOption(profile, numEntry);
+            _flyoutBindings.Add(numEntry);
+            _flyoutFocusStops.Add(numberBox);
+            return stack;
+        }
 
         if (kind == "select" && option.Choices.Count > 0)
         {
@@ -775,8 +1003,10 @@ public sealed partial class LaunchParamsFlyoutPane
         else
         {
             var settings = LauncherRuntime.Settings;
-            bool isDefault = string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
-                || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
+            bool isDefault = LauncherPortProfiles.IsBooleanKind(option.Kind)
+                ? IsFlyoutTruthy(newValue) == IsFlyoutTruthy(option.DefaultValue)
+                : string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
+                  || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
             settings.SetPortProfileValue(_activeFlyoutRepo, option.Key, isDefault ? null : newValue);
             LauncherRuntime.Save();
 
