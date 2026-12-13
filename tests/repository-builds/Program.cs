@@ -1909,6 +1909,61 @@ try
               LauncherLarpLaunch.Failure.CommitExhausted, false) is null,
         "a system memory exhaustion crash does not restart with a lower stream budget");
 
+    // ---- AMD RDNA 4（RX 9000 系）崩溃诊断、管线哈希提取、0x887A0020 识别与 LARP_UPSCALER=off 规避 ----
+    var rdna4Gpu = LauncherGpuInventory.Classify("AMD Radeon RX 9070 XT") with
+    {
+        DedicatedMemoryMiB = 16384,
+        DriverVersion = "32.0.32029.2010",
+    };
+    Check(rdna4Gpu.Architecture == "RDNA 4"
+          && LauncherGpuInventory.DescribeDetailed([rdna4Gpu]) == "Radeon RX 9070 XT · RDNA 4 (32.0.32029.2010)",
+        "RDNA 4 GPU classification and detailed diagnostic summary include driver version");
+
+    var rdna4Out = new LauncherLarpLaunch.Output();
+    rdna4Out.Observe("compiling pipeline [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]");
+    rdna4Out.Observe("DXGI_ERROR_DEVICE_REMOVED 0x887A0005 reason=0x887A0020");
+    Check(rdna4Out.Failures.HasFlag(LauncherLarpLaunch.Failure.DriverInternalError)
+          && rdna4Out.Failures.HasFlag(LauncherLarpLaunch.Failure.DeviceLost)
+          && rdna4Out.LastPipelineHash == "[vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]",
+        "larp output captures 0x887A0020 DriverInternalError and crashing pipeline hash");
+    Check(LauncherLarpLaunch.RecoveryPlan(prepared, rdna4Gpu, unchecked((int)0x887A0005),
+              rdna4Out.Failures, false) is null,
+        "driver internal error (0x887A0020) does not trigger futile lower-budget auto-retry");
+
+    Check(LauncherLarpLaunch.DiagnoseRdna4Crash(
+              "skuza-oss/vodka", @"D:\repo\vodka.exe", unchecked((int)0x80000003),
+              LauncherLarpLaunch.Failure.None, "crashes.log: 0x80000003 at larp-image.dll+0x19f4f58",
+              new Dictionary<string, string>(), [rdna4Gpu])
+          == LauncherLarpLaunch.Rdna4CrashKind.UpscalerInitBreakpoint,
+        "VODKA 0x80000003 on RDNA 4 without LARP_UPSCALER=off is diagnosed as UpscalerInitBreakpoint");
+    Check(LauncherLarpLaunch.DiagnoseRdna4Crash(
+              "skuza-oss/vodka", @"D:\repo\vodka.exe", unchecked((int)0x80000003),
+              LauncherLarpLaunch.Failure.None, "crashes.log: 0x80000003",
+              new Dictionary<string, string> { ["LARP_UPSCALER"] = "off" }, [rdna4Gpu])
+          == LauncherLarpLaunch.Rdna4CrashKind.None,
+        "VODKA 0x80000003 with LARP_UPSCALER=off already set does not suggest the same workaround again");
+    Check(LauncherLarpLaunch.DiagnoseRdna4Crash(
+              "Androtim/MiniXS", @"D:\repo\minixs.exe", unchecked((int)0x887A0005),
+              rdna4Out.Failures, "DXGI_ERROR_DEVICE_REMOVED 0x887A0005 (0x887A0020)",
+              new Dictionary<string, string>(), [rdna4Gpu])
+          == LauncherLarpLaunch.Rdna4CrashKind.MiniXsDriverInternalError,
+        "MiniXS 0x887A0005/0x887A0020 on RDNA 4 is diagnosed as MiniXsDriverInternalError");
+    Check(LauncherLarpLaunch.DiagnoseRdna4Crash(
+              "skuza-oss/vodka", @"D:\repo\vodka.exe", unchecked((int)0x80000003),
+              LauncherLarpLaunch.Failure.None, "0x80000003",
+              new Dictionary<string, string>(), [recoveryNvidia])
+          == LauncherLarpLaunch.Rdna4CrashKind.None,
+        "non-RDNA 4 GPUs never trigger RDNA 4 crash advisories");
+
+    var rdna4Profiles = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+    var rdna4FallbackRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    Check(LauncherLarpLaunch.EnableUpscalerOffWorkaround(rdna4Profiles, rdna4FallbackRepos, "Androtim/MiniXS", profile: null)
+          && rdna4FallbackRepos.Contains("Androtim/MiniXS"),
+        "non-profile repo workaround persists in fallback repo set");
+    var rdna4Applied = LauncherLarpLaunch.ApplyRdna4Workaround(larp, "Androtim/MiniXS", rdna4FallbackRepos);
+    Check(rdna4Applied.Env.GetValueOrDefault("LARP_UPSCALER") == "off",
+        "ApplyRdna4Workaround injects LARP_UPSCALER=off for recorded repos");
+
     // ---- larp 预编译计划、管线索引/产物判据与 drawn-pipelines.txt 非破坏性合并 ----
     Check(LauncherPipelineWarmup.IsLarpRepo("gamingwithhomie/larp")
         && LauncherPipelineWarmup.IsLarpRepo("larpcity/larp")
@@ -2649,6 +2704,19 @@ try
         $"VODKA MFG-Unlocker 指向内置 DLL（实际={vodkaPlan.Env.GetValueOrDefault("LARP_MFG_UNLOCKER") ?? "(缺失)"}）");
     Check(PortIniDocument.Load(Path.Combine(vodkaInstall, "RTX40MFG-UI.ini")).Get("Overlay", "FirstLaunchMenuShown") == "1",
         "VODKA RTX40MFG-UI.ini sidecar 已安装（FirstLaunchMenuShown=1）");
+
+    Check(!vodkaPlan.Env.ContainsKey("LARP_UPSCALER"),
+        "VODKA disableUpscalerEnv=false（默认）不注入 LARP_UPSCALER");
+    var vodkaRdna4Profiles = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+    var vodkaRdna4Fallback = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    Check(LauncherLarpLaunch.EnableUpscalerOffWorkaround(vodkaRdna4Profiles, vodkaRdna4Fallback, "skuza-oss/vodka", vodkaProfile)
+          && vodkaRdna4Profiles["skuza-oss/vodka"]["disableUpscalerEnv"] == "true",
+        "EnableUpscalerOffWorkaround writes disableUpscalerEnv=true into VODKA profile");
+    var vodkaRdna4Plan = LauncherPortProfiles.ApplyToLaunchPlan(
+        vodkaProfile, vodkaBasePlan, vodkaRdna4Profiles["skuza-oss/vodka"],
+        vodkaInstall, vodkaData, @"D:\Games\GTA6", applySidecars: false);
+    Check(vodkaRdna4Plan.Env.GetValueOrDefault("LARP_UPSCALER") == "off",
+        "VODKA disableUpscalerEnv=true emits LARP_UPSCALER=off");
 
     // VODKA DLSS INT8 与 MFG-Unlocker 互斥防崩；XeSS FG 切换至 LARP_XESS_FG。
     var vodkaInt8Values = new Dictionary<string, string>(vodkaValues, StringComparer.OrdinalIgnoreCase)
