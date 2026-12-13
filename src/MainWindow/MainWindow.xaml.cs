@@ -62,6 +62,8 @@ public sealed partial class MainWindow : Window
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
         // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
         ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
+        LauncherAuth.TokenProvider = static () => LauncherAccountClient.CurrentAccessToken;
+        Ai.AiProtocolClient.TryRenewTokenAsync = TryRenewTokenForAiAsync;
         ConsolePane.AskAiRequested += (_, _) =>
         {
             ConsolePane.Dismiss();
@@ -729,11 +731,12 @@ public sealed partial class MainWindow : Window
         // 标题栏的「运行日志 / 更新」两个按钮同样是 Tab 目标，之前漏登记了。
         _spatialControls.AddRange(new Control[]
         {
-            GreetingAvatarButton, RepositoryPicker.FocusTargetButton, SettingsButton, LaunchButton, ForceStopButton,
+            GreetingAvatarButton, RepositoryPicker.FocusTargetButton, AiAssistantButton, SettingsButton, LaunchButton, ForceStopButton,
             ParamsButton, ConsoleButton, UpdateChip
         });
         _mainFocusFrost.Attach(GreetingAvatarButton);
         _mainFocusFrost.Attach(RepositoryPicker.FocusTargetButton);
+        _mainFocusFrost.Attach(AiAssistantButton);
         _mainFocusFrost.Attach(SettingsButton);
         _mainFocusFrost.Attach(LaunchButton, isPrimaryAccent: true);
         _mainFocusFrost.Attach(ForceStopButton);

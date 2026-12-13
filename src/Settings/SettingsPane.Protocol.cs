@@ -44,6 +44,8 @@ public sealed partial class SettingsPane
 
     internal void RefreshWorkshopState() => WorkshopControl.OnOpened();
 
+    internal void NotifyAccountStateChanged() => AiIntegrationControl.NotifyAccountStateChanged();
+
     private void OpenProtocolCategory(Button categoryButton)
     {
         int index = Array.IndexOf(_categories, categoryButton);

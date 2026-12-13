@@ -69,7 +69,7 @@ public sealed partial class SettingsPane : UserControl
     private readonly LauncherFocusFrost _focusFrost = new();
     private readonly Button[] _categories;
     private readonly Border[] _categoryMarkers;
-    private readonly FontIcon[] _categoryIcons;
+    private readonly IconElement[] _categoryIcons;
     private readonly TextBlock[] _categoryTexts;
     private readonly FontIcon[] _categoryChevrons;
     private readonly Control[] _appearanceFields;

@@ -37,7 +37,7 @@
         </Style>
         <Style x:Key="PaneChipButtonStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="30" />
-            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Padding" Value="9,4" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Background" Value="{StaticResource PaneAccentSoftBrush}" />
@@ -56,7 +56,13 @@
             <Border x:Name="ModeCard" Style="{StaticResource PaneCardStyle}">
                 <StackPanel Spacing="12">
                     <StackPanel Spacing="3">
-                        <TextBlock x:Name="ModeCardTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <Viewbox Width="16" Height="16" VerticalAlignment="Center">
+                                <PathIcon Width="24" Height="24" Foreground="{StaticResource PaneAccentBrush}"
+                                          Data="M12,3 L13.9,8.1 L19,10 L13.9,11.9 L12,17 L10.1,11.9 L5,10 L10.1,8.1 Z M19,15 L19.9,17.1 L22,18 L19.9,18.9 L19,21 L18.1,18.9 L16,18 L18.1,17.1 Z" />
+                            </Viewbox>
+                            <TextBlock x:Name="ModeCardTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        </StackPanel>
                         <TextBlock x:Name="ModeCardHint" Style="{StaticResource PaneHintStyle}" />
                     </StackPanel>
 

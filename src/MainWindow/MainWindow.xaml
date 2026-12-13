@@ -361,7 +361,23 @@
                     </Grid>
                 </StackPanel>
 
-                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="444"
+                <!-- Option A: Built-in AI Assistant quick entry button placed OUTSIDE ControlPanel,
+                     directly to the LEFT of SettingsButton (⚙), aligned dead-center vertically with the 74px bottom row. -->
+                <Button x:Name="AiAssistantButton" Grid.Row="1" Grid.Column="0" Width="48" Height="48" Padding="0" Background="Transparent"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,13"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
+                        FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
+                        AutomationProperties.AutomationId="AiAssistantButton" RenderTransformOrigin="0.5,0.5"
+                        Click="AiAssistantButton_Click" ToolTipService.ToolTip="AI 助手">
+                    <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
+                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <PathIcon x:Name="AiAssistantIcon" Width="24" Height="24"
+                                  Data="M12,3 L13.9,8.1 L19,10 L13.9,11.9 L12,17 L10.1,11.9 L5,10 L10.1,8.1 Z M19,15 L19.9,17.1 L22,18 L19.9,18.9 L19,21 L18.1,18.9 L16,18 L18.1,17.1 Z" />
+                    </Viewbox>
+                </Button>
+
+                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="384" Width="384"
                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       ColumnSpacing="8" RowSpacing="8" XYFocusKeyboardNavigation="Enabled">
                     <Grid.RowDefinitions>
@@ -369,32 +385,18 @@
                         <RowDefinition Height="74" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="60" />
-                        <ColumnDefinition Width="264" />
+                        <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="44" />
                     </Grid.ColumnDefinitions>
 
-                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="2" Grid.ColumnSpan="2"
+                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="1" Grid.ColumnSpan="2"
                                                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                                     RenderTransformOrigin="0.5,0.5">
                         <local:LauncherRepositoryPicker.RenderTransform><ScaleTransform /></local:LauncherRepositoryPicker.RenderTransform>
                     </local:LauncherRepositoryPicker>
 
-                    <!-- Option A: Built-in AI Assistant quick entry button directly to the LEFT of Settings gear -->
-                    <Button x:Name="AiAssistantButton" Grid.Row="1" Grid.Column="0" Width="48" Height="48" Padding="0" Background="Transparent"
-                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
-                            Template="{StaticResource RailButtonTemplate}"
-                            FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
-                            AutomationProperties.AutomationId="AiAssistantButton" RenderTransformOrigin="0.5,0.5"
-                            Click="AiAssistantButton_Click" ToolTipService.ToolTip="AI 助手">
-                        <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon x:Name="AiAssistantIcon" Glyph="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" />
-                    </Button>
-
-                    <Button x:Name="SettingsButton" Grid.Row="1" Grid.Column="1" Width="48" Height="48" Padding="0" Background="Transparent"
+                    <Button x:Name="SettingsButton" Grid.Row="1" Width="48" Height="48" Padding="0" Background="Transparent"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
@@ -411,7 +413,7 @@
 
                     <!-- 画面参数入口：取代原来的「更多」按钮。箭头朝左指向启动按钮，
                          点击从右侧滑出画面参数调节面板；运行中任务列表已并入运行日志页。 -->
-                    <Button x:Name="ParamsButton" Grid.Row="1" Grid.Column="3" Padding="0"
+                    <Button x:Name="ParamsButton" Grid.Row="1" Grid.Column="2" Padding="0"
                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
@@ -425,7 +427,7 @@
                         <FontIcon Glyph="&#xE76B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />
                     </Button>
 
-                    <Grid x:Name="LaunchActionHost" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <Grid x:Name="LaunchActionHost" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

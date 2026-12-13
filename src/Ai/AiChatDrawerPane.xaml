@@ -134,9 +134,10 @@
                         <StackPanel x:Name="EmptyStatePanel" Spacing="10" VerticalAlignment="Center" Padding="6,12">
                             <Border Width="44" Height="44" CornerRadius="22" HorizontalAlignment="Left"
                                     Background="{StaticResource AiAccentSoftBrush}">
-                                <FontIcon Glyph="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
-                                          Foreground="{StaticResource AiOnAccentSoftBrush}"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <PathIcon Width="24" Height="24" Foreground="{StaticResource AiOnAccentSoftBrush}"
+                                              Data="M12,3 L13.9,8.1 L19,10 L13.9,11.9 L12,17 L10.1,11.9 L5,10 L10.1,8.1 Z M19,15 L19.9,17.1 L22,18 L19.9,18.9 L19,21 L18.1,18.9 L16,18 L18.1,17.1 Z" />
+                                </Viewbox>
                             </Border>
                             <TextBlock x:Name="WelcomeTitleText" Text="Launcher VI AI 助手" FontSize="17" FontWeight="SemiBold"
                                        Foreground="{StaticResource AiTitleBrush}" TextWrapping="Wrap" />

@@ -23,6 +23,9 @@ internal static class AiProtocolClient
     private static HttpClient? _httpClient;
     private static string _httpSignature = string.Empty;
 
+    /// <summary>Optional hook wired by MainWindow to silently renew an expired Bearer token once on HTTP 401.</summary>
+    internal static Func<CancellationToken, Task<bool>>? TryRenewTokenAsync { get; set; }
+
     private static HttpClient GetHttpClient()
     {
         var conn = LauncherConnectionRuntime.Settings;
@@ -79,29 +82,47 @@ internal static class AiProtocolClient
 
         var client = GetHttpClient();
         Exception? lastNetworkError = null;
+        bool renewedOnce = false;
 
         foreach (Uri origin in ResolveOfficialOrigins())
         {
-            try
+            while (true)
             {
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
+                try
+                {
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
 
-                using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/launcher-ai/quota"));
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
+                    using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/launcher-ai/quota"));
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
 
-                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
-                string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-                return AiProtocolParsers.ParseQuotaJson(body, (int)resp.StatusCode);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
-            {
-                lastNetworkError = ex;
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+                    if ((int)resp.StatusCode == 401 && !renewedOnce && TryRenewTokenAsync is not null)
+                    {
+                        renewedOnce = true;
+                        if (await TryRenewTokenAsync(ct).ConfigureAwait(false))
+                        {
+                            string? fresh = LauncherAuth.AccessToken;
+                            if (!string.IsNullOrWhiteSpace(fresh))
+                            {
+                                token = fresh;
+                                continue;
+                            }
+                        }
+                    }
+                    string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                    return AiProtocolParsers.ParseQuotaJson(body, (int)resp.StatusCode);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+                {
+                    lastNetworkError = ex;
+                    break;
+                }
             }
         }
 
@@ -140,53 +161,71 @@ internal static class AiProtocolClient
         string jsonBody = payload.ToJsonString();
         var client = GetHttpClient();
         Exception? lastNetworkError = null;
+        bool renewedOnce = false;
 
         foreach (Uri origin in ResolveOfficialOrigins())
         {
-            try
+            while (true)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/launcher-ai/chat"))
+                try
                 {
-                    Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
-                };
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
-                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                    using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/launcher-ai/chat"))
+                    {
+                        Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+                    };
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
+                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
-                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
-                {
-                    string errBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    throw AiProtocolParsers.ParseErrorPayload((int)resp.StatusCode, errBody);
-                }
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    if ((int)resp.StatusCode == 401 && !renewedOnce && TryRenewTokenAsync is not null)
+                    {
+                        renewedOnce = true;
+                        if (await TryRenewTokenAsync(ct).ConfigureAwait(false))
+                        {
+                            string? fresh = LauncherAuth.AccessToken;
+                            if (!string.IsNullOrWhiteSpace(fresh))
+                            {
+                                token = fresh;
+                                continue;
+                            }
+                        }
+                    }
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        string errBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        throw AiProtocolParsers.ParseErrorPayload((int)resp.StatusCode, errBody);
+                    }
 
-                string? contentType = resp.Content.Headers.ContentType?.MediaType;
-                if (string.Equals(contentType, "application/json", StringComparison.OrdinalIgnoreCase))
-                {
-                    string raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    EmitOfficialJsonResponse(raw, onEvent);
+                    string? contentType = resp.Content.Headers.ContentType?.MediaType;
+                    if (string.Equals(contentType, "application/json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        EmitOfficialJsonResponse(raw, onEvent);
+                        return;
+                    }
+
+                    await ReadSseStreamAsync(resp, (evtName, data) =>
+                    {
+                        var parsed = AiProtocolParsers.ParseOfficialSseEvent(evtName, data);
+                        if (parsed is not null)
+                            onEvent(parsed);
+                    }, ct).ConfigureAwait(false);
                     return;
                 }
-
-                await ReadSseStreamAsync(resp, (evtName, data) =>
+                catch (AiApiException)
                 {
-                    var parsed = AiProtocolParsers.ParseOfficialSseEvent(evtName, data);
-                    if (parsed is not null)
-                        onEvent(parsed);
-                }, ct).ConfigureAwait(false);
-                return;
-            }
-            catch (AiApiException)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException)
-            {
-                lastNetworkError = ex;
+                    throw;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException)
+                {
+                    lastNetworkError = ex;
+                    break;
+                }
             }
         }
 
