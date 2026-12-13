@@ -91,42 +91,60 @@ internal static class McpServerMode
         TextWriter stderr,
         CancellationToken cancellation)
     {
+        var line = new StringBuilder(8192);
+        char[] buffer = new char[8192];
+        bool tooLarge = false;
         while (!cancellation.IsCancellationRequested)
         {
-            string? line;
-            try
+            int count;
+            try { count = await reader.ReadAsync(buffer.AsMemory(), cancellation).ConfigureAwait(false); }
+            catch (OperationCanceledException) { break; }
+            catch (IOException) { break; }
+            if (count == 0)
             {
-                line = await reader.ReadLineAsync(cancellation).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
+                if (tooLarge || line.Length != 0) await CompleteLineAsync().ConfigureAwait(false);
                 break;
             }
-            catch (IOException)
+            int start = 0;
+            while (start < count)
             {
-                break;
-            }
-
-            if (line is null)
-                break;
-
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            string? response = await HandleMessageAsync(line, stderr, cancellation).ConfigureAwait(false);
-            if (response is not null)
-            {
-                await writer.WriteLineAsync(response.AsMemory(), cancellation).ConfigureAwait(false);
-                await writer.FlushAsync(cancellation).ConfigureAwait(false);
+                int end = Array.IndexOf(buffer, '\n', start, count - start);
+                int length = (end < 0 ? count : end) - start;
+                if (!tooLarge && length > MaxRequestCharacters - line.Length)
+                {
+                    tooLarge = true;
+                    line.Clear();
+                }
+                if (!tooLarge) line.Append(buffer, start, length);
+                if (end < 0) break;
+                await CompleteLineAsync().ConfigureAwait(false);
+                start = end + 1;
             }
         }
+
+        async Task CompleteLineAsync()
+        {
+            string? response = tooLarge ? RequestTooLarge() :
+                await HandleMessageAsync(line.ToString(), stderr, cancellation).ConfigureAwait(false);
+            line.Clear();
+            tooLarge = false;
+            if (response is null) return;
+            await writer.WriteLineAsync(response.AsMemory(), cancellation).ConfigureAwait(false);
+            await writer.FlushAsync(cancellation).ConfigureAwait(false);
+        }
     }
+
+    private const int MaxRequestCharacters = 512 * 1024;
+    private static string RequestTooLarge() => SerializeError(null, -32600, "The request exceeds the local MCP input limit.");
 
     internal static async Task<string?> HandleMessageAsync(
         string rawLine,
         TextWriter stderr,
         CancellationToken cancellation)
     {
+        if (rawLine.Length > MaxRequestCharacters) return RequestTooLarge();
+        if (string.IsNullOrWhiteSpace(rawLine)) return null;
+
         JsonNode? parsed;
         try
         {
@@ -296,23 +314,5 @@ internal static class McpServerMode
             }
         };
         return envelope.ToJsonString(CompactJson);
-    }
-}
-
-internal readonly record struct McpToolResult(JsonNode Payload, bool IsError = false)
-{
-    internal static McpToolResult Ok(JsonNode payload) => new(payload, IsError: false);
-
-    internal static McpToolResult Fail(string code, string message, JsonObject? details = null)
-    {
-        var obj = new JsonObject
-        {
-            ["ok"] = false,
-            ["error"] = code,
-            ["message"] = message
-        };
-        if (details is not null)
-            obj["details"] = details;
-        return new McpToolResult(obj, IsError: true);
     }
 }

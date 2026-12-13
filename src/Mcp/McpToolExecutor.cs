@@ -10,14 +10,25 @@ namespace LauncherVI.Mcp;
 
 internal static class McpToolExecutor
 {
+    private static readonly LocalHardwareReader HardwareReader = new(LauncherBuildInfo.DisplayVersion, LauncherBuildInfo.Version);
+    private static readonly McpFileSession StdioFileSession = new(McpFileAccessMode.Ask);
+
+    internal static Task<McpToolResult> ExecuteAsync(string toolName, JsonObject args, CancellationToken cancellation) =>
+        ExecuteAsync(toolName, args, StdioFileSession, cancellation);
+
     internal static async Task<McpToolResult> ExecuteAsync(
         string toolName,
         JsonObject args,
+        McpFileSession fileSession,
         CancellationToken cancellation)
     {
+        if (McpFileTools.TryGetOperation(toolName, out McpFileOperation operation))
+            return await McpFileTools.ExecuteAsync(operation, args, fileSession, McpLauncherFilePolicy.Load, cancellation).ConfigureAwait(false);
+
         return toolName switch
         {
-            "get_launcher_status" => GetLauncherStatus(),
+            "get_launcher_status" => await GetLauncherStatusAsync(cancellation).ConfigureAwait(false),
+            "get_local_hardware" => McpToolResult.Ok(await HardwareReader.ReadAsync(cancellation).ConfigureAwait(false)),
             "get_all_settings" => GetAllSettings(),
             "list_repositories" => ListRepositories(),
             "get_diagnostics" => GetDiagnostics(args),
@@ -36,8 +47,9 @@ internal static class McpToolExecutor
 
     // ── 1. get_launcher_status ────────────────────────────────────────────
 
-    private static McpToolResult GetLauncherStatus()
+    private static async Task<McpToolResult> GetLauncherStatusAsync(CancellationToken cancellation)
     {
+        var hardware = await HardwareReader.ReadAsync(cancellation).ConfigureAwait(false);
         var settings = LauncherSettingsStore.Reload();
         var (gameRunning, gameProcs) = McpToolHelpers.DetectRunningGameProcesses(settings);
         var activeInstalled = settings.FindInstalled(settings.Ui.SelectedRepo);
@@ -52,6 +64,7 @@ internal static class McpToolExecutor
         var result = new JsonObject
         {
             ["ok"] = true,
+            ["hardwareSummary"] = LocalHardwareReader.Summarize(hardware),
             ["launcherVersion"] = LauncherBuildInfo.DisplayVersion,
             ["fileVersion"] = LauncherBuildInfo.Version,
             ["os"] = new JsonObject

@@ -2007,7 +2007,8 @@ public sealed partial class SettingsPane : UserControl
             .Append(PortIntervalComboBox)
             .Append(AccountLauncherAccentComboBox).Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox)
-            .Append(LaunchParamsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
+            .Append(LaunchParamsControl.OpenComboBox)
+            .Append(AiIntegrationControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
         bool repositoryMenuOpen = _selectedIndex >= 0 &&
             _selectedIndex == Array.IndexOf(_categories, SavesButton) &&
             RepositorySettingsControl.IsMenuOpen;
@@ -2090,21 +2091,10 @@ public sealed partial class SettingsPane : UserControl
         bool modsPage = _selectedIndex == Array.IndexOf(_categories, ModsButton);
         bool workshopPage = _selectedIndex == Array.IndexOf(_categories, WorkshopButton);
         bool pluginsPage = _selectedIndex == Array.IndexOf(_categories, PluginsButton);
-        bool aiIntegrationPage = _selectedIndex == Array.IndexOf(_categories, AiIntegrationButton);
         bool aboutPage = _selectedIndex == Array.IndexOf(_categories, AboutButton);
         if (repositoryPage && RepositorySettingsControl.IsMenuOpen)
             return; // The native popup owns arrows, Tab and Escape while open.
-        var previewStops = generalPage ? GeneralSettingsFocusStops()
-            : widgetsPage ? WidgetsFocusStops()
-            : repositoryPage ? RepositorySettingsControl.FocusStops()
-            : updatesPage ? UpdateFocusStops()
-            : gameDirectoryPage ? GameDirectoryControl.FocusStops()
-            : launchParamsPage ? LaunchParamsControl.FocusStops()
-            : modsPage ? ModsControl.FocusStops()
-            : workshopPage ? WorkshopControl.FocusStops()
-            : pluginsPage ? PluginsControl.FocusStops()
-            : aiIntegrationPage ? AiIntegrationControl.FocusStops()
-            : aboutPage ? AboutFocusStops() : Array.Empty<Control>();
+        var previewStops = GetSelectedPageFocusStops();
         var previewField = FindSettingsFocusStop(focused, previewStops);
         if (openCombo is not null)
             return;
@@ -2119,6 +2109,30 @@ public sealed partial class SettingsPane : UserControl
             var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             MoveTab(focused, field ?? previewField ?? connectionField ?? accountPreferenceField, shift);
+            return;
+        }
+
+        bool inConnection = _selectedIndex == Array.IndexOf(_categories, ConnectionButton) && connectionField is not null;
+        if (inConnection && key is VirtualKey.Up or VirtualKey.Down && focused is not RadioButton)
+        {
+            args.Handled = true;
+            if (ConnectionSettingsControl.FindAdjacent(connectionField!, key == VirtualKey.Down ? 1 : -1) is { } adjacentConnection)
+                FocusControl(adjacentConnection);
+            return;
+        }
+        if (_selectedIndex == Array.IndexOf(_categories, AccountButton) && accountPreferenceField is not null &&
+            key is VirtualKey.Up or VirtualKey.Down)
+        {
+            int direction = key == VirtualKey.Down ? 1 : -1;
+            if (ReferenceEquals(accountPreferenceField, AccountTitleListView) && focused is ListViewItem rankItem)
+            {
+                int index = AccountTitleListView.IndexFromContainer(rankItem);
+                if (index >= 0 && index + direction >= 0 && index + direction < AccountTitleListView.Items.Count)
+                    return; // Let the native multi-select list move between tag choices.
+            }
+            args.Handled = true;
+            if (FindAdjacentAccountPreference(accountPreferenceField, direction) is { } adjacentAccount)
+                FocusControl(adjacentAccount);
             return;
         }
 
@@ -2159,14 +2173,6 @@ public sealed partial class SettingsPane : UserControl
             return; // Enter and Space continue to the focused native control.
         }
 
-        bool inConnection = _selectedIndex == Array.IndexOf(_categories, ConnectionButton) && connectionField is not null;
-        if (inConnection && key is VirtualKey.Up or VirtualKey.Down && focused is not RadioButton)
-        {
-            args.Handled = true;
-            if (ConnectionSettingsControl.FindAdjacent(connectionField!, key == VirtualKey.Down ? 1 : -1) is { } adjacentConnection)
-                FocusControl(adjacentConnection);
-            return;
-        }
         if (key is VirtualKey.Up or VirtualKey.Down)
         {
             var direction = key == VirtualKey.Down ? 1 : -1;
@@ -2177,12 +2183,7 @@ public sealed partial class SettingsPane : UserControl
                     return; // Let the native multi-select list move between tag choices.
             }
             args.Handled = true;
-            if (_selectedIndex == Array.IndexOf(_categories, AccountButton) && accountPreferenceField is not null)
-            {
-                if (FindAdjacentAccountPreference(accountPreferenceField, direction) is { } adjacent)
-                    FocusControl(adjacent);
-            }
-            else if (field is not null && !IsAccountPreferenceField(field))
+            if (field is not null && !IsAccountPreferenceField(field))
             {
                 if (FindAdjacentField(field, direction) is { } adjacent)
                     FocusControl(adjacent);
@@ -2303,40 +2304,37 @@ public sealed partial class SettingsPane : UserControl
             control.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = !_reduceMotion });
     }
 
+    private Control[] GetSelectedPageFocusStops()
+    {
+        if (_selectedIndex < 0 || _selectedIndex >= _categories.Length)
+            return Array.Empty<Control>();
+
+        Control[] stops = ReferenceEquals(_categories[_selectedIndex], GeneralButton) ? GeneralSettingsFocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], SavesButton) ? RepositorySettingsControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], RepositoryButton) ? RepositoryManageControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], PrecompileButton) ? PrecompileControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], PersonalizationButton) ? _appearanceFields.ToArray()
+            : ReferenceEquals(_categories[_selectedIndex], WidgetsButton) ? WidgetsFocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], ConnectionButton) ? ConnectionFocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], AccountButton) ? AccountPreferenceStops()
+            : ReferenceEquals(_categories[_selectedIndex], UpdatesButton) ? UpdateFocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], GameDirectoryButton) ? GameDirectoryControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], LaunchParamsButton) ? LaunchParamsControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], ModsButton) ? ModsControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], WorkshopButton) ? WorkshopControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], PluginsButton) ? PluginsControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], AiIntegrationButton) ? AiIntegrationControl.FocusStops()
+            : ReferenceEquals(_categories[_selectedIndex], AboutButton) ? AboutFocusStops()
+            : Array.Empty<Control>();
+        return stops.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled).ToArray();
+    }
+
     private void MoveTab(object? focused, Control? field, bool shift)
     {
         var stops = new List<Control> { BackButton };
         stops.AddRange(_categories.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        if (_selectedIndex == Array.IndexOf(_categories, GeneralButton))
-            stops.AddRange(GeneralSettingsFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, SavesButton))
-            stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, RepositoryButton))
-            stops.AddRange(RepositoryManageControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, PrecompileButton))
-            stops.AddRange(PrecompileControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
-            stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, WidgetsButton))
-            stops.AddRange(WidgetsFocusStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, ConnectionButton))
-            stops.AddRange(ConnectionFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, AccountButton))
-            stops.AddRange(AccountPreferenceStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, UpdatesButton))
-            stops.AddRange(UpdateFocusStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, GameDirectoryButton))
-            stops.AddRange(GameDirectoryControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, LaunchParamsButton))
-            stops.AddRange(LaunchParamsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
-        else if (_selectedIndex == Array.IndexOf(_categories, ModsButton))
-            stops.AddRange(ModsControl.FocusStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, WorkshopButton))
-            stops.AddRange(WorkshopControl.FocusStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, PluginsButton))
-            stops.AddRange(PluginsControl.FocusStops());
-        else if (_selectedIndex == Array.IndexOf(_categories, AboutButton))
-            stops.AddRange(AboutFocusStops());
+        stops.AddRange(GetSelectedPageFocusStops()
+            .Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
 
         int index = stops.IndexOf(field ?? focused as Control ?? BackButton);
         // 焦点落在仓库列表的某一行上时，行本身不是一个焦点站：按它所在的列表算。

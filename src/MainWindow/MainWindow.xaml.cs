@@ -802,6 +802,9 @@ public sealed partial class MainWindow : Window
     private bool IsSettingsRailReachable =>
         SettingsRail.Visibility == Visibility.Visible && SettingsRail.IsHitTestVisible;
 
+    private bool IsAiAssistantReachable =>
+        AiAssistantButton.Visibility == Visibility.Visible && AiAssistantButton.IsEnabled && AiAssistantButton.IsLoaded;
+
     private void SetDirectionalTarget(Control source, FocusNavigationDirection direction)
     {
         Control? candidate = FindSpatialNeighbor(source, direction);
@@ -816,26 +819,61 @@ public sealed partial class MainWindow : Window
 
     private Control? FindSpatialNeighbor(Control source, FocusNavigationDirection direction)
     {
-        // Launch -> account entry -> left rail is the intended keyboard chain, so the
-        // avatar stays out of the geometric search and is linked explicitly on both ends.
+        // Keep the horizontal home chain explicit. The optional AI entry sits between
+        // the avatar and the settings/launch controls, but unavailable controls must
+        // leave the original rail-on/rail-off route unchanged.
         if (ReferenceEquals(source, GreetingAvatarButton))
         {
             if (direction == FocusNavigationDirection.Left)
                 return IsSettingsRailReachable ? SettingsRailButton : null;
             if (direction == FocusNavigationDirection.Right)
+            {
+                if (IsAiAssistantReachable)
+                    return AiAssistantButton;
                 return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
+            }
             return null;
         }
-        // 快捷栏关闭时，设置按钮占的就是最左那一格 —— 此时从「一键部署」往左应该先落在设置上，
-        // 再往左才到账号；直接跳到账号等于把设置那一格跳过去了。
+
+        if (ReferenceEquals(source, AiAssistantButton))
+        {
+            if (direction == FocusNavigationDirection.Left)
+                return GreetingAvatarButton.Visibility == Visibility.Visible && GreetingAvatarButton.IsEnabled
+                    ? GreetingAvatarButton
+                    : null;
+            if (direction == FocusNavigationDirection.Right)
+            {
+                if (!_appearance.EnableSettingsRail && SettingsButton.Visibility == Visibility.Visible && SettingsButton.IsEnabled)
+                    return SettingsButton;
+                return LaunchButton.Visibility == Visibility.Visible && LaunchButton.IsEnabled ? LaunchButton : null;
+            }
+            return null;
+        }
+
+        // With the rail off, Settings is the middle link between AI and Launch.
+        // With the rail on it is collapsed, so AI and Launch stay adjacent.
+        if (ReferenceEquals(source, SettingsButton))
+        {
+            if (direction == FocusNavigationDirection.Left)
+                return IsAiAssistantReachable
+                    ? AiAssistantButton
+                    : GreetingAvatarButton.Visibility == Visibility.Visible && GreetingAvatarButton.IsEnabled
+                        ? GreetingAvatarButton
+                        : null;
+            if (direction == FocusNavigationDirection.Right)
+                return LaunchButton.Visibility == Visibility.Visible && LaunchButton.IsEnabled ? LaunchButton : null;
+        }
+
         if (ReferenceEquals(source, LaunchButton) && direction == FocusNavigationDirection.Left)
         {
-            if (!_appearance.EnableSettingsRail && SettingsButton.Visibility == Visibility.Visible)
+            if (!_appearance.EnableSettingsRail && SettingsButton.Visibility == Visibility.Visible && SettingsButton.IsEnabled)
                 return SettingsButton;
-            return GreetingAvatarButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
+            if (IsAiAssistantReachable)
+                return AiAssistantButton;
+            return GreetingAvatarButton.Visibility == Visibility.Visible && GreetingAvatarButton.IsEnabled
+                ? GreetingAvatarButton
+                : null;
         }
-        if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
-            return SettingsButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
 
         // The repository selector sits directly above the primary action. Make that
         // keyboard route explicit so Up works consistently with the wide custom button.
