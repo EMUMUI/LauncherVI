@@ -1,11 +1,25 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace LauncherVI.Engine;
 
 /// <summary>Launch defaults and per-process recovery for the upstream Windows larp package.</summary>
 internal static class LauncherLarpLaunch
 {
+    private static readonly Regex PipelineHashPattern = new(
+        @"\[vertex\s+[0-9a-fA-F]+\s*,\s*pixel\s+[0-9a-fA-F]+\]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    internal enum Rdna4CrashKind
+    {
+        None = 0,
+        /// <summary>VODKA / Larp 1.4.0+ 在 AMD RDNA 4 上因超分层参与初始化触发 0x80000003 断言，LARP_UPSCALER=off 可规避。</summary>
+        UpscalerInitBreakpoint = 1,
+        /// <summary>MiniXS 等端口在 AMD RDNA 4 上触发 0x887A0005 / 0x887A0020 驱动内部错误，改配置无法规避。</summary>
+        MiniXsDriverInternalError = 2,
+    }
+
     [Flags]
     internal enum Failure
     {
@@ -15,13 +29,31 @@ internal static class LauncherLarpLaunch
         DriverCapability = 4,
         /// <summary>Windows 的提交内存（RAM + 页面文件）被耗尽，不是显存。</summary>
         CommitExhausted = 8,
+        /// <summary>显卡驱动内部错误（DXGI_ERROR_DRIVER_INTERNAL_ERROR / 0x887A0020），降低流式预算重试无效。</summary>
+        DriverInternalError = 16,
     }
 
     internal sealed class Output
     {
         private int _failures;
+        private string? _lastPipelineHash;
         internal Failure Failures => (Failure)Volatile.Read(ref _failures);
-        internal void Observe(string line) => Interlocked.Or(ref _failures, (int)Classify(line));
+        internal string LastPipelineHash => Volatile.Read(ref _lastPipelineHash) ?? string.Empty;
+
+        internal void Observe(string line)
+        {
+            Interlocked.Or(ref _failures, (int)Classify(line));
+            if (ExtractPipelineHash(line) is { Length: > 0 } hash)
+                Volatile.Write(ref _lastPipelineHash, hash);
+        }
+    }
+
+    internal static string? ExtractPipelineHash(string line)
+    {
+        if (string.IsNullOrEmpty(line))
+            return null;
+        Match match = PipelineHashPattern.Match(line);
+        return match.Success ? match.Value : null;
     }
 
     internal static bool IsPackage(string exe) =>
@@ -208,6 +240,11 @@ internal static class LauncherLarpLaunch
             return Failure.CommitExhausted;
         if (Contains(line, "E_OUTOFMEMORY") || Contains(line, "out of video memory") || Contains(line, "0x8007000e"))
             return Failure.OutOfMemory;
+        // 驱动内部错误（0x887A0020 / DXGI_ERROR_DRIVER_INTERNAL_ERROR）：往往与 0x887A0005 同行出现，
+        // 单独标出以免走「降 stream-budget 自动重试」的无效分支。
+        if (Contains(line, "0x887a0020") || Contains(line, "DXGI_ERROR_DRIVER_INTERNAL_ERROR")
+            || Contains(line, "driver internal error"))
+            return Failure.DriverInternalError | Failure.DeviceLost;
         // The larp advisor can mention 0x887A0005 in a warning before a successful run.
         if (Contains(line, "host GPU failure") || Contains(line, "host GPU device removed")
             || (Contains(line, "device removed") && Contains(line, "0x887a0005")))
@@ -220,8 +257,9 @@ internal static class LauncherLarpLaunch
     {
         if (alreadyRetried || exitCode == 0 || !IsPackage(plan.Exe)
             || !plan.Args.Contains("run", StringComparer.Ordinal) || failures.HasFlag(Failure.DriverCapability)
-            // 提交内存已经见底：降 stream-budget 也换不出 RAM/页面文件，重试只会再崩一次。
-            || failures.HasFlag(Failure.CommitExhausted))
+            // 提交内存已经见底或驱动报内部错误（0x887A0020）：降 stream-budget 无济于事，重试只会再崩一次。
+            || failures.HasFlag(Failure.CommitExhausted)
+            || failures.HasFlag(Failure.DriverInternalError))
             return null;
         switch (unchecked((uint)exitCode))
         {
@@ -313,6 +351,103 @@ internal static class LauncherLarpLaunch
         foreach (var (name, value) in plan.Env)
             env[name] = value;
         return env;
+    }
+
+    internal static Rdna4CrashKind DiagnoseRdna4Crash(
+        string? repo,
+        string? exe,
+        int exitCode,
+        Failure failures,
+        string? detail,
+        IReadOnlyDictionary<string, string>? env,
+        IReadOnlyList<GpuAdapter>? adapters = null)
+    {
+        var gpuList = adapters ?? LauncherGpuInventory.Detect();
+        if (!LauncherGpuInventory.HasArchitecture("RDNA 4", gpuList))
+            return Rdna4CrashKind.None;
+
+        bool isLarpFamily = LauncherPortRegistry.IsLarpFamily(repo)
+            || (!string.IsNullOrEmpty(exe) && IsPackage(exe));
+        if (!isLarpFamily)
+            return Rdna4CrashKind.None;
+
+        uint code = unchecked((uint)exitCode);
+        string text = detail ?? string.Empty;
+
+        // 1. MiniXS 在 RDNA 4 上触发 0x887A0005 / 0x887A0020 驱动内部错误（改配置无法规避）。
+        bool isMiniXs = (!string.IsNullOrWhiteSpace(repo) && Contains(repo, "minixs"))
+            || (!string.IsNullOrWhiteSpace(exe) && Contains(Path.GetFileName(exe), "minixs"));
+        bool hasDriverInternalError = failures.HasFlag(Failure.DriverInternalError)
+            || code == 0x887A0020
+            || Contains(text, "0x887A0020")
+            || Contains(text, "DXGI_ERROR_DRIVER_INTERNAL_ERROR");
+        bool hasDeviceRemoved = code is 0x887A0005 or 0x887A0006 or 0x887A0007
+            || failures.HasFlag(Failure.DeviceLost)
+            || Contains(text, "0x887A0005")
+            || Contains(text, "DXGI_ERROR_DEVICE_REMOVED");
+        if ((isMiniXs && (hasDeviceRemoved || hasDriverInternalError)) || hasDriverInternalError)
+            return Rdna4CrashKind.MiniXsDriverInternalError;
+
+        // 2. VODKA / Larp 1.4.0+ 在 RDNA 4 上因超分层参与初始化触发 0x80000003 断言。
+        // 若已经设置了 LARP_UPSCALER=off，则不是这个原因。
+        bool isBreakpoint = code == 0x80000003 || Contains(text, "0x80000003");
+        bool upscalerAlreadyOff = env is not null
+            && env.TryGetValue("LARP_UPSCALER", out string? upscaler)
+            && string.Equals(upscaler.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+        if (isBreakpoint && !upscalerAlreadyOff)
+            return Rdna4CrashKind.UpscalerInitBreakpoint;
+
+        return Rdna4CrashKind.None;
+    }
+
+    internal const string DisableUpscalerProfileKey = "disableUpscalerEnv";
+
+    /// <summary>
+    /// 为指定仓库启用 AMD RDNA 4 的 <c>LARP_UPSCALER=off</c> 规避：
+    /// 命中专项配置档且包含 <c>disableUpscalerEnv</c> 时写入配置档字典，否则记录到 <paramref name="rdna4DisableUpscalerRepos"/>。
+    /// </summary>
+    internal static bool EnableUpscalerOffWorkaround(
+        IDictionary<string, Dictionary<string, string>> launchProfiles,
+        ISet<string> rdna4DisableUpscalerRepos,
+        string repo,
+        PortLaunchProfile? profile = null)
+    {
+        if (string.IsNullOrWhiteSpace(repo))
+            return false;
+        string trimmed = repo.Trim();
+        if (profile?.FindOption(DisableUpscalerProfileKey) is not null)
+        {
+            if (!launchProfiles.TryGetValue(trimmed, out var bag) || bag is null)
+            {
+                bag = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                launchProfiles[trimmed] = bag;
+            }
+            bag[DisableUpscalerProfileKey] = "true";
+            return true;
+        }
+        rdna4DisableUpscalerRepos.Add(trimmed);
+        return true;
+    }
+
+    /// <summary>把无配置档仓库保存的 RDNA 4 禁用超分规避合入启动计划。</summary>
+    internal static LaunchPlan ApplyRdna4Workaround(
+        LaunchPlan plan,
+        string? repo,
+        IReadOnlySet<string> rdna4DisableUpscalerRepos)
+    {
+        if (string.IsNullOrWhiteSpace(repo)
+            || !rdna4DisableUpscalerRepos.Contains(repo.Trim()))
+            return plan;
+
+        var env = CopyEnvironment(plan);
+        if (env.ContainsKey("LARP_UPSCALER"))
+            return plan;
+        env["LARP_UPSCALER"] = "off";
+        var notes = new List<string>(plan.Notes)
+        {
+            "RDNA 4 规避：已注入 LARP_UPSCALER=off 以跳过超分层初始化",
+        };
+        return CopyPlan(plan, new List<string>(plan.Args), env, notes);
     }
 
     private static LaunchPlan CopyPlan(LaunchPlan plan, List<string> args, Dictionary<string, string> env, List<string> notes) => new()
