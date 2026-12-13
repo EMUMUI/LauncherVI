@@ -137,6 +137,7 @@ internal sealed class LauncherInfoWindowClient : IDisposable
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception) { }
+        catch (System.Runtime.InteropServices.COMException) { }
     }
 
     public void Dispose()
@@ -157,6 +158,8 @@ internal sealed class LauncherInfoWindowClient : IDisposable
             TryKill(process);
             try { process.WaitForExit(3000); }
             catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (System.Runtime.InteropServices.COMException) { }
         }
         _shutdown.Dispose();
     }

@@ -360,6 +360,12 @@ internal sealed class RepositoryCatalog
 {
     internal IReadOnlyList<RepositoryRecord> Repositories { get; init; } = [];
 
+    /// <summary>服务端响应头 ETag，用于启动前发送 If-None-Match 轻量对比云端契约。</summary>
+    internal string? Etag { get; set; }
+
+    /// <summary>原始目录 JSON 的 SHA-256，代理省略 ETag 时仍可判断是否发生变更。</summary>
+    internal string? ContentHash { get; set; }
+
     internal IEnumerable<(RepositoryRecord Repo, RepositoryVersion Version, RepositoryBuild Build)> Builds()
     {
         foreach (var repo in Repositories)
@@ -1125,6 +1131,21 @@ internal sealed class RepositoryAuthorizationException : Exception
 internal readonly record struct RepositoryDownloadOutcome(string File, long Bytes, bool Reused);
 
 /// <summary>
+/// 启动前对比云端仓库契约的结果：
+/// <list type="bullet">
+/// <item><see cref="NotModified"/> = true：服务器返回 304 或内容哈希一致，直接沿用当前目录；</item>
+/// <item><see cref="Updated"/> = true：服务器契约有变更，已刷新本地快照并返回最新目录；</item>
+/// <item><see cref="UsedFallback"/> = true：请求失败（404 / 超时 / 断网等），已回退到当前内存目录或本地快照。</item>
+/// </list>
+/// </summary>
+internal readonly record struct CatalogRefreshResult(
+    RepositoryCatalog? Catalog,
+    bool Updated,
+    bool NotModified,
+    bool UsedFallback,
+    string? Error);
+
+/// <summary>
 /// Downloads one build from the console endpoint. Resume, quota and hash handling
 /// live here so the UI only reports progress.
 /// </summary>
@@ -1132,6 +1153,9 @@ internal sealed class RepositoryDownloader
 {
     internal const string ConsoleBase = "https://console.vi.ramirinko.top";
     internal const string CatalogUrl = "https://api.ramirinko.top/repos";
+
+    /// <summary>启动前云端契约轻量对比的默认超时：慢网或断网时迅速回退本地，绝不拖慢游戏启动。</summary>
+    internal static readonly TimeSpan DefaultLaunchRefreshTimeout = TimeSpan.FromSeconds(4);
 
     /// <summary>
     /// 仓库目录的调试覆盖（与主题目录的 <c>LAUNCHER_THEME_CATALOG_URL</c> 同一个套路）。
@@ -1193,12 +1217,14 @@ internal sealed class RepositoryDownloader
     internal async Task<RepositoryCatalog> FetchCatalogAsync(CancellationToken cancellation)
     {
         string body;
+        string? etag;
         RepositoryCatalog live;
         try
         {
             using var response = await _client.GetAsync(_catalogUrl, cancellation).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException($"仓库目录不可用 HTTP {(int)response.StatusCode}", null, response.StatusCode);
+            etag = response.Headers.ETag?.ToString();
             body = await response.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
             live = RepositoryCatalog.Parse(body);
         }
@@ -1215,8 +1241,82 @@ internal sealed class RepositoryDownloader
         }
 
         // 线上还在的版本以线上契约为准并刷新快照；线上已经没有、本机还装着的版本用快照补回。
-        return LauncherRepositoryContractCache.Apply(body, live);
+        var merged = LauncherRepositoryContractCache.Apply(body, live);
+        merged.Etag = etag;
+        merged.ContentHash = HashCatalogBody(body);
+        return merged;
     }
+
+    /// <summary>
+    /// 启动前向云端目录做一次轻量条件对比（携带 <c>If-None-Match</c> 与短超时）：
+    /// 服务端有更新就拉回最新契约并刷新本地快照；服务端返回 304 则零解析直接复用；
+    /// 404 / 超时 / 断网时优雅回退到当前内存目录或本地快照，绝不拦截启动。
+    /// </summary>
+    internal async Task<CatalogRefreshResult> RefreshCatalogIfChangedAsync(RepositoryCatalog? current,
+        CancellationToken cancellation, TimeSpan? timeout = null)
+    {
+        using var timeoutCts = timeout is { } limit && limit > TimeSpan.Zero
+            ? new CancellationTokenSource(limit)
+            : null;
+        using var linked = timeoutCts is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeoutCts.Token)
+            : null;
+        CancellationToken requestToken = linked?.Token ?? cancellation;
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, _catalogUrl);
+            if (current is not null && !string.IsNullOrWhiteSpace(current.Etag))
+                request.Headers.TryAddWithoutValidation("If-None-Match", current.Etag);
+
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseContentRead, requestToken)
+                .ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.NotModified && current is not null)
+            {
+                if (response.Headers.ETag is { } freshEtag)
+                    current.Etag = freshEtag.ToString();
+                return new CatalogRefreshResult(current, Updated: false, NotModified: true, UsedFallback: false, Error: null);
+            }
+
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"仓库目录不可用 HTTP {(int)response.StatusCode}", null, response.StatusCode);
+
+            string? etag = response.Headers.ETag?.ToString();
+            string body = await response.Content.ReadAsStringAsync(requestToken).ConfigureAwait(false);
+            string hash = HashCatalogBody(body);
+
+            if (current is not null && string.Equals(current.ContentHash, hash, StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrWhiteSpace(etag))
+                    current.Etag = etag;
+                return new CatalogRefreshResult(current, Updated: false, NotModified: true, UsedFallback: false, Error: null);
+            }
+
+            RepositoryCatalog live = RepositoryCatalog.Parse(body);
+            RepositoryCatalog merged = LauncherRepositoryContractCache.Apply(body, live);
+            merged.Etag = etag;
+            merged.ContentHash = hash;
+            return new CatalogRefreshResult(merged, Updated: true, NotModified: false, UsedFallback: false, Error: null);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          or OperationCanceledException or UnauthorizedAccessException)
+        {
+            string reason = error is OperationCanceledException ? "请求超时" : error.Message;
+            RepositoryCatalog? fallback = current ?? LauncherRepositoryContractCache.LoadOffline();
+            LauncherLog.Write("repository", fallback is not null
+                ? $"启动前云端契约对比失败（{reason}），继续使用本地契约"
+                : $"启动前云端契约对比失败（{reason}），且无本地契约快照");
+            return new CatalogRefreshResult(fallback, Updated: false, NotModified: false, UsedFallback: true, Error: reason);
+        }
+    }
+
+    private static string HashCatalogBody(string body) =>
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(body)));
 
     /// <summary>
     /// Downloads <paramref name="asset"/> into <paramref name="directory"/>. An already

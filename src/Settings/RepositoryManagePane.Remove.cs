@@ -19,8 +19,12 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class RepositoryManagePane
 {
+    private bool _uninstallDialogOpen;
+
     private async void UninstallRepo_Click(object sender, RoutedEventArgs args)
     {
+        if (_busy || _uninstallDialogOpen)
+            return;
         var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _focusRepo));
         if (repository is null)
             return;
@@ -32,7 +36,7 @@ public sealed partial class RepositoryManagePane
 
     private async Task UninstallCoreAsync(LocalRepository repository, LocalVersion? targetVersion)
     {
-        if (_busy || XamlRoot is null)
+        if (_busy || _uninstallDialogOpen || XamlRoot is null)
             return;
 
         var settings = LauncherRuntime.Settings;
@@ -90,7 +94,16 @@ public sealed partial class RepositoryManagePane
             closeButtonText: _loc("cancel"),
             defaultButton: ContentDialogButton.Close);
 
-        var answer = await LauncherDialog.ShowSerializedAsync(dialog, "repo");
+        ContentDialogResult answer;
+        _uninstallDialogOpen = true;
+        try
+        {
+            answer = await LauncherDialog.ShowSerializedAsync(dialog, "repo");
+        }
+        finally
+        {
+            _uninstallDialogOpen = false;
+        }
         if (answer is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
             return;
 
