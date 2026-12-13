@@ -1209,7 +1209,8 @@
     "aiQuickPromptDiagnose": "诊断启动报错/掉帧",
     "aiSwitchToCustom": "切换为自定义 API",
     "aiDrawerSettings": "AI 设置",
-    "aiDrawerWelcomeSubtitle": "可直接诊断启动报错、检查着色器缓存、调整启动器设置或查询官网公开资料。"
+    "aiDrawerWelcomeSubtitle": "可直接诊断启动报错、检查着色器缓存、调整启动器设置或查询官网公开资料。",
+    "aiOfficialDisclosure": "官方 AI 须知：仅限 Launcher VI / 官网 / GTA6 / 轻度闲聊；官方额度对话（含账号、IP 与脱敏机器码）将在站方后台保留 7 天供审核；触发滥用检测将先警告，再次触发将自动静默 3 天，严重虐待/刷量将禁用官方 AI（封禁账号 AI 权限 + IP + 机器码，不影响正常登录与使用）。自定义 API 不经过站方服务器。"
   },
   "en": {
     "pluginsBuiltIn": "Built-in module",
@@ -2421,7 +2422,8 @@
     "aiQuickPromptDiagnose": "Diagnose launch crash / FPS drop",
     "aiSwitchToCustom": "Switch to Custom API",
     "aiDrawerSettings": "AI Settings",
-    "aiDrawerWelcomeSubtitle": "Diagnose launch crashes or FPS drops, inspect shader caches, adjust settings, or query public docs."
+    "aiDrawerWelcomeSubtitle": "Diagnose launch crashes or FPS drops, inspect shader caches, adjust settings, or query public docs.",
+    "aiOfficialDisclosure": "Official AI Notice: Limited to Launcher VI, website, GTA VI, and light small talk. Official-quota chats (account, IP, hashed machine ID) are retained 7 days for moderation. Abuse triggers a warning first, then a 3-day auto-silence; severe abuse disables Official AI (account AI + IP + machine ID) without affecting normal login or launcher use. Custom BYOK API never routes through site servers."
   },
   "ja": {
     "pluginsBuiltIn": "内蔵モジュール",
@@ -3633,7 +3635,8 @@
     "aiQuickPromptDiagnose": "起動エラー・FPS低下を診断",
     "aiSwitchToCustom": "カスタム API に切替",
     "aiDrawerSettings": "AI 設定",
-    "aiDrawerWelcomeSubtitle": "起動エラー・FPS 低下の診断、シェーダーキャッシュ確認、設定変更、公開資料の検索ができます。"
+    "aiDrawerWelcomeSubtitle": "起動エラー・FPS 低下の診断、シェーダーキャッシュ確認、設定変更、公開資料の検索ができます。",
+    "aiOfficialDisclosure": "公式 AI 注意事項：Launcher VI・公式サイト・GTA VI・軽い雑談のみ対象です。公式枠の会話（アカウント・IP・ハッシュ化マシンID）は管理審査のため7日間保持されます。悪用検知時は初回警告、再発で3日間自動サイレンス、重大な悪用時は公式 AI 機能のみ停止（アカウントAI権限・IP・マシンID対象、通常ログインや機能には影響なし）となります。カスタム API はサイトサーバーを経由しません。"
   },
   "zh-Hant": {
     "pluginsBuiltIn": "內建模組",
@@ -4845,6 +4848,7 @@
     "aiQuickPromptDiagnose": "診斷啟動報錯/掉幀",
     "aiSwitchToCustom": "切換為自訂 API",
     "aiDrawerSettings": "AI 設定",
-    "aiDrawerWelcomeSubtitle": "可直接診斷啟動報錯、檢查著色器快取、調整啟動器設定或查詢官網公開資料。"
+    "aiDrawerWelcomeSubtitle": "可直接診斷啟動報錯、檢查著色器快取、調整啟動器設定或查詢官網公開資料。",
+    "aiOfficialDisclosure": "官方 AI 須知：僅限 Launcher VI / 官網 / GTA6 / 輕度閒聊；官方額度對話（含帳號、IP 與去識別化機器碼）將在站方後台保留 7 天供審核；觸發濫用偵測將先警告，再次觸發將自動靜默 3 天，嚴重虐待/刷量將停用官方 AI（封鎖帳號 AI 權限 + IP + 機器碼，不影響正常登入與使用）。自訂 API 不經過站方伺服器。"
   }
 }

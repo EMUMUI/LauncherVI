@@ -107,7 +107,7 @@
                             Visibility="Visible">
                         <TextBlock x:Name="OfficialDisclosureBannerText" FontSize="11" TextWrapping="Wrap"
                                    Foreground="{StaticResource AiMutedBrush}"
-                                   Text="官方 AI 须知：仅限 Launcher VI / 官网 / GTA6 / 轻度闲聊；官方额度对话（含账号与 IP）将在站方后台保留 7 天供审核；如触发滥用检测将先警告，再次触发将自动静默 3 天，严重虐待/刷量将封号并封禁 IP。自定义 API 不经过站方服务器。" />
+                                   Text="官方 AI 须知：仅限 Launcher VI / 官网 / GTA6 / 轻度闲聊；官方额度对话（含账号、IP 与脱敏机器码）将在站方后台保留 7 天供审核；触发滥用检测将先警告，再次触发将自动静默 3 天，严重虐待/刷量将禁用官方 AI（封禁账号 AI 权限 + IP + 机器码，不影响正常登录与使用）。自定义 API 不经过站方服务器。" />
                     </Border>
                     <InfoBar x:Name="InlineStatusInfoBar" IsOpen="False" IsClosable="True" Severity="Warning">
                         <InfoBar.ActionButton>

@@ -249,19 +249,27 @@ public sealed partial class AiIntegrationPane : UserControl
         OfficialModelStatusText.Text = q.Banned ? "当前已暂停，可切换自定义 API" : "已登录解锁 · 每日免费额度";
         OfficialModelBadgeText.Text = q.Banned ? "已暂停" : "已解锁";
 
-        if (string.Equals(q.ErrorCode, "ai_ip_banned", StringComparison.Ordinal))
+        if (string.Equals(q.ErrorCode, "ai_machine_banned", StringComparison.Ordinal))
+        {
+            OfficialBannedInfoBar.Title = "当前设备（机器码）已被禁止使用官方 AI";
+            OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
+                ? "当前设备因滥用已被禁止访问官方 AI 功能（不影响正常登录与使用）。你可以切换为自定义 API（BYOK）直连个人接口。"
+                : q.ErrorMessage;
+            OfficialBannedInfoBar.IsOpen = true;
+        }
+        else if (string.Equals(q.ErrorCode, "ai_ip_banned", StringComparison.Ordinal))
         {
             OfficialBannedInfoBar.Title = "当前 IP 已被禁止访问官方 AI";
             OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
-                ? "当前网络 IP 因滥用已被封禁，无法使用官方 AI。你可以切换为自定义 API（BYOK）直连个人接口。"
+                ? "当前网络 IP 因滥用已被禁止访问官方 AI 功能（不影响正常登录与使用）。你可以切换为自定义 API（BYOK）直连个人接口。"
                 : q.ErrorMessage;
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (string.Equals(q.ErrorCode, "ai_abuse_banned", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "账号因滥用已被永久停用官方 AI";
+            OfficialBannedInfoBar.Title = "账号已被禁止使用官方 AI 功能";
             OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
-                ? "该账号因违反官方 AI 使用规范已被封禁。你可以切换为自定义 API（BYOK）。"
+                ? "该账号因违反官方 AI 使用规范已被禁用官方 AI（不影响正常登录、弹幕与工坊）。你可以切换为自定义 API（BYOK）。"
                 : q.ErrorMessage;
             OfficialBannedInfoBar.IsOpen = true;
         }

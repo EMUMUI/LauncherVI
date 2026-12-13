@@ -89,6 +89,7 @@ internal static class AiProtocolClient
 
                 using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/launcher-ai/quota"));
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
 
                 using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
                 string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -149,6 +150,7 @@ internal static class AiProtocolClient
                     Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
                 };
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
                 using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
