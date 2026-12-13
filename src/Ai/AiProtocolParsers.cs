@@ -75,7 +75,7 @@ internal static class AiProtocolParsers
             ConsecutiveCapDays = GetInt(obj, "consecutiveCapDays", 0),
             BanThresholdDays = GetInt(obj, "banThresholdDays", 3),
             BanDurationDays = GetInt(obj, "banDurationDays", 7),
-            Banned = GetBool(obj, "banned", code is "ai_quota_abuse_banned" or "ai_ip_banned" or "ai_abuse_banned"),
+            Banned = GetBool(obj, "banned", code is "ai_quota_abuse_banned" or "ai_ip_banned" or "ai_abuse_banned" or "ai_machine_banned"),
             BannedUntil = GetString(obj, "bannedUntil"),
             Silenced = GetBool(obj, "silenced", string.Equals(code, "ai_abuse_silenced", StringComparison.Ordinal)),
             SilencedUntil = GetString(obj, "silencedUntil"),
@@ -121,7 +121,7 @@ internal static class AiProtocolParsers
                         message = em;
                 }
 
-                if (code is "daily_quota_exceeded" or "ai_quota_abuse_banned" or "ai_ip_banned" or "ai_abuse_banned" or "ai_abuse_silenced" or "auth_required")
+                if (code is "daily_quota_exceeded" or "ai_quota_abuse_banned" or "ai_ip_banned" or "ai_abuse_banned" or "ai_machine_banned" or "ai_abuse_silenced" or "auth_required")
                     quota = ParseQuotaObject(obj, statusCode);
             }
         }

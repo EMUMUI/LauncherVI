@@ -15,5 +15,6 @@
     <Compile Include="../../src/Ai/AiModels.cs" Link="AiModels.cs" />
     <Compile Include="../../src/Ai/AiProtocolParsers.cs" Link="AiProtocolParsers.cs" />
     <Compile Include="../../src/Ai/AiErrorContext.cs" Link="AiErrorContext.cs" />
+    <Compile Include="../../src/Ai/LauncherAiMachineId.cs" Link="LauncherAiMachineId.cs" />
   </ItemGroup>
 </Project>

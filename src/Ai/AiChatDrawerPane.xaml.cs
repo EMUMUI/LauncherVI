@@ -645,20 +645,28 @@ public sealed partial class AiChatDrawerPane : UserControl
             InlineStatusInfoBar.Message = $"{message}{until} 期间无法发送官方 AI 消息，可随时切换为自定义 API（BYOK）。";
             InlineStatusActionButton.Content = "去配置自定义 API";
         }
+        else if (code == "ai_machine_banned")
+        {
+            _statusActionKind = "settings";
+            InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
+            InlineStatusInfoBar.Title = "当前设备（机器码）已被禁止使用官方 AI";
+            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
+            InlineStatusActionButton.Content = "去配置自定义 API";
+        }
         else if (code == "ai_ip_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
             InlineStatusInfoBar.Title = "当前 IP 已被禁止使用官方 AI";
-            InlineStatusInfoBar.Message = $"{message} 如需继续使用，请切换为自定义 API（BYOK，不经过站方服务器）。";
+            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
             InlineStatusActionButton.Content = "去配置自定义 API";
         }
         else if (code == "ai_abuse_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "账号因滥用已被封禁官方 AI";
-            InlineStatusInfoBar.Message = $"{message} 如需继续使用，请切换为自定义 API（BYOK）。";
+            InlineStatusInfoBar.Title = "账号已被禁止使用官方 AI 功能";
+            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
             InlineStatusActionButton.Content = "去配置自定义 API";
         }
         else if (code == "ai_quota_abuse_banned")

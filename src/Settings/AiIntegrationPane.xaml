@@ -139,7 +139,7 @@
                                 <TextBlock Text="官方 AI 使用须知与审计声明" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{StaticResource PaneTextBrush}" />
                                 <TextBlock x:Name="OfficialDisclosureText" Style="{StaticResource PaneHintStyle}"
-                                           Text="1. 话题范围锁定：仅限 Launcher VI 使用/排障、官网生态、GTA VI 相关及轻度闲聊。&#x0a;2. 7 天会话审计：使用官方额度时，对话记录（含账号与 IP）将在站方后台保留 7 天供管理审核。&#x0a;3. 滥用自卫与重罚：如触发滥用检测将先警告，再次触发将自动静默 3 天；严重虐待 AI、恶意刷量或乱用滥用将封禁账号并封禁 IP。&#x0a;4. 切换为「自定义 API（BYOK）」时请求直连你自己的接口，不经过站方服务器。" />
+                                           Text="1. 话题范围锁定：仅限 Launcher VI 使用/排障、官网生态、GTA VI 相关及轻度闲聊。&#x0a;2. 7 天会话审计：使用官方额度时，对话记录（含账号、IP 与脱敏机器码）将在站方后台保留 7 天供管理审核。&#x0a;3. 滥用自卫与限制：如触发滥用检测将先警告，再次触发将自动静默 3 天；严重虐待 AI、恶意刷量或滥用将被禁用官方 AI（封禁账号 AI 权限 + IP + 机器码，不影响正常登录、弹幕与启动器使用）。&#x0a;4. 切换为「自定义 API（BYOK）」时请求直连你自己的接口，不经过站方服务器。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

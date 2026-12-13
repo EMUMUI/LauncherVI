@@ -150,6 +150,25 @@ void Check(bool condition, string name)
     Check(silenceEx.StatusCode == 403 && silenceEx.ErrorCode == "ai_abuse_silenced" && silenceEx.QuotaStatus?.Silenced == true,
         "403 ai_abuse_silenced parsed with Silenced=true & silencedUntil");
 
+    // #48: Privacy-safe SHA-256 Machine ID + 403 ai_machine_banned
+    string rawGuid = "12345678-90ab-cdef-1234-567890abcdef";
+    string h1 = LauncherAiMachineId.ComputeHash(rawGuid);
+    string h2 = LauncherAiMachineId.ComputeHash(rawGuid.ToUpperInvariant());
+    Check(h1.Length == 64 && h1.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')),
+        "LauncherAiMachineId.ComputeHash returns lowercase 64-hex SHA-256");
+    Check(h1 == h2, "LauncherAiMachineId.ComputeHash is deterministic & case-insensitive");
+    Check(!h1.Contains("12345678", StringComparison.Ordinal), "LauncherAiMachineId never exposes raw MachineGuid");
+
+    string liveMachineId = LauncherAiMachineId.GetMachineId();
+    Check(liveMachineId.Length == 64 && liveMachineId.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')),
+        "LauncherAiMachineId.GetMachineId returns valid 64-hex ID");
+
+    var machineBanEx = AiProtocolParsers.ParseErrorPayload(403, """
+    {"ok":false,"code":"ai_machine_banned","message":"当前设备（机器码）已被禁止使用官方 AI 功能。"}
+    """);
+    Check(machineBanEx.StatusCode == 403 && machineBanEx.ErrorCode == "ai_machine_banned" && machineBanEx.QuotaStatus?.Banned == true,
+        "403 ai_machine_banned parsed distinctly with Banned=true");
+
     // #37: Login-locked Official model policy & Co-Creator unlimited quota state
     Check(AiOfficialAccessPolicy.IsOfficialModelLocked(isSignedIn: false), "Official model is locked when logged out");
     Check(!AiOfficialAccessPolicy.CanSendOfficialRequest(isSignedIn: false, quota: null), "Official chat send blocked when logged out");
