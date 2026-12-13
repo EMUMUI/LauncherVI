@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -32,6 +34,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private readonly HashSet<string> _brands = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>这次「有更新、还没点开」的仓库（按目录里的 repo 标识）；点开即移出。</summary>
     private readonly HashSet<string> _unreadRepos = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>记录当前层级下已展开简介/更新日志的条目 key，后台图标刷新 Rebuild 时不收起用户刚看的内容。</summary>
+    private readonly HashSet<string> _expandedSummaryKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expandedNotesKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConditionalWeakTable<DependencyObject, Storyboard> _expandStoryboards = new();
+    private readonly ConditionalWeakTable<DependencyObject, Storyboard> _chevronStoryboards = new();
     private LauncherText _text = null!;
     private Level _level = Level.Repositories;
     private string _versionRepo = string.Empty;
@@ -46,6 +53,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private bool _suppressBrandChange;
     private int _generation;
     private Storyboard? _sheetStoryboard;
+    private Storyboard? _sheetHeightStoryboard;
     private Storyboard? _levelStoryboard;
     private Storyboard? _searchStoryboard;
     private Brush _seatBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -53,9 +61,18 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// <summary>行内状态标签与 New 标记的画刷；真实颜色由外壳的调色板经 ApplyPalette 写进来。</summary>
     private Brush _deployableBrush = new SolidColorBrush(Microsoft.UI.Colors.Gray);
     private Brush _installedBrush = new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    private Brush _retiredBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x53, 0x00));
     private Brush _newBadgeBrush = new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    private Brush _cardBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _hoverCardBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _selectedCardBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _cardBorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _selectedCardBorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     private AppearanceMotionEffects _motionEffects = AppearanceMotionEffects.Full;
     private bool _highContrast;
+    private bool _heightSyncQueued;
+    private int _heightSyncGeneration;
+    private bool _isGroupedView;
 
     /// <summary>遮罩可见时的不透明度。半透明观感由背板画刷自身提供。</summary>
     private const double ScrimTargetOpacity = 1.0;
@@ -63,11 +80,13 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// <summary>面板收起时下滑的距离，与 XAML 里的初始 Y 保持一致。</summary>
     private const double SheetClosedOffset = 12;
 
-    private double _anchorWidth = 384;
+    private const double MinPreferredSheetWidth = 420;
+    private double _anchorWidth = MinPreferredSheetWidth;
     private double _anchorRightMargin = 22;
+    private double _anchorBottomGap;
 
     /// <summary>切换层级时的横向位移，用来表达"前进 / 后退"。</summary>
-    private const double LevelSlideDistance = 14;
+    private const double LevelSlideDistance = 18;
 
     /// <summary>搜索框展开时从按钮一侧滑进来的距离。</summary>
     private const double SearchExpandFrom = 12;
@@ -125,12 +144,14 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         ApplyCornerStyle(true);
     }
 
-    private CornerRadius SheetCorner => RoundedCorners ? new CornerRadius(10) : new CornerRadius(0);
+    private CornerRadius SheetCorner => RoundedCorners ? new CornerRadius(11) : new CornerRadius(0);
     private CornerRadius FieldCorner => RoundedCorners ? new CornerRadius(7) : new CornerRadius(0);
     /// <summary>行容器的设计圆角；实际落值统一走 <see cref="LauncherCornerStyle"/>。</summary>
-    private const double RowDesignCornerRadius = 6;
-    private CornerRadius ChipCorner => RoundedCorners ? new CornerRadius(4) : new CornerRadius(0);
-    private CornerRadius FrameCorner => RoundedCorners ? new CornerRadius(6) : new CornerRadius(0);
+    private const double RowDesignCornerRadius = 8;
+    private CornerRadius ChipCorner => RoundedCorners ? new CornerRadius(5) : new CornerRadius(0);
+    private CornerRadius FrameCorner => RoundedCorners ? new CornerRadius(7) : new CornerRadius(0);
+    private CornerRadius CardCorner => RoundedCorners ? new CornerRadius(8) : new CornerRadius(0);
+    private CornerRadius DotCorner => RoundedCorners ? new CornerRadius(4) : new CornerRadius(0);
 
     // ---------------------------------------------------------------- 外壳契约
 
@@ -171,6 +192,55 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             _newBadgeBrush = newBadge;
         _highContrast = highContrast;
 
+        // 已下架提示与本地磁盘图标使用柔和暖琥珀（非绿色），深浅与高对比模式均满足可读对比度。
+        _retiredBrush = highContrast
+            ? text
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0xFF, 0xE5, 0xB5, 0x5A)
+                : Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x53, 0x00));
+
+        // Fluent 2 中性卡片底纹、选中抬升底纹、边框与分隔线：铺满整张卡片无内缩暗缝，焦点框用克制中性 1px 细边。
+        _cardBrush = highContrast
+            ? surface
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
+        _hoverCardBrush = highContrast
+            ? surface
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF));
+        _selectedCardBrush = highContrast
+            ? surface
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x19, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF));
+        _cardBorderBrush = highContrast
+            ? line
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+        _selectedCardBorderBrush = highContrast
+            ? accent
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x28, 0x00, 0x00, 0x00));
+        Brush dividerBrush = highContrast
+            ? line
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x14, 0x00, 0x00, 0x00));
+        Brush focusBrush = highContrast
+            ? text
+            : new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x36, 0x00, 0x00, 0x00));
+        Tint("PanelCardBrush", _cardBrush);
+        Tint("PanelCardBorderBrush", _cardBorderBrush);
+        Tint("PanelDividerBrush", dividerBrush);
+        Tint("PanelFocusBrush", focusBrush);
+        Brush cardBorderBrush = _cardBorderBrush;
+
         Windows.UI.Color elevatedColor = (surface as SolidColorBrush)?.Color ?? Microsoft.UI.Colors.Transparent;
         Windows.UI.Color backdropBase = (backdrop as SolidColorBrush)?.Color ?? elevatedColor;
         Windows.UI.Color backdropTint = highContrast
@@ -191,15 +261,16 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         // XAML 里的 {StaticResource} 只在加载时解析一次，所以默认画刷就地改色（Tint），
         // 这里再把手写过画刷的元素直接赋值一遍，暗色主题才不会剩下加载时的默认色。
         ApplySurfaceEffects();
-        Sheet.BorderBrush = line;
+        Sheet.BorderBrush = cardBorderBrush;
         SearchBox.Background = surface;
-        SearchBox.BorderBrush = line;
+        SearchBox.BorderBrush = cardBorderBrush;
         SearchBox.Foreground = text;
         SearchToggle.Background = surface;
-        SearchToggle.BorderBrush = line;
+        SearchToggle.BorderBrush = cardBorderBrush;
         BrandCombo.Background = surface;
-        BrandCombo.BorderBrush = line;
+        BrandCombo.BorderBrush = cardBorderBrush;
         BrandCombo.Foreground = text;
+        RefreshButton.BorderBrush = cardBorderBrush;
 
         // 状态色走系统语义刷，重建一次让绑定取到新画刷。
         string? previous = (List.SelectedItem as LauncherRepositoryPickerItem)?.Key;
@@ -233,6 +304,10 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         SearchBox.CornerRadius = FieldCorner;
         SearchToggle.CornerRadius = FieldCorner;
         BrandCombo.CornerRadius = FieldCorner;
+        RefreshButton.CornerRadius = CardCorner;
+        CustomRepositoryButton.CornerRadius = CardCorner;
+        List.Resources["ListViewItemCornerRadius"] = CardCorner;
+        List.Resources["ControlCornerRadius"] = CardCorner;
 
         string? previous = (List.SelectedItem as LauncherRepositoryPickerItem)?.Key;
         Rebuild();
@@ -252,6 +327,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         _level = Level.Repositories;
         _versionRepo = string.Empty;
+        _expandedSummaryKeys.Clear();
+        _expandedNotesKeys.Clear();
         _committed = false;
         ApplyLevelChrome();
         string? previous = (List.SelectedItem as LauncherRepositoryPickerItem)?.Key;
@@ -347,7 +424,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         int index = _items.FindIndex(item => Same(item.Version, pending.Version));
         if (index < 0)
             return;
-        List.SelectedIndex = index;
+        List.SelectedItem = _items[index];
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (index < _items.Count)
@@ -369,6 +446,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             OwnerFocusTarget?.Focus(FocusState.Programmatic);
 
         _closing = true;
+        StopSheetHeightAnimation();
         AnimateSheet(opening: false, ++_generation);
     }
 
@@ -600,11 +678,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         }
         else
         {
-            // 最近有构建的排最上面；已部署只在同一天有构建时优先。
+            // 一级页按「已部署置顶 → 更多仓库」分区，同组内按最近构建时间排。
             foreach (var repository in _repositories
                          .Where(MatchesBrand)
-                         .OrderByDescending(LatestBuildDate)
-                         .ThenByDescending(repo => repo.Versions.Any(version => isInstalled(repo.Repo, version.Name)))
+                         .OrderByDescending(repo => repo.Versions.Any(version => isInstalled(repo.Repo, version.Name)))
+                         .ThenByDescending(LatestBuildDate)
                          .ThenBy(repo => repo.Repo, StringComparer.OrdinalIgnoreCase))
                 nextItems.Add(CreateRepositoryItem(repository, isInstalled));
         }
@@ -612,14 +690,27 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (query.Length > 0)
             nextItems.RemoveAll(item => !MatchesSearch(item, query));
 
-        bool unchanged = List.ItemsSource is IReadOnlyList<LauncherRepositoryPickerItem> &&
-                         ItemsEquivalent(_items, nextItems);
+        bool wantGrouped = _level == Level.Repositories && nextItems.Any(item => item.Installed);
+        bool unchanged = _isGroupedView == wantGrouped
+                         && List.ItemsSource is not null
+                         && ItemsEquivalent(_items, nextItems);
         if (!unchanged)
         {
             _items.Clear();
             _items.AddRange(nextItems);
+            _isGroupedView = wantGrouped;
             _rebuilding = true;
-            List.ItemsSource = _items.ToList();
+            if (wantGrouped)
+            {
+                var groups = BuildRepositoryGroups(_items);
+                GroupedItemsSource.Source = groups;
+                List.ItemsSource = GroupedItemsSource.View;
+            }
+            else
+            {
+                GroupedItemsSource.Source = null;
+                List.ItemsSource = _items.ToList();
+            }
             _rebuilding = false;
         }
 
@@ -633,7 +724,53 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         else if (!TryRestore(previous))
             SelectDefault();
 
+        SyncSelectedItemState();
         UpdateFooter();
+        ScheduleSheetHeightSync(animate: Visibility == Visibility.Visible && !_closing);
+    }
+
+    private List<LauncherRepositoryPickerGroup> BuildRepositoryGroups(IReadOnlyList<LauncherRepositoryPickerItem> items)
+    {
+        var installed = new LauncherRepositoryPickerGroup
+        {
+            Title = string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryGroupInstalled"),
+                items.Count(item => item.Installed)),
+            TitleBrush = _installedBrush,
+            TopDividerVisibility = Visibility.Collapsed,
+        };
+        var available = new LauncherRepositoryPickerGroup
+        {
+            Title = string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryGroupAvailable"),
+                items.Count(item => !item.Installed)),
+            TitleBrush = _mutedBrush,
+            TopDividerVisibility = Visibility.Visible,
+        };
+        foreach (var item in items)
+        {
+            if (item.Installed)
+                installed.Add(item);
+            else
+                available.Add(item);
+        }
+
+        var groups = new List<LauncherRepositoryPickerGroup>(2);
+        if (installed.Count > 0)
+            groups.Add(installed);
+        if (available.Count > 0)
+        {
+            if (groups.Count == 0)
+            {
+                available = new LauncherRepositoryPickerGroup
+                {
+                    Title = available.Title,
+                    TitleBrush = available.TitleBrush,
+                    TopDividerVisibility = Visibility.Collapsed,
+                };
+                available.AddRange(items);
+            }
+            groups.Add(available);
+        }
+        return groups;
     }
 
     private static bool ItemsEquivalent(IReadOnlyList<LauncherRepositoryPickerItem> left,
@@ -647,28 +784,57 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             var a = left[i];
             var b = right[i];
             if (!string.Equals(a.Key, b.Key, StringComparison.Ordinal) ||
+                a.IsVersionItem != b.IsVersionItem ||
+                a.Retired != b.Retired ||
                 !string.Equals(a.Title, b.Title, StringComparison.Ordinal) ||
                 !string.Equals(a.Summary, b.Summary, StringComparison.Ordinal) ||
                 !string.Equals(a.ExpandText, b.ExpandText, StringComparison.Ordinal) ||
                 !string.Equals(a.CollapseText, b.CollapseText, StringComparison.Ordinal) ||
+                !string.Equals(a.NotesExpandText, b.NotesExpandText, StringComparison.Ordinal) ||
+                !string.Equals(a.NotesCollapseText, b.NotesCollapseText, StringComparison.Ordinal) ||
+                !string.Equals(a.NotesText, b.NotesText, StringComparison.Ordinal) ||
+                !string.Equals(a.InstalledVersionLabel, b.InstalledVersionLabel, StringComparison.Ordinal) ||
+                !string.Equals(a.InlineVersionText, b.InlineVersionText, StringComparison.Ordinal) ||
+                !string.Equals(a.InlineRetiredText, b.InlineRetiredText, StringComparison.Ordinal) ||
                 !string.Equals(a.Status, b.Status, StringComparison.Ordinal) ||
+                !string.Equals(a.StatusGlyph, b.StatusGlyph, StringComparison.Ordinal) ||
                 !string.Equals(a.Brands, b.Brands, StringComparison.Ordinal) ||
                 !string.Equals(a.IconPath, b.IconPath, StringComparison.OrdinalIgnoreCase) ||
                 a.Installed != b.Installed ||
                 a.Deployable != b.Deployable ||
                 a.IsNew != b.IsNew ||
+                !SameBrushColor(a.StatusBrush, b.StatusBrush) ||
+                !SameBrushColor(a.StatusIconBrush, b.StatusIconBrush) ||
+                !SameBrushColor(a.VersionTagBrush, b.VersionTagBrush) ||
+                !SameBrushColor(a.RetiredBrush, b.RetiredBrush) ||
+                !SameBrushColor(a.NewBadgeBrush, b.NewBadgeBrush) ||
+                !SameBrushColor(a.NormalCardBrush, b.NormalCardBrush) ||
+                !SameBrushColor(a.SelectedCardBrush, b.SelectedCardBrush) ||
+                !SameBrushColor(a.NormalCardBorderBrush, b.NormalCardBorderBrush) ||
+                !SameBrushColor(a.SelectedCardBorderBrush, b.SelectedCardBorderBrush) ||
                 a.ChipCornerRadius != b.ChipCornerRadius ||
-                a.IconCornerRadius != b.IconCornerRadius)
+                a.IconCornerRadius != b.IconCornerRadius ||
+                a.CardCornerRadius != b.CardCornerRadius ||
+                a.DotCornerRadius != b.DotCornerRadius)
                 return false;
         }
         return true;
+    }
+
+    private static bool SameBrushColor(Brush? left, Brush? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left is SolidColorBrush a && right is SolidColorBrush b)
+            return a.Color == b.Color;
+        return false;
     }
 
     /// <summary>打开时先落到当前选择的仓库；没有就落第一行，保证键盘一进来就有焦点目标。</summary>
     private void SelectDefault()
     {
         int index = _items.FindIndex(item => item.Repo.Length > 0 && Same(item.Repo, SelectedRepo));
-        List.SelectedIndex = index >= 0 ? index : 0;
+        List.SelectedItem = _items[index >= 0 ? index : 0];
     }
 
     private void RestoreSelection(string? key) => TryRestore(key);
@@ -680,7 +846,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         int index = _items.FindIndex(item => Same(item.Key, key));
         if (index < 0)
             return false;
-        List.SelectedIndex = index;
+        List.SelectedItem = _items[index];
         return true;
     }
 
@@ -722,50 +888,78 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     {
         // 状态标签上的版本号与点开后那个版本列表同一来源：RepositoryVersion.DisplayName
         // （目录里的自定义版本号 label，没写才回落到内部标识 name）。
-        // 以前这里直接用 version.Name，于是同一行写「已部署 · 20261203_1」，点开却是 v0.7.0。
         var installedVersion = repository.Versions
             .FirstOrDefault(version => isInstalled(repository.Repo, version.Name));
         bool installed = installedVersion is not null;
+        bool retired = installedVersion?.Retired == true;
+        bool deployable = HasDeployableBuild(repository);
         string status = installed
             ? string.Format(CultureInfo.CurrentCulture,
-                _text.Get(installedVersion!.Retired ? "repositoryRowRetired" : "repositoryRowInstalled"),
-                installedVersion.DisplayName)
-            : HasDeployableBuild(repository)
+                _text.Get(retired ? "repositoryRowRetired" : "repositoryRowInstalled"),
+                installedVersion!.DisplayName)
+            : deployable
                 ? _text.Get("repositoryRowAvailableNoStars")
                 : _text.Get("repositoryRowUnavailable");
 
+        string installedVersionLabel = !installed
+            ? string.Empty
+            : retired
+                ? $"{installedVersion!.DisplayName} · {_text.Get("repositoryRowRetiredTag")}"
+                : installedVersion!.DisplayName;
+
+        var (glyph, iconBrush, iconOpacity) = ResolveStatusIcon(installed, retired, deployable);
+        Brush versionBrush = retired ? _retiredBrush : _installedBrush;
         string iconPath = LauncherIcons.Resolve(repository.Repo, repository.Icon);
         bool isNew = _unreadRepos.Contains(repository.Repo);
-        return new LauncherRepositoryPickerItem
+        var item = new LauncherRepositoryPickerItem
         {
             Key = repository.Repo,
+            IsVersionItem = false,
+            Retired = retired,
             Repo = repository.Repo,
             Title = repository.Title(_text.Language),
-            ExpandText = _text.Get("repositoryPickerExpand"),
-            CollapseText = _text.Get("repositoryPickerCollapse"),
+            ExpandText = _text.Get("repositoryPickerExpandDesc"),
+            CollapseText = _text.Get("repositoryPickerCollapseDesc"),
             Summary = repository.Description(_text.Language),
+            InstalledVersionLabel = installedVersionLabel,
+            InlineVersionText = installedVersionLabel,
+            VersionTagBrush = versionBrush,
+            RetiredBrush = _retiredBrush,
+            NormalCardBrush = _cardBrush,
+            HoverCardBrush = _hoverCardBrush,
+            SelectedCardBrush = _selectedCardBrush,
+            NormalCardBorderBrush = _cardBorderBrush,
+            SelectedCardBorderBrush = _selectedCardBorderBrush,
             Status = status,
-            StatusBrush = StatusBrush(installed, HasDeployableBuild(repository)),
-            StatusBackground = StatusBackground(installed, HasDeployableBuild(repository)),
+            StatusBrush = retired ? _retiredBrush : StatusBrush(installed, deployable),
+            StatusBackground = StatusBackground(installed, deployable),
+            StatusGlyph = glyph,
+            StatusIconBrush = iconBrush,
+            StatusIconOpacity = iconOpacity,
             Brands = string.Join(" · ", LauncherRepositoryBrands.FromTags(BrandTagsOf(repository))
                 .Select(LauncherRepositoryBrands.LabelOf)),
             Icon = LoadIcon(iconPath),
             IconPath = iconPath,
             Installed = installed,
-            Deployable = HasDeployableBuild(repository),
+            Deployable = deployable,
             IsNew = isNew,
             NewBadgeText = _text.Get("repositoryNewBadge"),
             NewBadgeBrush = _newBadgeBrush,
             NewBadgeBackground = TintOf(_newBadgeBrush, LauncherPalette.StatusTintAlpha),
             ChipCornerRadius = ChipCorner,
             IconCornerRadius = FrameCorner,
+            CardCornerRadius = CardCorner,
+            DotCornerRadius = DotCorner,
+            OnToggleChanged = HandleItemToggle,
         };
+        if (_expandedSummaryKeys.Contains(item.Key))
+            item.SetSummaryExpandedSilent(true);
+        return item;
     }
 
     private LauncherRepositoryPickerItem CreateVersionItem(RepositoryVersion version, bool installed)
     {
         bool deployable = !version.Retired && version.Builds.Any(build => build.Asset.IsUsable);
-        string builds = string.Join(" · ", version.Builds.Select(build => build.Label(_text.Language)));
         string status = installed
             ? string.Format(CultureInfo.CurrentCulture,
                 _text.Get(version.Retired ? "repositoryRowRetired" : "repositoryRowInstalled"), version.DisplayName)
@@ -773,23 +967,439 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 ? _text.Get("repositoryRowAvailableNoStars")
                 : _text.Get("repositoryRowUnavailable");
 
-        return new LauncherRepositoryPickerItem
+        var (glyph, iconBrush, iconOpacity) = ResolveStatusIcon(installed, version.Retired, deployable);
+        IReadOnlyList<string> notes = version.NotesFor(_text.Language);
+        string notesText = notes.Count == 0
+            ? string.Empty
+            : string.Join("\n", notes.Select(line => $"• {line}"));
+        string retiredTag = version.Retired ? $"· {_text.Get("repositoryRowRetiredTag")}" : string.Empty;
+
+        var item = new LauncherRepositoryPickerItem
         {
             Key = $"{_versionRepo}|{version.Name}",
+            IsVersionItem = true,
+            Retired = version.Retired,
             Repo = _versionRepo,
             Version = version.Name,
             Title = DescribeVersion(_text, version.DisplayName, version.BuiltAt),
-            ExpandText = _text.Get("repositoryPickerExpand"),
-            CollapseText = _text.Get("repositoryPickerCollapse"),
-            Summary = builds.Length > 0 ? builds : version.BuiltAt,
+            Summary = FormatVersionMeta(version, _text.Language),
+            RetiredTagText = retiredTag,
+            InlineRetiredText = retiredTag,
+            VersionTagBrush = version.Retired ? _retiredBrush : _installedBrush,
+            RetiredBrush = _retiredBrush,
+            NormalCardBrush = _cardBrush,
+            HoverCardBrush = _hoverCardBrush,
+            SelectedCardBrush = _selectedCardBrush,
+            NormalCardBorderBrush = _cardBorderBrush,
+            SelectedCardBorderBrush = _selectedCardBorderBrush,
+            Notes = notes,
+            NotesText = notesText,
+            NotesExpandText = _text.Get("repositoryPickerChangelog"),
+            NotesCollapseText = _text.Get("repositoryPickerHideChangelog"),
             Status = status,
-            StatusBrush = StatusBrush(installed, deployable),
+            StatusBrush = version.Retired ? _retiredBrush : StatusBrush(installed, deployable),
             StatusBackground = StatusBackground(installed, deployable),
+            StatusGlyph = glyph,
+            StatusIconBrush = iconBrush,
+            StatusIconOpacity = iconOpacity,
             Installed = installed,
             Deployable = deployable,
             ChipCornerRadius = ChipCorner,
             IconCornerRadius = FrameCorner,
+            CardCornerRadius = CardCorner,
+            DotCornerRadius = DotCorner,
+            OnToggleChanged = HandleItemToggle,
         };
+        if (_expandedNotesKeys.Contains(item.Key))
+            item.SetNotesExpandedSilent(true);
+        return item;
+    }
+
+    private void HandleItemToggle(LauncherRepositoryPickerItem item, bool expanded)
+    {
+        var set = item.IsVersionItem ? _expandedNotesKeys : _expandedSummaryKeys;
+        if (expanded)
+            set.Add(item.Key);
+        else
+            set.Remove(item.Key);
+        SoundRequested?.Invoke(this, "toggle");
+    }
+
+    private void SummaryToggle_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || button.DataContext is not LauncherRepositoryPickerItem item)
+            return;
+
+        var container = FindAncestor<ListViewItem>(button);
+        var host = container is null ? null : FindDescendantByName<Grid>(container, "SummaryHost");
+        var summaryText = host is null ? null : FindDescendantByName<TextBlock>(host, "SummaryText");
+        var chevron = FindDescendantByName<FontIcon>(button, "SummaryChevron");
+
+        bool willExpand = !item.SummaryExpanded;
+        AnimateChevron(chevron, willExpand ? 180 : 0);
+
+        if (ReduceMotion || host is null || summaryText is null)
+        {
+            item.ToggleSummary(deferCollapseLines: false);
+            if (host is not null)
+                host.Height = double.NaN;
+            ScheduleSheetHeightSync(animate: !ReduceMotion);
+            return;
+        }
+
+        StopAttachedStoryboard(_expandStoryboards, host);
+        double startHeight = host.ActualHeight > 0 ? host.ActualHeight : 16;
+        double availableWidth = host.ActualWidth > 0 ? host.ActualWidth : 280;
+
+        if (willExpand)
+        {
+            item.ToggleSummary(deferCollapseLines: false);
+            host.Height = double.NaN;
+            summaryText.MaxLines = 0;
+            summaryText.TextTrimming = TextTrimming.None;
+            summaryText.Measure(new Windows.Foundation.Size(availableWidth, double.PositiveInfinity));
+            double targetHeight = Math.Max(startHeight, Math.Ceiling(summaryText.DesiredSize.Height));
+            if (targetHeight - startHeight < 2)
+            {
+                ScheduleSheetHeightSync(animate: true);
+                return;
+            }
+
+            host.Height = startHeight;
+            var storyboard = BuildHeightAnimation(host, startHeight, targetHeight, durationMs: 240);
+            storyboard.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(GetAttachedStoryboard(_expandStoryboards, host), storyboard))
+                    return;
+                StopAttachedStoryboard(_expandStoryboards, host);
+                host.Height = double.NaN;
+                ScheduleSheetHeightSync(animate: false);
+            };
+            SetAttachedStoryboard(_expandStoryboards, host, storyboard);
+            storyboard.Begin();
+            ScheduleSheetHeightSync(animate: true, pendingDelta: targetHeight - startHeight);
+        }
+        else
+        {
+            item.ToggleSummary(deferCollapseLines: true);
+            const double collapsedHeight = 16;
+            if (startHeight - collapsedHeight < 2)
+            {
+                item.CommitSummaryLines();
+                host.Height = double.NaN;
+                ScheduleSheetHeightSync(animate: true);
+                return;
+            }
+
+            host.Height = startHeight;
+            var storyboard = BuildHeightAnimation(host, startHeight, collapsedHeight, durationMs: 200);
+            storyboard.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(GetAttachedStoryboard(_expandStoryboards, host), storyboard))
+                    return;
+                StopAttachedStoryboard(_expandStoryboards, host);
+                item.CommitSummaryLines();
+                host.Height = double.NaN;
+                ScheduleSheetHeightSync(animate: false);
+            };
+            SetAttachedStoryboard(_expandStoryboards, host, storyboard);
+            storyboard.Begin();
+            ScheduleSheetHeightSync(animate: true, pendingDelta: collapsedHeight - startHeight);
+        }
+    }
+
+    private void NotesToggle_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || button.DataContext is not LauncherRepositoryPickerItem item || item.Notes.Count == 0)
+            return;
+
+        var container = FindAncestor<ListViewItem>(button);
+        var host = container is null ? null : FindDescendantByName<Border>(container, "NotesHost");
+        var chevron = FindDescendantByName<FontIcon>(button, "NotesChevron");
+
+        item.ToggleNotes();
+        bool expanded = item.NotesExpanded;
+        AnimateChevron(chevron, expanded ? 180 : 0);
+
+        if (host is null)
+        {
+            ScheduleSheetHeightSync(animate: !ReduceMotion);
+            return;
+        }
+
+        StopAttachedStoryboard(_expandStoryboards, host);
+        var translate = host.RenderTransform as TranslateTransform;
+
+        if (ReduceMotion)
+        {
+            host.Height = double.NaN;
+            host.Opacity = 1;
+            if (translate is not null)
+                translate.Y = 0;
+            host.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            ScheduleSheetHeightSync(animate: false);
+            return;
+        }
+
+        if (expanded)
+        {
+            double availableWidth = (host.Parent as FrameworkElement)?.ActualWidth is > 0 and double pw
+                ? pw - 23
+                : 330;
+            host.Visibility = Visibility.Visible;
+            host.Height = double.NaN;
+            host.Opacity = 0;
+            if (translate is not null)
+                translate.Y = -4;
+            host.Measure(new Windows.Foundation.Size(Math.Max(120, availableWidth), double.PositiveInfinity));
+            double targetHeight = Math.Ceiling(host.DesiredSize.Height);
+            if (targetHeight <= 2)
+            {
+                host.Opacity = 1;
+                if (translate is not null)
+                    translate.Y = 0;
+                ScheduleSheetHeightSync(animate: true);
+                return;
+            }
+
+            host.Height = 0;
+            var storyboard = BuildHeightAnimation(host, 0, targetHeight, durationMs: 240);
+            AddSplineAnimation(storyboard, host, "Opacity", 0, 1, durationMs: 190);
+            if (translate is not null)
+                AddSplineAnimation(storyboard, translate, "Y", -4, 0, durationMs: 220);
+
+            storyboard.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(GetAttachedStoryboard(_expandStoryboards, host), storyboard))
+                    return;
+                StopAttachedStoryboard(_expandStoryboards, host);
+                host.Height = double.NaN;
+                host.Opacity = 1;
+                if (translate is not null)
+                    translate.Y = 0;
+                ScheduleSheetHeightSync(animate: false);
+            };
+            SetAttachedStoryboard(_expandStoryboards, host, storyboard);
+            storyboard.Begin();
+            ScheduleSheetHeightSync(animate: true, pendingDelta: targetHeight + host.Margin.Top);
+        }
+        else
+        {
+            double startHeight = host.ActualHeight;
+            if (host.Visibility != Visibility.Visible || startHeight <= 2)
+            {
+                host.Visibility = Visibility.Collapsed;
+                host.Height = double.NaN;
+                host.Opacity = 1;
+                if (translate is not null)
+                    translate.Y = 0;
+                ScheduleSheetHeightSync(animate: true);
+                return;
+            }
+
+            host.Height = startHeight;
+            var storyboard = BuildHeightAnimation(host, startHeight, 0, durationMs: 200);
+            AddSplineAnimation(storyboard, host, "Opacity", host.Opacity, 0, durationMs: 140);
+            if (translate is not null)
+                AddSplineAnimation(storyboard, translate, "Y", translate.Y, -4, durationMs: 190);
+
+            storyboard.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(GetAttachedStoryboard(_expandStoryboards, host), storyboard))
+                    return;
+                StopAttachedStoryboard(_expandStoryboards, host);
+                host.Visibility = Visibility.Collapsed;
+                host.Height = double.NaN;
+                host.Opacity = 1;
+                if (translate is not null)
+                    translate.Y = 0;
+                ScheduleSheetHeightSync(animate: false);
+            };
+            SetAttachedStoryboard(_expandStoryboards, host, storyboard);
+            storyboard.Begin();
+            ScheduleSheetHeightSync(animate: true, pendingDelta: -(startHeight + host.Margin.Top));
+        }
+    }
+
+    private void AnimateChevron(FontIcon? chevron, double targetAngle)
+    {
+        if (chevron?.RenderTransform is not RotateTransform rotate)
+            return;
+
+        StopAttachedStoryboard(_chevronStoryboards, chevron);
+        if (ReduceMotion || Math.Abs(rotate.Angle - targetAngle) < 0.5)
+        {
+            rotate.Angle = targetAngle;
+            return;
+        }
+
+        double fromAngle = rotate.Angle;
+        var storyboard = new Storyboard();
+        AddSplineAnimation(storyboard, rotate, "Angle", fromAngle, targetAngle, durationMs: 210);
+        storyboard.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(GetAttachedStoryboard(_chevronStoryboards, chevron), storyboard))
+                return;
+            StopAttachedStoryboard(_chevronStoryboards, chevron);
+            rotate.Angle = targetAngle;
+        };
+        SetAttachedStoryboard(_chevronStoryboards, chevron, storyboard);
+        storyboard.Begin();
+    }
+
+    private static Storyboard BuildHeightAnimation(FrameworkElement target, double from, double to, int durationMs)
+    {
+        var storyboard = new Storyboard();
+        var anim = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = from });
+        anim.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = TimeSpan.FromMilliseconds(durationMs),
+            Value = to,
+            KeySpline = CreateFluentSpline(),
+        });
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, "Height");
+        storyboard.Children.Add(anim);
+        return storyboard;
+    }
+
+    private static void AddSplineAnimation(Storyboard storyboard, DependencyObject target, string property,
+        double from, double to, int durationMs)
+    {
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = from });
+        anim.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = TimeSpan.FromMilliseconds(durationMs),
+            Value = to,
+            KeySpline = CreateFluentSpline(),
+        });
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, property);
+        storyboard.Children.Add(anim);
+    }
+
+    private static Storyboard? GetAttachedStoryboard(ConditionalWeakTable<DependencyObject, Storyboard> table,
+        DependencyObject target) => table.TryGetValue(target, out var sb) ? sb : null;
+
+    private static void SetAttachedStoryboard(ConditionalWeakTable<DependencyObject, Storyboard> table,
+        DependencyObject target, Storyboard storyboard) => table.AddOrUpdate(target, storyboard);
+
+    private static void StopAttachedStoryboard(ConditionalWeakTable<DependencyObject, Storyboard> table,
+        DependencyObject target)
+    {
+        if (table.TryGetValue(target, out var existing))
+        {
+            existing.Stop();
+            table.Remove(target);
+        }
+    }
+
+    private static T? FindAncestor<T>(DependencyObject node) where T : DependencyObject
+    {
+        DependencyObject? current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static T? FindDescendantByName<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match && string.Equals(match.Name, name, StringComparison.Ordinal))
+                return match;
+            if (FindDescendantByName<T>(child, name) is { } nested)
+                return nested;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 二级页右侧无遮罩纯图标：
+    /// 已部署（在线）= 绿色磁盘；已部署（已下架）= 暖琥珀磁盘（不用绿色）；
+    /// 可部署（未安装）= 柔和云图标；暂不可部署 = 淡灰禁用图标。
+    /// </summary>
+    private (string Glyph, Brush Brush, double Opacity) ResolveStatusIcon(
+        bool installed, bool retired, bool deployable)
+    {
+        if (installed)
+            return ("\uEDA2", retired ? _retiredBrush : _installedBrush, 1.0);
+        if (deployable)
+            return ("\uE753", _mutedBrush, 0.78);
+        return ("\uE711", _mutedBrush, 0.40);
+    }
+
+    /// <summary>
+    /// 二级页版本号下方的精简副信息：优先把 <c>builtAt</c> 格式化为本地时间 <c>yyyy-MM-dd HH:mm</c>，
+    /// 去掉冗余的“发布时间:”前缀；若同版本存在多显卡构建标签则以 <c>·</c> 附在后面。
+    /// </summary>
+    private static string FormatVersionMeta(RepositoryVersion version, string locale)
+    {
+        string timeText = string.Empty;
+        if (!string.IsNullOrWhiteSpace(version.BuiltAt)
+            && DateTimeOffset.TryParse(version.BuiltAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var stamp))
+        {
+            timeText = stamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        var extraLabels = new List<string>();
+        foreach (var build in version.Builds)
+        {
+            string label = build.Label(locale).Trim();
+            if (label.Length == 0)
+                continue;
+            // 仓库目录里大量单构建的 label 是 "发布时间: 2026.12.12 18:09" 这类纯时间戳，
+            // 已有 builtAt 时直接跳过，避免重复；缺少 builtAt 时去掉前缀当作时间。
+            if (label.StartsWith("发布时间", StringComparison.OrdinalIgnoreCase)
+                || label.StartsWith("發佈時間", StringComparison.OrdinalIgnoreCase)
+                || label.StartsWith("Published", StringComparison.OrdinalIgnoreCase)
+                || label.StartsWith("公開日時", StringComparison.OrdinalIgnoreCase))
+            {
+                if (timeText.Length == 0)
+                {
+                    int colon = label.IndexOfAny([':', '：']);
+                    timeText = colon >= 0 ? label[(colon + 1)..].Trim() : label;
+                }
+                continue;
+            }
+            if (!extraLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
+                extraLabels.Add(label);
+        }
+
+        if (timeText.Length == 0)
+            timeText = version.BuiltAt;
+
+        if (extraLabels.Count == 0)
+            return timeText;
+        string joined = string.Join(" · ", extraLabels);
+        return timeText.Length > 0 ? $"{timeText} · {joined}" : joined;
+    }
+
+    private void Card_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: LauncherRepositoryPickerItem item })
+            item.IsHovered = true;
+    }
+
+    private void Card_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: LauncherRepositoryPickerItem item })
+            item.IsHovered = false;
+    }
+
+    private void NotesBox_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        // 点击已展开的更新日志正文时拦住冒泡，避免 ListViewItem 误把点击当成"选定此版本并关面板"。
+        args.Handled = true;
     }
 
     private bool _iconPrefetching;
@@ -881,7 +1491,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         item.Repo.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         item.Version.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-        item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase);
+        item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        item.NotesText.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     private static bool Same(string left, string right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
@@ -918,6 +1529,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             return;
 
         _level = level;
+        _expandedNotesKeys.Clear();
         ApplyLevelChrome();
         Rebuild();
         FocusList();
@@ -949,6 +1561,12 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         AutomationProperties.SetName(BackButton, back);
     }
 
+    private static KeySpline CreateFluentSpline() => new()
+    {
+        ControlPoint1 = new Windows.Foundation.Point(0.1, 0.9),
+        ControlPoint2 = new Windows.Foundation.Point(0.2, 1.0),
+    };
+
     private void AnimateLevel(bool forward)
     {
         _levelStoryboard?.Stop();
@@ -961,31 +1579,33 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             return;
         }
 
+        double fromX = forward ? LevelSlideDistance : -LevelSlideDistance;
         LevelHost.Opacity = 0;
-        LevelMotion.X = forward ? LevelSlideDistance : -LevelSlideDistance;
+        LevelMotion.X = fromX;
 
-        var duration = TimeSpan.FromMilliseconds(220);
-        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(260);
         var storyboard = new Storyboard();
 
-        var fade = new DoubleAnimation
+        var fade = new DoubleAnimationUsingKeyFrames();
+        fade.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = 0 });
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame
         {
-            From = 0,
-            To = 1,
-            Duration = duration,
-            EasingFunction = easing,
-        };
+            KeyTime = TimeSpan.FromMilliseconds(210),
+            Value = 1,
+            KeySpline = CreateFluentSpline(),
+        });
         Storyboard.SetTarget(fade, LevelHost);
         Storyboard.SetTargetProperty(fade, "Opacity");
         storyboard.Children.Add(fade);
 
-        var slide = new DoubleAnimation
+        var slide = new DoubleAnimationUsingKeyFrames();
+        slide.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = fromX });
+        slide.KeyFrames.Add(new SplineDoubleKeyFrame
         {
-            From = LevelMotion.X,
-            To = 0,
-            Duration = duration,
-            EasingFunction = easing,
-        };
+            KeyTime = duration,
+            Value = 0,
+            KeySpline = CreateFluentSpline(),
+        });
         Storyboard.SetTarget(slide, LevelMotion);
         Storyboard.SetTargetProperty(slide, "X");
         storyboard.Children.Add(slide);
@@ -1138,7 +1758,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         object? focused = FocusManager.GetFocusedElement(XamlRoot);
         bool inSearchBox = ReferenceEquals(focused, SearchBox);
-        bool inList = focused is ListViewItem;
+        bool onListRow = focused is ListViewItem;
+        bool inList = onListRow || IsDescendantOf(focused, List);
         // 底栏的两个按钮（刷新 / 自定义仓库）：面板是一层独立焦点域，方向键不能把他们带出去。
         bool inFooter = ReferenceEquals(focused, RefreshButton) || ReferenceEquals(focused, CustomRepositoryButton);
 
@@ -1210,7 +1831,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                     args.Handled = true;
                     return;
                 }
-                if (!inList || _level != Level.Repositories)
+                if (!onListRow || _level != Level.Repositories)
                     return;
                 args.Handled = true;
                 if (CurrentItem() is { } item)
@@ -1220,13 +1841,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     }
 
     /// <summary>焦点是否在面板里（外壳用它判断 Esc 该不该关面板）。</summary>
-    internal bool IsFocusWithin(object? focused)
+    internal bool IsFocusWithin(object? focused) => IsDescendantOf(focused, this);
+
+    private static bool IsDescendantOf(object? focused, DependencyObject ancestor)
     {
         if (focused is not DependencyObject node)
             return false;
         while (node is not null)
         {
-            if (ReferenceEquals(node, this))
+            if (ReferenceEquals(node, ancestor))
                 return true;
             node = VisualTreeHelper.GetParent(node);
         }
@@ -1243,6 +1866,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             return;
         }
         RequestBack();
+    }
+
+    private void List_SelectionChanged(object sender, SelectionChangedEventArgs args) => SyncSelectedItemState();
+
+    private void SyncSelectedItemState()
+    {
+        var selected = List.SelectedItem as LauncherRepositoryPickerItem;
+        foreach (var item in _items)
+            item.IsSelected = ReferenceEquals(item, selected);
     }
 
     /// <summary>Enter / Space / 单击都走这里：仓库页往下钻，构建日期页提交选择。</summary>
@@ -1302,8 +1934,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     {
         if (_items.Count == 0)
             return;
-        if (List.SelectedIndex < 0)
-            List.SelectedIndex = 0;
+        if (List.SelectedItem is not LauncherRepositoryPickerItem)
+            List.SelectedItem = _items[0];
         DeferFocus(List, FocusState.Programmatic);
     }
 
@@ -1316,7 +1948,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (_items.Count == 0)
             return;
 
-        int current = Math.Max(0, List.SelectedIndex);
+        int current = List.SelectedItem is LauncherRepositoryPickerItem selected
+            ? Math.Max(0, _items.IndexOf(selected))
+            : 0;
         int page = Math.Clamp(VisibleRowCount(), 3, 30);
         int target = key switch
         {
@@ -1329,18 +1963,20 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (target == current && key is Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown)
             return;
 
-        List.SelectedIndex = target;
-        if (List.ContainerFromIndex(target) is not null)
-            List.ScrollIntoView(_items[target], ScrollIntoViewAlignment.Leading);
+        var targetItem = _items[target];
+        List.SelectedItem = targetItem;
+        List.ScrollIntoView(targetItem, ScrollIntoViewAlignment.Leading);
         DeferFocus(List, FocusState.Keyboard);
     }
 
-    internal void SetDockAnchor(double width, double rightMargin)
+    internal void SetDockAnchor(double width, double rightMargin, double bottomGap = 0)
     {
         if (width > 0)
             _anchorWidth = width;
         if (rightMargin >= 0)
             _anchorRightMargin = rightMargin;
+        if (bottomGap > 0)
+            _anchorBottomGap = bottomGap;
         FitSheetToWindow();
     }
 
@@ -1358,21 +1994,178 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (height <= 0)
             return;
 
-        // 底部原来固定留 88（给启动按钮让位）；窗口不够高时按比例缩，最少留 12。
-        double bottomGap = Math.Clamp(height * 0.18, 12, 88);
-        double maxHeight = Math.Max(180, height - bottomGap - 12);
+        // 优先使用外壳实测的底部按钮区上缘距离，彻底杜绝浮窗压住主窗口底部启动按钮。
+        double bottomGap = _anchorBottomGap > 0
+            ? Math.Min(_anchorBottomGap, Math.Max(12, height - 188))
+            : Math.Clamp(height * 0.18, 12, 100);
+        double maxHeight = Math.Max(180, height - bottomGap - 4);
         Sheet.MaxHeight = maxHeight;
+        if (!double.IsNaN(Sheet.Height) && Sheet.Height > maxHeight)
+            Sheet.Height = maxHeight;
 
         double width = ActualWidth > 0
             ? ActualWidth
             : (Parent as FrameworkElement)?.ActualWidth is > 0 and double parentWidth
                 ? parentWidth
                 : XamlRoot?.Size.Width ?? 0;
-        double targetWidth = _anchorWidth > 0 ? _anchorWidth : 384;
+        double targetWidth = Math.Max(_anchorWidth > 0 ? _anchorWidth : MinPreferredSheetWidth, MinPreferredSheetWidth);
         if (width > 0)
             targetWidth = Math.Min(targetWidth, Math.Max(220, width - _anchorRightMargin - 12));
         Sheet.Width = targetWidth;
-        Sheet.Margin = new Thickness(0, 12, _anchorRightMargin, bottomGap);
+        Sheet.Margin = new Thickness(0, 4, _anchorRightMargin, bottomGap);
+
+        if (Visibility == Visibility.Visible && !_closing)
+            ScheduleSheetHeightSync(animate: false);
+    }
+
+    /// <summary>
+    /// 按当前列表内容量异步测量浮窗理想高度，并用 Fluent 2 贝塞尔曲线平滑缩放。
+    /// 合并同一帧内多次 Rebuild/展开请求，避免抖动。
+    /// </summary>
+    private void ScheduleSheetHeightSync(bool animate, double pendingDelta = 0)
+    {
+        if (Visibility != Visibility.Visible || _closing)
+            return;
+        if (Math.Abs(pendingDelta) >= 1)
+        {
+            ++_heightSyncGeneration;
+            double targetNow = MeasureDesiredSheetHeight(pendingDelta);
+            AnimateSheetHeight(targetNow, animate);
+            return;
+        }
+        int generation = ++_heightSyncGeneration;
+        if (_heightSyncQueued)
+            return;
+        _heightSyncQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _heightSyncQueued = false;
+            if (Visibility != Visibility.Visible || _closing)
+                return;
+            if (generation != _heightSyncGeneration)
+            {
+                ScheduleSheetHeightSync(animate);
+                return;
+            }
+            double targetHeight = MeasureDesiredSheetHeight(0);
+            AnimateSheetHeight(targetHeight, animate);
+        });
+    }
+
+    private double MeasureDesiredSheetHeight(double pendingDelta)
+    {
+        if (Math.Abs(pendingDelta) < 1)
+        {
+            try
+            {
+                SheetContentGrid.UpdateLayout();
+            }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+            {
+            }
+        }
+
+        double maxHeight = Sheet.MaxHeight > 180 ? Sheet.MaxHeight : 520;
+        double chromeHeight = 2 + 16; // Sheet 上下边框 2px + SheetContentGrid 上下内边距 16px
+        if (BackButton.Visibility == Visibility.Visible)
+            chromeHeight += BackButton.ActualHeight > 0 ? BackButton.ActualHeight + 5 : 27;
+        chromeHeight += FilterBar.ActualHeight > 0 ? FilterBar.ActualHeight + 6 : 36;
+        chromeHeight += FooterBar.ActualHeight > 0 ? FooterBar.ActualHeight + 5 : 40;
+
+        double contentHeight;
+        if (_items.Count == 0)
+        {
+            contentHeight = Math.Max(84, EmptyText.ActualHeight + 44);
+        }
+        else
+        {
+            var scroller = FindScroller(List);
+            // ScrollViewer.ExtentHeight 在内容少于视口时会被拉伸成 ViewportHeight，导致短列表无法收缩；
+            // 仅在真正有溢出（ScrollableHeight > 1）时用 ExtentHeight，否则直接汇总已实例化子项的真实总高度。
+            if (scroller is not null && scroller.ScrollableHeight > 1 && scroller.ExtentHeight > 4)
+            {
+                contentHeight = scroller.ExtentHeight + 6;
+            }
+            else if (MeasureRealizedItemsHeight() is > 4 and double realized)
+            {
+                contentHeight = realized + List.Padding.Top + List.Padding.Bottom + 4;
+            }
+            else
+            {
+                contentHeight = _level == Level.Versions
+                    ? _items.Count * 62 + 8
+                    : _items.Count * 66 + (_isGroupedView ? 48 : 8);
+            }
+            contentHeight = Math.Max(48, contentHeight + pendingDelta);
+        }
+
+        return Math.Clamp(Math.Ceiling(chromeHeight + contentHeight), 156, maxHeight);
+    }
+
+    private double MeasureRealizedItemsHeight()
+    {
+        if (List.ItemsPanelRoot is not Panel panel || panel.Children.Count == 0)
+            return 0;
+
+        double total = 0;
+        foreach (UIElement child in panel.Children)
+        {
+            if (child is not FrameworkElement element || element.Visibility != Visibility.Visible)
+                continue;
+            double itemHeight = element.ActualHeight > 0 ? element.ActualHeight : element.DesiredSize.Height;
+            total += itemHeight + element.Margin.Top + element.Margin.Bottom;
+        }
+        return total;
+    }
+
+    private void AnimateSheetHeight(double targetHeight, bool animate)
+    {
+        double currentHeight = Sheet.ActualHeight > 0
+            ? Sheet.ActualHeight
+            : double.IsNaN(Sheet.Height) ? targetHeight : Sheet.Height;
+
+        StopSheetHeightAnimation();
+        Sheet.Height = currentHeight;
+
+        if (!animate || ReduceMotion || Visibility != Visibility.Visible || _closing
+            || currentHeight <= 0 || Math.Abs(currentHeight - targetHeight) < 2)
+        {
+            Sheet.Height = targetHeight;
+            return;
+        }
+
+        int generation = _heightSyncGeneration;
+        var storyboard = new Storyboard();
+        var anim = new DoubleAnimationUsingKeyFrames
+        {
+            EnableDependentAnimation = true,
+        };
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = currentHeight });
+        anim.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = TimeSpan.FromMilliseconds(260),
+            Value = targetHeight,
+            KeySpline = CreateFluentSpline(),
+        });
+        Storyboard.SetTarget(anim, Sheet);
+        Storyboard.SetTargetProperty(anim, "Height");
+        storyboard.Children.Add(anim);
+
+        storyboard.Completed += (_, _) =>
+        {
+            if (generation != _heightSyncGeneration)
+                return;
+            StopSheetHeightAnimation();
+            Sheet.Height = targetHeight;
+        };
+        _sheetHeightStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    private void StopSheetHeightAnimation()
+    {
+        _sheetHeightStoryboard?.Stop();
+        _sheetHeightStoryboard = null;
     }
 
     /// <summary>
@@ -1413,7 +2206,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         try
         {
             double viewport = List.ActualHeight > 0 ? List.ActualHeight : 322;
-            if (List.ContainerFromIndex(0) is FrameworkElement first && first.ActualHeight > 1)
+            if (_items.Count > 0 && List.ContainerFromItem(_items[0]) is FrameworkElement first && first.ActualHeight > 1)
                 return (int)Math.Floor(viewport / first.ActualHeight);
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException)
@@ -1452,16 +2245,82 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (args.InRecycleQueue)
             return;
 
-        // 列表容器是 ListView 动态生成的，主树遍历抓不到它，所以在这里按「设计原值 + 当前档位」落值：
-        // 选中/聚焦时的高亮走 ContentPresenter 的 TemplateBinding，写在容器上就够。
-        // 直接赋 RowCorner 会把 Win10 的 0 当成设计值记下来，切回 Win11 就再也回不去圆角。
-        LauncherCornerStyle.Apply(args.ItemContainer, Control.CornerRadiusProperty,
-            new CornerRadius(RowDesignCornerRadius));
+        // 列表容器和它里面的 ListViewItemPresenter 都是 ListView 动态生成的，主树遍历抓不到，
+        // 必须两边同时按设计值登记圆角，选中底纹与焦点框才会跟着变成 8px 圆角（Win10 直角档归零）。
+        ApplyRowContainerCorners(args.ItemContainer);
         if (args.Item is LauncherRepositoryPickerItem item)
         {
             AutomationProperties.SetAutomationId(args.ItemContainer, item.AutomationId);
             AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
+            SyncRecycledExpandVisuals(args.ItemContainer, item);
         }
+    }
+
+    /// <summary>
+    /// 列表容器复用时清理上一条残留的展开动画高度/透明度/箭头角度，确保新绑定的条目状态干净。
+    /// </summary>
+    private void SyncRecycledExpandVisuals(SelectorItem container, LauncherRepositoryPickerItem item)
+    {
+        if (FindDescendantByName<Grid>(container, "SummaryHost") is { } summaryHost)
+        {
+            StopAttachedStoryboard(_expandStoryboards, summaryHost);
+            summaryHost.Height = double.NaN;
+        }
+        if (FindDescendantByName<FontIcon>(container, "SummaryChevron") is { } summaryChevron)
+        {
+            StopAttachedStoryboard(_chevronStoryboards, summaryChevron);
+            if (summaryChevron.RenderTransform is RotateTransform r)
+                r.Angle = item.SummaryChevronAngle;
+        }
+        if (FindDescendantByName<Border>(container, "NotesHost") is { } notesHost)
+        {
+            StopAttachedStoryboard(_expandStoryboards, notesHost);
+            notesHost.Height = double.NaN;
+            notesHost.Opacity = 1;
+            if (notesHost.RenderTransform is TranslateTransform t)
+                t.Y = 0;
+            notesHost.Visibility = item.NotesExpandedVisibility;
+        }
+        if (FindDescendantByName<FontIcon>(container, "NotesChevron") is { } notesChevron)
+        {
+            StopAttachedStoryboard(_chevronStoryboards, notesChevron);
+            if (notesChevron.RenderTransform is RotateTransform r)
+                r.Angle = item.NotesChevronAngle;
+        }
+    }
+
+    private static void ApplyRowContainerCorners(SelectorItem container)
+    {
+        var design = new CornerRadius(RowDesignCornerRadius);
+        LauncherCornerStyle.Apply(container, Control.CornerRadiusProperty, design);
+        if (!ApplyPresenterCorners(container, design))
+        {
+            RoutedEventHandler? onLoaded = null;
+            onLoaded = (s, _) =>
+            {
+                if (s is SelectorItem loaded)
+                {
+                    loaded.Loaded -= onLoaded;
+                    ApplyPresenterCorners(loaded, design);
+                }
+            };
+            container.Loaded += onLoaded;
+        }
+    }
+
+    private static bool ApplyPresenterCorners(SelectorItem container, CornerRadius design)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(container);
+        bool found = false;
+        for (int index = 0; index < count; index++)
+        {
+            if (VisualTreeHelper.GetChild(container, index) is ListViewItemPresenter presenter)
+            {
+                LauncherCornerStyle.Apply(presenter, ContentPresenter.CornerRadiusProperty, design);
+                found = true;
+            }
+        }
+        return found;
     }
 
     // ---------------------------------------------------------------- 显卡分类
@@ -1648,6 +2507,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (opening)
             return;
 
+        StopSheetHeightAnimation();
+        Sheet.Height = double.NaN;
         Visibility = Visibility.Collapsed;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
         _closing = false;

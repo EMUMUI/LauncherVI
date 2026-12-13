@@ -3434,6 +3434,63 @@ Check(LauncherLaunchMerge.DescribePrecedence().StartsWith("端口配置档"),
     }
 }
 
+// ---- 版本更新日志 notes 解析（数组 / 多行字符串 / 四语对象 / 缺省容错） ----
+{
+    const string NotesSha = "59ec4f75bcd2c1dd2988b60b935fb902dc4fbc608e2739e91c335b403ef76f9b";
+    string notesJson = $$"""
+        [
+          {
+            "repo": "owner/notes-demo",
+            "gpuVendor": "Nvidia",
+            "versions": [
+              {
+                "name": "v-array",
+                "builtAt": "2026-12-12T10:00:00Z",
+                "notes": ["第一条更新", "  第二条更新  ", "", "第三条\n第四条"],
+                "builds": [ { "id": "u", "executable": { "assetId": "a1", "fileName": "a.exe", "sizeBytes": 10, "sha256": "{{NotesSha}}" } } ]
+              },
+              {
+                "name": "v-localized",
+                "builtAt": "2026-12-12T09:00:00Z",
+                "notes": {
+                  "zh-CN": ["中文条目一", "中文条目二"],
+                  "en": ["English note 1"]
+                },
+                "builds": [ { "id": "u", "executable": { "assetId": "a2", "fileName": "a.exe", "sizeBytes": 10, "sha256": "{{NotesSha}}" } } ]
+              },
+              {
+                "name": "v-string",
+                "builtAt": "2026-12-12T08:00:00Z",
+                "notes": "单段第一行\r\n单段第二行",
+                "builds": [ { "id": "u", "executable": { "assetId": "a3", "fileName": "a.exe", "sizeBytes": 10, "sha256": "{{NotesSha}}" } } ]
+              },
+              {
+                "name": "v-empty",
+                "builtAt": "2026-12-12T07:00:00Z",
+                "builds": [ { "id": "u", "executable": { "assetId": "a4", "fileName": "a.exe", "sizeBytes": 10, "sha256": "{{NotesSha}}" } } ]
+              }
+            ]
+          }
+        ]
+        """;
+    var parsedNotes = RepositoryCatalog.Parse(notesJson);
+    var notesRepo = parsedNotes.Find("owner/notes-demo");
+    Check(notesRepo is { Versions.Count: 4 }, "含 notes 的 4 个版本全部解析成功");
+    var vArray = notesRepo!.Versions.Single(v => v.Name == "v-array");
+    Check(vArray.NotesFor("zh-CN").SequenceEqual(["第一条更新", "第二条更新", "第三条", "第四条"]),
+        "notes 字符串数组按行展开并跳过空白项");
+    var vLoc = notesRepo.Versions.Single(v => v.Name == "v-localized");
+    Check(vLoc.NotesFor("en").SequenceEqual(["English note 1"])
+          && vLoc.NotesFor("zh-CN").SequenceEqual(["中文条目一", "中文条目二"])
+          && vLoc.NotesFor("ja").SequenceEqual(["中文条目一", "中文条目二"]),
+        "notes 四语对象按语言取值并在缺译时回退 zh-CN");
+    var vStr = notesRepo.Versions.Single(v => v.Name == "v-string");
+    Check(vStr.NotesFor("zh-CN").SequenceEqual(["单段第一行", "单段第二行"]),
+        "notes 单段多行字符串按换行拆条");
+    var vEmpty = notesRepo.Versions.Single(v => v.Name == "v-empty");
+    Check(vEmpty.NotesFor("zh-CN").Count == 0, "缺省 notes 时返回空列表而不报错");
+}
+
 Console.WriteLine($"PASS: {passed} repository build checks");
 if (failures > 0)
 {

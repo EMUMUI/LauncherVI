@@ -75,6 +75,37 @@ internal sealed class RepositoryVersion
     internal bool Retired { get; set; }
 
     internal string BuiltAt { get; init; } = string.Empty;
+
+    /// <summary>版本更新日志/构建说明（来自 <c>repos.json</c> 的 <c>notes</c> 数组或文本）。</summary>
+    internal IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>可选的多语言版本更新日志（<c>notes</c> 为四语对象时填充，缺省为空）。</summary>
+    internal IReadOnlyDictionary<string, IReadOnlyList<string>> LocalizedNotes { get; init; } =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>按界面语言取该版本的更新日志，缺译时按 zh-CN → en → ja → zh-TW 回退到通用 <see cref="Notes"/>。</summary>
+    internal IReadOnlyList<string> NotesFor(string locale)
+    {
+        if (LocalizedNotes.Count > 0)
+        {
+            foreach (string key in new[] { locale, "zh-CN", "zh-Hant", "zh-TW", "en", "ja" })
+            {
+                if (!string.IsNullOrWhiteSpace(key)
+                    && LocalizedNotes.TryGetValue(key, out var list)
+                    && list.Count > 0)
+                {
+                    return list;
+                }
+            }
+            foreach (var list in LocalizedNotes.Values)
+            {
+                if (list.Count > 0)
+                    return list;
+            }
+        }
+        return Notes;
+    }
+
     /// <summary>version.json 声明的可调设置（分辨率、超分、缓存目录…）。</summary>
     internal IReadOnlyList<RepositorySetting> Settings { get; init; } = [];
 
@@ -384,11 +415,14 @@ internal sealed class RepositoryCatalog
                     var builds = ParseBuilds(versionObject);
                     if (builds.Count == 0)
                         continue;
+                    var (notes, localizedNotes) = ParseNotes(versionObject["notes"]);
                     versions.Add(new RepositoryVersion
                     {
                         Name = Text(versionObject["name"]),
-                Label = Text(versionObject["label"]),
+                        Label = Text(versionObject["label"]),
                         BuiltAt = Text(versionObject["builtAt"]),
+                        Notes = notes,
+                        LocalizedNotes = localizedNotes,
                         Builds = builds,
                         // version.json 契约：设置表、启动、着色器缓存、入口点。
                         // 缺字段一律当"不支持"，坏条目不影响其它版本。
@@ -738,6 +772,65 @@ internal sealed class RepositoryCatalog
         if (node is not JsonArray array)
             return [];
         return array.Select(item => Text(item)).Where(value => value.Length > 0).ToArray();
+    }
+
+    /// <summary>
+    /// 容错解析版本的 <c>notes</c> 更新日志：
+    /// 既支持当前目录里的字符串数组，也兼容单段多行文本以及未来的四语对象（<c>{ "zh-CN": [...] }</c>）。
+    /// </summary>
+    private static (IReadOnlyList<string> Notes, IReadOnlyDictionary<string, IReadOnlyList<string>> Localized) ParseNotes(
+        JsonNode? node)
+    {
+        var emptyMap = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        if (node is null)
+            return ([], emptyMap);
+
+        if (node is JsonArray array)
+            return (NormalizeNoteLines(array.Select(Text)), emptyMap);
+
+        if (node is JsonValue)
+            return (NormalizeNoteLines([Text(node)]), emptyMap);
+
+        if (node is JsonObject obj)
+        {
+            var localized = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach ((string key, JsonNode? value) in obj)
+            {
+                if (string.IsNullOrWhiteSpace(key) || value is null)
+                    continue;
+                IReadOnlyList<string> entries = value switch
+                {
+                    JsonArray arr => NormalizeNoteLines(arr.Select(Text)),
+                    JsonValue => NormalizeNoteLines([Text(value)]),
+                    _ => [],
+                };
+                if (entries.Count > 0)
+                    localized[key] = entries;
+            }
+            IReadOnlyList<string> fallback = localized.TryGetValue("zh-CN", out var zh)
+                ? zh
+                : localized.Values.FirstOrDefault() ?? [];
+            return (fallback, localized);
+        }
+
+        return ([], emptyMap);
+    }
+
+    private static IReadOnlyList<string> NormalizeNoteLines(IEnumerable<string> raw)
+    {
+        var lines = new List<string>();
+        foreach (string item in raw)
+        {
+            if (string.IsNullOrWhiteSpace(item))
+                continue;
+            foreach (string part in item.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = part.Trim();
+                if (trimmed.Length > 0)
+                    lines.Add(trimmed);
+            }
+        }
+        return lines;
     }
 
     private static IReadOnlyDictionary<string, string> LocaleMap(JsonNode? node)
