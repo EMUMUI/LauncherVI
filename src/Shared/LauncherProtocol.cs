@@ -108,6 +108,7 @@ internal static partial class LauncherProtocol
         ["console"] = "diagnostics",
         ["account"] = "settings/account",
         ["updates"] = "settings/updates",
+        ["ai"] = "settings/ai",
         ["about"] = "settings/about",
         ["settings"] = "settings",
         ["settings/general"] = "settings/general",
@@ -127,6 +128,7 @@ internal static partial class LauncherProtocol
         ["settings/updates"] = "settings/updates",
         ["settings/workshop"] = "settings/workshop",
         ["settings/plugins"] = "settings/plugins",
+        ["settings/ai"] = "settings/ai",
         ["settings/about"] = "settings/about",
     };
 

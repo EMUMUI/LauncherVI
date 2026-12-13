@@ -164,25 +164,26 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.OpenWorkshopRequested += (_, _) => OpenWorkshopCategoryFiltered("mod");
         ModsControl.OpenRepositoryPickerRequested += repo => WorkshopRepositoryPickerRequested?.Invoke(repo);
         ModsControl.ModsChanged += (_, _) => WorkshopControl.RefreshLocalStateIfLoaded();
+        AiIntegrationControl.AccountLoginRequested += (_, _) => SelectAccountCategory();
         // Order mirrors the visual order in SettingsPane.xaml, grouped as
         // basics / game / look, and matches LauncherAppearanceSettings.SettingsRailPageOrder
         // so the Up/Down and Tab order never disagrees with what the user sees.
-        // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
+        // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「AI 接入」紧贴「关于」上方。
         _categories = [GeneralButton, AccountButton, PersonalizationButton, WidgetsButton, ConnectionButton,
             GameDirectoryButton, LaunchParamsButton, SavesButton, RepositoryButton, PrecompileButton, ModsButton, UpdatesButton,
-            WorkshopButton, PluginsButton, AboutButton];
+            WorkshopButton, PluginsButton, AiIntegrationButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, WidgetsMarker, ConnectionMarker,
             GameDirectoryMarker, LaunchParamsMarker, SavesMarker, RepositoryMarker, PrecompileMarker, ModsMarker, UpdatesMarker,
-            WorkshopMarker, PluginsMarker, AboutMarker];
+            WorkshopMarker, PluginsMarker, AiIntegrationMarker, AboutMarker];
         _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, WidgetsIcon, ConnectionIcon,
             GameDirectoryIcon, LaunchParamsIcon, SavesIcon, RepositoryIcon, PrecompileIcon, ModsIcon, UpdatesIcon,
-            WorkshopIcon, PluginsIcon, AboutIcon];
+            WorkshopIcon, PluginsIcon, AiIntegrationIcon, AboutIcon];
         _categoryTexts = [GeneralText, AccountText, PersonalizationText, WidgetsText, ConnectionText,
             GameDirectoryText, LaunchParamsText, SavesText, RepositoryText, PrecompileText, ModsText, UpdatesText,
-            WorkshopText, PluginsText, AboutText];
+            WorkshopText, PluginsText, AiIntegrationText, AboutText];
         _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, WidgetsChevron, ConnectionChevron,
             GameDirectoryChevron, LaunchParamsChevron, SavesChevron, RepositoryChevron, PrecompileChevron, ModsChevron, UpdatesChevron,
-            WorkshopChevron, PluginsChevron, AboutChevron];
+            WorkshopChevron, PluginsChevron, AiIntegrationChevron, AboutChevron];
         _markerInitialized = new bool[_categories.Length];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
@@ -432,6 +433,7 @@ public sealed partial class SettingsPane : UserControl
         UpdateControl.ApplyLocalization(text);
         WorkshopControl.ApplyLocalization(text);
         PluginsControl.ApplyLocalization(text);
+        AiIntegrationControl.ApplyLocalization(text);
         ThemePackOpenWorkshopButton.Content = text.Get("themePackOpenWorkshop");
         AutomationProperties.SetName(ThemePackOpenWorkshopButton, ThemePackOpenWorkshopButton.Content?.ToString() ?? string.Empty);
         // 主题包状态栏的占位文案可能在本地化之前就写进 UI，这里补翻一次（否则会露出 key）。
@@ -462,6 +464,10 @@ public sealed partial class SettingsPane : UserControl
         PluginsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        AiIntegrationControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"],
+            (Brush)Resources["OnAccentSoftBrush"], (Brush)Resources["SurfaceBrush"]);
         WorkshopControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
@@ -1166,6 +1172,7 @@ public sealed partial class SettingsPane : UserControl
         LaunchParamsControl.ApplyCornerRadius(control);
         ModsControl.ApplyCornerRadius(control);
         WorkshopControl.ApplyCornerRadius(control);
+        AiIntegrationControl.ApplyCornerRadius(control);
         LauncherCornerStyle.Sweep(AboutPeopleHost, rounded);
         _focusFrost.SyncAllCornerRadii();
 
@@ -1353,6 +1360,7 @@ public sealed partial class SettingsPane : UserControl
                 : index == Array.IndexOf(_categories, LaunchParamsButton) ? LaunchParamsControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, WorkshopButton) ? WorkshopControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, PluginsButton) ? PluginsControl.FocusStops().FirstOrDefault() ?? BackButton
+                : index == Array.IndexOf(_categories, AiIntegrationButton) ? AiIntegrationControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, AboutButton) ? AboutFocusStops().FirstOrDefault() ?? BackButton
                 : BackButton;
 
@@ -1633,6 +1641,7 @@ public sealed partial class SettingsPane : UserControl
         bool updates = Is(UpdatesButton);
         bool workshop = Is(WorkshopButton);
         bool plugins = Is(PluginsButton);
+        bool aiIntegration = Is(AiIntegrationButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
@@ -1657,6 +1666,9 @@ public sealed partial class SettingsPane : UserControl
         if (workshop)
             WorkshopControl.OnOpened();
         PluginsControl.Visibility = plugins ? Visibility.Visible : Visibility.Collapsed;
+        AiIntegrationControl.Visibility = aiIntegration ? Visibility.Visible : Visibility.Collapsed;
+        if (aiIntegration)
+            AiIntegrationControl.Refresh();
     }
 
     private void UpdateCategoryContent(bool suppressChildEntrance = false)
@@ -2078,6 +2090,7 @@ public sealed partial class SettingsPane : UserControl
         bool modsPage = _selectedIndex == Array.IndexOf(_categories, ModsButton);
         bool workshopPage = _selectedIndex == Array.IndexOf(_categories, WorkshopButton);
         bool pluginsPage = _selectedIndex == Array.IndexOf(_categories, PluginsButton);
+        bool aiIntegrationPage = _selectedIndex == Array.IndexOf(_categories, AiIntegrationButton);
         bool aboutPage = _selectedIndex == Array.IndexOf(_categories, AboutButton);
         if (repositoryPage && RepositorySettingsControl.IsMenuOpen)
             return; // The native popup owns arrows, Tab and Escape while open.
@@ -2090,6 +2103,7 @@ public sealed partial class SettingsPane : UserControl
             : modsPage ? ModsControl.FocusStops()
             : workshopPage ? WorkshopControl.FocusStops()
             : pluginsPage ? PluginsControl.FocusStops()
+            : aiIntegrationPage ? AiIntegrationControl.FocusStops()
             : aboutPage ? AboutFocusStops() : Array.Empty<Control>();
         var previewField = FindSettingsFocusStop(focused, previewStops);
         if (openCombo is not null)

@@ -361,7 +361,7 @@
                     </Grid>
                 </StackPanel>
 
-                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="384" Width="384"
+                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="444"
                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       ColumnSpacing="8" RowSpacing="8" XYFocusKeyboardNavigation="Enabled">
                     <Grid.RowDefinitions>
@@ -369,18 +369,32 @@
                         <RowDefinition Height="74" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="60" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="264" />
                         <ColumnDefinition Width="44" />
                     </Grid.ColumnDefinitions>
 
-                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="1" Grid.ColumnSpan="2"
+                    <local:LauncherRepositoryPicker x:Name="RepositoryPicker" Grid.Column="2" Grid.ColumnSpan="2"
                                                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                                     RenderTransformOrigin="0.5,0.5">
                         <local:LauncherRepositoryPicker.RenderTransform><ScaleTransform /></local:LauncherRepositoryPicker.RenderTransform>
                     </local:LauncherRepositoryPicker>
 
-                    <Button x:Name="SettingsButton" Grid.Row="1" Width="48" Height="48" Padding="0" Background="Transparent"
+                    <!-- Option A: Built-in AI Assistant quick entry button directly to the LEFT of Settings gear -->
+                    <Button x:Name="AiAssistantButton" Grid.Row="1" Grid.Column="0" Width="48" Height="48" Padding="0" Background="Transparent"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
+                            Template="{StaticResource RailButtonTemplate}"
+                            FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
+                            AutomationProperties.AutomationId="AiAssistantButton" RenderTransformOrigin="0.5,0.5"
+                            Click="AiAssistantButton_Click" ToolTipService.ToolTip="AI 助手">
+                        <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
+                        <FontIcon x:Name="AiAssistantIcon" Glyph="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" />
+                    </Button>
+
+                    <Button x:Name="SettingsButton" Grid.Row="1" Grid.Column="1" Width="48" Height="48" Padding="0" Background="Transparent"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             BorderThickness="0" Foreground="{StaticResource MutedBrush}" CornerRadius="7"
@@ -397,7 +411,7 @@
 
                     <!-- 画面参数入口：取代原来的「更多」按钮。箭头朝左指向启动按钮，
                          点击从右侧滑出画面参数调节面板；运行中任务列表已并入运行日志页。 -->
-                    <Button x:Name="ParamsButton" Grid.Row="1" Grid.Column="2" Padding="0"
+                    <Button x:Name="ParamsButton" Grid.Row="1" Grid.Column="3" Padding="0"
                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
@@ -411,7 +425,7 @@
                         <FontIcon Glyph="&#xE76B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />
                     </Button>
 
-                    <Grid x:Name="LaunchActionHost" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <Grid x:Name="LaunchActionHost" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -474,6 +488,8 @@
               <local:LauncherRepositoryPickerPanel x:Name="RepositoryPickerPanel" Canvas.ZIndex="8" />
               <!-- 画面参数浮层贴在启动按钮一侧，层级高于主页但低于设置/日志。 -->
               <local:LaunchParamsFlyoutPane x:Name="ParamsFlyout" Canvas.ZIndex="7" />
+              <!-- 右侧 WinUI 3 亚克力 AI 助手抽屉（保留左侧问候语/头像/PortWatch 可见）。 -->
+              <local:AiChatDrawerPane x:Name="AiChatDrawer" Canvas.ZIndex="8" />
               <local:SettingsPane x:Name="PreferencesPane" Canvas.ZIndex="9" />
               <!-- 运行日志改为应用内二级界面（原独立窗口已移除），层级高于设置面板。 -->
               <local:LauncherConsolePane x:Name="ConsolePane" Canvas.ZIndex="9" />

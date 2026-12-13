@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using LauncherVI.Ai;
 using LauncherVI.Engine;
 using LauncherVI.Updates;
 
@@ -224,7 +225,8 @@ internal static class McpToolExecutor
             },
             ["activeRepoLaunchParams"] = SerializeLaunchParams(activeParams),
             ["globalLaunchParams"] = SerializeLaunchParams(settings.Params),
-            ["repoParamsOverrides"] = repoOverrides
+            ["repoParamsOverrides"] = repoOverrides,
+            ["ai"] = LauncherAiSettingsStore.Load().ToSanitizedJson()
         };
 
         return McpToolResult.Ok(result);

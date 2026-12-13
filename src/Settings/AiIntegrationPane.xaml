@@ -1,0 +1,342 @@
+<UserControl x:Class="LauncherVI.AiIntegrationPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="PaneCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneAccentBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneAccentSoftBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneOnAccentSoftBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PaneSurfaceBrush" Color="Transparent" />
+        <Style x:Key="PaneCardStyle" TargetType="Border">
+            <Setter Property="Padding" Value="16,14" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource PaneLineBrush}" />
+            <Setter Property="Background" Value="{StaticResource PaneCardBrush}" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style x:Key="PaneLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource PaneTextBrush}" />
+        </Style>
+        <Style x:Key="PaneHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource PaneMutedBrush}" />
+        </Style>
+        <Style x:Key="PaneSubLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource PaneTextBrush}" />
+        </Style>
+        <Style x:Key="PaneChipButtonStyle" TargetType="Button">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{StaticResource PaneAccentSoftBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource PaneOnAccentSoftBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" AutomationProperties.AutomationId="AiIntegrationScrollViewer"
+                  VerticalScrollBarVisibility="Auto" VerticalScrollMode="Enabled"
+                  HorizontalScrollBarVisibility="Disabled" IsTabStop="False" Padding="0,0,12,8">
+        <StackPanel x:Name="PaneBody" Spacing="12" Margin="2,2,2,12">
+            <StackPanel.RenderTransform><TranslateTransform x:Name="PaneMotion" /></StackPanel.RenderTransform>
+
+            <!-- Card 1: AI Service Mode -->
+            <Border x:Name="ModeCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="ModeCardTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="ModeCardHint" Style="{StaticResource PaneHintStyle}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="18">
+                        <RadioButton x:Name="OfficialModeRadio" GroupName="AiServiceModeGroup"
+                                     Checked="ModeRadio_Checked"
+                                     AutomationProperties.AutomationId="AiModeOfficialRadio" />
+                        <RadioButton x:Name="CustomModeRadio" GroupName="AiServiceModeGroup"
+                                     Checked="ModeRadio_Checked"
+                                     AutomationProperties.AutomationId="AiModeCustomRadio" />
+                    </StackPanel>
+
+                    <Border Height="1" Background="{StaticResource PaneLineBrush}" Opacity="0.6" />
+
+                    <!-- Official AI (哦鲸鲸) Panel -->
+                    <StackPanel x:Name="OfficialPanel" Spacing="10">
+                        <!-- Official Model Row with 🔒 Lock state when logged out OR Unlimited badge for Co-Creator/Owner/Admin -->
+                        <Border x:Name="OfficialModelRow" Padding="12,10" CornerRadius="8"
+                                Background="{StaticResource PaneSurfaceBrush}"
+                                BorderBrush="{StaticResource PaneLineBrush}" BorderThickness="1">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon x:Name="OfficialModelLockIcon" Glyph="&#xE72E;"
+                                          FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"
+                                          Foreground="{StaticResource PaneMutedBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="OfficialModelTitleText" Text="官方模型 · 哦鲸鲸" Style="{StaticResource PaneSubLabelStyle}" />
+                                    <TextBlock x:Name="OfficialModelStatusText" Style="{StaticResource PaneHintStyle}" />
+                                </StackPanel>
+                                <Border x:Name="OfficialModelBadge" Grid.Column="2" Padding="8,3" CornerRadius="5"
+                                        VerticalAlignment="Center" Background="{StaticResource PaneAccentSoftBrush}">
+                                    <TextBlock x:Name="OfficialModelBadgeText" Text="🔒 登录后解锁" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource PaneOnAccentSoftBrush}" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <InfoBar x:Name="OfficialAuthInfoBar" IsOpen="False" IsClosable="False" Severity="Informational">
+                            <InfoBar.ActionButton>
+                                <Button x:Name="GoLoginButton" Click="GoLoginButton_Click"
+                                        AutomationProperties.AutomationId="AiGoLoginButton" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
+
+                        <InfoBar x:Name="OfficialBannedInfoBar" IsOpen="False" IsClosable="False" Severity="Error">
+                            <InfoBar.ActionButton>
+                                <Button x:Name="SwitchToCustomFromBanButton" Click="SwitchToCustom_Click"
+                                        AutomationProperties.AutomationId="AiSwitchToCustomFromBanButton" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
+
+                        <InfoBar x:Name="OfficialStreakInfoBar" IsOpen="False" IsClosable="False" Severity="Warning" />
+
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="OfficialQuotaSummaryText" Style="{StaticResource PaneSubLabelStyle}" />
+                                <TextBlock x:Name="OfficialModelMetaText" Style="{StaticResource PaneHintStyle}" />
+                            </StackPanel>
+                            <Button x:Name="RefreshQuotaButton" Grid.Column="1" MinHeight="32" Padding="10,4"
+                                    VerticalAlignment="Center" Click="RefreshQuotaButton_Click"
+                                    AutomationProperties.AutomationId="AiRefreshQuotaButton" />
+                        </Grid>
+
+                        <ProgressBar x:Name="OfficialQuotaProgress" Minimum="0" Maximum="100" Value="0" Height="6" />
+                        <TextBlock x:Name="OfficialResetText" Style="{StaticResource PaneHintStyle}" />
+
+                        <!-- Official Key Governance & 7-Day Audit Disclosure Notice (Official mode ONLY) -->
+                        <Border x:Name="OfficialDisclosureBox" Padding="11,9" CornerRadius="8"
+                                Background="{StaticResource PaneSurfaceBrush}"
+                                BorderBrush="{StaticResource PaneLineBrush}" BorderThickness="1">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="官方 AI 使用须知与审计声明" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource PaneTextBrush}" />
+                                <TextBlock x:Name="OfficialDisclosureText" Style="{StaticResource PaneHintStyle}"
+                                           Text="1. 话题范围锁定：仅限 Launcher VI 使用/排障、官网生态、GTA VI 相关及轻度闲聊。&#x0a;2. 7 天会话审计：使用官方额度时，对话记录（含账号与 IP）将在站方后台保留 7 天供管理审核。&#x0a;3. 滥用自卫与重罚：如触发滥用检测将先警告，再次触发将自动静默 3 天；严重虐待 AI、恶意刷量或乱用滥用将封禁账号并封禁 IP。&#x0a;4. 切换为「自定义 API（BYOK）」时请求直连你自己的接口，不经过站方服务器。" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Custom BYOK API Panel -->
+                    <StackPanel x:Name="CustomPanel" Spacing="10" Visibility="Collapsed">
+                        <!-- Quick Presets -->
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="PresetsLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button x:Name="PresetDeepSeekButton" Tag="deepseek" Content="DeepSeek" Style="{StaticResource PaneChipButtonStyle}" Click="PresetButton_Click" />
+                                <Button x:Name="PresetOpenAiButton" Tag="openai" Content="OpenAI" Style="{StaticResource PaneChipButtonStyle}" Click="PresetButton_Click" />
+                                <Button x:Name="PresetAnthropicButton" Tag="anthropic" Content="Anthropic" Style="{StaticResource PaneChipButtonStyle}" Click="PresetButton_Click" />
+                                <Button x:Name="PresetGeminiButton" Tag="gemini" Content="Gemini" Style="{StaticResource PaneChipButtonStyle}" Click="PresetButton_Click" />
+                                <Button x:Name="PresetOllamaButton" Tag="ollama" Content="Ollama 本地" Style="{StaticResource PaneChipButtonStyle}" Click="PresetButton_Click" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Protocol -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="260" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ProtocolLabel" Style="{StaticResource PaneSubLabelStyle}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ProtocolComboBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="ProtocolComboBox_SelectionChanged"
+                                      AutomationProperties.AutomationId="AiProtocolComboBox">
+                                <ComboBoxItem Tag="OpenAi" Content="OpenAI 兼容 (/v1/chat/completions)" />
+                                <ComboBoxItem Tag="Anthropic" Content="Anthropic (/v1/messages)" />
+                                <ComboBoxItem Tag="Gemini" Content="Google Gemini (generateContent)" />
+                            </ComboBox>
+                        </Grid>
+
+                        <!-- Base URL -->
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="BaseUrlLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <TextBox x:Name="BaseUrlBox" PlaceholderText="https://api.deepseek.com"
+                                     LostFocus="CustomField_LostFocus"
+                                     AutomationProperties.AutomationId="AiBaseUrlBox" />
+                        </StackPanel>
+
+                        <!-- API Key (DPAPI encrypted at rest) -->
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="ApiKeyLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox x:Name="ApiKeyBox" PasswordRevealMode="Peek"
+                                             AutomationProperties.AutomationId="AiApiKeyBox" />
+                                <Button x:Name="ClearApiKeyButton" Grid.Column="1" MinHeight="32" Padding="10,4"
+                                        Click="ClearApiKeyButton_Click"
+                                        AutomationProperties.AutomationId="AiClearApiKeyButton" />
+                            </Grid>
+                            <TextBlock x:Name="ApiKeyHint" Style="{StaticResource PaneHintStyle}" />
+                        </StackPanel>
+
+                        <!-- Model + Fetch Models -->
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="ModelLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="ModelComboBox" IsEditable="True" HorizontalAlignment="Stretch"
+                                          LostFocus="CustomField_LostFocus"
+                                          AutomationProperties.AutomationId="AiModelComboBox" />
+                                <Button x:Name="FetchModelsButton" Grid.Column="1" MinHeight="32" Padding="12,4"
+                                        Click="FetchModelsButton_Click"
+                                        AutomationProperties.AutomationId="AiFetchModelsButton" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Save & Test Connection -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="SaveCustomButton" MinHeight="34" Padding="14,6"
+                                    Style="{StaticResource PaneChipButtonStyle}"
+                                    Click="SaveCustomButton_Click"
+                                    AutomationProperties.AutomationId="AiSaveCustomButton" />
+                            <Button x:Name="TestConnectionButton" MinHeight="34" Padding="14,6"
+                                    Click="TestConnectionButton_Click"
+                                    AutomationProperties.AutomationId="AiTestConnectionButton" />
+                        </StackPanel>
+                        <TextBlock x:Name="CustomStatusText" Style="{StaticResource PaneHintStyle}"
+                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Card 2: Assistant Toggles & Safety Guardrails -->
+            <Border x:Name="GuardrailsCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock x:Name="GuardrailsCardTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="ShowQuickButtonLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <TextBlock x:Name="ShowQuickButtonHint" Style="{StaticResource PaneHintStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="ShowQuickButtonToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0"
+                                      Toggled="GuardrailToggle_Toggled"
+                                      AutomationProperties.AutomationId="AiShowQuickButtonToggle" />
+                    </Grid>
+
+                    <Border Height="1" Background="{StaticResource PaneLineBrush}" Opacity="0.6" />
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="AllowToolsLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <TextBlock x:Name="AllowToolsHint" Style="{StaticResource PaneHintStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="AllowToolsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0"
+                                      Toggled="GuardrailToggle_Toggled"
+                                      AutomationProperties.AutomationId="AiAllowToolsToggle" />
+                    </Grid>
+
+                    <Border Height="1" Background="{StaticResource PaneLineBrush}" Opacity="0.6" />
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="AllowWebsiteMcpLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                            <TextBlock x:Name="AllowWebsiteMcpHint" Style="{StaticResource PaneHintStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="AllowWebsiteMcpToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0"
+                                      Toggled="GuardrailToggle_Toggled"
+                                      AutomationProperties.AutomationId="AiAllowWebsiteMcpToggle" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Card 3: External MCP Integration & Built-in Skills -->
+            <Border x:Name="McpCard" Style="{StaticResource PaneCardStyle}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="McpCardTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <TextBlock x:Name="McpCardHint" Style="{StaticResource PaneHintStyle}" />
+                    </StackPanel>
+
+                    <!-- Local Launcher MCP -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="LocalMcpLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                        <TextBox x:Name="LocalMcpJsonBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                 FontFamily="Consolas" FontSize="11.5"
+                                 AutomationProperties.AutomationId="AiLocalMcpJsonBox" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CopyLocalMcpButton" MinHeight="32" Padding="12,4"
+                                    Style="{StaticResource PaneChipButtonStyle}"
+                                    Click="CopyLocalMcpButton_Click"
+                                    AutomationProperties.AutomationId="AiCopyLocalMcpButton" />
+                            <Button x:Name="TestLocalMcpButton" MinHeight="32" Padding="12,4"
+                                    Click="TestLocalMcpButton_Click"
+                                    AutomationProperties.AutomationId="AiTestLocalMcpButton" />
+                        </StackPanel>
+                        <TextBlock x:Name="McpHandshakeStatusText" Style="{StaticResource PaneHintStyle}"
+                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+
+                    <Border Height="1" Background="{StaticResource PaneLineBrush}" Opacity="0.6" />
+
+                    <!-- Website Public Read-Only Remote MCP -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="RemoteMcpLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="RemoteMcpPrimaryBox" IsReadOnly="True" Text="https://vi.ramirinko.top/mcp" FontFamily="Consolas" FontSize="12" />
+                            <Button x:Name="CopyRemotePrimaryButton" Grid.Column="1" MinHeight="32" Padding="10,4"
+                                    Tag="https://vi.ramirinko.top/mcp" Click="CopyUrlButton_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="RemoteMcpMirrorBox" IsReadOnly="True" Text="https://vix.ramirinko.top/mcp" FontFamily="Consolas" FontSize="12" />
+                            <Button x:Name="CopyRemoteMirrorButton" Grid.Column="1" MinHeight="32" Padding="10,4"
+                                    Tag="https://vix.ramirinko.top/mcp" Click="CopyUrlButton_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <Border Height="1" Background="{StaticResource PaneLineBrush}" Opacity="0.6" />
+
+                    <!-- Built-in Skills Directory -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="SkillsDirLabel" Style="{StaticResource PaneSubLabelStyle}" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="SkillsDirBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" />
+                            <Button x:Name="OpenSkillsDirButton" Grid.Column="1" MinHeight="32" Padding="12,4"
+                                    Click="OpenSkillsDirButton_Click"
+                                    AutomationProperties.AutomationId="AiOpenSkillsDirButton" />
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

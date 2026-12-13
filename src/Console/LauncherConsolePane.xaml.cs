@@ -91,6 +91,11 @@ public sealed partial class LauncherConsolePane : UserControl
         Cleared,
     }
 
+    internal event EventHandler? AskAiRequested;
+
+    private void AskAiConsoleButton_Click(object sender, RoutedEventArgs e) =>
+        AskAiRequested?.Invoke(this, EventArgs.Empty);
+
     public LauncherConsolePane()
     {
         InitializeComponent();

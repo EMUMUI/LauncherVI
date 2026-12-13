@@ -352,6 +352,8 @@ public sealed partial class MainWindow
                     ConsolePane.Dismiss();
                 if (ParamsFlyout.IsOpen)
                     ParamsFlyout.Dismiss();
+                if (AiChatDrawer.IsOpen)
+                    AiChatDrawer.Dismiss();
                 return;
             case "repository-picker":
                 await OpenRepositoryPickerForAsync(null);
@@ -410,6 +412,9 @@ public sealed partial class MainWindow
             case "plugins":
             case "settings/plugins":
                 OpenSettingsCategory(PreferencesPane.SelectPluginsCategory, initialCategory: "pluginsSection");
+                return;
+            case "settings/ai":
+                OpenSettingsCategory(PreferencesPane.SelectAiIntegrationCategory, initialCategory: "aiIntegration");
                 return;
             case "settings/about":
                 OpenSettingsCategory(PreferencesPane.SelectAboutCategory, initialCategory: "about");
