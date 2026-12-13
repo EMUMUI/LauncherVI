@@ -222,6 +222,16 @@ public sealed partial class AiChatDrawerPane : UserControl
             Open(returnFocus, reduceMotion);
     }
 
+    internal void NotifyAccountStateChanged()
+    {
+        _settings = LauncherAiSettingsStore.Load();
+        if (!LauncherAuth.IsSignedIn)
+            _lastQuota = null;
+        UpdateHeaderBadges();
+        if (_isOpen && !_isClosing && _settings.Mode == AiServiceMode.Official)
+            _ = RefreshHeaderQuotaAsync();
+    }
+
     internal void Dismiss()
     {
         if (!_isOpen || _isClosing)

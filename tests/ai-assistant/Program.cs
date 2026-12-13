@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using LauncherVI;
 using LauncherVI.Ai;
+using LauncherVI.Engine;
 
 int passed = 0;
 int failed = 0;
@@ -169,10 +170,18 @@ void Check(bool condition, string name)
     Check(machineBanEx.StatusCode == 403 && machineBanEx.ErrorCode == "ai_machine_banned" && machineBanEx.QuotaStatus?.Banned == true,
         "403 ai_machine_banned parsed distinctly with Banned=true");
 
-    // #37: Login-locked Official model policy & Co-Creator unlimited quota state
-    Check(AiOfficialAccessPolicy.IsOfficialModelLocked(isSignedIn: false), "Official model is locked when logged out");
+    // #37 & #60: Login-locked Official model policy & LauncherAuth.TokenProvider wiring
+    LauncherAuth.TokenProvider = static () => null;
+    Check(!LauncherAuth.IsSignedIn && AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn),
+        "Official model is locked when LauncherAuth.TokenProvider returns null");
     Check(!AiOfficialAccessPolicy.CanSendOfficialRequest(isSignedIn: false, quota: null), "Official chat send blocked when logged out");
-    Check(!AiOfficialAccessPolicy.IsOfficialModelLocked(isSignedIn: true), "Official model unlocks when signed in");
+
+    LauncherAuth.TokenProvider = static () => "live-bearer-token-uid1";
+    Check(LauncherAuth.IsSignedIn && LauncherAuth.AccessToken == "live-bearer-token-uid1",
+        "LauncherAuth.TokenProvider wiring unlocks IsSignedIn and AccessToken");
+    Check(!AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn),
+        "Official model unlocks immediately when LauncherAuth.IsSignedIn is true");
+    LauncherAuth.TokenProvider = static () => null;
 
     var coCreatorQuota = AiProtocolParsers.ParseQuotaJson("""
     {

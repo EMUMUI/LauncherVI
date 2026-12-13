@@ -127,6 +127,13 @@ public sealed partial class AiIntegrationPane : UserControl
             _ = RefreshOfficialQuotaAsync();
     }
 
+    internal void NotifyAccountStateChanged()
+    {
+        _settings = LauncherAiSettingsStore.Load();
+        if (_settings.Mode == AiServiceMode.Official)
+            _ = RefreshOfficialQuotaAsync();
+    }
+
     private void SyncControlsFromSettings()
     {
         _syncing = true;
