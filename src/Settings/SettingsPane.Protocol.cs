@@ -24,6 +24,7 @@ public sealed partial class SettingsPane
     internal void SelectUpdatesCategory() => OpenProtocolCategory(UpdatesButton);
     internal void SelectWorkshopCategory() => OpenProtocolCategory(WorkshopButton);
     internal void SelectPluginsCategory() => OpenProtocolCategory(PluginsButton);
+    internal void SelectAiIntegrationCategory() => OpenProtocolCategory(AiIntegrationButton);
     internal void SelectAboutCategory() => OpenProtocolCategory(AboutButton);
 
     internal Task RequestRepositoryUninstallAsync(string repoId) =>

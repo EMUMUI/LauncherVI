@@ -62,7 +62,25 @@ public sealed partial class MainWindow : Window
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
         // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
         ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
+        ConsolePane.AskAiRequested += (_, _) =>
+        {
+            ConsolePane.Dismiss();
+            var ctx = new Ai.AiErrorContext(
+                Title: "运行日志异常排查",
+                Summary: "请分析当前运行日志中最近的警告或报错并给出修复建议。",
+                Stage: "console_log",
+                RepoId: SelectedRepository);
+            _ = AiChatDrawer.OpenWithErrorContextAsync(ctx, ConsoleButton, _reduceMotion);
+        };
         ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
+        AiChatDrawer.SoundRequested += (_, id) => PlayThemeSound(id);
+        AiChatDrawer.BindProtocolDispatch(HandleProtocolRequest);
+        AiChatDrawer.OpenAiSettingsRequested += (_, _) =>
+            OpenSettingsCategory(PreferencesPane.SelectAiIntegrationCategory, AiAssistantButton, initialCategory: "aiIntegration");
+        AiChatDrawer.OpenAccountSettingsRequested += (_, _) => OpenAccountSettings(AiAssistantButton);
+        ApplyAiQuickButtonVisibility(Ai.LauncherAiSettingsStore.Load().ShowHomeQuickButton);
+        Ai.LauncherAiSettingsStore.SettingsChanged += (_, aiSettings) =>
+            DispatcherQueue.TryEnqueue(() => ApplyAiQuickButtonVisibility(aiSettings.ShowHomeQuickButton));
         // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
         RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
         RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
@@ -136,6 +154,7 @@ public sealed partial class MainWindow : Window
             SetMainInteractive(true);
             ApplySettingsRail(reconcileDismissFocus: false);
         };
+        AiChatDrawer.Dismissed += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         RepositoryPickerPanel.Dismissed += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         ParamsFlyout.ParamsChanged += (_, _) => UpdateLaunchHint();
         _greetingTimer = DispatcherQueue.CreateTimer();

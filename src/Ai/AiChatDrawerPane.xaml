@@ -1,0 +1,187 @@
+<UserControl
+    x:Class="LauncherVI.AiChatDrawerPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed" IsTabStop="True"
+    PreviewKeyDown="Pane_PreviewKeyDown">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="AiSurfaceBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiTitleBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiAccentBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiAccentStrongBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiAccentSoftBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiOnAccentSoftBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AiAccentTextBrush" Color="Transparent" />
+        <Style x:Key="AiQuickChipStyle" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="{StaticResource AiCardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AiLineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource AiTextBrush}" />
+            <Setter Property="FontSize" Value="12.5" />
+        </Style>
+        <Style x:Key="AiHeaderIconBtnStyle" TargetType="Button">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{StaticResource AiMutedBrush}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
+        <!-- Lightweight hit-test backdrop leaving left greeting/avatar/PortWatch cleanly visible -->
+        <Grid x:Name="Backdrop" Background="Transparent" Tapped="Backdrop_Tapped"
+              AutomationProperties.AutomationId="AiDrawerBackdrop" />
+
+        <Border x:Name="PaneSurface" Width="400" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                BorderThickness="1,0,0,0" BorderBrush="{StaticResource AiLineBrush}"
+                CornerRadius="12,0,0,12"
+                RenderTransformOrigin="1,0.5">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="PaneTranslation" X="400" />
+            </Border.RenderTransform>
+            <Border.Background>
+                <AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF18141E" TintOpacity="0.88"
+                              TintLuminosityOpacity="0.92" FallbackColor="#F018141E" />
+            </Border.Background>
+
+            <Grid RowSpacing="10" Padding="16,14,16,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Padding="7,2" CornerRadius="5" Background="{StaticResource AiAccentSoftBrush}">
+                                <TextBlock x:Name="ModeBadgeText" Text="哦鲸鲸 · 官方 AI" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AiOnAccentSoftBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="QuotaBadgeText" FontSize="11" Foreground="{StaticResource AiMutedBrush}"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1" Visibility="Collapsed" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button x:Name="NewChatButton" Style="{StaticResource AiHeaderIconBtnStyle}"
+                                Click="NewChatButton_Click" ToolTipService.ToolTip="新对话"
+                                AutomationProperties.AutomationId="AiDrawerNewChatButton">
+                            <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" />
+                        </Button>
+                        <Button x:Name="OpenSettingsButton" Style="{StaticResource AiHeaderIconBtnStyle}"
+                                Click="OpenSettingsButton_Click" ToolTipService.ToolTip="AI 设置"
+                                AutomationProperties.AutomationId="AiDrawerSettingsButton">
+                            <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" />
+                        </Button>
+                        <Button x:Name="CloseButton" Style="{StaticResource AiHeaderIconBtnStyle}"
+                                Click="CloseButton_Click" ToolTipService.ToolTip="关闭"
+                                AutomationProperties.AutomationId="AiDrawerCloseButton">
+                            <FontIcon Glyph="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Inline Status / Quota / Auth / Ban InfoBar + Official Mode Disclosure -->
+                <StackPanel Grid.Row="1" Spacing="6">
+                    <Border x:Name="OfficialDisclosureBanner" Padding="10,7" CornerRadius="7"
+                            Background="{StaticResource AiCardBrush}"
+                            BorderBrush="{StaticResource AiLineBrush}" BorderThickness="1"
+                            Visibility="Visible">
+                        <TextBlock x:Name="OfficialDisclosureBannerText" FontSize="11" TextWrapping="Wrap"
+                                   Foreground="{StaticResource AiMutedBrush}"
+                                   Text="官方 AI 须知：仅限 Launcher VI / 官网 / GTA6 / 轻度闲聊；官方额度对话（含账号与 IP）将在站方后台保留 7 天供审核；如触发滥用检测将先警告，再次触发将自动静默 3 天，严重虐待/刷量将封号并封禁 IP。自定义 API 不经过站方服务器。" />
+                    </Border>
+                    <InfoBar x:Name="InlineStatusInfoBar" IsOpen="False" IsClosable="True" Severity="Warning">
+                        <InfoBar.ActionButton>
+                            <Button x:Name="InlineStatusActionButton" Click="InlineStatusActionButton_Click"
+                                    AutomationProperties.AutomationId="AiDrawerStatusActionButton" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <InfoBar x:Name="PendingErrorInfoBar" IsOpen="False" IsClosable="True" Severity="Informational"
+                             Title="待诊断报错已就绪">
+                        <InfoBar.ActionButton>
+                            <Button x:Name="ResumeErrorDiagnoseButton" Content="继续诊断刚才的报错"
+                                    Click="ResumeErrorDiagnoseButton_Click"
+                                    AutomationProperties.AutomationId="AiDrawerResumeErrorButton" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                </StackPanel>
+
+                <!-- Body: Empty State or Scrollable Chat Feed -->
+                <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="2"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              IsTabStop="False" Padding="0,0,4,4">
+                    <Grid>
+                        <!-- Empty State Quick Prompt Chips -->
+                        <StackPanel x:Name="EmptyStatePanel" Spacing="10" VerticalAlignment="Center" Padding="6,12">
+                            <Border Width="44" Height="44" CornerRadius="22" HorizontalAlignment="Left"
+                                    Background="{StaticResource AiAccentSoftBrush}">
+                                <FontIcon Glyph="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
+                                          Foreground="{StaticResource AiOnAccentSoftBrush}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="WelcomeTitleText" Text="Launcher VI AI 助手" FontSize="17" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AiTitleBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="WelcomeSubtitleText"
+                                       Text="可直接诊断启动报错、检查着色器缓存、调整启动器设置或查询官网公开资料。"
+                                       FontSize="12" Foreground="{StaticResource AiMutedBrush}" TextWrapping="Wrap" />
+                            <StackPanel Spacing="6" Margin="0,6,0,0">
+                                <Button x:Name="QuickPrompt1" Style="{StaticResource AiQuickChipStyle}"
+                                        Content="诊断启动报错/掉帧" Click="QuickPrompt_Click" />
+                                <Button x:Name="QuickPrompt2" Style="{StaticResource AiQuickChipStyle}"
+                                        Content="查看当前启动器配置" Click="QuickPrompt_Click" />
+                                <Button x:Name="QuickPrompt3" Style="{StaticResource AiQuickChipStyle}"
+                                        Content="检查着色器缓存" Click="QuickPrompt_Click" />
+                                <Button x:Name="QuickPrompt4" Style="{StaticResource AiQuickChipStyle}"
+                                        Content="打开目录设置页" Click="QuickPrompt_Click" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Messages Stack -->
+                        <StackPanel x:Name="MessagesPanel" Spacing="10" Visibility="Collapsed" />
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Footer: Multi-line Input + Send/Stop -->
+                <Grid Grid.Row="3" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="InputBox" AcceptsReturn="True" TextWrapping="Wrap"
+                             MaxHeight="96" MinHeight="38"
+                             PlaceholderText="输入问题…（Enter 发送，Shift+Enter 换行）"
+                             PreviewKeyDown="InputBox_PreviewKeyDown"
+                             AutomationProperties.AutomationId="AiDrawerInputBox" />
+                    <Button x:Name="SendOrStopButton" Grid.Column="1" Width="38" Height="38" Padding="0"
+                            VerticalAlignment="Bottom" CornerRadius="8"
+                            Background="{StaticResource AiAccentBrush}"
+                            Foreground="{StaticResource AiAccentTextBrush}"
+                            BorderThickness="0"
+                            Click="SendOrStopButton_Click"
+                            AutomationProperties.AutomationId="AiDrawerSendButton">
+                        <FontIcon x:Name="SendOrStopIcon" Glyph="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

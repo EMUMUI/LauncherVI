@@ -610,6 +610,7 @@
                         <local:ModsPane x:Name="ModsControl" Grid.Row="1" Visibility="Collapsed" />
                         <local:WorkshopPane x:Name="WorkshopControl" Grid.Row="1" Visibility="Collapsed" />
                         <local:PluginsPane x:Name="PluginsControl" Grid.Row="1" Visibility="Collapsed" />
+                        <local:AiIntegrationPane x:Name="AiIntegrationControl" Grid.Row="1" Visibility="Collapsed" />
                         <ScrollViewer x:Name="AboutScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,18,0">
@@ -1310,6 +1311,15 @@
                                     <FontIcon x:Name="PluginsIcon" Grid.Column="1" Glyph="&#xEA86;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="PluginsText" Grid.Column="2" Text="插件" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <FontIcon x:Name="PluginsChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="AiIntegrationButton" Tag="aiIntegration" Click="CategoryButton_Click" AutomationProperties.Name="AI 接入" AutomationProperties.AutomationId="SettingsAiIntegrationButton" Style="{StaticResource CategoryButtonStyle}">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Border x:Name="AiIntegrationMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
+                                    <FontIcon x:Name="AiIntegrationIcon" Grid.Column="1" Glyph="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="AiIntegrationText" Grid.Column="2" Text="AI 接入" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <FontIcon x:Name="AiIntegrationChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="AboutButton" Tag="about" Click="CategoryButton_Click" AutomationProperties.Name="关于" AutomationProperties.AutomationId="SettingsAboutButton" Style="{StaticResource CategoryButtonStyle}">
