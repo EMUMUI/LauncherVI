@@ -3491,6 +3491,156 @@ Check(LauncherLaunchMerge.DescribePrecedence().StartsWith("端口配置档"),
     Check(vEmpty.NotesFor("zh-CN").Count == 0, "缺省 notes 时返回空列表而不报错");
 }
 
+// ---- 启动前云端契约轻量对比（If-None-Match 304 / 契约更新 / 代理去 ETag 同内容 / 404 与超时回退） ----
+{
+    const string RefreshSha = "59ec4f75bcd2c1dd2988b60b935fb902dc4fbc608e2739e91c335b403ef76f9b";
+    string vodkaPrecompileOn = $$"""
+        [
+          {
+            "repo": "skuza-oss/vodka",
+            "gpuVendor": "Nvidia, AMD",
+            "versions": [
+              {
+                "name": "0.7.0.1",
+                "label": "v0.7.0 中文版",
+                "builds": [ { "id": "universal", "executable": { "assetId": "v0701", "fileName": "vodka.exe", "sizeBytes": 10, "sha256": "{{RefreshSha}}", "entryPoint": "vodka.exe" } } ],
+                "shaderCache": {
+                  "supported": true,
+                  "environmentVariable": "LARP_CACHE_DIR",
+                  "defaultPath": "{cacheDir}",
+                  "precompile": { "arguments": ["prepare-shaders", "--prepare-mode", "balanced"], "workingDirectory": "{installDir}" }
+                }
+              }
+            ]
+          }
+        ]
+        """;
+    string vodkaPrecompileOff = $$"""
+        [
+          {
+            "repo": "skuza-oss/vodka",
+            "gpuVendor": "Nvidia, AMD",
+            "versions": [
+              {
+                "name": "0.7.0.1",
+                "label": "v0.7.0 中文版",
+                "builds": [ { "id": "universal", "executable": { "assetId": "v0701", "fileName": "vodka.exe", "sizeBytes": 10, "sha256": "{{RefreshSha}}", "entryPoint": "vodka.exe" } } ],
+                "shaderCache": {
+                  "supported": false,
+                  "environmentVariable": "LARP_CACHE_DIR",
+                  "defaultPath": "{cacheDir}",
+                  "precompile": null
+                }
+              }
+            ]
+          }
+        ]
+        """;
+
+    string refreshRoot = Path.Combine(Path.GetTempPath(), "launchervi-refresh-check-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(refreshRoot);
+    try
+    {
+        File.WriteAllBytes(Path.Combine(refreshRoot, "vodka.exe"), new byte[10]);
+        LauncherInstalledBuilds.Record(new InstalledBuild
+        {
+            Repo = "skuza-oss/vodka", Version = "0.7.0.1", BuildId = "universal",
+            Directory = refreshRoot, FileName = "vodka.exe", SizeBytes = 10, Sha256 = RefreshSha,
+        });
+
+        string activeJson = vodkaPrecompileOn;
+        string? activeEtag = "\"etag-on\"";
+        bool force404 = false;
+        int delayMs = 0;
+        var seenIfNoneMatch = new List<string?>();
+
+        using var client = new HttpClient(new FixtureHttpHandler(async (req, ct) =>
+        {
+            if (delayMs > 0)
+                await Task.Delay(delayMs, ct);
+            string? inm = req.Headers.TryGetValues("If-None-Match", out var vals) ? string.Join(",", vals) : null;
+            seenIfNoneMatch.Add(inm);
+            if (force404)
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (activeEtag is not null && string.Equals(inm, activeEtag, StringComparison.Ordinal))
+            {
+                var notModified = new HttpResponseMessage(HttpStatusCode.NotModified);
+                notModified.Headers.TryAddWithoutValidation("ETag", activeEtag);
+                return notModified;
+            }
+            var ok = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(activeJson, Encoding.UTF8, "application/json"),
+            };
+            if (activeEtag is not null)
+                ok.Headers.TryAddWithoutValidation("ETag", activeEtag);
+            return ok;
+        }));
+        var refreshDownloader = new RepositoryDownloader(client, "https://fixture.test", "https://fixture.test/repos");
+
+        // 1) 首次拉取：拿到预编译开启的契约与 ETag，并落盘本地快照。
+        var r1 = await refreshDownloader.RefreshCatalogIfChangedAsync(null, CancellationToken.None, TimeSpan.FromSeconds(2));
+        Check(r1.Updated && !r1.NotModified && !r1.UsedFallback && r1.Catalog is not null
+              && r1.Catalog.Etag == "\"etag-on\""
+              && r1.Catalog.Find("skuza-oss/vodka")?.Versions[0].ShaderCache.Supported == true,
+            "首次启动对比云端契约成功拉取并记录 ETag");
+
+        // 2) 服务端未变更：携带 If-None-Match 收到 304，直接复用当前目录实例。
+        var r2 = await refreshDownloader.RefreshCatalogIfChangedAsync(r1.Catalog, CancellationToken.None, TimeSpan.FromSeconds(2));
+        Check(!r2.Updated && r2.NotModified && !r2.UsedFallback
+              && ReferenceEquals(r2.Catalog, r1.Catalog)
+              && seenIfNoneMatch.Last() == "\"etag-on\"",
+            "云端契约未变更时发送 If-None-Match 命中 304，零解析复用当前目录");
+
+        // 3) 服务端关闭预编译并换新 ETag：下次启动立刻拉回最新契约并刷新本地快照。
+        activeJson = vodkaPrecompileOff;
+        activeEtag = "\"etag-off\"";
+        var r3 = await refreshDownloader.RefreshCatalogIfChangedAsync(r2.Catalog, CancellationToken.None, TimeSpan.FromSeconds(2));
+        var updatedVodka = r3.Catalog?.Find("skuza-oss/vodka")?.Versions[0];
+        Check(r3.Updated && !r3.NotModified && !r3.UsedFallback
+              && r3.Catalog?.Etag == "\"etag-off\""
+              && updatedVodka is { ShaderCache: { Supported: false, Precompile: null } },
+            "云端关闭预编译后，下次启动立即更新到最新契约（无需重启启动器）");
+        var snapshotAfterOff = LauncherRepositoryContractCache.LoadOffline();
+        Check(snapshotAfterOff?.Find("skuza-oss/vodka")?.Versions[0].ShaderCache.Supported == false,
+            "云端契约更新同步刷新了本地 repo-contract-cache.json 快照");
+
+        // 4) 代理吞掉 ETag 仍返回相同正文：通过 ContentHash 识别为未变更，不误报更新。
+        activeEtag = null;
+        var r4 = await refreshDownloader.RefreshCatalogIfChangedAsync(r3.Catalog, CancellationToken.None, TimeSpan.FromSeconds(2));
+        Check(!r4.Updated && r4.NotModified && !r4.UsedFallback && ReferenceEquals(r4.Catalog, r3.Catalog),
+            "无 ETag 但正文哈希一致时识别为未变更，避免误报同步");
+
+        // 5) 服务端返回 404：有内存目录沿用内存目录，无内存目录回退本地快照，绝不阻断启动。
+        force404 = true;
+        var r5WithMem = await refreshDownloader.RefreshCatalogIfChangedAsync(r4.Catalog, CancellationToken.None, TimeSpan.FromSeconds(2));
+        Check(!r5WithMem.Updated && r5WithMem.UsedFallback && ReferenceEquals(r5WithMem.Catalog, r4.Catalog)
+              && r5WithMem.Error?.Contains("404", StringComparison.Ordinal) == true,
+            "云端返回 404 时优雅沿用已有内存契约而不阻断启动");
+        var r5Offline = await refreshDownloader.RefreshCatalogIfChangedAsync(null, CancellationToken.None, TimeSpan.FromSeconds(2));
+        Check(!r5Offline.Updated && r5Offline.UsedFallback
+              && r5Offline.Catalog?.Find("skuza-oss/vodka")?.Versions[0].ShaderCache.Supported == false,
+            "首次启动遇 404 时自动回退本地 repo-contract-cache.json 快照");
+
+        // 6) 超时迅速回退本地；但调用方主动取消仍正常抛出 OperationCanceledException。
+        force404 = false;
+        delayMs = 400;
+        var r6Timeout = await refreshDownloader.RefreshCatalogIfChangedAsync(r4.Catalog, CancellationToken.None, TimeSpan.FromMilliseconds(50));
+        Check(r6Timeout.UsedFallback && ReferenceEquals(r6Timeout.Catalog, r4.Catalog) && r6Timeout.Error == "请求超时",
+            "云端契约对比超时后迅速回退本地契约");
+        using var cancelCts = new CancellationTokenSource(40);
+        bool callerCanceled = false;
+        try { await refreshDownloader.RefreshCatalogIfChangedAsync(r4.Catalog, cancelCts.Token, TimeSpan.FromSeconds(5)); }
+        catch (OperationCanceledException) { callerCanceled = true; }
+        Check(callerCanceled, "用户主动取消启动时不会吞掉 OperationCanceledException");
+    }
+    finally
+    {
+        LauncherInstalledBuilds.Forget("skuza-oss/vodka", "0.7.0.1", "universal");
+        try { Directory.Delete(refreshRoot, recursive: true); } catch { }
+    }
+}
+
 Console.WriteLine($"PASS: {passed} repository build checks");
 if (failures > 0)
 {
