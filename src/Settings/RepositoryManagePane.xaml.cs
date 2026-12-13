@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.IO;
+using System.Text;
 using LauncherVI.Engine;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,43 +11,45 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.System;
+using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace LauncherVI;
 
 /// <summary>
-/// 设置页 →「仓库」：本机已安装仓库的管理页。
+/// 设置页 →「仓库」：本机已安装仓库与版本管理页（Fluent 2 主从双栏布局）。
 /// <para>
-/// 两级结构与首页仓库面板一致（仓库 → 构建日期），行外观也照同一套尺寸做：
-/// 26px 图标底、12/SemiBold 标题、10 号副标题、带外框的状态标签、圆角跟随窗口风格。
-/// 第一级只列<b>已经装在本地</b>的仓库，第二级列它的已装版本，点一行就把那个版本设为当前版本。
+/// 左侧展示本机已安装的仓库列表，右侧展示选中仓库的身份信息、磁盘占用、着色器缓存选项，
+/// 以及完整的「已安装版本」清单——支持对任意小版本直接执行「设为当前」「打开目录」「卸载此版本」，
+/// 同时保留右上角的「卸载整个仓库」入口。
 /// </para>
 /// <para>
-/// 键盘：列表用平台 <see cref="ListView"/>（↑↓ / Home / End / PageUp / PageDown 由它自己处理），
-/// Enter / Space 触发 ItemClick，这里补 → 进入、← / Backspace / Esc 返回，并把"这个键我要"告诉
-/// 设置页（<see cref="WantsKey"/>），否则分类导航会把方向键先吃掉。
+/// 键盘：左侧列表使用平台 <see cref="ListView"/> 处理 ↑↓ / Home / End / PageUp / PageDown；
+/// 按 → 或 Enter 从左侧进入右侧详情操作区（触发 <see cref="ForwardRequested"/>），
+/// 在右侧按 ← / Backspace / Esc 回到左侧列表（触发 <see cref="BackRequested"/>），
+/// 焦点回到左侧后再按 Esc / Backspace 则交还设置页返回分类列表。
 /// </para>
 /// </summary>
 public sealed partial class RepositoryManagePane : UserControl
 {
-    private enum Level
-    {
-        Repositories,
-        Versions,
-    }
-
-    /// <summary>一个已装版本（同一版本名下的多个构建合在一起）。</summary>
+    /// <summary>一个已装小版本（同一版本名下的多个构建合在一起）。</summary>
     private sealed class LocalVersion
     {
         internal string Repo { get; init; } = string.Empty;
         internal string Version { get; init; } = string.Empty;
+        internal string DisplayLabel { get; set; } = string.Empty;
+        internal string BuiltAt { get; set; } = string.Empty;
         internal string Title { get; set; } = string.Empty;
         internal string Directory { get; set; } = string.Empty;
         internal string InstalledAt { get; set; } = string.Empty;
         internal long SizeBytes { get; set; }
+        internal long ShaderBytes { get; set; }
         internal List<string> Builds { get; } = [];
 
         /// <summary>这个版本在磁盘上的所有目录（多构建时 NVIDIA / AMD 各一个子目录）。</summary>
         internal List<string> Directories { get; } = [];
+
+        /// <summary>按版本隔离（perPort）模式下，属于这个版本专属的着色器缓存目录。</summary>
         internal List<string> ShaderDirectories { get; } = [];
 
         internal bool Current { get; set; }
@@ -67,8 +71,14 @@ public sealed partial class RepositoryManagePane : UserControl
         internal string PrimaryDirectory { get; set; } = string.Empty;
         internal long InstallBytes { get; set; }
         internal long ShaderBytes { get; set; }
+        internal bool UsingSharedShaderFallback { get; set; }
         internal List<LocalVersion> Versions { get; } = [];
+
+        /// <summary>整仓卸载时可删除的仓库级 + 各版本专属着色器缓存目录（不含跨仓库共享根）。</summary>
         internal List<string> ShaderDirectories { get; } = [];
+
+        /// <summary>仅仓库级着色器目录（不含单版本子目录），供整仓清理规划使用。</summary>
+        internal List<string> RepoLevelShaderDirectories { get; } = [];
 
         internal bool PrimaryFolderExists { get; set; } = true;
         internal bool FolderMissing => PrimaryDirectory.Length == 0 || !PrimaryFolderExists;
@@ -80,6 +90,7 @@ public sealed partial class RepositoryManagePane : UserControl
         internal string Repo { get; init; } = string.Empty;
         internal string PrimaryDirectory { get; init; } = string.Empty;
         internal string SharedShaderDirectory { get; init; } = string.Empty;
+        internal List<string> RepoLevelCandidateShaders { get; } = [];
         internal List<(string Version, List<string> Directories, List<string> CandidateShaders)> Versions { get; } = [];
     }
 
@@ -87,14 +98,18 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         internal string Repo { get; init; } = string.Empty;
         internal bool PrimaryFolderExists { get; init; }
+        internal long InstallBytes { get; init; }
         internal long ShaderBytes { get; init; }
+        internal bool UsingSharedShaderFallback { get; init; }
         internal List<string> ShaderDirectories { get; } = [];
-        internal Dictionary<string, (long SizeBytes, bool FolderExists, List<string> ShaderDirectories)> Versions { get; } =
+        internal List<string> RepoLevelShaderDirectories { get; } = [];
+        internal Dictionary<string, (long SizeBytes, long ShaderBytes, bool FolderExists, List<string> ShaderDirectories)> Versions { get; } =
             new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private readonly List<LauncherRepositoryPickerItem> _items = [];
+    private readonly List<RepoManageListItem> _items = [];
     private readonly List<LocalRepository> _repositories = [];
+    private readonly List<Button> _versionActionButtons = [];
     private Func<string, string> _loc = key => key;
     private LauncherText? _launcherText;
     private RepositoryCatalog? _catalog;
@@ -105,12 +120,13 @@ public sealed partial class RepositoryManagePane : UserControl
     private Brush _mutedBrush = new SolidColorBrush(Microsoft.UI.Colors.Gray);
     private Brush _accentBrush = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
     private Brush _accentSoftBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-    private Level _level = Level.Repositories;
-    private string _versionRepo = string.Empty;
+    private Brush _rowNormalBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _rowHoverBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _rowSelectedBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _rowNormalBorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    private Brush _rowSelectedBorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     private string _focusRepo = string.Empty;
-    private string _focusVersion = string.Empty;
     private bool _rounded = true;
-    private bool _reduceMotion = true;
     private bool _building;
     private bool _ready;
     private bool _fetching;
@@ -124,10 +140,10 @@ public sealed partial class RepositoryManagePane : UserControl
     /// <summary>空状态里的「前往选择仓库」：请外壳收起设置页并打开首页仓库面板。</summary>
     internal event EventHandler? RepositoryPickerRequested;
 
-    /// <summary>退回报表（Esc / ← / 返回按钮）。播放归设置页，这里只报告手势。</summary>
+    /// <summary>焦点从右侧详情回到左侧列表（Esc / ←）。播放归设置页，这里只报告手势。</summary>
     internal event EventHandler? BackRequested;
 
-    /// <summary>进入版本列表（前进 / 一级进二级）。播放走设置页的「按下」（selected）。</summary>
+    /// <summary>焦点从左侧仓库列表进入右侧详情操作区（→ / Enter）。播放走设置页的「按下」（selected）。</summary>
     internal event EventHandler? ForwardRequested;
 
     public RepositoryManagePane()
@@ -135,6 +151,7 @@ public sealed partial class RepositoryManagePane : UserControl
         InitializeComponent();
         AddHandler(KeyDownEvent, new KeyEventHandler(Pane_KeyDown), true);
         SizeChanged += (_, _) => UpdateSplitLayout();
+        DetailCard.SizeChanged += (_, _) => UpdateDetailResponsiveLayout();
         DeleteShadersCheckBox.IsChecked = _deleteShaders;
         DeleteShadersCheckBox.Checked += (_, _) => _deleteShaders = true;
         DeleteShadersCheckBox.Unchecked += (_, _) => _deleteShaders = false;
@@ -154,25 +171,27 @@ public sealed partial class RepositoryManagePane : UserControl
         DescriptionText.Text = _loc("repoManageDescription");
         SearchBox.PlaceholderText = _loc("repoManageSearch");
         AutomationProperties.SetName(SearchBox, SearchBox.PlaceholderText);
+        RefreshButtonText.Text = _loc("repoManageRefreshShort");
         AutomationProperties.SetName(RefreshButton, _loc("repoManageRefresh"));
         ToolTipService.SetToolTip(RefreshButton, _loc("repoManageRefresh"));
+        ListHeadingText.Text = _loc("repoManageListHeading");
         ChooseRepositoryButton.Content = _loc("repoManageChooseRepository");
+        AutomationProperties.SetName(ChooseRepositoryButton, _loc("repoManageChooseRepository"));
         EmptyTitle.Text = _loc("repoManageEmptyTitle");
         EmptyBody.Text = _loc("repoManageEmptyBody");
-        DetailTitle.Text = _loc("repoManageDetailTitle");
-        VersionLabel.Text = _loc("repoManageVersion");
-        InstalledAtLabel.Text = _loc("repoManageInstalledAt");
         InstallSizeLabel.Text = _loc("repoManageInstallSize");
         ShaderSizeLabel.Text = _loc("repoManageShaderSize");
-        OpenFolderButton.Content = _loc("repoManageOpenFolder");
-        UninstallButton.Content = _loc("repoManageUninstall");
+        OpenFolderButtonText.Text = _loc("repoManageOpenFolderShort");
+        UninstallButtonText.Text = _loc("repoManageUninstallRepo");
         DeleteShadersCheckBox.Content = _loc("repoManageDeleteShaders");
+        VersionsSectionHeading.Text = _loc("repoManageVersionsHeading");
         AutomationProperties.SetName(OpenFolderButton, _loc("repoManageOpenFolder"));
-        AutomationProperties.SetName(UninstallButton, _loc("repoManageUninstall"));
-        ApplyLevelChrome();
+        ToolTipService.SetToolTip(OpenFolderButton, _loc("repoManageOpenFolder"));
+        AutomationProperties.SetName(UninstallButton, _loc("repoManageUninstallRepo"));
+        ToolTipService.SetToolTip(UninstallButton, _loc("repoManageUninstallRepo"));
 
         // 第一次只是把文案装上（数据等页面被切到前台时由 Activate 再扫）；
-        // 改语言时标题要按新语言重算，这时才重扫一遍磁盘。
+        // 改语言时标题要按新语言重算，这时才重扫一遍。
         if (revisit)
             Reload();
         else
@@ -188,30 +207,63 @@ public sealed partial class RepositoryManagePane : UserControl
         _mutedBrush = muted;
         _accentBrush = accent;
         _accentSoftBrush = accentSoft;
-        Tint("PaneCardBrush", card);
-        Tint("PaneLineBrush", line);
-        Tint("PaneTextBrush", text);
-        Tint("PaneMutedBrush", muted);
-        Tint("PaneAccentBrush", accent);
-        Tint("PaneAccentSoftBrush", accentSoft);
 
-        // 状态色走系统语义刷，换主题后要重算一遍（绑定是 OneTime，只能重建行）。
+        PaneAdaptivePalette.ApplyBase(Resources, "Repo", card, line, text, muted, accent, accentSoft);
+
+        Color cardColor = LauncherDialogTheme.ColorOf(card, Color.FromArgb(0xFF, 0x21, 0x1B, 0x27));
+        Color lineColor = LauncherDialogTheme.ColorOf(line, Color.FromArgb(0xFF, 0x3E, 0x31, 0x47));
+        Color textColor = LauncherDialogTheme.ColorOf(text, Color.FromArgb(0xFF, 0xFB, 0xF2, 0xF7));
+        Color mutedColor = LauncherDialogTheme.ColorOf(muted, Color.FromArgb(0xFF, 0xBC, 0xA6, 0xB6));
+        Color accentColor = LauncherDialogTheme.ColorOf(accent, Color.FromArgb(0xFF, 0xFF, 0x5C, 0x9D));
+        Color surfaceColor = ColorOfResource("RepoSurfaceBrush", cardColor);
+        bool isDark = LauncherDialogTheme.Luminance(cardColor) < 0.45;
+        bool highContrast = IsHighContrast();
+
+        if (highContrast)
+        {
+            PaneAdaptivePalette.ApplyExtended(Resources, "Repo",
+                (Brush)Resources["RepoSurfaceBrush"],
+                (Brush)Resources["RepoOnAccentSoftBrush"],
+                highContrast: true);
+        }
+
+        Color dangerColor = ResolveDangerColor(isDark, highContrast);
+        Color dangerSoft = highContrast ? surfaceColor : LauncherPalette.Mix(surfaceColor, dangerColor, isDark ? 0.16 : 0.10);
+        Color dangerHover = highContrast ? LauncherDialogTheme.ColorOf(accentSoft, surfaceColor) : LauncherPalette.Mix(surfaceColor, dangerColor, isDark ? 0.22 : 0.14);
+        Color dangerPressed = highContrast ? LauncherDialogTheme.ColorOf(accentSoft, surfaceColor) : LauncherPalette.Mix(surfaceColor, dangerColor, isDark ? 0.32 : 0.22);
+        Color dangerBorder = highContrast ? dangerColor : LauncherPalette.Mix(lineColor, dangerColor, isDark ? 0.45 : 0.42);
+        Color focusColor = highContrast ? textColor : LauncherPalette.Mix(mutedColor, textColor, 0.35);
+
+        SetResourceColor("RepoDangerBrush", dangerColor);
+        SetResourceColor("RepoDangerSoftBrush", dangerSoft);
+        SetResourceColor("RepoDangerHoverBrush", dangerHover);
+        SetResourceColor("RepoDangerPressedBrush", dangerPressed);
+        SetResourceColor("RepoDangerBorderBrush", dangerBorder);
+        SetResourceColor("RepoFocusBrush", focusColor);
+
+        _rowNormalBrush = new SolidColorBrush(surfaceColor);
+        _rowHoverBrush = new SolidColorBrush(highContrast
+            ? LauncherDialogTheme.ColorOf(accentSoft, surfaceColor)
+            : LauncherPalette.Mix(surfaceColor, accentColor, isDark ? 0.11 : 0.06));
+        _rowSelectedBrush = new SolidColorBrush(highContrast
+            ? LauncherDialogTheme.ColorOf(accentSoft, surfaceColor)
+            : LauncherPalette.Mix(surfaceColor, accentColor, isDark ? 0.18 : 0.11));
+        _rowNormalBorderBrush = new SolidColorBrush(lineColor);
+        _rowSelectedBorderBrush = new SolidColorBrush(highContrast
+            ? accentColor
+            : LauncherPalette.Mix(lineColor, accentColor, 0.55));
+
         RebuildRows();
     }
 
-    /// <summary>跟随启动器的圆角 / 直角设置：搜索框、按钮、行与状态标签一起换。</summary>
+    /// <summary>跟随启动器的圆角 / 直角设置：卡片、搜索框、按钮、列表行与版本卡一起换。</summary>
     internal void ApplyCornerStyle(bool rounded) => ApplyCornerStyle(rounded, rebuild: true);
 
     private void ApplyCornerStyle(bool rounded, bool rebuild)
     {
         _rounded = rounded;
+        LauncherCornerStyle.Sweep(PaneBody, _rounded);
         SearchBox.CornerRadius = FieldCorner;
-        RefreshButton.CornerRadius = FieldCorner;
-        OpenFolderButton.CornerRadius = FieldCorner;
-        SwitchVersionButton.CornerRadius = FieldCorner;
-        UninstallButton.CornerRadius = FieldCorner;
-        ChooseRepositoryButton.CornerRadius = FieldCorner;
-        BackButton.CornerRadius = FieldCorner;
         if (rebuild)
             RebuildRows();
     }
@@ -219,7 +271,6 @@ public sealed partial class RepositoryManagePane : UserControl
     /// <summary>页面被切到前台：重新扫一遍本地状态并播进场动画。</summary>
     internal void Activate(bool reduceMotion)
     {
-        _reduceMotion = reduceMotion;
         ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources(), rebuild: false);
         Reload();
         AnimateEntrance(reduceMotion);
@@ -242,31 +293,32 @@ public sealed partial class RepositoryManagePane : UserControl
 
         Add(SearchBox);
         Add(RefreshButton);
-        Add(BackButton);
         if (_items.Count > 0)
             Add(List);
         Add(ChooseRepositoryButton);
         if (DetailCard.Visibility == Visibility.Visible)
         {
             Add(OpenFolderButton);
-            Add(SwitchVersionButton);
-            Add(DeleteShadersCheckBox);
             Add(UninstallButton);
+            Add(DeleteShadersCheckBox);
+            foreach (var btn in _versionActionButtons)
+                Add(btn);
         }
         return stops.ToArray();
     }
 
     /// <summary>
-    /// 设置页先看这里再决定要不要把按键让给分类导航：本页是两级列表 + 一张详情卡，
-    /// 方向键、翻页与 Enter/Space 都归它（Enter/Space 交给平台控件自己触发，这里只是不让设置页截走）。
-    /// Esc / Backspace 只在版本列表里由本页吃掉（退回仓库列表），仓库列表时让设置页返回分类导航。
+    /// 设置页先看这里再决定要不要把按键让给分类导航：
+    /// 方向键、翻页与 Enter/Space 归本页内部主从区域协调；
+    /// Esc / Backspace 仅在焦点位于右侧详情卡时由本页吃掉（退回左侧仓库列表），
+    /// 回到左侧仓库列表后再按 Esc / Backspace 交还设置页返回分类导航。
     /// </summary>
     internal bool WantsKey(VirtualKey key) => key switch
     {
         VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right
             or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown
             or VirtualKey.Enter or VirtualKey.Space => true,
-        VirtualKey.Back or VirtualKey.Escape => _level == Level.Versions,
+        VirtualKey.Back or VirtualKey.Escape => IsFocusInDetail(),
         _ => false,
     };
 
@@ -285,6 +337,7 @@ public sealed partial class RepositoryManagePane : UserControl
         var previousRepos = _repositories.ToDictionary(entry => entry.Repo, StringComparer.OrdinalIgnoreCase);
 
         var settings = LauncherRuntime.Settings;
+        bool perPort = settings.Precompile.CacheMode == "perPort";
         var builds = LauncherInstalledBuilds.Load();
         _repositories.Clear();
 
@@ -331,15 +384,20 @@ public sealed partial class RepositoryManagePane : UserControl
                 var version = repository.Versions.FirstOrDefault(entry => Same(entry.Version, build.Version));
                 if (version is null)
                 {
+                    string displayLabel = LabelOf(record, build.Version);
+                    string builtAt = BuiltAtOf(record, build.Version);
                     version = new LocalVersion
                     {
                         Repo = repo,
                         Version = build.Version,
-                        Title = DescribeVersion(LabelOf(record, build.Version), BuiltAtOf(record, build.Version)),
+                        DisplayLabel = displayLabel,
+                        BuiltAt = builtAt,
+                        Title = DescribeVersion(displayLabel, builtAt),
                     };
                     repository.Versions.Add(version);
                 }
-                version.Builds.Add(build.BuildId);
+                if (!version.Builds.Any(existing => Same(existing, build.BuildId)))
+                    version.Builds.Add(build.BuildId);
                 version.SizeBytes += build.SizeBytes;
                 if (version.Directory.Length == 0)
                     version.Directory = build.Directory;
@@ -353,14 +411,18 @@ public sealed partial class RepositoryManagePane : UserControl
             // 端口登记了但构建记录已丢（老版本升级、手改过 json）时，也要能看见并卸载。
             if (port is not null && repository.Versions.All(entry => !Same(entry.Version, port.Version)))
             {
+                string displayLabel = LabelOf(record, port.Version);
+                string builtAt = BuiltAtOf(record, port.Version);
                 var orphan = new LocalVersion
                 {
                     Repo = repo,
                     Version = port.Version,
+                    DisplayLabel = displayLabel,
+                    BuiltAt = builtAt,
                     Directory = port.PortDir,
                     SizeBytes = port.SizeBytes,
                     InstalledAt = port.DeployedAt,
-                    Title = DescribeVersion(LabelOf(record, port.Version), BuiltAtOf(record, port.Version)),
+                    Title = DescribeVersion(displayLabel, builtAt),
                 };
                 if (port.PortDir.Length > 0)
                     orphan.Directories.Add(port.PortDir);
@@ -377,11 +439,16 @@ public sealed partial class RepositoryManagePane : UserControl
             {
                 Repo = repo,
                 PrimaryDirectory = repository.PrimaryDirectory,
-                // 共享缓存模式下，实际着色器落在共享缓存根（仅用于统计显示，不加入可随单仓库卸载删除的列表）。
-                SharedShaderDirectory = settings.Precompile.CacheMode != "perPort"
+                // 共享缓存模式下，实际着色器落在共享缓存根（仅用于统计显示，不加入可随单仓库/单版本卸载删除的列表）。
+                SharedShaderDirectory = !perPort && !LauncherPipelineWarmup.IsLarpRepo(repo)
                     ? LauncherPrecompile.PortCacheDir(settings, repo)
                     : string.Empty,
             };
+            input.RepoLevelCandidateShaders.AddRange(
+                RepoLevelShaderDirectoriesFor(settings, repo)
+                    .Where(path => path.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+
             foreach (var version in repository.Versions)
             {
                 version.Current = Same(version.Version, repository.CurrentVersion);
@@ -389,22 +456,31 @@ public sealed partial class RepositoryManagePane : UserControl
                 if (prevVersion is not null)
                 {
                     version.SizeBytes = prevVersion.SizeBytes;
+                    version.ShaderBytes = prevVersion.ShaderBytes;
                     version.FolderExists = prevVersion.FolderExists;
                     version.ShaderDirectories.AddRange(prevVersion.ShaderDirectories);
                 }
-                var candidates = ShaderDirectoriesFor(settings, repo, version.Version)
+                var versionCandidates = VersionShaderDirectoriesFor(settings, repo, version.Version)
+                    .Where(path => path.Length > 0)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
-                input.Versions.Add((version.Version, [.. version.Directories], candidates));
+                input.Versions.Add((version.Version, [.. version.Directories], versionCandidates));
             }
 
             if (previousRepo is not null)
             {
                 repository.PrimaryFolderExists = previousRepo.PrimaryFolderExists;
+                repository.InstallBytes = previousRepo.InstallBytes;
                 repository.ShaderBytes = previousRepo.ShaderBytes;
+                repository.UsingSharedShaderFallback = previousRepo.UsingSharedShaderFallback;
                 repository.ShaderDirectories.AddRange(previousRepo.ShaderDirectories);
+                repository.RepoLevelShaderDirectories.AddRange(previousRepo.RepoLevelShaderDirectories);
             }
-            repository.InstallBytes = repository.Versions.Sum(version => version.SizeBytes);
+            else
+            {
+                repository.InstallBytes = repository.Versions.Sum(version => version.SizeBytes);
+            }
+
             if (repository.InstalledAt.Length == 0)
                 repository.InstalledAt = repository.Versions
                     .Select(version => version.InstalledAt)
@@ -414,21 +490,9 @@ public sealed partial class RepositoryManagePane : UserControl
             scanInputs.Add(input);
         }
 
-        _repositories.Sort((left, right) =>
-        {
-            int installed = (right.CurrentVersion.Length > 0 ? 1 : 0) - (left.CurrentVersion.Length > 0 ? 1 : 0);
-            if (installed != 0)
-                return installed;
-            return string.Compare(left.Title, right.Title, StringComparison.CurrentCultureIgnoreCase);
-        });
-
-        if (_level == Level.Versions && _repositories.All(repo => !Same(repo.Repo, _versionRepo)))
-            _level = Level.Repositories;
-
         if (_focusRepo.Length == 0 || _repositories.All(repo => !Same(repo.Repo, _focusRepo)))
             _focusRepo = _repositories.FirstOrDefault()?.Repo ?? string.Empty;
 
-        ApplyLevelChrome();
         RebuildRows();
 
         if (scanDisk && scanInputs.Count > 0)
@@ -447,19 +511,28 @@ public sealed partial class RepositoryManagePane : UserControl
             {
                 var allShaders = new List<string>();
                 var seenShaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var result = new DiskScanResult
+                var existingRepoShaders = new List<string>();
+                var allInstallDirs = new List<string>();
+                var versionResults = new Dictionary<string, (long SizeBytes, long ShaderBytes, bool FolderExists, List<string> ShaderDirectories)>(
+                    StringComparer.OrdinalIgnoreCase);
+
+                bool primaryExists = input.PrimaryDirectory.Length > 0
+                                     && System.IO.Directory.Exists(input.PrimaryDirectory);
+
+                foreach (string shader in input.RepoLevelCandidateShaders)
                 {
-                    Repo = input.Repo,
-                    PrimaryFolderExists = input.PrimaryDirectory.Length > 0
-                                          && System.IO.Directory.Exists(input.PrimaryDirectory),
-                };
+                    if (!System.IO.Directory.Exists(shader))
+                        continue;
+                    existingRepoShaders.Add(shader);
+                    if (seenShaders.Add(shader))
+                        allShaders.Add(shader);
+                }
 
                 foreach (var (version, directories, candidateShaders) in input.Versions)
                 {
+                    allInstallDirs.AddRange(directories);
                     bool folderExists = directories.Any(System.IO.Directory.Exists);
-                    long sizeBytes = directories
-                        .Where(System.IO.Directory.Exists)
-                        .Sum(directory => LauncherPaths.DirSize(directory, 50_000));
+                    long sizeBytes = LauncherRepositoryRemoval.SumNonOverlappingDirSizes(directories, 50_000);
                     var existingShaders = new List<string>();
                     foreach (string shader in candidateShaders)
                     {
@@ -469,25 +542,33 @@ public sealed partial class RepositoryManagePane : UserControl
                         if (seenShaders.Add(shader))
                             allShaders.Add(shader);
                     }
-                    result.Versions[version] = (sizeBytes, folderExists, existingShaders);
+                    long versionShaderBytes = LauncherRepositoryRemoval.SumNonOverlappingDirSizes(existingShaders, 50_000);
+                    versionResults[version] = (sizeBytes, versionShaderBytes, folderExists, existingShaders);
                 }
 
-                result.ShaderDirectories.AddRange(allShaders);
-                long shaderBytes = allShaders.Sum(dir => LauncherPaths.DirSize(dir, 50_000));
+                long installBytes = LauncherRepositoryRemoval.SumNonOverlappingDirSizes(allInstallDirs, 50_000);
+                long shaderBytes = LauncherRepositoryRemoval.SumNonOverlappingDirSizes(allShaders, 50_000);
+                bool usingSharedFallback = false;
                 if (shaderBytes == 0 && input.SharedShaderDirectory.Length > 0
                     && System.IO.Directory.Exists(input.SharedShaderDirectory))
                 {
                     shaderBytes = LauncherPaths.DirSize(input.SharedShaderDirectory, 50_000);
+                    usingSharedFallback = shaderBytes > 0;
                 }
-                list.Add(new DiskScanResult
+
+                var result = new DiskScanResult
                 {
-                    Repo = result.Repo,
-                    PrimaryFolderExists = result.PrimaryFolderExists,
+                    Repo = input.Repo,
+                    PrimaryFolderExists = primaryExists,
+                    InstallBytes = installBytes,
                     ShaderBytes = shaderBytes,
-                });
-                list[^1].ShaderDirectories.AddRange(result.ShaderDirectories);
-                foreach (var pair in result.Versions)
-                    list[^1].Versions[pair.Key] = pair.Value;
+                    UsingSharedShaderFallback = usingSharedFallback,
+                };
+                result.ShaderDirectories.AddRange(allShaders);
+                result.RepoLevelShaderDirectories.AddRange(existingRepoShaders);
+                foreach (var pair in versionResults)
+                    result.Versions[pair.Key] = pair.Value;
+                list.Add(result);
             }
             return list;
         }).ConfigureAwait(true);
@@ -502,119 +583,108 @@ public sealed partial class RepositoryManagePane : UserControl
                 continue;
 
             repository.PrimaryFolderExists = result.PrimaryFolderExists;
+            repository.InstallBytes = result.InstallBytes;
+            repository.ShaderBytes = result.ShaderBytes;
+            repository.UsingSharedShaderFallback = result.UsingSharedShaderFallback;
             repository.ShaderDirectories.Clear();
             repository.ShaderDirectories.AddRange(result.ShaderDirectories);
-            repository.ShaderBytes = result.ShaderBytes;
+            repository.RepoLevelShaderDirectories.Clear();
+            repository.RepoLevelShaderDirectories.AddRange(result.RepoLevelShaderDirectories);
 
             foreach (var version in repository.Versions)
             {
                 if (!result.Versions.TryGetValue(version.Version, out var measured))
                     continue;
                 version.SizeBytes = measured.SizeBytes;
+                version.ShaderBytes = measured.ShaderBytes;
                 version.FolderExists = measured.FolderExists;
                 version.ShaderDirectories.Clear();
                 version.ShaderDirectories.AddRange(measured.ShaderDirectories);
             }
-            repository.InstallBytes = repository.Versions.Sum(version => version.SizeBytes);
         }
 
         RebuildRows();
     }
 
-    /// <summary>按当前层级 / 搜索词重建行。行的数据模型与首页面板共用 <see cref="LauncherRepositoryPickerItem"/>。</summary>
     private void RebuildRows()
     {
         if (!_ready)
             return;
 
         string query = SearchBox.Text?.Trim() ?? string.Empty;
-        string? previous = (List.SelectedItem as LauncherRepositoryPickerItem)?.Key;
+        string? previousRepo = (List.SelectedItem as RepoManageListItem)?.Repo ?? (_focusRepo.Length > 0 ? _focusRepo : null);
         _items.Clear();
         _building = true;
 
-        if (_level == Level.Versions)
-        {
-            var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _versionRepo));
-            // 最新的排最上面；「当前」只在同一天时优先，免得刚发布的新构建沉到下面。
-            foreach (var version in (repository?.Versions ?? [])
-                         .OrderByDescending(VersionOrder)
-                         .ThenByDescending(version => version.Current))
-                _items.Add(CreateVersionItem(repository!, version));
-        }
-        else
-        {
-            // 这里以前只按"是否部署"和标题字母序排，最近更新的仓库会沉到最底下；改成按最近构建时间优先。
-            foreach (var repository in _repositories
-                         .OrderByDescending(repo => repo.Versions.Select(VersionOrder)
-                             .DefaultIfEmpty((DateTime.MinValue, 0)).Max())
-                         .ThenByDescending(repo => repo.CurrentVersion.Length > 0)
-                         .ThenBy(repo => repo.Title, StringComparer.CurrentCultureIgnoreCase))
-                _items.Add(CreateRepositoryItem(repository));
-        }
+        var orderedRepos = _repositories
+            .OrderByDescending(repo => repo.Versions.Select(VersionOrder)
+                .DefaultIfEmpty((DateTime.MinValue, 0)).Max())
+            .ThenByDescending(repo => repo.CurrentVersion.Length > 0)
+            .ThenBy(repo => repo.Title, StringComparer.CurrentCultureIgnoreCase);
 
-        if (query.Length > 0)
-            _items.RemoveAll(item => !MatchesSearch(item, query));
+        foreach (var repository in orderedRepos)
+        {
+            var item = CreateRepositoryItem(repository);
+            if (query.Length == 0 || MatchesSearch(item, query))
+                _items.Add(item);
+        }
 
         List.ItemsSource = _items.ToList();
         _building = false;
 
+        ListCountText.Text = _items.Count.ToString(CultureInfo.CurrentCulture);
         bool empty = _items.Count == 0;
         List.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        ListHeaderBar.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         EmptyPanel.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+
         if (empty)
         {
-            // 两级结构里第二级空了（版本全被删掉）时退回第一级，别留一张空表。
-            if (_level == Level.Versions && _repositories.Count > 0 && query.Length == 0)
-            {
-                _level = Level.Repositories;
-                ApplyLevelChrome();
-                RebuildRows();
-                return;
-            }
-            // 搜出来是空的时候别写"还没有安装任何仓库"，那是另一回事。
             bool searching = query.Length > 0;
-            EmptyTitle.Text = searching
-                ? _loc("repositoryPickerEmpty")
-                : _level == Level.Versions ? _loc("repoManageEmptyVersionTitle") : _loc("repoManageEmptyTitle");
-            EmptyBody.Text = searching
-                ? string.Empty
-                : _level == Level.Versions ? _loc("repoManageEmptyVersionBody") : _loc("repoManageEmptyBody");
-            ChooseRepositoryButton.Visibility = searching || _level == Level.Versions
-                ? Visibility.Collapsed
-                : Visibility.Visible;
+            EmptyTitle.Text = searching ? _loc("repositoryPickerEmpty") : _loc("repoManageEmptyTitle");
+            EmptyBody.Text = searching ? string.Empty : _loc("repoManageEmptyBody");
+            EmptyBody.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+            ChooseRepositoryButton.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+            List.SelectedIndex = -1;
+            _focusRepo = string.Empty;
         }
         else
         {
             ChooseRepositoryButton.Visibility = Visibility.Collapsed;
-        }
-
-        if (_items.Count == 0)
-        {
-            List.SelectedIndex = -1;
-        }
-        else if (previous is not null && TryRestore(previous))
-        {
-            // 保持原选中行
-        }
-        else
-        {
-            List.SelectedIndex = 0;
+            if (previousRepo is not null && TryRestore(previousRepo))
+            {
+                // 保持原选中仓库
+            }
+            else
+            {
+                List.SelectedIndex = 0;
+                _focusRepo = _items[0].Repo;
+            }
+            SyncListSelectionVisuals();
         }
 
         UpdateSummary();
         RefreshDetail();
     }
 
-    private bool TryRestore(string key)
+    private bool TryRestore(string repo)
     {
-        int index = _items.FindIndex(item => Same(item.Key, key));
+        int index = _items.FindIndex(item => Same(item.Repo, repo));
         if (index < 0)
             return false;
         List.SelectedIndex = index;
+        _focusRepo = _items[index].Repo;
         return true;
     }
 
-    private LauncherRepositoryPickerItem CreateRepositoryItem(LocalRepository repository)
+    private void SyncListSelectionVisuals()
+    {
+        var selected = List.SelectedItem as RepoManageListItem;
+        foreach (var item in _items)
+            item.IsSelected = ReferenceEquals(item, selected);
+    }
+
+    private RepoManageListItem CreateRepositoryItem(LocalRepository repository)
     {
         string status = repository.CurrentVersion.Length == 0
             ? _loc("repoManageStatusUnregistered")
@@ -623,129 +693,407 @@ public sealed partial class RepositoryManagePane : UserControl
                 : repository.HasUpdate ? _loc("repoManageStatusUpdate") : _loc("repoManageStatusInstalled");
 
         bool healthy = repository.CurrentVersion.Length > 0 && !repository.FolderMissing;
-        string summary = string.Format(CultureInfo.CurrentCulture, _loc("repoManageRowSummary"),
-            VersionLabelOf(repository), LauncherPaths.FormatBytes(repository.InstallBytes),
-            LauncherPaths.FormatBytes(repository.ShaderBytes));
+        bool warning = repository.FolderMissing || repository.HasUpdate;
+        string currentLine = string.Format(CultureInfo.CurrentCulture, _loc("repoManageRowCurrentPrefix"),
+            VersionLabelOf(repository));
+        long totalBytes = repository.InstallBytes + (repository.UsingSharedShaderFallback ? 0 : repository.ShaderBytes);
+        string metaLine = string.Format(CultureInfo.CurrentCulture, _loc("repoManageRowMetaFormat"),
+            repository.Versions.Count, LauncherPaths.FormatBytes(totalBytes));
 
-        return new LauncherRepositoryPickerItem
+        var haystack = new StringBuilder();
+        haystack.Append(repository.Title).Append(' ')
+            .Append(repository.Repo).Append(' ')
+            .Append(repository.Brands).Append(' ')
+            .Append(repository.CurrentVersion).Append(' ');
+        foreach (var version in repository.Versions)
         {
-            Key = repository.Repo,
+            haystack.Append(version.Version).Append(' ')
+                .Append(version.Title).Append(' ');
+            foreach (string buildId in version.Builds)
+                haystack.Append(buildId).Append(' ');
+        }
+
+        return new RepoManageListItem
+        {
             Repo = repository.Repo,
             Title = repository.Title,
-            Summary = summary,
+            CurrentLine = currentLine,
+            MetaLine = metaLine,
             Status = status,
-            StatusBrush = StatusBrush(healthy, repository.HasUpdate),
-            StatusBackground = StatusBackground(healthy, repository.HasUpdate),
             Brands = repository.Brands,
+            SearchHaystack = haystack.ToString(),
             Icon = LoadIcon(repository.IconPath),
-            IconPath = repository.IconPath,
-            Installed = healthy,
-            Deployable = repository.HasUpdate,
-            ChipCornerRadius = ChipCorner,
+            StatusBrush = StatusBrush(healthy, warning),
+            StatusBackground = StatusBackground(healthy, warning),
+            NormalCardBrush = _rowNormalBrush,
+            HoverCardBrush = _rowHoverBrush,
+            SelectedCardBrush = _rowSelectedBrush,
+            NormalCardBorderBrush = _rowNormalBorderBrush,
+            SelectedCardBorderBrush = _rowSelectedBorderBrush,
+            CardCornerRadius = RowCorner,
             IconCornerRadius = FrameCorner,
-        };
-    }
-
-    private LauncherRepositoryPickerItem CreateVersionItem(LocalRepository repository, LocalVersion version)
-    {
-        bool healthy = !version.FolderMissing;
-        string status = version.Current
-            ? _loc("repoManageStatusCurrent")
-            : healthy ? _loc("repoManageStatusDownloaded") : _loc("repoManageStatusMissing");
-        string summary = string.Format(CultureInfo.CurrentCulture, _loc("repoManageVersionSummary"),
-            version.Builds.Count > 0 ? string.Join(" · ", version.Builds) : repository.Repo,
-            LauncherPaths.FormatBytes(version.SizeBytes));
-
-        return new LauncherRepositoryPickerItem
-        {
-            Key = $"{repository.Repo}|{version.Version}",
-            Repo = repository.Repo,
-            Version = version.Version,
-            Title = version.Title,
-            Summary = summary,
-            Status = status,
-            StatusBrush = StatusBrush(version.Current, false),
-            StatusBackground = StatusBackground(version.Current, false),
-            Installed = version.Current,
-            Deployable = healthy && !version.Current,
             ChipCornerRadius = ChipCorner,
-            IconCornerRadius = FrameCorner,
         };
     }
 
     private void UpdateSummary()
     {
-        if (_level == Level.Versions)
-        {
-            var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _versionRepo));
-            SummaryText.Text = string.Format(CultureInfo.CurrentCulture, _loc("repoManageVersionCount"),
-                _items.Count, repository?.Title ?? _versionRepo);
-            return;
-        }
-
         long install = _repositories.Sum(repo => repo.InstallBytes);
-        long shader = _repositories.Sum(repo => repo.ShaderBytes);
+        long dedicatedShaders = _repositories
+            .Where(repo => !repo.UsingSharedShaderFallback)
+            .Sum(repo => repo.ShaderBytes);
         int versions = _repositories.Sum(repo => repo.Versions.Count);
         SummaryText.Text = string.Format(CultureInfo.CurrentCulture, _loc("repoManageSummary"),
             _repositories.Count, versions,
-            LauncherPaths.FormatBytes(install + shader));
+            LauncherPaths.FormatBytes(install + dedicatedShaders));
     }
 
-    /// <summary>详情卡跟着列表选中行走：体积、时间、路径、动作按钮。</summary>
+    /// <summary>详情卡跟着左侧选中仓库走：仓库头、磁盘占用、着色器选项、已安装版本清单。</summary>
     private void RefreshDetail()
     {
         var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _focusRepo));
         DetailCard.Visibility = repository is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateSplitLayout();
         if (repository is null)
+        {
+            VersionsHost.Children.Clear();
+            _versionActionButtons.Clear();
             return;
+        }
 
-        var current = repository.Versions.FirstOrDefault(version => version.Current);
-        var version = _level == Level.Versions && _focusVersion.Length > 0
-            ? repository.Versions.FirstOrDefault(entry => Same(entry.Version, _focusVersion)) ?? current
-            : current;
+        var settings = LauncherRuntime.Settings;
+        bool perPort = settings.Precompile.CacheMode == "perPort";
 
+        // 仓库身份头
         DetailTitle.Text = repository.Title;
+        DetailRepoId.Text = repository.Repo;
+        var icon = LoadIcon(repository.IconPath);
+        DetailIconImage.Source = icon;
+        DetailIconImage.Visibility = icon is null ? Visibility.Collapsed : Visibility.Visible;
+        DetailIconFallback.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
+
+        bool healthy = repository.CurrentVersion.Length > 0 && !repository.FolderMissing;
+        bool warning = repository.FolderMissing || repository.HasUpdate;
+        string statusText = repository.CurrentVersion.Length == 0
+            ? _loc("repoManageStatusUnregistered")
+            : repository.FolderMissing
+                ? _loc("repoManageStatusMissing")
+                : repository.HasUpdate ? _loc("repoManageStatusUpdate") : _loc("repoManageStatusInstalled");
+        Brush statusBrush = StatusBrush(healthy, warning);
+        DetailStatusText.Text = statusText;
+        DetailStatusText.Foreground = statusBrush;
+        DetailStatusBadge.BorderBrush = statusBrush;
+        DetailStatusBadge.Background = StatusBackground(healthy, warning);
+
+        bool hasBrands = repository.Brands.Length > 0;
+        DetailBrandsBadge.Visibility = hasBrands ? Visibility.Visible : Visibility.Collapsed;
+        DetailBrandsText.Text = repository.Brands;
+
+        // 磁盘与着色器占用
+        InstallSizeValue.Text = LauncherPaths.FormatBytes(repository.InstallBytes);
+        InstallVersionCountHint.Text = string.Format(CultureInfo.CurrentCulture,
+            _loc("repoManageVersionsCountBadge"), repository.Versions.Count);
+
+        int shaderLocationCount = CountNonOverlappingDirectories(repository.ShaderDirectories);
+        ShaderSizeValue.Text = shaderLocationCount > 0
+            ? string.Format(CultureInfo.CurrentCulture, _loc("repoManageShaderSizeFormat"),
+                LauncherPaths.FormatBytes(repository.ShaderBytes), shaderLocationCount)
+            : LauncherPaths.FormatBytes(repository.ShaderBytes);
+
+        bool hasAnyRemovableShaders = repository.ShaderDirectories.Count > 0
+                                      || repository.Versions.Any(v => v.ShaderDirectories.Count > 0);
+        ShaderModeHint.Text = perPort
+            ? _loc("repoManageShaderModeIsolated")
+            : hasAnyRemovableShaders
+                ? _loc("repoManageShaderModeShared")
+                : _loc("repoManageShaderModeSharedReadonly");
+
         DetailHint.Text = repository.FolderMissing
             ? _loc("repoManageDetailMissing")
             : _loc("repoManageDetailHint");
 
-        VersionValue.Text = version is null
-            ? _loc("repoManageVersionUnknown")
-            : (version.Current ? version.Title : $"{version.Title} · {_loc("repoManageStatusDownloaded")}");
-        InstalledAtValue.Text = FormatTime(version?.InstalledAt ?? repository.InstalledAt);
-        // 在版本列表里就看这一个版本的占用与目录；在仓库列表里看整个仓库的合计。
-        bool perVersion = _level == Level.Versions && version is not null;
-        InstallSizeValue.Text = LauncherPaths.FormatBytes(perVersion ? version!.SizeBytes : repository.InstallBytes);
-        ShaderSizeValue.Text = repository.ShaderDirectories.Count == 0
-            ? LauncherPaths.FormatBytes(0)
-            : string.Format(CultureInfo.CurrentCulture, _loc("repoManageShaderSizeFormat"),
-                LauncherPaths.FormatBytes(repository.ShaderBytes), repository.ShaderDirectories.Count);
-        string detailPath = perVersion && version!.Directory.Length > 0
-            ? version.Directory
-            : repository.PrimaryDirectory;
-        PathValue.Text = detailPath.Length > 0 ? detailPath : _loc("repoManageFolderUnknown");
-
         OpenFolderButton.IsEnabled = !_busy && !repository.FolderMissing;
-        SwitchVersionButton.IsEnabled = !_busy && repository.Versions.Count > 1;
-        SwitchVersionButton.Content = _level == Level.Versions
-            ? _loc("repoManageBackToRepositories")
-            : _loc("repoManageSwitchVersion");
-        AutomationProperties.SetName(SwitchVersionButton, SwitchVersionButton.Content as string ?? string.Empty);
-        ToolTipService.SetToolTip(SwitchVersionButton,
-            repository.Versions.Count > 1 ? _loc("repoManageSwitchVersionHint") : _loc("repoManageSwitchVersionSingle"));
         UninstallButton.IsEnabled = !_busy && (repository.CurrentVersion.Length > 0 || repository.Versions.Count > 0);
-        DeleteShadersCheckBox.IsEnabled = !_busy && repository.ShaderDirectories.Count > 0;
+        DeleteShadersCheckBox.IsEnabled = !_busy && hasAnyRemovableShaders;
+
+        // 已安装版本清单
+        VersionsSectionCount.Text = string.Format(CultureInfo.CurrentCulture,
+            _loc("repoManageVersionsCountBadge"), repository.Versions.Count);
+        RenderVersionCards(repository, perPort);
+        UpdateDetailResponsiveLayout();
     }
 
-    /// <summary>横屏下列表与详情并排（列表为空时列表撑满整行）；窄宽度时自动上下堆叠。</summary>
+    private void RenderVersionCards(LocalRepository repository, bool perPort)
+    {
+        VersionsHost.Children.Clear();
+        _versionActionButtons.Clear();
+
+        var ordered = repository.Versions
+            .Select(v => (Version: v, Snapshot: ToSnapshot(v)))
+            .ToList();
+        ordered.Sort((left, right) =>
+        {
+            int byRecency = LauncherRepositoryRemoval.CompareVersionRecency(left.Snapshot, right.Snapshot);
+            if (byRecency != 0)
+                return byRecency;
+            return (right.Version.Current ? 1 : 0) - (left.Version.Current ? 1 : 0);
+        });
+
+        var secondaryStyle = (Style)Resources["RepoCompactSecondaryButtonStyle"];
+        var accentStyle = (Style)Resources["RepoCompactAccentButtonStyle"];
+        var dangerStyle = (Style)Resources["RepoCompactDangerButtonStyle"];
+        var surfaceBrush = (Brush)Resources["RepoSurfaceBrush"];
+        var lineBrush = (Brush)Resources["RepoLineBrush"];
+        var textBrush = (Brush)Resources["RepoTextBrush"];
+        var mutedBrush = (Brush)Resources["RepoMutedBrush"];
+        var accentBrush = (Brush)Resources["RepoAccentBrush"];
+
+        foreach (var (version, _) in ordered)
+        {
+            var card = new Border
+            {
+                Background = surfaceBrush,
+                BorderBrush = version.Current ? _rowSelectedBorderBrush : lineBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+            };
+
+            var rootGrid = new Grid();
+            if (version.Current)
+            {
+                rootGrid.Children.Add(new Border
+                {
+                    Width = 3,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    Margin = new Thickness(0, 8, 0, 8),
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = accentBrush,
+                    IsHitTestVisible = false,
+                });
+            }
+
+            var body = new StackPanel
+            {
+                Spacing = 6,
+                Padding = new Thickness(version.Current ? 15 : 13, 11, 13, 11),
+            };
+
+            // 标题 + 状态标签
+            var titleRow = new Grid { ColumnSpacing = 8 };
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleText = new TextBlock
+            {
+                Text = version.Title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = textBrush,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            titleRow.Children.Add(titleText);
+
+            var badgesPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(badgesPanel, 1);
+
+            if (version.Current)
+                badgesPanel.Children.Add(CreatePill(_loc("repoManageVersionCurrentBadge"), installed: true, warning: false));
+            if (version.FolderMissing)
+                badgesPanel.Children.Add(CreatePill(_loc("repoManageStatusMissing"), installed: false, warning: true));
+
+            if (badgesPanel.Children.Count > 0)
+                titleRow.Children.Add(badgesPanel);
+            body.Children.Add(titleRow);
+
+            // 元信息：原始版本名 / 构建 ID / 安装时间 / 占用体积 / 版本专属缓存体积
+            var metaParts = new List<string>();
+            if (!Same(version.Title, version.Version))
+                metaParts.Add(version.Version);
+            if (version.Builds.Count > 0)
+                metaParts.Add(string.Join(" · ", version.Builds));
+            if (!string.IsNullOrWhiteSpace(version.InstalledAt))
+                metaParts.Add(FormatTime(version.InstalledAt));
+            metaParts.Add(LauncherPaths.FormatBytes(version.SizeBytes));
+            if (perPort && version.ShaderBytes > 0)
+            {
+                metaParts.Add(string.Format(CultureInfo.CurrentCulture,
+                    _loc("repoManageVersionShaderMeta"), LauncherPaths.FormatBytes(version.ShaderBytes)));
+            }
+
+            body.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", metaParts),
+                FontSize = 11.5,
+                Foreground = mutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            if (version.Directory.Length > 0)
+            {
+                var pathText = new TextBlock
+                {
+                    Text = version.Directory,
+                    FontSize = 11,
+                    FontFamily = new FontFamily("Consolas, Segoe UI Variable Text, Segoe UI"),
+                    Foreground = mutedBrush,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    IsTextSelectionEnabled = true,
+                };
+                ToolTipService.SetToolTip(pathText, version.Directory);
+                body.Children.Add(pathText);
+            }
+
+            // 直接操作按钮行：非当前版本提供「设为当前」；所有版本提供「打开目录」与「卸载此版本」。
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Margin = new Thickness(0, 2, 0, 0),
+            };
+
+            string safeId = SanitizeAutomationId($"{repository.Repo}_{version.Version}");
+
+            if (!version.Current)
+            {
+                var switchBtn = CreateActionButton(
+                    "\uE73E",
+                    _loc("repoManageSetCurrent"),
+                    accentStyle,
+                    $"RepositoryVersionSwitch_{safeId}",
+                    $"{_loc("repoManageSetCurrent")} · {version.Title}");
+                switchBtn.IsEnabled = !_busy && !version.FolderMissing;
+                var capturedVersion = version;
+                switchBtn.Click += (_, _) =>
+                {
+                    if (!_busy)
+                        SwitchToVersion(repository, capturedVersion);
+                };
+                actions.Children.Add(switchBtn);
+                _versionActionButtons.Add(switchBtn);
+            }
+
+            var openBtn = CreateActionButton(
+                "\uE838",
+                _loc("repoManageOpenFolderShort"),
+                secondaryStyle,
+                $"RepositoryVersionOpen_{safeId}",
+                $"{_loc("repoManageOpenFolderShort")} · {version.Title}");
+            openBtn.IsEnabled = !_busy && !version.FolderMissing;
+            var openTarget = version;
+            openBtn.Click += (_, _) => OpenVersionFolder(openTarget);
+            actions.Children.Add(openBtn);
+            _versionActionButtons.Add(openBtn);
+
+            var uninstallBtn = CreateActionButton(
+                "\uE74D",
+                _loc("repoManageUninstallVersion"),
+                dangerStyle,
+                $"RepositoryVersionUninstall_{safeId}",
+                $"{_loc("repoManageUninstallVersion")} · {version.Title}");
+            uninstallBtn.IsEnabled = !_busy;
+            var uninstallTarget = version;
+            uninstallBtn.Click += async (_, _) => await UninstallVersionAsync(repository, uninstallTarget);
+            actions.Children.Add(uninstallBtn);
+            _versionActionButtons.Add(uninstallBtn);
+
+            body.Children.Add(actions);
+            rootGrid.Children.Add(body);
+            card.Child = rootGrid;
+            VersionsHost.Children.Add(card);
+        }
+
+        LauncherCornerStyle.Sweep(VersionsHost, _rounded);
+    }
+
+    private Border CreatePill(string text, bool installed, bool warning)
+    {
+        Brush brush = StatusBrush(installed, warning);
+        return new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 2, 6, 2),
+            BorderThickness = new Thickness(1),
+            BorderBrush = brush,
+            Background = StatusBackground(installed, warning),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = brush,
+            },
+        };
+    }
+
+    private static Button CreateActionButton(string glyph, string label, Style style,
+        string automationId, string automationName)
+    {
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        content.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var button = new Button
+        {
+            Style = style,
+            Content = content,
+        };
+        AutomationProperties.SetAutomationId(button, automationId);
+        AutomationProperties.SetName(button, automationName);
+        return button;
+    }
+
+    /// <summary>宽屏下列表与详情并排（列表为空时列表撑满整行）；窄宽度时自动上下堆叠。</summary>
     private void UpdateSplitLayout()
     {
         if (SplitLayout is null)
             return;
 
+        bool narrowOverview = ActualWidth > 0 && ActualWidth < 680;
+        if (narrowOverview)
+        {
+            OverviewSummaryCol.Width = new GridLength(0);
+            Grid.SetRow(SummaryBadge, 1);
+            Grid.SetColumn(SummaryBadge, 0);
+            Grid.SetColumnSpan(SummaryBadge, 2);
+            SummaryBadge.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        else
+        {
+            OverviewSummaryCol.Width = GridLength.Auto;
+            Grid.SetRow(SummaryBadge, 0);
+            Grid.SetColumn(SummaryBadge, 1);
+            Grid.SetColumnSpan(SummaryBadge, 1);
+            SummaryBadge.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+
         bool detailVisible = DetailCard.Visibility == Visibility.Visible;
-        bool stacked = ActualWidth > 0 && ActualWidth < 680;
+        bool stacked = ActualWidth > 0 && ActualWidth < 720;
+        List.MaxHeight = stacked ? 260 : 520;
+
         if (!detailVisible)
         {
             SplitCol0.Width = new GridLength(1, GridUnitType.Star);
@@ -766,77 +1114,63 @@ public sealed partial class RepositoryManagePane : UserControl
             Grid.SetRow(DetailCard, 1);
             Grid.SetColumn(DetailCard, 0);
             Grid.SetColumnSpan(DetailCard, 2);
-            return;
-        }
-
-        SplitCol0.Width = new GridLength(1.05, GridUnitType.Star);
-        SplitCol1.Width = new GridLength(1, GridUnitType.Star);
-        Grid.SetRow(ListCard, 0);
-        Grid.SetColumn(ListCard, 0);
-        Grid.SetColumnSpan(ListCard, 1);
-        Grid.SetRow(DetailCard, 0);
-        Grid.SetColumn(DetailCard, 1);
-        Grid.SetColumnSpan(DetailCard, 1);
-    }
-
-    // ---------------------------------------------------------------- 层级
-
-    private void EnterVersions(string repo)
-    {
-        var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, repo));
-        if (repository is null)
-            return;
-        _versionRepo = repository.Repo;
-        _focusRepo = repository.Repo;
-        _focusVersion = repository.CurrentVersion;
-        _level = Level.Versions;
-        ApplyLevelChrome();
-        RebuildRows();
-        FocusList();
-        ForwardRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void GoBack()
-    {
-        if (_level != Level.Versions)
-            return;
-        string repo = _versionRepo;
-        _level = Level.Repositories;
-        _focusVersion = string.Empty;
-        ApplyLevelChrome();
-        RebuildRows();
-        // 返回时回到刚才那个仓库那一行，而不是回到列表第一行。
-        TryRestore(repo);
-        FocusList();
-        BackRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    /// <summary>面包屑只在版本列表出现。</summary>
-    private void ApplyLevelChrome()
-    {
-        bool versions = _level == Level.Versions;
-        BackButton.Visibility = versions ? Visibility.Visible : Visibility.Collapsed;
-
-        string back = _loc("repoManageBack");
-        if (versions)
-        {
-            var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _versionRepo));
-            string title = repository?.Title ?? _versionRepo;
-            BackLabel.Text = $"{back} · {title}";
-            AutomationProperties.SetName(BackButton, $"{back} · {title}");
         }
         else
         {
-            BackLabel.Text = string.Empty;
-            AutomationProperties.SetName(BackButton, back);
+            SplitCol0.Width = new GridLength(0.82, GridUnitType.Star);
+            SplitCol1.Width = new GridLength(1.18, GridUnitType.Star);
+            Grid.SetRow(ListCard, 0);
+            Grid.SetColumn(ListCard, 0);
+            Grid.SetColumnSpan(ListCard, 1);
+            Grid.SetRow(DetailCard, 0);
+            Grid.SetColumn(DetailCard, 1);
+            Grid.SetColumnSpan(DetailCard, 1);
         }
 
-        // 版本列表里「切换版本」变成"返回仓库列表"，视觉上不出现两个返回入口。
-        if (SwitchVersionButton is not null)
+        UpdateDetailResponsiveLayout();
+    }
+
+    private void UpdateDetailResponsiveLayout()
+    {
+        if (DetailHeaderGrid is null || DetailCard.Visibility != Visibility.Visible)
+            return;
+
+        double detailWidth = DetailCard.ActualWidth;
+        if (detailWidth <= 0 && ActualWidth > 0)
+            detailWidth = ActualWidth < 720 ? ActualWidth : ActualWidth * 0.58;
+
+        bool stackHeaderActions = detailWidth > 0 && detailWidth < 490;
+        if (stackHeaderActions)
         {
-            SwitchVersionButton.Content = versions
-                ? _loc("repoManageBackToRepositories")
-                : _loc("repoManageSwitchVersion");
+            DetailHeaderCol1.Width = new GridLength(0);
+            Grid.SetRow(DetailHeaderActions, 1);
+            Grid.SetColumn(DetailHeaderActions, 0);
+            Grid.SetColumnSpan(DetailHeaderActions, 2);
+            DetailHeaderActions.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        else
+        {
+            DetailHeaderCol1.Width = GridLength.Auto;
+            Grid.SetRow(DetailHeaderActions, 0);
+            Grid.SetColumn(DetailHeaderActions, 1);
+            Grid.SetColumnSpan(DetailHeaderActions, 1);
+            DetailHeaderActions.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+
+        bool stackMetrics = detailWidth > 0 && detailWidth < 360;
+        if (stackMetrics)
+        {
+            StorageCol1.Width = new GridLength(0);
+            Grid.SetRow(ShaderMetricBlock, 1);
+            Grid.SetColumn(ShaderMetricBlock, 0);
+            Grid.SetColumnSpan(ShaderMetricBlock, 2);
+        }
+        else
+        {
+            StorageCol1.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetRow(ShaderMetricBlock, 0);
+            Grid.SetColumn(ShaderMetricBlock, 1);
+            Grid.SetColumnSpan(ShaderMetricBlock, 1);
         }
     }
 
@@ -844,11 +1178,12 @@ public sealed partial class RepositoryManagePane : UserControl
 
     private void List_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (_building || _busy || List.SelectedItem is not LauncherRepositoryPickerItem item)
+        if (_building || _busy)
+            return;
+        SyncListSelectionVisuals();
+        if (List.SelectedItem is not RepoManageListItem item)
             return;
         _focusRepo = item.Repo;
-        if (_level == Level.Versions)
-            _focusVersion = item.Version;
         RefreshDetail();
     }
 
@@ -856,31 +1191,26 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         if (_busy)
             return;
-        if (args.ClickedItem is LauncherRepositoryPickerItem item)
-            Activate(item);
+        if (args.ClickedItem is RepoManageListItem item)
+        {
+            _focusRepo = item.Repo;
+            TryRestore(item.Repo);
+            SyncListSelectionVisuals();
+            RefreshDetail();
+        }
     }
 
-    private void Activate(LauncherRepositoryPickerItem item)
+    private void Card_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
-        if (_level == Level.Repositories)
-        {
-            EnterVersions(item.Repo);
-            return;
-        }
-
-        var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, item.Repo));
-        var version = repository?.Versions.FirstOrDefault(entry => Same(entry.Version, item.Version));
-        if (repository is null || version is null)
-            return;
-        if (version.Current)
-        {
-            Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageAlreadyCurrent"), version.Title));
-            return;
-        }
-        SwitchToVersion(repository, version);
+        if (sender is FrameworkElement { DataContext: RepoManageListItem item })
+            item.IsHovered = true;
     }
 
-    private void BackButton_Click(object sender, RoutedEventArgs args) => GoBack();
+    private void Card_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: RepoManageListItem item })
+            item.IsHovered = false;
+    }
 
     private void Refresh_Click(object sender, RoutedEventArgs args)
     {
@@ -893,120 +1223,191 @@ public sealed partial class RepositoryManagePane : UserControl
     private void ChooseRepository_Click(object sender, RoutedEventArgs args) =>
         RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
 
-    private void SwitchVersion_Click(object sender, RoutedEventArgs args)
-    {
-        if (_level == Level.Versions)
-        {
-            GoBack();
-            return;
-        }
-        EnterVersions(_focusRepo);
-    }
-
     private void OpenFolder_Click(object sender, RoutedEventArgs args)
     {
         var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _focusRepo));
         if (repository is null)
             return;
-        if (repository.FolderMissing)
+        string? targetDir = !string.IsNullOrWhiteSpace(repository.PrimaryDirectory)
+                            && System.IO.Directory.Exists(repository.PrimaryDirectory)
+            ? repository.PrimaryDirectory
+            : repository.Versions.SelectMany(v => v.Directories).FirstOrDefault(System.IO.Directory.Exists);
+        if (targetDir is null)
         {
             Notice(_loc("repoManageFolderMissing"));
             return;
         }
-        LauncherPaths.RevealInExplorer(repository.PrimaryDirectory);
+        LauncherPaths.RevealInExplorer(targetDir);
+    }
+
+    private void OpenVersionFolder(LocalVersion version)
+    {
+        string? targetDir = version.Directories.FirstOrDefault(System.IO.Directory.Exists)
+            ?? (!string.IsNullOrWhiteSpace(version.Directory) && System.IO.Directory.Exists(version.Directory)
+                ? version.Directory
+                : null);
+        if (targetDir is null)
+        {
+            Notice(_loc("repoManageFolderMissing"));
+            return;
+        }
+        LauncherPaths.RevealInExplorer(targetDir);
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs args)
     {
         if (!_ready)
             return;
-        string? previous = (List.SelectedItem as LauncherRepositoryPickerItem)?.Key;
+        string? previous = (List.SelectedItem as RepoManageListItem)?.Repo;
         RebuildRows();
         if (previous is not null)
+        {
             TryRestore(previous);
+            SyncListSelectionVisuals();
+            RefreshDetail();
+        }
     }
 
     // ---------------------------------------------------------------- 键盘
 
     private void Pane_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        bool inList = IsFocusInList();
+        bool inList = IsFocusIn(List);
+        bool inDetail = IsFocusInDetail();
         bool inSearch = ReferenceEquals(FocusedElement(), SearchBox);
 
         switch (args.Key)
         {
-            // 列表里 ↑↓ 归 ListView；吃掉事件只为到边界时不要把焦点送出列表。
-            // 焦点在下方详情卡的按钮上时，↑↓ 回到列表，别让设置页把它当成"换分类"。
             case VirtualKey.Up:
             case VirtualKey.Down:
+                if (inSearch)
+                {
+                    if (args.Key == VirtualKey.Down && _items.Count > 0)
+                    {
+                        args.Handled = true;
+                        FocusList();
+                    }
+                    return;
+                }
+                if (inDetail)
+                {
+                    args.Handled = true;
+                    MoveDetailFocus(args.Key == VirtualKey.Down ? 1 : -1);
+                    return;
+                }
                 args.Handled = true;
                 if (!inList)
                     FocusList();
                 return;
+
             case VirtualKey.Home:
             case VirtualKey.End:
             case VirtualKey.PageUp:
             case VirtualKey.PageDown:
-                // 焦点不在列表里时这几个键没有意义，忽略即可。
                 return;
+
             case VirtualKey.Escape:
             case VirtualKey.Back:
-                if (inSearch || _level != Level.Versions)
+                if (inSearch || !inDetail)
                     return;
                 args.Handled = true;
-                GoBack();
+                FocusList();
+                BackRequested?.Invoke(this, EventArgs.Empty);
                 return;
+
             case VirtualKey.Left:
                 if (inSearch)
                     return;
-                if (_level == Level.Versions)
+                if (inDetail)
                 {
                     args.Handled = true;
-                    GoBack();
+                    if (!MoveDetailFocus(-1))
+                    {
+                        FocusList();
+                        BackRequested?.Invoke(this, EventArgs.Empty);
+                    }
                     return;
                 }
                 if (inList)
                     args.Handled = true;
-                else
-                    MoveActionFocus(-1);
                 return;
+
             case VirtualKey.Right:
                 if (inSearch)
                     return;
-                if (_level != Level.Repositories)
-                    return;
-                if (inList && List.SelectedItem is LauncherRepositoryPickerItem item)
+                if (inList && DetailCard.Visibility == Visibility.Visible)
                 {
                     args.Handled = true;
-                    Activate(item);
+                    if (FocusFirstDetailControl())
+                        ForwardRequested?.Invoke(this, EventArgs.Empty);
                     return;
                 }
-                MoveActionFocus(1);
+                if (inDetail)
+                {
+                    args.Handled = true;
+                    MoveDetailFocus(1);
+                }
+                return;
+
+            case VirtualKey.Enter:
+                if (inList && DetailCard.Visibility == Visibility.Visible)
+                {
+                    args.Handled = true;
+                    if (FocusFirstDetailControl())
+                        ForwardRequested?.Invoke(this, EventArgs.Empty);
+                }
                 return;
         }
     }
 
-    /// <summary>详情卡里的动作按钮之间用 ←→ 走：它们是一行按钮，不是列表行。</summary>
-    private void MoveActionFocus(int direction)
+    private Control[] DetailFocusStops()
     {
-        Control[] candidates = [OpenFolderButton, SwitchVersionButton, DeleteShadersCheckBox, UninstallButton];
-        var stops = candidates.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled).ToArray();
+        var list = new List<Control>();
+        void Add(Control control)
+        {
+            if (control.Visibility == Visibility.Visible && control.IsEnabled)
+                list.Add(control);
+        }
+
+        Add(OpenFolderButton);
+        Add(UninstallButton);
+        Add(DeleteShadersCheckBox);
+        foreach (var btn in _versionActionButtons)
+            Add(btn);
+        return list.ToArray();
+    }
+
+    private bool FocusFirstDetailControl()
+    {
+        var stops = DetailFocusStops();
+        if (stops.Length == 0)
+            return false;
+        return stops[0].Focus(FocusState.Keyboard);
+    }
+
+    private bool MoveDetailFocus(int direction)
+    {
+        var stops = DetailFocusStops();
+        if (stops.Length == 0)
+            return false;
         var focused = FocusedElement() as Control;
         int index = Array.FindIndex(stops, control => ReferenceEquals(control, focused));
         if (index < 0)
-            return;
+            return stops[0].Focus(FocusState.Keyboard);
         int next = index + direction;
         if (next < 0 || next >= stops.Length)
-            return;
-        stops[next].Focus(FocusState.Keyboard);
+            return false;
+        return stops[next].Focus(FocusState.Keyboard);
     }
 
-    private bool IsFocusInList()
+    private bool IsFocusInDetail() => IsFocusIn(DetailCard);
+
+    private bool IsFocusIn(DependencyObject container)
     {
         var node = FocusedElement();
         while (node is not null && !ReferenceEquals(node, this))
         {
-            if (ReferenceEquals(node, List))
+            if (ReferenceEquals(node, container))
                 return true;
             node = VisualTreeHelper.GetParent(node);
         }
@@ -1034,7 +1435,7 @@ public sealed partial class RepositoryManagePane : UserControl
         if (args.InRecycleQueue)
             return;
         args.ItemContainer.CornerRadius = RowCorner;
-        if (args.Item is LauncherRepositoryPickerItem item)
+        if (args.Item is RepoManageListItem item)
         {
             AutomationProperties.SetAutomationId(args.ItemContainer, item.AutomationId);
             AutomationProperties.SetName(args.ItemContainer, item.AutomationName);
@@ -1043,16 +1444,52 @@ public sealed partial class RepositoryManagePane : UserControl
 
     // ---------------------------------------------------------------- 目录 / 站点目录
 
-    private static IEnumerable<string> ShaderDirectoriesFor(LauncherSettings settings, string repo, string version)
+    /// <summary>单个版本的专属着色器缓存目录：仅在版本隔离（perPort）模式下返回，共享模式下返回空序列。</summary>
+    private static IEnumerable<string> VersionShaderDirectoriesFor(LauncherSettings settings, string repo, string version)
     {
-        // 版本隔离模式下按当前仓库和版本清理，所有端口共享时不能随单个仓库卸载。
-        if (repo.Length > 0 && settings.Precompile.CacheMode == "perPort")
-            yield return LauncherPrecompile.PortCacheDir(settings, repo);
-        if (repo.Length > 0 && settings.EffectiveShaderDir.Length > 0)
-            yield return Path.Combine(settings.EffectiveShaderDir, LauncherPaths.RepoSegment(repo));
-        if (repo.Length > 0 && version.Length > 0)
-            yield return settings.ShaderDirFor(repo, version);
+        if (repo.Length == 0 || version.Length == 0 || settings.Precompile.CacheMode != "perPort")
+            yield break;
+
+        string isolated = LauncherPrecompile.VersionIsolatedCacheDir(settings, repo, version);
+        if (isolated.Length > 0)
+            yield return isolated;
+
+        string legacy = settings.ShaderDirFor(repo, version);
+        if (legacy.Length > 0)
+            yield return legacy;
     }
+
+    /// <summary>整仓级别的着色器缓存目录（不含跨端口共享缓存根），仅在整仓卸载或卸掉最后一个版本时使用。</summary>
+    private static IEnumerable<string> RepoLevelShaderDirectoriesFor(LauncherSettings settings, string repo)
+    {
+        if (repo.Length == 0)
+            yield break;
+
+        if (settings.Precompile.CacheMode == "perPort" || LauncherPipelineWarmup.IsLarpRepo(repo))
+        {
+            string privateCache = LauncherPrecompile.PrivateCacheDir(repo);
+            if (privateCache.Length > 0)
+                yield return privateCache;
+        }
+
+        if (settings.Precompile.CacheMode == "perPort" && LauncherPrecompile.HasUserCacheDir(settings))
+            yield return Path.Combine(settings.ShaderRoot, "per-version", LauncherPaths.RepoSegment(repo));
+
+        if (settings.EffectiveShaderDir.Length > 0)
+            yield return Path.Combine(settings.EffectiveShaderDir, LauncherPaths.RepoSegment(repo));
+    }
+
+    private static InstalledVersionSnapshot ToSnapshot(LocalVersion version) =>
+        new(
+            Version: version.Version,
+            DisplayLabel: version.DisplayLabel.Length > 0 ? version.DisplayLabel : version.Version,
+            BuiltAt: version.BuiltAt,
+            InstalledAt: version.InstalledAt,
+            BuildIds: version.Builds.ToArray(),
+            Directories: version.Directories.ToArray(),
+            ShaderDirectories: version.ShaderDirectories.ToArray(),
+            IsCurrent: version.Current,
+            FolderExists: !version.FolderMissing);
 
     /// <summary>站点仓库目录：标题 / 图标 / "有没有更新" 都靠它，拿不到就退回仓库 id。</summary>
     private async Task FetchCatalogAsync()
@@ -1101,16 +1538,9 @@ public sealed partial class RepositoryManagePane : UserControl
     private static string BuiltAtOf(RepositoryRecord? record, string version) =>
         record?.Versions.FirstOrDefault(entry => Same(entry.Name, version))?.BuiltAt ?? string.Empty;
 
-    /// <summary>
-    /// 版本名的展示写法与首页面板一致：<c>20261203_1</c> → <c>2026-12-03 第1次构建</c>；
-    /// 不符合规律的名字原样显示。直接复用面板的静态方法，两处文案永远一致。
-    /// </summary>
-    /// <summary>
-    /// 目录里给这个版本写了 label 就用 label，否则用原始版本号。
-    /// 文件路径与安装记录仍然只认 RepositoryVersion.Name，这里只管显示。
-    /// </summary>
     private static string LabelOf(RepositoryRecord? record, string versionName) =>
         record?.Versions.FirstOrDefault(version => Same(version.Name, versionName))?.DisplayName ?? versionName;
+
     private string DescribeVersion(string version, string builtAt) =>
         LauncherRepositoryPickerPanel.DescribeVersion(_launcherText, version, builtAt);
 
@@ -1134,11 +1564,8 @@ public sealed partial class RepositoryManagePane : UserControl
             : value;
     }
 
-    private static bool MatchesSearch(LauncherRepositoryPickerItem item, string query) =>
-        item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-        item.Repo.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-        item.Version.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-        item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase);
+    private static bool MatchesSearch(RepoManageListItem item, string query) =>
+        item.SearchHaystack.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     private static (DateTime Date, int Ordinal) VersionOrder(LocalVersion version) =>
         LauncherVersionNames.TryParse(version.Version, out var stamp)
@@ -1148,24 +1575,74 @@ public sealed partial class RepositoryManagePane : UserControl
     private static bool Same(string left, string right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
+    private static string SanitizeAutomationId(string raw)
+    {
+        var builder = new StringBuilder(raw.Length);
+        foreach (char ch in raw)
+            builder.Append(char.IsLetterOrDigit(ch) ? ch : '-');
+        return builder.ToString();
+    }
+
+    private static int CountNonOverlappingDirectories(IEnumerable<string> directories)
+    {
+        var sorted = directories
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(path => path.Length)
+            .ToList();
+        var topLevel = new List<string>(sorted.Count);
+        foreach (string path in sorted)
+        {
+            if (topLevel.Any(parent => LauncherPaths.IsInside(parent, path)))
+                continue;
+            topLevel.Add(path);
+        }
+        return topLevel.Count;
+    }
+
     // ---------------------------------------------------------------- 提示 / 主题
 
     private void Notice(string message)
     {
         NoticeText.Text = message;
-        NoticeText.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        NoticeBanner.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>把资源字典里的默认画刷就地改色，让模板里的 StaticResource 引用继续有效。</summary>
-    private void Tint(string key, Brush source)
+    private Color ColorOfResource(string key, Color fallback) =>
+        Resources.TryGetValue(key, out object? value) && value is SolidColorBrush brush
+            ? brush.Color
+            : fallback;
+
+    private void SetResourceColor(string key, Color color)
     {
-        if (Resources.TryGetValue(key, out object? existing) && existing is SolidColorBrush target
-            && source is SolidColorBrush solid)
+        if (Resources.TryGetValue(key, out object? existing) && existing is SolidColorBrush target)
         {
-            target.Color = solid.Color;
+            if (target.Color != color)
+                target.Color = color;
             return;
         }
-        Resources[key] = source;
+        Resources[key] = new SolidColorBrush(color);
+    }
+
+    private static bool IsHighContrast()
+    {
+        try
+        {
+            return new AccessibilitySettings().HighContrast;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static Color ResolveDangerColor(bool isDark, bool highContrast)
+    {
+        if (highContrast && LookupBrush("SystemFillColorCriticalBrush") is SolidColorBrush hcCritical)
+            return hcCritical.Color;
+        return isDark
+            ? Color.FromArgb(0xFF, 0xFF, 0x7B, 0x72)
+            : Color.FromArgb(0xFF, 0xC4, 0x2B, 0x1C);
     }
 
     /// <summary>状态色与首页一致：已部署走系统成功色，有更新 / 缺失走警示色。</summary>
@@ -1182,7 +1659,7 @@ public sealed partial class RepositoryManagePane : UserControl
         Brush color = StatusBrush(installed, warning);
         if (color is not SolidColorBrush solid)
             return _cardBrush;
-        return new SolidColorBrush(Windows.UI.Color.FromArgb(0x22, solid.Color.R, solid.Color.G, solid.Color.B));
+        return new SolidColorBrush(Color.FromArgb(0x22, solid.Color.R, solid.Color.G, solid.Color.B));
     }
 
     private static Brush? LookupBrush(string key) =>
@@ -1190,14 +1667,14 @@ public sealed partial class RepositoryManagePane : UserControl
             ? value switch
             {
                 Brush brush => brush,
-                Windows.UI.Color color => new SolidColorBrush(color),
+                Color color => new SolidColorBrush(color),
                 _ => null,
             }
             : null;
 
     private static ImageSource? LoadIcon(string path) => LauncherRepositoryPickerPanel.LoadIcon(path);
 
-    private CornerRadius FieldCorner => _rounded ? new CornerRadius(7) : new CornerRadius(0);
+    private CornerRadius FieldCorner => _rounded ? new CornerRadius(6) : new CornerRadius(0);
     private CornerRadius RowCorner => _rounded ? new CornerRadius(6) : new CornerRadius(0);
     private CornerRadius ChipCorner => _rounded ? new CornerRadius(4) : new CornerRadius(0);
     private CornerRadius FrameCorner => _rounded ? new CornerRadius(6) : new CornerRadius(0);
