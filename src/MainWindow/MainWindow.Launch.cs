@@ -1629,10 +1629,21 @@ public sealed partial class MainWindow
         // larp 全部管线已命中旧缓存 blob 时不会重写磁盘文件，只要本次确切收到 preload done 回执且已有缓存产出即算完成。
         if (!produced.Produced && isLarpRepo && LauncherPrecompile.LastLarpPreloadCompleted)
             produced = PipelineWarmupOutput(settings, repo, null);
+        // VODKA `prepare-shaders --prepare-mode balanced/full` 直接在驱动侧预热管线并把着色器落盘到 shaders/，
+        // 不会写 blobs/warm-manifest；收到明确管线预热计数后按当前索引指纹登记，后续游玩更新 drawn-pipelines.txt 时仍会自动补热。
+        if (!produced.Produced && isLarpRepo && LauncherPrecompile.LastVodkaPrepared is { Done: > 0, Pipelines: > 0 } vodkaPrepared)
+        {
+            string evidence = $"prepare-shaders（预热 {vodkaPrepared.Pipelines} 条管线，{vodkaPrepared.Done}/{vodkaPrepared.Total} 着色器）";
+            produced = new LauncherPipelineWarmup.WarmOutput(true, evidence, cacheDir.Length > 0 ? cacheDir : targetCacheDir);
+        }
         if (produced.Produced)
         {
             settings.MarkPipelineWarmed(repo, installed.Version);
             job.Log($"管线预热产出：{produced.Evidence}（{produced.Dir}）");
+        }
+        else if (isLarpRepo && LauncherPrecompile.LastVodkaPrepared is { Done: > 0 } vodkaShadersOnly)
+        {
+            job.Log($"着色器预编译完成：{vodkaShadersOnly.Done}/{vodkaShadersOnly.Total}（本次未包含管线预热）");
         }
         else
         {

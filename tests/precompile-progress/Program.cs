@@ -96,5 +96,76 @@ Check("其他 exit 1 返回空提示",
     LauncherPrecompileParsing.DescribeExitFailure(1, ["other error"]).Length == 0,
     "empty");
 
+// VODKA prepare-shaders --prepare-mode balanced 全阶段日志与计数匹配
+var vodkaScanStart = LauncherPrecompileParsing.ParseProgress("containers   scanning for shaders");
+Check("VODKA 扫描起始行可识别", vodkaScanStart is { Percent: > 0 and < 10 }, $"got={vodkaScanStart}");
+Check("VODKA 扫描起始行不被误判为管线", LauncherPrecompileParsing.ParsePipelines("containers   scanning for shaders") is null, "null");
+
+string vodkaScanLine = "containers   scanning for shaders (files scanned: 12, unique shaders: 3450, processed: 128)";
+var vodkaScanProgress = LauncherPrecompileParsing.ParseProgress(vodkaScanLine);
+var vodkaScanCounts = LauncherPrecompileParsing.ParseCounts(vodkaScanLine);
+Check("VODKA 扫描进度行解析出百分比与中文提示",
+    vodkaScanProgress is { Percent: > 0 and < 85 } && vodkaScanProgress.Value.Note.Contains("128 / 3450"),
+    $"got={vodkaScanProgress}");
+Check("VODKA 扫描进度行解析出 (processed, unique) 供主界面显示",
+    vodkaScanCounts is { Current: 128, Total: 3450 },
+    $"counts={vodkaScanCounts}");
+Check("VODKA 扫描进度行不被误判为管线", LauncherPrecompileParsing.ParsePipelines(vodkaScanLine) is null, "null");
+
+string vodkaProgressLine = "PROGRESS 4096/18420";
+var vodkaProgress = LauncherPrecompileParsing.ParseProgress(vodkaProgressLine);
+var vodkaProgressCounts = LauncherPrecompileParsing.ParseCounts(vodkaProgressLine);
+Check("VODKA PROGRESS 行解析出准确百分比",
+    vodkaProgress is { Percent: > 22 and < 23 } && vodkaProgress.Value.Note.Contains("4096 / 18420"),
+    $"got={vodkaProgress}");
+Check("VODKA PROGRESS 行解析出计数供主界面 launchShaderFormat 显示",
+    vodkaProgressCounts is { Current: 4096, Total: 18420 },
+    $"counts={vodkaProgressCounts}");
+Check("VODKA PROGRESS 带后缀标签也能解析",
+    LauncherPrecompileParsing.ParseCounts("PROGRESS 4/12 compiling") is { Current: 4, Total: 12 },
+    "PROGRESS 4/12 compiling");
+Check("VODKA PROGRESS 0/0 返回 null",
+    LauncherPrecompileParsing.ParseProgress("PROGRESS 0/0") is null
+    && LauncherPrecompileParsing.ParseCounts("PROGRESS 0/0") is null,
+    "0/0 -> null");
+
+string vodkaPreparedLine = "prepared     18400/18420 shaders (1200 cached, 17200 newly translated, 480 pipelines, 20 skipped)";
+var vodkaPrepared = LauncherPrecompileParsing.ParseVodkaPrepared(vodkaPreparedLine);
+var vodkaPreparedProgress = LauncherPrecompileParsing.ParseProgress(vodkaPreparedLine);
+var vodkaPreparedCounts = LauncherPrecompileParsing.ParseCounts(vodkaPreparedLine);
+Check("VODKA prepared 汇总行解析出完整统计",
+    vodkaPrepared is { Done: 18400, Total: 18420, Cached: 1200, Translated: 17200, Pipelines: 480, Skipped: 20, HasBreakdown: true },
+    $"prepared={vodkaPrepared}");
+Check("VODKA prepared 汇总行映射为 100% 且含管线/缓存摘要",
+    vodkaPreparedProgress is { Percent: 100 } && vodkaPreparedProgress.Value.Note.Contains("管线 480"),
+    $"got={vodkaPreparedProgress}");
+Check("VODKA prepared 汇总行解析出 (18400, 18420)",
+    vodkaPreparedCounts is { Current: 18400, Total: 18420 },
+    $"counts={vodkaPreparedCounts}");
+Check("VODKA prepared 汇总行不被误判为管线进度行",
+    LauncherPrecompileParsing.ParsePipelines(vodkaPreparedLine) is null,
+    "null");
+Check("VODKA prepared 0/0 返回 null（不误报 100%）",
+    LauncherPrecompileParsing.ParseVodkaPrepared("prepared     0/0 shaders (no shader containers found)") is null
+    && LauncherPrecompileParsing.ParseProgress("prepared     0/0 shaders (no shader containers found)") is null,
+    "0/0 -> null");
+
+string vodkaLegacyLine = "programs     59 translated of 60 (600 IR instructions)";
+Check("VODKA 旧版 programs translated of 行解析精确进度与计数",
+    LauncherPrecompileParsing.ParseProgress(vodkaLegacyLine) is { Percent: > 98 and < 99 }
+    && LauncherPrecompileParsing.ParseCounts(vodkaLegacyLine) is { Current: 59, Total: 60 },
+    $"got={LauncherPrecompileParsing.ParseProgress(vodkaLegacyLine)}");
+
+// VODKA 典型退出报错人话翻译
+Check("VODKA 旧版不支持 --prepare-mode 翻译为人话提示",
+    LauncherPrecompileParsing.DescribeExitFailure(2, ["error: unexpected argument '--prepare-mode' found"]).Contains("VODKA 0.7.0"),
+    "--prepare-mode");
+Check("VODKA 缺少 shader-replace 目录翻译为人话提示",
+    LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: no replacement shaders: none of these folders exists: C:\\vodka\\shader-replace"]).Contains("shader-replace"),
+    "no replacement shaders");
+Check("VODKA 缺少 LARP_GAME_DIR 翻译为人话提示",
+    LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: no paths given and LARP_GAME_DIR is not set"]).Contains("LARP_GAME_DIR"),
+    "LARP_GAME_DIR");
+
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
