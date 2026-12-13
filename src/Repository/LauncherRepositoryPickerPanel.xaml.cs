@@ -2355,8 +2355,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private void LoadSavedBrands()
     {
         _brands.Clear();
-        foreach (string brand in LauncherRepositoryFilterStore.SelectedBrands)
-            _brands.Add(brand);
+        try
+        {
+            foreach (string brand in LauncherRepositoryFilterStore.SelectedBrands)
+                _brands.Add(brand);
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("repository", $"读取仓库品牌筛选失败：{error.GetType().Name} — {error.Message}");
+        }
     }
 
     private void BrandCombo_SelectionChanged(object sender, SelectionChangedEventArgs args)
