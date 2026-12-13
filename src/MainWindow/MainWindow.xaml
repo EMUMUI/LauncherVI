@@ -361,7 +361,7 @@
                     </Grid>
                 </StackPanel>
 
-                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="378" Width="378"
+                <Grid x:Name="ControlPanel" Grid.Row="1" Grid.Column="1" MaxWidth="384" Width="384"
                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       ColumnSpacing="8" RowSpacing="8" XYFocusKeyboardNavigation="Enabled">
                     <Grid.RowDefinitions>

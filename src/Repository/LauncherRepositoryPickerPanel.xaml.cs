@@ -63,6 +63,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// <summary>面板收起时下滑的距离，与 XAML 里的初始 Y 保持一致。</summary>
     private const double SheetClosedOffset = 12;
 
+    private double _anchorWidth = 384;
+    private double _anchorRightMargin = 22;
+
     /// <summary>切换层级时的横向位移，用来表达"前进 / 后退"。</summary>
     private const double LevelSlideDistance = 14;
 
@@ -1332,6 +1335,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         DeferFocus(List, FocusState.Keyboard);
     }
 
+    internal void SetDockAnchor(double width, double rightMargin)
+    {
+        if (width > 0)
+            _anchorWidth = width;
+        if (rightMargin >= 0)
+            _anchorRightMargin = rightMargin;
+        FitSheetToWindow();
+    }
+
     /// <summary>
     /// 面板高度跟着窗口走：窗口矮的时候底边距收紧、面板上限压到可用高度，
     /// 让列表自己变成"内部可滚动"而不是被窗口裁掉。
@@ -1350,7 +1362,17 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         double bottomGap = Math.Clamp(height * 0.18, 12, 88);
         double maxHeight = Math.Max(180, height - bottomGap - 12);
         Sheet.MaxHeight = maxHeight;
-        Sheet.Margin = new Thickness(0, 12, 22, bottomGap);
+
+        double width = ActualWidth > 0
+            ? ActualWidth
+            : (Parent as FrameworkElement)?.ActualWidth is > 0 and double parentWidth
+                ? parentWidth
+                : XamlRoot?.Size.Width ?? 0;
+        double targetWidth = _anchorWidth > 0 ? _anchorWidth : 384;
+        if (width > 0)
+            targetWidth = Math.Min(targetWidth, Math.Max(220, width - _anchorRightMargin - 12));
+        Sheet.Width = targetWidth;
+        Sheet.Margin = new Thickness(0, 12, _anchorRightMargin, bottomGap);
     }
 
     /// <summary>
