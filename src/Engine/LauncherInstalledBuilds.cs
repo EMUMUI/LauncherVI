@@ -151,6 +151,43 @@ internal static class LauncherInstalledBuilds
         }
     }
 
+    /// <summary>原子移除指定仓库某一个小版本的全部构建记录，返回移除条数。</summary>
+    internal static int ForgetVersion(string repo, string version)
+    {
+        if (string.IsNullOrWhiteSpace(repo) || string.IsNullOrWhiteSpace(version))
+            return 0;
+
+        lock (Gate)
+        {
+            var list = Load(forUpdate: true).ToList();
+            int removed = list.RemoveAll(item =>
+                string.Equals(item.Repo, repo, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(item.Version, version, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0)
+                return 0;
+            Write(list);
+            return removed;
+        }
+    }
+
+    /// <summary>原子移除指定仓库的全部版本构建记录，返回移除条数。</summary>
+    internal static int ForgetRepository(string repo)
+    {
+        if (string.IsNullOrWhiteSpace(repo))
+            return 0;
+
+        lock (Gate)
+        {
+            var list = Load(forUpdate: true).ToList();
+            int removed = list.RemoveAll(item =>
+                string.Equals(item.Repo, repo, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0)
+                return 0;
+            Write(list);
+            return removed;
+        }
+    }
+
     /// <summary>
     /// 把某版本刚落盘好的 extras 清单记进 <c>launcher-builds.json</c>。
     /// 同一版本若登记了多个 build，会同步写到这些记录里；找不到对应版本记录时返回 false（不抛异常）。

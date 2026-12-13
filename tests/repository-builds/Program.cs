@@ -1181,6 +1181,311 @@ Check(progressOutcome.Ok && !Directory.Exists(progressDir), "progress execute re
 Check(progressEvents.Any(e => e.Indeterminate) && progressEvents.Any(e => !e.Indeterminate && e.TotalItems >= 3 && e.CompletedItems == e.TotalItems),
     "progress callback emits scanning and 100% completion states");
 
+// ---- 单版本卸载与回退提升（Issue：支持单独卸载仓库小版本） ----------------
+string multiPortsRoot = Path.Combine(removalGameDir, "repo");
+string multiRepo = "owner/multi";
+string v070ZhDir = Path.Combine(multiPortsRoot, "owner_multi", "20261209_2", "universal");
+string v070EnDir = Path.Combine(multiPortsRoot, "owner_multi", "20261209_1", "universal");
+string v063ZhDir = Path.Combine(multiPortsRoot, "owner_multi", "20261203_1", "universal");
+string v080MissingDir = Path.Combine(multiPortsRoot, "owner_multi", "20261210_1", "universal");
+string v070ZhShader = Path.Combine(removalDataDir, "ports", "owner-multi", "20261209_2", "home", "cache");
+string v070EnShader = Path.Combine(removalDataDir, "ports", "owner-multi", "20261209_1", "home", "cache");
+string v063ZhShader = Path.Combine(removalDataDir, "ports", "owner-multi", "20261203_1", "home", "cache");
+string multiRepoLevelShader = Path.Combine(removalGameDir, "cache", "owner_multi");
+
+foreach (string dir in new[] { v070ZhDir, v070EnDir, v063ZhDir, v070ZhShader, v070EnShader, v063ZhShader, multiRepoLevelShader })
+    Directory.CreateDirectory(dir);
+File.WriteAllText(Path.Combine(v070ZhDir, "port.exe"), "v070zh");
+File.WriteAllText(Path.Combine(v070EnDir, "port.exe"), "v070en");
+File.WriteAllText(Path.Combine(v063ZhDir, "port.exe"), "v063zh");
+File.WriteAllText(Path.Combine(v070ZhShader, "s1.bin"), "aaa");
+File.WriteAllText(Path.Combine(v070EnShader, "s2.bin"), "bbb");
+File.WriteAllText(Path.Combine(v063ZhShader, "s3.bin"), "ccc");
+File.WriteAllText(Path.Combine(multiRepoLevelShader, "repo.bin"), "rrrr");
+
+// 非重叠体积统计：父目录与子目录同时传入不重复累加。
+string nestedSizeParent = Path.Combine(removalRoot, "size-parent");
+string nestedSizeChild = Path.Combine(nestedSizeParent, "child");
+Directory.CreateDirectory(nestedSizeChild);
+File.WriteAllBytes(Path.Combine(nestedSizeParent, "a.bin"), new byte[10]);
+File.WriteAllBytes(Path.Combine(nestedSizeChild, "b.bin"), new byte[25]);
+Check(LauncherRepositoryRemoval.SumNonOverlappingDirSizes([nestedSizeChild, nestedSizeParent, nestedSizeChild]) == 35,
+    "non-overlapping dir size sums nested parent and child only once");
+
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = multiRepo, Version = "20261209_2", BuildId = "universal",
+    Directory = v070ZhDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "aa",
+    InstalledAt = "2026-12-09T12:00:00Z",
+});
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = multiRepo, Version = "20261209_1", BuildId = "universal",
+    Directory = v070EnDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "bb",
+    InstalledAt = "2026-12-09T10:00:00Z",
+});
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = multiRepo, Version = "20261203_1", BuildId = "universal",
+    Directory = v063ZhDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "cc",
+    InstalledAt = "2026-12-03T10:00:00Z",
+});
+
+var multiSnapshots = new List<InstalledVersionSnapshot>
+{
+    new("20261209_2", "v0.7.0 中文版", "2026-12-09T02:00:00Z", "2026-12-09T12:00:00Z",
+        ["universal"], [v070ZhDir], [v070ZhShader], IsCurrent: true, FolderExists: true),
+    new("20261209_1", "v0.7.0", "2026-12-09T01:00:00Z", "2026-12-09T10:00:00Z",
+        ["universal"], [v070EnDir], [v070EnShader], IsCurrent: false, FolderExists: true),
+    new("20261203_1", "v0.6.3 中文版", "2026-12-03T01:00:00Z", "2026-12-03T10:00:00Z",
+        ["universal"], [v063ZhDir], [v063ZhShader], IsCurrent: false, FolderExists: true),
+};
+
+// 1) 共享缓存模式下卸载非当前版本：即使勾选删着色器，也绝不碰任何着色器缓存目录。
+var sharedModeSinglePlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    multiRepo, multiSnapshots, "20261203_1",
+    repoExtraInstallDirs: [v070ZhDir],
+    repoLevelShaderDirs: [multiRepoLevelShader],
+    perVersionShaderIsolation: false,
+    deleteFiles: true,
+    deleteShaders: true,
+    removalDataDir, removalGameDir);
+Check(sharedModeSinglePlan.Scope == RepositoryRemovalScope.SingleVersionKeepCurrent,
+    "uninstalling non-current version keeps current registration");
+Check(sharedModeSinglePlan.PlannedInstallFolders.SequenceEqual([v063ZhDir]),
+    "non-current removal targets only that version install dir");
+Check(sharedModeSinglePlan.PlannedShaderFolders.Count == 0 && !sharedModeSinglePlan.RemovesShaderCache,
+    "shared shader cache mode never deletes shaders on single-version uninstall");
+
+// 2) 版本隔离模式（perPort）下卸载非当前版本：只删该版本目录 + 该版本专属着色器，保留当前版本与其它版本。
+var isolatedNonCurrentPlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    multiRepo, multiSnapshots, "20261203_1",
+    repoExtraInstallDirs: [v070ZhDir],
+    repoLevelShaderDirs: [multiRepoLevelShader],
+    perVersionShaderIsolation: true,
+    deleteFiles: true,
+    deleteShaders: true,
+    removalDataDir, removalGameDir);
+Check(isolatedNonCurrentPlan.Scope == RepositoryRemovalScope.SingleVersionKeepCurrent
+      && isolatedNonCurrentPlan.RemovesShaderCache
+      && isolatedNonCurrentPlan.PlannedShaderFolders.SequenceEqual([v063ZhShader]),
+    "perPort single-version removal targets only that version's isolated shader cache");
+var isolatedNonCurrentExec = LauncherRepositoryRemoval.Execute(isolatedNonCurrentPlan.DiskPlan);
+Check(isolatedNonCurrentExec.Ok && !Directory.Exists(v063ZhDir) && !Directory.Exists(v063ZhShader),
+    "non-current version install dir and per-version shader cache are deleted");
+Check(Directory.Exists(v070ZhDir) && Directory.Exists(v070EnDir)
+      && Directory.Exists(v070ZhShader) && Directory.Exists(v070EnShader) && Directory.Exists(multiRepoLevelShader),
+    "other installed versions and shared/repo shader caches stay intact");
+LauncherRepositoryRemoval.PruneEmptyParents(v063ZhDir, multiPortsRoot);
+LauncherRepositoryRemoval.PruneEmptyShaderParents(v063ZhShader, removalDataDir, string.Empty, Path.Combine(removalGameDir, "cache"));
+Check(!Directory.Exists(Path.Combine(multiPortsRoot, "owner_multi", "20261203_1"))
+      && Directory.Exists(Path.Combine(multiPortsRoot, "owner_multi"))
+      && !Directory.Exists(Path.Combine(removalDataDir, "ports", "owner-multi", "20261203_1"))
+      && Directory.Exists(Path.Combine(removalDataDir, "ports", "owner-multi", "20261209_2")),
+    "pruning removes empty single-version shells while preserving sibling versions");
+
+bool nonCurrentPromoted = false;
+bool nonCurrentCleared = false;
+bool nonCurrentForgotShader = false;
+string nonCurrentSelected = "20261209_2";
+var nonCurrentCommit = LauncherRepositoryRemoval.CommitRemoval(
+    isolatedNonCurrentPlan,
+    currentInstalledVersion: "20261209_2",
+    selectedRepo: multiRepo,
+    selectedVersion: nonCurrentSelected,
+    setCurrentInstalledBuild: _ => nonCurrentPromoted = true,
+    clearRepositoryRegistration: () => nonCurrentCleared = true,
+    forgetShaderCompiled: () => nonCurrentForgotShader = true,
+    setSelectedVersion: v => nonCurrentSelected = v);
+Check(nonCurrentCommit.Scope == RepositoryRemovalScope.SingleVersionKeepCurrent
+      && !nonCurrentPromoted && !nonCurrentCleared && !nonCurrentForgotShader && nonCurrentSelected == "20261209_2",
+    "committing non-current removal preserves Installed, LaunchProfile, shader compiled mark, and SelectedVersion");
+Check(!LauncherInstalledBuilds.IsVersionInstalled(multiRepo, "20261203_1")
+      && LauncherInstalledBuilds.IsVersionInstalled(multiRepo, "20261209_2")
+      && LauncherInstalledBuilds.IsVersionInstalled(multiRepo, "20261209_1"),
+    "only the uninstalled minor version is removed from launcher-builds.json");
+
+// 3) 仅移出列表（deleteFiles=false）：不动磁盘文件和着色器缓存，仅清除对应版本登记。
+Directory.CreateDirectory(v063ZhDir);
+File.WriteAllText(Path.Combine(v063ZhDir, "port.exe"), "v063zh");
+Directory.CreateDirectory(v063ZhShader);
+File.WriteAllText(Path.Combine(v063ZhShader, "s3.bin"), "ccc");
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = multiRepo, Version = "20261203_1", BuildId = "universal",
+    Directory = v063ZhDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "cc",
+    InstalledAt = "2026-12-03T10:00:00Z",
+});
+var unregisterSinglePlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    multiRepo, multiSnapshots, "20261203_1",
+    repoExtraInstallDirs: [v070ZhDir],
+    repoLevelShaderDirs: [multiRepoLevelShader],
+    perVersionShaderIsolation: true,
+    deleteFiles: false,
+    deleteShaders: true,
+    removalDataDir, removalGameDir);
+Check(unregisterSinglePlan.DiskPlan.Folders.Count == 0 && !unregisterSinglePlan.RemovesShaderCache,
+    "unregister-only single-version plan touches zero files and zero shader caches");
+var unregisterSingleExec = LauncherRepositoryRemoval.Execute(unregisterSinglePlan.DiskPlan);
+Check(unregisterSingleExec.Ok, "unregister-only execute succeeds");
+LauncherRepositoryRemoval.CommitRemoval(
+    unregisterSinglePlan, "20261209_2", multiRepo, "20261209_2",
+    _ => { }, () => { }, () => { }, _ => { });
+Check(Directory.Exists(v063ZhDir) && File.Exists(Path.Combine(v063ZhDir, "port.exe")) && Directory.Exists(v063ZhShader),
+    "unregister-only keeps files and shaders intact on disk");
+Check(!LauncherInstalledBuilds.Load().Any(e => e.Repo == multiRepo && e.Version == "20261203_1"),
+    "unregister-only removes only that version's build record");
+
+// 4) 多版本共用同一目录 / 上级目录保护：绝不误删仍在被保留版本使用的目录。
+string sharedVersionDir = Path.Combine(multiPortsRoot, "owner_shared", "shared_bin");
+Directory.CreateDirectory(sharedVersionDir);
+File.WriteAllText(Path.Combine(sharedVersionDir, "port.exe"), "shared");
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = "owner/shared", Version = "20261209_2", BuildId = "universal",
+    Directory = sharedVersionDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "s1",
+    InstalledAt = "2026-12-09T12:00:00Z",
+});
+LauncherInstalledBuilds.Record(new InstalledBuild
+{
+    Repo = "owner/shared", Version = "20261209_1", BuildId = "universal",
+    Directory = sharedVersionDir, FileName = "port.exe", SizeBytes = 6, Sha256 = "s2",
+    InstalledAt = "2026-12-09T10:00:00Z",
+});
+var sharedSnapshots = new List<InstalledVersionSnapshot>
+{
+    new("20261209_2", "v0.7.0", "2026-12-09T02:00:00Z", "2026-12-09T12:00:00Z",
+        ["universal"], [sharedVersionDir], [], IsCurrent: true, FolderExists: true),
+    new("20261209_1", "v0.6.9", "2026-12-09T01:00:00Z", "2026-12-09T10:00:00Z",
+        ["universal"], [sharedVersionDir], [], IsCurrent: false, FolderExists: true),
+};
+var sharedDirPlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    "owner/shared", sharedSnapshots, "20261209_1",
+    repoExtraInstallDirs: [], repoLevelShaderDirs: [],
+    perVersionShaderIsolation: true, deleteFiles: true, deleteShaders: false,
+    removalDataDir, removalGameDir);
+Check(sharedDirPlan.DiskPlan.Folders.Count == 0
+      && sharedDirPlan.ProtectedSharedFolders.Any(p => string.Equals(p, sharedVersionDir, StringComparison.OrdinalIgnoreCase))
+      && sharedDirPlan.DiskPlan.Refused.Any(r => string.Equals(r.Path, sharedVersionDir, StringComparison.OrdinalIgnoreCase)),
+    "shared install directory used by another kept version is protected from deletion");
+var sharedDirExec = LauncherRepositoryRemoval.Execute(sharedDirPlan.DiskPlan);
+Check(sharedDirExec.Ok && File.Exists(Path.Combine(sharedVersionDir, "port.exe")),
+    "protected shared directory survives execution intact");
+LauncherRepositoryRemoval.CommitRemoval(
+    sharedDirPlan, "20261209_2", "owner/shared", "20261209_2",
+    _ => { }, () => { }, () => { }, _ => { });
+Check(LauncherInstalledBuilds.IsVersionInstalled("owner/shared", "20261209_2")
+      && !LauncherInstalledBuilds.Load().Any(e => e.Repo == "owner/shared" && e.Version == "20261209_1"),
+    "shared-dir version is forgotten while the kept version remains playable");
+
+// 上级目录包含保留版本时同样受保护，防止旧版平铺目录卸载把子目录里的新版连带删掉。
+string ancestorDir = Path.Combine(multiPortsRoot, "owner_nested");
+string childKeptDir = Path.Combine(ancestorDir, "20261209_2", "universal");
+Directory.CreateDirectory(childKeptDir);
+File.WriteAllText(Path.Combine(childKeptDir, "port.exe"), "kept");
+var nestedSnapshots = new List<InstalledVersionSnapshot>
+{
+    new("20261209_2", "v0.7.0", "2026-12-09T02:00:00Z", "2026-12-09T12:00:00Z",
+        ["universal"], [childKeptDir], [], IsCurrent: true, FolderExists: true),
+    new("legacy", "v0.1.0", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
+        ["universal"], [ancestorDir], [], IsCurrent: false, FolderExists: true),
+};
+var ancestorPlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    "owner/nested", nestedSnapshots, "legacy",
+    repoExtraInstallDirs: [], repoLevelShaderDirs: [],
+    perVersionShaderIsolation: true, deleteFiles: true, deleteShaders: false,
+    removalDataDir, removalGameDir);
+Check(ancestorPlan.DiskPlan.Folders.Count == 0
+      && ancestorPlan.ProtectedSharedFolders.Any(p => string.Equals(p, ancestorDir, StringComparison.OrdinalIgnoreCase)),
+    "ancestor directory containing another kept version is protected from deletion");
+
+// 5) 卸载当前版本且同仓仍有其它已装版本：自动回退到磁盘上实际存在的剩余最新已装版本（跳过缺失目录的更新版本号）。
+var promoteSnapshots = new List<InstalledVersionSnapshot>
+{
+    new("20261210_1", "v0.8.0", "2026-12-10T01:00:00Z", "2026-12-10T10:00:00Z",
+        ["universal"], [v080MissingDir], [], IsCurrent: false, FolderExists: false),
+    new("20261209_2", "v0.7.0 中文版", "2026-12-09T02:00:00Z", "2026-12-09T12:00:00Z",
+        ["universal"], [v070ZhDir], [v070ZhShader], IsCurrent: true, FolderExists: true),
+    new("20261209_1", "v0.7.0", "2026-12-09T01:00:00Z", "2026-12-09T10:00:00Z",
+        ["universal"], [v070EnDir], [v070EnShader], IsCurrent: false, FolderExists: true),
+};
+var promotePlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    multiRepo, promoteSnapshots, "20261209_2",
+    repoExtraInstallDirs: [v070ZhDir], repoLevelShaderDirs: [multiRepoLevelShader],
+    perVersionShaderIsolation: true, deleteFiles: true, deleteShaders: true,
+    removalDataDir, removalGameDir);
+Check(promotePlan.Scope == RepositoryRemovalScope.SingleVersionPromoteFallback
+      && promotePlan.PromotedVersion?.Version == "20261209_1",
+    "uninstalling current version promotes the newest existing remaining version over missing folders");
+var promoteExec = LauncherRepositoryRemoval.Execute(promotePlan.DiskPlan);
+Check(promoteExec.Ok && !Directory.Exists(v070ZhDir) && !Directory.Exists(v070ZhShader) && Directory.Exists(v070EnDir),
+    "removing current version deletes only its own directory and shader cache");
+LauncherRepositoryRemoval.PruneEmptyParents(v070ZhDir, multiPortsRoot);
+LauncherRepositoryRemoval.PruneEmptyShaderParents(v070ZhShader, removalDataDir, string.Empty, Path.Combine(removalGameDir, "cache"));
+InstalledBuild? promotedTo = null;
+bool promoteClearedRepo = false;
+bool promoteForgotShader = false;
+string promoteSelectedVersion = "20261209_2";
+var promoteCommit = LauncherRepositoryRemoval.CommitRemoval(
+    promotePlan,
+    currentInstalledVersion: "20261209_2",
+    selectedRepo: multiRepo,
+    selectedVersion: promoteSelectedVersion,
+    setCurrentInstalledBuild: build => promotedTo = build,
+    clearRepositoryRegistration: () => promoteClearedRepo = true,
+    forgetShaderCompiled: () => promoteForgotShader = true,
+    setSelectedVersion: v => promoteSelectedVersion = v);
+Check(promoteCommit.Scope == RepositoryRemovalScope.SingleVersionPromoteFallback
+      && promotedTo?.Version == "20261209_1"
+      && !promoteClearedRepo
+      && promoteForgotShader
+      && promoteSelectedVersion == "20261209_1",
+    "promoting fallback updates Installed, forgets shader compiled mark, syncs SelectedVersion, and keeps LaunchProfile");
+
+// 6) 卸载最后一个已装版本：自动等价为完整整仓卸载（清登记、清 LaunchProfile、清 SelectedVersion、删仓级缓存与空壳）。
+var lastVersionSnapshot = new List<InstalledVersionSnapshot>
+{
+    new("20261209_1", "v0.7.0", "2026-12-09T01:00:00Z", "2026-12-09T10:00:00Z",
+        ["universal"], [v070EnDir], [v070EnShader], IsCurrent: true, FolderExists: true),
+};
+var lastVersionPlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+    multiRepo, lastVersionSnapshot, "20261209_1",
+    repoExtraInstallDirs: [v070EnDir],
+    repoLevelShaderDirs: [multiRepoLevelShader],
+    perVersionShaderIsolation: true,
+    deleteFiles: true,
+    deleteShaders: true,
+    removalDataDir, removalGameDir);
+Check(lastVersionPlan.Scope == RepositoryRemovalScope.FullRepository
+      && lastVersionPlan.PromotedVersion is null
+      && lastVersionPlan.RemovesShaderCache
+      && lastVersionPlan.PlannedShaderFolders.Any(p => string.Equals(p, multiRepoLevelShader, StringComparison.OrdinalIgnoreCase)),
+    "uninstalling the last remaining version upgrades to FullRepository removal including repo-level shader cache");
+var lastVersionExec = LauncherRepositoryRemoval.Execute(lastVersionPlan.DiskPlan);
+Check(lastVersionExec.Ok && !Directory.Exists(v070EnDir) && !Directory.Exists(v070EnShader) && !Directory.Exists(multiRepoLevelShader),
+    "last-version removal deletes install folder and all repository shader caches");
+// 清空之前用于 unregister-only 测试留下的磁盘壳，再验证空壳目录裁剪
+LauncherPaths.DeleteTree(Path.Combine(multiPortsRoot, "owner_multi", "20261203_1"));
+LauncherRepositoryRemoval.PruneEmptyParents(v070EnDir, multiPortsRoot);
+Check(!Directory.Exists(Path.Combine(multiPortsRoot, "owner_multi")) && Directory.Exists(multiPortsRoot),
+    "pruning after last-version removal cleans the empty repository directory up to ports root");
+bool lastClearedRepo = false;
+bool lastForgotShader = false;
+string lastSelectedVersion = "20261209_1";
+var lastCommit = LauncherRepositoryRemoval.CommitRemoval(
+    lastVersionPlan,
+    currentInstalledVersion: "20261209_1",
+    selectedRepo: multiRepo,
+    selectedVersion: lastSelectedVersion,
+    setCurrentInstalledBuild: _ => { },
+    clearRepositoryRegistration: () => lastClearedRepo = true,
+    forgetShaderCompiled: () => lastForgotShader = true,
+    setSelectedVersion: v => lastSelectedVersion = v);
+Check(lastCommit.Scope == RepositoryRemovalScope.FullRepository
+      && lastClearedRepo && lastForgotShader && lastSelectedVersion.Length == 0
+      && LauncherInstalledBuilds.Load().All(e => e.Repo != multiRepo),
+    "last-version commit clears Installed, LaunchProfile, shader compiled mark, SelectedVersion, and all build records");
+
 Directory.Delete(removalRoot, recursive: true);
 
 // ------------------------------------------------------------------ extras 的 source schema
