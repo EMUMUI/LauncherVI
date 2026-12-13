@@ -83,8 +83,13 @@ public sealed partial class MainWindow
         NvidiaProfileProtocol Protocol,
         int TargetMiB);
 
+    private readonly record struct Rdna4UpscalerCrashFix(
+        string Repo,
+        PortLaunchProfile? Profile);
+
     private async Task ShowGameCrashDialogAsync(string reason, int exitCode, string diagnosticReport,
-        bool decoys = true, NvidiaProfileCrashFix? nvidiaProfileFix = null)
+        bool decoys = true, NvidiaProfileCrashFix? nvidiaProfileFix = null,
+        Rdna4UpscalerCrashFix? rdna4UpscalerFix = null)
     {
         if (_closed || _errorDialogOpen || Root.XamlRoot is not { } xamlRoot)
             return;
@@ -145,6 +150,66 @@ public sealed partial class MainWindow
                         ? _text.Get("nvidiaProfileCanceledNotice")
                         : string.Format(System.Globalization.CultureInfo.CurrentCulture,
                             _text.Get("nvidiaProfileFailedFormat"), outcome.Detail);
+                }
+            };
+            var fixBox = new StackPanel { Spacing = 8 };
+            fixBox.Children.Add(fixHint);
+            fixBox.Children.Add(fixButton);
+            fixBox.Children.Add(fixStatus);
+            stack.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(_palette.AccentSoft),
+                BorderBrush = new SolidColorBrush(_palette.AccentStrong),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(theme.Rounded ? 6 : 0),
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = fixBox,
+            });
+            dialogContent = stack;
+        }
+        else if (rdna4UpscalerFix is { } rdnaFix)
+        {
+            var stack = new StackPanel { Spacing = 12 };
+            stack.Children.Add(LauncherDialog.Text(body, theme));
+
+            var fixHint = new TextBlock
+            {
+                Text = _text.Get("rdna4UpscalerCrashHint"),
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(theme.Text),
+            };
+            var fixStatus = new TextBlock
+            {
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(_palette.AccentStrong),
+                Visibility = Visibility.Collapsed,
+            };
+            var fixButton = new Button
+            {
+                Content = _text.Get("rdna4UpscalerCrashApply"),
+                MinHeight = 32,
+                Padding = new Thickness(12, 5, 12, 6),
+                CornerRadius = new CornerRadius(theme.Rounded ? 6 : 0),
+                Background = new SolidColorBrush(_palette.AccentStrong),
+                Foreground = new SolidColorBrush(_palette.AccentText),
+                BorderThickness = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            fixButton.Click += (_, _) =>
+            {
+                if (LauncherLarpLaunch.EnableUpscalerOffWorkaround(
+                        LauncherRuntime.Settings.Ui.LaunchProfiles,
+                        LauncherRuntime.Settings.Launch.Rdna4DisableUpscalerRepos,
+                        rdnaFix.Repo,
+                        rdnaFix.Profile))
+                {
+                    LauncherRuntime.Save();
+                    LauncherLog.Write("launch", $"用户已在崩溃弹窗中为 {rdnaFix.Repo} 启用 AMD RDNA 4 禁用超分规避（LARP_UPSCALER=off）");
+                    fixButton.IsEnabled = false;
+                    fixStatus.Text = _text.Get("rdna4UpscalerCrashAppliedNotice");
+                    fixStatus.Visibility = Visibility.Visible;
                 }
             };
             var fixBox = new StackPanel { Spacing = 8 };

@@ -17,6 +17,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherVersionContract.cs" Link="LauncherVersionContract.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherInstalledBuilds.cs" Link="LauncherInstalledBuilds.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherPipelineWarmup.cs" Link="LauncherPipelineWarmup.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherPortIniStore.cs" Link="LauncherPortIniStore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherControlsIni.cs" Link="LauncherControlsIni.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherPortProfiles.cs" Link="LauncherPortProfiles.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherGpuInventory.cs" Link="LauncherGpuInventory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../src/Engine/LauncherLarpLaunch.cs" Link="LauncherLarpLaunch.cs" />
   </ItemGroup>
 </Project>

@@ -246,6 +246,8 @@ internal sealed class LaunchSettings
     public bool AutoRetrySeriesS { get; set; } = true;
     /// <summary>用户勾选「不再提醒」后，启动前不再主动弹出 NVIDIA 着色器缓存配置提醒（设置页与 0x887A0005 崩溃弹窗仍可手动应用）。</summary>
     public bool DismissNvidiaProfilePrompt { get; set; }
+    /// <summary>在 AMD RDNA 4（RX 9000 系）上启用「禁用超分层（LARP_UPSCALER=off）」规避的无配置档仓库集合。</summary>
+    public HashSet<string> Rdna4DisableUpscalerRepos { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class CloneEntry
@@ -1006,6 +1008,14 @@ internal sealed class LauncherSettings
         Ui.Scale = double.IsFinite(Ui.Scale) ? Math.Clamp(Ui.Scale, 0.8, 1.25) : 1;
 
         Launch ??= new LaunchSettings();
+        var cleanedRdna4Repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string repoKey in (Launch.Rdna4DisableUpscalerRepos ?? []).Take(128))
+        {
+            string trimmed = Clean(repoKey);
+            if (trimmed.Length > 0)
+                cleanedRdna4Repos.Add(trimmed);
+        }
+        Launch.Rdna4DisableUpscalerRepos = cleanedRdna4Repos;
         Launch.SilentOverrides ??= new Dictionary<string, SilentOverride>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in Launch.SilentOverrides.ToArray())
         {

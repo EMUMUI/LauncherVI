@@ -3697,6 +3697,31 @@
                   "emitWhen": "nonDefault"
                 },
                 {
+                  "key": "disableUpscalerEnv",
+                  "kind": "toggle",
+                  "label": {
+                    "zh-CN": "强制禁用超分层（AMD RDNA 4 规避）",
+                    "zh-Hant": "強制停用超分層（AMD RDNA 4 規避）",
+                    "en": "Disable upscaler layer (AMD RDNA 4 workaround)",
+                    "ja": "アップスケーラー層を無効化（AMD RDNA 4 回避策）"
+                  },
+                  "description": {
+                    "zh-CN": "启动时注入 LARP_UPSCALER=off，跳过 FSR / XeSS / 游戏自带 TAAU 初始化。可规避 RX 9000（RDNA 4）显卡在 VODKA 1.4.0+ 渲染器初始化阶段触发的 0x80000003 断点崩溃。",
+                    "zh-Hant": "啟動時注入 LARP_UPSCALER=off，略過 FSR / XeSS / 遊戲自帶 TAAU 初始化。可規避 RX 9000（RDNA 4）顯示卡在 VODKA 1.4.0+ 算繪器初始化階段觸發的 0x80000003 中斷點崩潰。",
+                    "en": "Sets LARP_UPSCALER=off at launch to bypass FSR / XeSS / title TAAU initialization. Works around the 0x80000003 renderer-init breakpoint crash on AMD RX 9000 (RDNA 4) GPUs in VODKA 1.4.0+.",
+                    "ja": "起動時に LARP_UPSCALER=off を設定し、FSR / XeSS / ゲーム内蔵 TAAU の初期化を回避します。AMD RX 9000（RDNA 4）で VODKA 1.4.0+ 起動時に発生する 0x80000003 ブレークポイントクラッシュを回避できます。"
+                  },
+                  "default": "false",
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "env",
+                  "targetKey": "LARP_UPSCALER",
+                  "emitWhen": "truthy",
+                  "envTrueValue": "off",
+                  "envFalseValue": ""
+                },
+                {
                   "key": "upscaler_mode",
                   "kind": "select",
                   "label": {

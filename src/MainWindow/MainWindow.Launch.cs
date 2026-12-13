@@ -1103,9 +1103,11 @@ public sealed partial class MainWindow
                 await FailAsync(_text.Get("launchFailedTitle"), _text.Get("launchXboxTitleAsPort")).ConfigureAwait(true);
                 return;
             }
-            var larpGpu = LauncherLarpLaunch.IsPackage(plan.Exe) ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
+            bool isLarpFamily = LauncherLarpLaunch.IsPackage(plan.Exe) || LauncherPortRegistry.IsLarpFamily(repo);
+            var larpGpu = isLarpFamily ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
             plan = LauncherLarpLaunch.Prepare(plan, larpGpu, gameExe, LauncherPaths.DataDir);
-            var larpOutput = LauncherLarpLaunch.IsPackage(plan.Exe) ? new LauncherLarpLaunch.Output() : null;
+            plan = LauncherLarpLaunch.ApplyRdna4Workaround(plan, repo, settings.Launch.Rdna4DisableUpscalerRepos);
+            var larpOutput = isLarpFamily ? new LauncherLarpLaunch.Output() : null;
             if (larpOutput is not null || LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
                 await PrepareLarpShaderHeapAsync(plan, larpGpu, token, repo, job, interactive: true).ConfigureAwait(true);
 
@@ -2263,7 +2265,7 @@ public sealed partial class MainWindow
         // A startup crash on a Series S-capable port gets one automatic relaunch
         // with the Series S profile before we bother the user with a dialog.
         var adapter = LauncherRuntime.AdapterFor(repo);
-        if (larpOutput is null && adapter is not null && ShouldRetryWithSeriesS(code, plan, adapter, repo))
+        if (!LauncherLarpLaunch.IsPackage(plan.Exe) && adapter is not null && ShouldRetryWithSeriesS(code, plan, adapter, repo))
         {
             await RetryWithSeriesSAsync(plan, adapter, repo);
             return;
@@ -2296,6 +2298,8 @@ public sealed partial class MainWindow
             reason = _text.Get("launchLarpDeviceLost");
         if (larpFailures != LauncherLarpLaunch.Failure.None)
             detail += $"\n{reason}";
+        if (larpOutput is { LastPipelineHash.Length: > 0 })
+            detail += $"\n崩溃管线: {larpOutput.LastPipelineHash}";
         if (portLog is { Report.Length: > 0 } crash)
             detail += $"\n{crash.Report}";
         // 标题（Breakpad）崩之前会自己写转储，就落在端口的临时目录里；抄出来才好交给端口作者。
@@ -2317,6 +2321,22 @@ public sealed partial class MainWindow
         }
         if (plan.Notes.Count > 0)
             detail += "\n" + string.Join("\n", plan.Notes);
+
+        var rdna4Kind = LauncherLarpLaunch.DiagnoseRdna4Crash(repo, plan.Exe, code, larpFailures, detail, plan.Env);
+        Rdna4UpscalerCrashFix? rdna4Fix = null;
+        if (rdna4Kind == LauncherLarpLaunch.Rdna4CrashKind.UpscalerInitBreakpoint)
+        {
+            reason = _text.Get("rdna4UpscalerCrashReason");
+            detail += $"\n{reason}";
+            var crashProfile = LauncherPortProfiles.ResolveForRepo(repo, portDir: LauncherRuntime.InstalledFor(repo)?.PortDir);
+            rdna4Fix = new Rdna4UpscalerCrashFix(repo, crashProfile);
+        }
+        else if (rdna4Kind == LauncherLarpLaunch.Rdna4CrashKind.MiniXsDriverInternalError)
+        {
+            reason = _text.Get("rdna4MiniXsCrashReason");
+            detail += $"\n{reason}";
+        }
+
         string diagnosticReport = BuildCrashDiagnosticReport(repo, code, detail, plan);
         // 进程已经退出了，副标题别再挂着「游戏运行中」。
         SetLaunchHint(null);
@@ -2335,13 +2355,14 @@ public sealed partial class MainWindow
             }
             catch (OperationCanceledException) { }
         }
-        await ShowGameCrashDialogAsync(reason, code, diagnosticReport, nvidiaProfileFix: nvFix).ConfigureAwait(true);
+        await ShowGameCrashDialogAsync(reason, code, diagnosticReport,
+            nvidiaProfileFix: nvFix, rdna4UpscalerFix: rdna4Fix).ConfigureAwait(true);
     }
 
     private static string BuildCrashDiagnosticReport(string repo, int exitCode, string summary, LaunchPlan? plan)
     {
         var recentLines = LauncherLog.ReadSessions(50, 24576).Current.Lines;
-        string gpuSummary = LauncherGpuInventory.Describe(LauncherGpuInventory.Detect());
+        string gpuSummary = LauncherGpuInventory.DescribeDetailed(LauncherGpuInventory.Detect());
         string portVersion = LauncherRuntime.InstalledFor(repo)?.Version ?? string.Empty;
         return LauncherDiagnostics.BuildCrashReport(
             LauncherBuildInfo.DisplayVersion,

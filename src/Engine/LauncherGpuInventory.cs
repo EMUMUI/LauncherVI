@@ -179,6 +179,18 @@ internal static class LauncherGpuInventory
             adapter.Architecture.Length > 0 ? $"{adapter.Name} · {adapter.Architecture}" : adapter.Name));
     }
 
+    /// <summary>Diagnostic summary with driver version when available: "Radeon RX 9070 XT · RDNA 4 (32.0.32029.2010)".</summary>
+    internal static string DescribeDetailed(IReadOnlyList<GpuAdapter> adapters)
+    {
+        if (adapters.Count == 0)
+            return string.Empty;
+        return string.Join(" / ", adapters.Select(adapter =>
+        {
+            string head = adapter.Architecture.Length > 0 ? $"{adapter.Name} · {adapter.Architecture}" : adapter.Name;
+            return adapter.DriverVersion.Length > 0 ? $"{head} ({adapter.DriverVersion})" : head;
+        }));
+    }
+
     internal static bool HasVendor(string vendor, IReadOnlyList<GpuAdapter>? adapters = null) =>
         (adapters ?? Detect()).Any(a => string.Equals(a.Vendor, vendor, StringComparison.OrdinalIgnoreCase));
 
