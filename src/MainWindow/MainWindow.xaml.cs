@@ -330,11 +330,22 @@ public sealed partial class MainWindow : Window
 
     private void UpdateCaptionInset()
     {
-        if (TitleBar.XamlRoot is not { } root || root.RasterizationScale <= 0)
+        if (_closed || TitleBar.XamlRoot is not { } root)
             return;
 
         double scale = root.RasterizationScale;
-        CaptionInset.Width = new GridLength(ExtendsContentIntoTitleBar ? AppWindow.TitleBar.RightInset / scale : 0);
+        if (!double.IsFinite(scale) || scale <= 0)
+            return;
+
+        double inset = 0;
+        if (ExtendsContentIntoTitleBar)
+        {
+            double raw = AppWindow.TitleBar.RightInset / scale;
+            if (double.IsFinite(raw) && raw > 0)
+                inset = raw;
+        }
+
+        CaptionInset.Width = new GridLength(inset);
     }
 
     private void ResizeScaledContent(double width, double height)

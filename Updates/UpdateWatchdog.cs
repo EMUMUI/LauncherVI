@@ -43,6 +43,12 @@ public static class UpdateWatchdog
     public const string RollbackStateFileName = "rollback-state.json";
     public const string CrashQueueDirectoryName = "crash-queue";
     public const string UpdateHelperLogFileName = "update-helper.log";
+
+    public static bool WaitForInstallLockRelease(string installDirectory, TimeSpan timeout) =>
+        UpdateInstallTransaction.WaitForInstallLockRelease(installDirectory, timeout);
+
+    public static void CleanupReplacedArtifacts(string installDirectory) =>
+        UpdateInstallTransaction.CleanupReplacedArtifacts(installDirectory);
     public const string PromotionDelayEnvVar = "LAUNCHER_VI_PROMOTE_MS";
     public const int DefaultMaxCrashBoots = 2;
     public const int DefaultPromotionDelayMs = 15_000;
