@@ -35,6 +35,63 @@ internal static class LauncherPrecompileParsing
             return (percent, $"文件 {done}/{totalFiles}（{Math.Round(percent)}%）");
         }
 
+        var vodkaScan = Regex.Match(text,
+            @"containers\s+scanning\s+for\s+shaders\s*\(\s*files\s+scanned:\s*(\d+)\s*,\s*unique\s+shaders:\s*(\d+)\s*,\s*processed:\s*(\d+)\s*\)",
+            RegexOptions.IgnoreCase);
+        if (vodkaScan.Success
+            && int.TryParse(vodkaScan.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int scannedFiles)
+            && int.TryParse(vodkaScan.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int uniqueShaders)
+            && int.TryParse(vodkaScan.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int processedShaders))
+        {
+            if (processedShaders > 0 && uniqueShaders > 0)
+            {
+                double pct = Math.Min(85, Ramp(processedShaders, 9000) * 85);
+                return (pct, $"正在扫描并编译着色器 ({processedShaders} / {uniqueShaders}，已扫 {scannedFiles} 个文件)");
+            }
+            if (uniqueShaders > 0)
+            {
+                double pct = Math.Min(15, Ramp(uniqueShaders, 9000) * 15);
+                return (pct, $"正在扫描着色器（已发现 {uniqueShaders} 个，已扫 {scannedFiles} 个文件）");
+            }
+            if (scannedFiles > 0)
+                return (Math.Min(5, scannedFiles * 0.5), $"正在扫描游戏文件（已扫 {scannedFiles} 个）");
+            return (2, "正在扫描着色器容器");
+        }
+
+        if (Regex.IsMatch(text, @"^\s*containers\s+scanning\s+for\s+shaders\s*$", RegexOptions.IgnoreCase))
+            return (2, "正在扫描着色器容器");
+
+        var vodkaProgress = Regex.Match(text, @"\bPROGRESS\s+(\d+)\s*/\s*(\d+)\b", RegexOptions.IgnoreCase);
+        if (vodkaProgress.Success)
+        {
+            if (int.TryParse(vodkaProgress.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int progressTotal)
+                && progressTotal > 0
+                && int.TryParse(vodkaProgress.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int progressDone))
+            {
+                double pct = Math.Clamp(progressDone * 100.0 / progressTotal, 0, 100);
+                return (pct, $"正在编译着色器 ({progressDone} / {progressTotal}，{Math.Round(pct)}%)");
+            }
+            return null;
+        }
+
+        if (ParseVodkaPrepared(text) is { } vodkaPrepared)
+        {
+            string note = vodkaPrepared.HasBreakdown
+                ? $"预编译完成：{vodkaPrepared.Done}/{vodkaPrepared.Total} 着色器（缓存 {vodkaPrepared.Cached}，新译 {vodkaPrepared.Translated}，管线 {vodkaPrepared.Pipelines}）"
+                : $"预编译完成：{vodkaPrepared.Done}/{vodkaPrepared.Total} 着色器";
+            return (100, note);
+        }
+
+        var vodkaPrograms = Regex.Match(text, @"\bprograms\s+(\d+)\s+translated\s+of\s+(\d+)\b", RegexOptions.IgnoreCase);
+        if (vodkaPrograms.Success
+            && int.TryParse(vodkaPrograms.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int programTotal)
+            && programTotal > 0
+            && int.TryParse(vodkaPrograms.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int programDone))
+        {
+            double pct = Math.Clamp(programDone * 100.0 / programTotal, 0, 100);
+            return (pct, $"正在编译着色器 ({programDone} / {programTotal}，{Math.Round(pct)}%)");
+        }
+
         var translated = Regex.Match(text, @"(\d+)\s+translated", RegexOptions.IgnoreCase);
         var containers = Regex.Match(text, @"(\d+)\s+of\s+(\d+)\s+containers", RegexOptions.IgnoreCase);
         if (translated.Success || containers.Success)
@@ -176,9 +233,68 @@ internal static class LauncherPrecompileParsing
         return match.Success && int.TryParse(match.Groups[1].Value, out int count) ? count : null;
     }
 
-    /// <summary>回执行里的计数（文件 12 / 345、容器 3 / 40…），给界面显示 "(12 / 345)"。</summary>
+    /// <summary>
+    /// VODKA <c>prepare-shaders</c> 完成汇总行：
+    /// <c>prepared     18400/18420 shaders (1200 cached, 17200 newly translated, 480 pipelines, 20 skipped)</c>。
+    /// <c>0/0</c> 返回 null，避免空扫描被误当成预编译完成。
+    /// </summary>
+    internal static (int Done, int Total, int Cached, int Translated, int Pipelines, int Skipped, bool HasBreakdown)?
+        ParseVodkaPrepared(string text)
+    {
+        var match = Regex.Match(text,
+            @"\bprepared\s+(\d+)\s*/\s*(\d+)\s+shaders(?:\s*\(\s*(\d+)\s+cached\s*,\s*(\d+)\s+newly\s+translated\s*,\s*(\d+)\s+pipelines\s*,\s*(\d+)\s+skipped\s*\))?",
+            RegexOptions.IgnoreCase);
+        if (!match.Success)
+            return null;
+        if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int done)
+            || !int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int total)
+            || total <= 0)
+            return null;
+
+        int cached = 0, newlyTranslated = 0, pipelines = 0, skipped = 0;
+        bool hasBreakdown = match.Groups[3].Success
+            && int.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out cached)
+            && int.TryParse(match.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out newlyTranslated)
+            && int.TryParse(match.Groups[5].Value, NumberStyles.None, CultureInfo.InvariantCulture, out pipelines)
+            && int.TryParse(match.Groups[6].Value, NumberStyles.None, CultureInfo.InvariantCulture, out skipped);
+        if (!hasBreakdown)
+            return (done, total, 0, 0, 0, 0, false);
+
+        return (done, total, cached, newlyTranslated, pipelines, skipped, true);
+    }
+
+    /// <summary>回执行里的计数（文件 12 / 345、容器 3 / 40、VODKA PROGRESS 64/18420…），给界面显示 "(12 / 345)"。</summary>
     internal static (int Current, int Total)? ParseCounts(string text)
     {
+        var vodkaScan = Regex.Match(text,
+            @"containers\s+scanning\s+for\s+shaders\s*\(\s*files\s+scanned:\s*\d+\s*,\s*unique\s+shaders:\s*(\d+)\s*,\s*processed:\s*(\d+)\s*\)",
+            RegexOptions.IgnoreCase);
+        if (vodkaScan.Success
+            && int.TryParse(vodkaScan.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int scanUnique)
+            && scanUnique > 0
+            && int.TryParse(vodkaScan.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int scanProcessed))
+            return (scanProcessed, scanUnique);
+
+        var vodkaProgress = Regex.Match(text, @"\bPROGRESS\s+(\d+)\s*/\s*(\d+)\b", RegexOptions.IgnoreCase);
+        if (vodkaProgress.Success)
+        {
+            if (int.TryParse(vodkaProgress.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int progressTotal)
+                && progressTotal > 0
+                && int.TryParse(vodkaProgress.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int progressDone))
+                return (progressDone, progressTotal);
+            return null;
+        }
+
+        if (ParseVodkaPrepared(text) is { } vodkaPrepared)
+            return (vodkaPrepared.Done, vodkaPrepared.Total);
+
+        var vodkaPrograms = Regex.Match(text, @"\bprograms\s+(\d+)\s+translated\s+of\s+(\d+)\b", RegexOptions.IgnoreCase);
+        if (vodkaPrograms.Success
+            && int.TryParse(vodkaPrograms.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int programTotal)
+            && programTotal > 0
+            && int.TryParse(vodkaPrograms.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int programDone))
+            return (programDone, programTotal);
+
         var fileOf = Regex.Match(text, @"file\s+(\d+)\s+of\s+(\d+)", RegexOptions.IgnoreCase);
         if (fileOf.Success && int.TryParse(fileOf.Groups[2].Value, out int totalFiles) && totalFiles > 0)
         {
@@ -219,6 +335,29 @@ internal static class LauncherPrecompileParsing
             && outputLines.Any(line => line.Contains("no recorded pipeline catalog", StringComparison.OrdinalIgnoreCase)))
         {
             return "这个端口要先正常进一次游戏以收集管线清单，才能预编译";
+        }
+        if (outputLines is not null)
+        {
+            if (outputLines.Any(line =>
+                    (line.Contains("--prepare-mode", StringComparison.OrdinalIgnoreCase)
+                     && line.Contains("unexpected argument", StringComparison.OrdinalIgnoreCase))
+                    || (line.Contains("prepare-shaders", StringComparison.OrdinalIgnoreCase)
+                        && (line.Contains("unrecognized subcommand", StringComparison.OrdinalIgnoreCase)
+                            || line.Contains("unknown command", StringComparison.OrdinalIgnoreCase)
+                            || line.Contains("unexpected argument", StringComparison.OrdinalIgnoreCase)))))
+            {
+                return "当前版本的 VODKA 不支持该预编译参数（prepare-shaders --prepare-mode），请升级至 VODKA 0.7.0 或更新版本";
+            }
+            if (outputLines.Any(line =>
+                    line.Contains("no replacement shaders", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("replacement shaders' folder", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "缺少 shader-replace 着色器替换目录，请先在可选组件中安装该版本的着色器替换文件";
+            }
+            if (outputLines.Any(line => line.Contains("LARP_GAME_DIR is not set", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "未找到游戏目录（LARP_GAME_DIR），请先在「设置 → 游戏目录」中指定游戏路径";
+            }
         }
         return string.Empty;
     }

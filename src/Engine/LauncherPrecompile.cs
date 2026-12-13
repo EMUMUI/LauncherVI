@@ -591,6 +591,10 @@ internal static class LauncherPrecompile
     /// <summary>最近一趟 larp 预编译是否收到了 <c>pipelines: preload done, leaving</c> / <c>host pipelines: all made</c>。</summary>
     internal static bool LastLarpPreloadCompleted { get; private set; }
 
+    /// <summary>最近一趟 VODKA <c>prepare-shaders</c> 的完成汇总（着色器数、缓存命中与预热管线数）。</summary>
+    internal static (int Done, int Total, int Cached, int Translated, int Pipelines, int Skipped, bool HasBreakdown)?
+        LastVodkaPrepared { get; private set; }
+
     /// <summary>
     /// 按已展开好的契约计划运行预编译。version.json 路径先把占位符展开成
     /// <see cref="PrecompilePlan"/> 再走这里，进度解析与日志行为与适配器路径完全一致。
@@ -609,6 +613,7 @@ internal static class LauncherPrecompile
         bool hadPipelineIndex = PipelineIndexBytes(plan.CacheDir, isLarp) >= 0;
         LauncherSettings.SkipNextWarmAttemptCredit = false;
         LastLarpPreloadCompleted = false;
+        LastVodkaPrepared = null;
         job.Log($"预编译：{plan.Exe}");
         job.Log($"参数：{LauncherLaunch.DescribeArgv(plan.Args)}");
         job.Log($"缓存目录：{plan.CacheDir}（{DescribePipelineIndex(plan.CacheDir, isLarp)}）");
@@ -641,6 +646,7 @@ internal static class LauncherPrecompile
         int larpPipelinePeak = 0;
         bool sawZeroKnown = false;
         bool sawLarpPreloadDone = false;
+        (int Done, int Total, int Cached, int Translated, int Pipelines, int Skipped, bool HasBreakdown)? vodkaPreparedResult = null;
         var errorLines = new List<string>();
         var startedAt = DateTime.UtcNow;
 
@@ -660,10 +666,23 @@ internal static class LauncherPrecompile
                 sawZeroKnown = true;
             if (isLarp && LauncherPrecompileParsing.IsLarpPreloadComplete(text))
                 sawLarpPreloadDone = true;
+            if (LauncherPrecompileParsing.ParseVodkaPrepared(text) is { } vodkaPrepared)
+            {
+                vodkaPreparedResult = vodkaPrepared;
+                string summary = vodkaPrepared.HasBreakdown
+                    ? $"VODKA 预编译汇总：{vodkaPrepared.Done}/{vodkaPrepared.Total} 着色器（缓存命中 {vodkaPrepared.Cached}，新翻译 {vodkaPrepared.Translated}，预热管线 {vodkaPrepared.Pipelines}，跳过 {vodkaPrepared.Skipped}）"
+                    : $"VODKA 预编译汇总：{vodkaPrepared.Done}/{vodkaPrepared.Total} 着色器";
+                job.Log(summary, "info");
+            }
 
             // clap writes its complaints as "error: ..." lines; surfacing them
             // beats a bare exit code the user cannot act on.
-            if (Regex.IsMatch(text, "^(error|warning):", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(text, "^(error|warning):", RegexOptions.IgnoreCase)
+                || text.Contains("no replacement shaders", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("replacement shaders' folder", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("LARP_GAME_DIR is not set", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("--prepare-mode", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("unrecognized subcommand", StringComparison.OrdinalIgnoreCase))
             {
                 errorLines.Add(text.Trim());
                 if (errorLines.Count > 6)
@@ -771,6 +790,7 @@ internal static class LauncherPrecompile
         }
 
         LastLarpPreloadCompleted = sawLarpPreloadDone;
+        LastVodkaPrepared = vodkaPreparedResult;
 
         // 开局没有索引 + 端口报 0 pipelines known（或 larp 尚无管线清单且未产出 blob/清单）=
         // 这一趟根本没看见"账本"，不该消耗「管线预热 2 次尝试」的额度。

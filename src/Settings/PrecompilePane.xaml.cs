@@ -418,6 +418,8 @@ public sealed partial class PrecompilePane : UserControl
             if (ok)
             {
                 settings.MarkShaderCompiled(repo, installed.Version);
+                if (LauncherPrecompile.LastVodkaPrepared is { Done: > 0, Pipelines: > 0 })
+                    settings.MarkPipelineWarmed(repo, installed.Version);
                 settings.Stats.LastPrecompileAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 LauncherRuntime.Save();
             }

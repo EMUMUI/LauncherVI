@@ -60,6 +60,12 @@ internal static class LauncherVersionContract
         // 0 表示"让端口自己决定"：展开成空串，由 ExpandAll 把它前面的 --jobs 一起摘掉。
         text = text.Replace("{jobs}", context.Jobs > 0 ? context.Jobs.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty, StringComparison.OrdinalIgnoreCase);
         text = text.Replace("{mode}", context.Mode, StringComparison.OrdinalIgnoreCase);
+        // VODKA prepare-shaders 模式映射：auto / used 默认走 balanced（全量着色器 + Compute/已绘管线），
+        // 仅用户显式选「全部资源 (all)」时切到 full。
+        string vodkaPrepareMode = string.Equals(context.Mode, "all", StringComparison.OrdinalIgnoreCase)
+            ? "full"
+            : "balanced";
+        text = text.Replace("{vodkaPrepareMode}", vodkaPrepareMode, StringComparison.OrdinalIgnoreCase);
 
         if (settings is { Count: > 0 })
         {
