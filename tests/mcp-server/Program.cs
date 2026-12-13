@@ -1,0 +1,422 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using LauncherVI;
+
+if (args.Length < 2 || !Path.IsPathFullyQualified(args[0]) || !File.Exists(args[1]))
+{
+    Console.Error.WriteLine("Usage: McpServerChecks <absolute-temp-dir> <path-to-LauncherVI.exe>");
+    return 2;
+}
+
+string tempParent = Path.GetFullPath(args[0]);
+string launcherExe = Path.GetFullPath(args[1]);
+string workRoot = Path.Combine(tempParent, $"mcp-checks-{Guid.NewGuid():N}");
+string dataDir = Path.Combine(workRoot, "launcher-data");
+string fakeRepoDir = Path.Combine(workRoot, "ports", "test-owner_test-port", "v1.0.0", "default");
+string fakeExePath = Path.Combine(fakeRepoDir, "fake-port.exe");
+string fakeShaderFile = Path.Combine(dataDir, "ports", "test-owner-test-port", "v1.0.0", "home", "cache", "shaders", "sample.dxil");
+
+Directory.CreateDirectory(dataDir);
+Directory.CreateDirectory(fakeRepoDir);
+Directory.CreateDirectory(Path.GetDirectoryName(fakeShaderFile)!);
+File.WriteAllBytes(fakeExePath, new byte[4096]);
+File.WriteAllBytes(fakeShaderFile, new byte[2048]);
+
+// Seed an initial settings.json so update_settings creates settings.json.bak.
+string initialSettingsJson = JsonSerializer.Serialize(new
+{
+    schema = 1,
+    gameDir = string.Empty,
+    deployRoot = string.Empty,
+    shaderRoot = string.Empty,
+    ui = new { selectedRepo = "test-owner/test-port", selectedVersion = "v1.0.0", language = "" },
+    installed = new Dictionary<string, object>
+    {
+        ["test-owner/test-port"] = new
+        {
+            repo = "test-owner/test-port",
+            portDir = fakeRepoDir,
+            exe = "fake-port.exe",
+            version = "v1.0.0",
+            sizeBytes = 4096,
+            source = "repository"
+        }
+    }
+}, new JsonSerializerOptions { WriteIndented = true });
+File.WriteAllText(Path.Combine(dataDir, "settings.json"), initialSettingsJson, new UTF8Encoding(false));
+
+int passed = 0;
+
+void Check(bool condition, string message)
+{
+    if (!condition)
+        throw new InvalidOperationException($"CHECK FAILED: {message}");
+    passed++;
+}
+
+try
+{
+    // ── 1. Protocol URI parsing & strict rejection unit tests ─────────────
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://open", out var openReq) &&
+          openReq.Activation == LauncherProtocolActivation.Open,
+        "parse bare ramirinkovi://open");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://open/home", out var homeReq) &&
+          homeReq.Activation == LauncherProtocolActivation.OpenPage &&
+          homeReq.Target == "home",
+        "parse ramirinkovi://open/home");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://open/settings/shaders", out var shadersReq) &&
+          shadersReq.Activation == LauncherProtocolActivation.OpenPage &&
+          shadersReq.Target == "settings/shaders",
+        "parse ramirinkovi://open/settings/shaders");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://open/settings/precompile", out var precompileAliasReq) &&
+          precompileAliasReq.Activation == LauncherProtocolActivation.OpenPage &&
+          precompileAliasReq.Target == "settings/shaders",
+        "alias settings/precompile normalizes to settings/shaders");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://action/download-repo?repo=owner/port&version=20261206_1&source=r2", out var dlReq) &&
+          dlReq.Activation == LauncherProtocolActivation.DownloadRepo &&
+          dlReq.Target == "owner/port" &&
+          dlReq.Version == "20261206_1" &&
+          dlReq.Source == "r2",
+        "parse ramirinkovi://action/download-repo");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://action/delete-repo?repo=owner/port", out var delReq) &&
+          delReq.Activation == LauncherProtocolActivation.DeleteRepo &&
+          delReq.Target == "owner/port",
+        "parse ramirinkovi://action/delete-repo");
+
+    Check(LauncherProtocol.TryParseRequest("ramirinkovi://action/reload-settings", out var reloadReq) &&
+          reloadReq.Activation == LauncherProtocolActivation.ReloadSettings,
+        "parse ramirinkovi://action/reload-settings");
+
+    // Round-trip BuildUri -> TryParseRequest
+    foreach (var sample in new[] { homeReq, shadersReq, dlReq, delReq, reloadReq })
+    {
+        string built = LauncherProtocol.BuildUri(sample);
+        Check(LauncherProtocol.TryParseRequest(built, out var roundTripped) && roundTripped == sample,
+            $"round-trip URI {built}");
+    }
+
+    // Strict rejection of invalid pages, repoIds, traversal, shell metacharacters, extra params
+    string[] invalidUris =
+    [
+        "ramirinkovi://open/nonexistent-page",
+        "ramirinkovi://open/../etc/passwd",
+        "ramirinkovi://open/settings\\..\\evil",
+        "ramirinkovi://open/home?extra=1",
+        "ramirinkovi://action/delete-repo?repo=../evil",
+        "ramirinkovi://action/delete-repo?repo=no-slash",
+        "ramirinkovi://action/delete-repo?repo=owner/port&force=true",
+        "ramirinkovi://action/download-repo?repo=owner/port&source=evil-mirror",
+        "ramirinkovi://action/download-repo?repo=owner/port;calc.exe",
+        "ramirinkovi://action/reload-settings?foo=bar",
+        "ramirinkovi://action/unknown-op?repo=owner/port",
+        "http://open/home",
+        "ramirinkovi://open/home\n{\"injected\":true}"
+    ];
+    foreach (string bad in invalidUris)
+    {
+        Check(!LauncherProtocol.TryParseRequest(bad, out _), $"reject invalid protocol URI: {bad}");
+    }
+
+    // ── 2. Real child-process pipe test: LauncherVI.exe --mcp ─────────────
+    var psi = new ProcessStartInfo(launcherExe)
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardInputEncoding = new UTF8Encoding(false),
+        StandardOutputEncoding = new UTF8Encoding(false),
+        StandardErrorEncoding = new UTF8Encoding(false),
+    };
+    psi.ArgumentList.Add("--mcp");
+    psi.Environment["LAUNCHER_VI_DATA"] = dataDir;
+    psi.Environment["LAUNCHER_APPEARANCE_DIR"] = dataDir;
+    psi.Environment["LAUNCHER_CONNECTION_DIR"] = dataDir;
+    psi.Environment["LAUNCHER_SKIP_PROTOCOL_REG"] = "1";
+    psi.Environment["LAUNCHER_MCP_NO_GUI_LAUNCH"] = "1";
+
+    using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start LauncherVI.exe --mcp");
+    var stderrTask = proc.StandardError.ReadToEndAsync();
+
+    async Task<JsonObject> SendAsync(object payload)
+    {
+        string line = JsonSerializer.Serialize(payload);
+        await proc.StandardInput.WriteLineAsync(line);
+        await proc.StandardInput.FlushAsync();
+
+        using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        string? respLine = await proc.StandardOutput.ReadLineAsync(readCts.Token);
+        Check(!string.IsNullOrWhiteSpace(respLine), $"non-empty JSON-RPC response for {line}");
+        var parsed = JsonNode.Parse(respLine!) as JsonObject;
+        Check(parsed is not null && parsed["jsonrpc"]?.GetValue<string>() == "2.0",
+            $"valid JSON-RPC 2.0 envelope (no stdout pollution): {respLine}");
+        return parsed!;
+    }
+
+    JsonObject UnwrapToolResult(JsonObject rpcResp, out bool isError)
+    {
+        Check(rpcResp["error"] is null, $"no JSON-RPC error: {rpcResp.ToJsonString()}");
+        var result = rpcResp["result"] as JsonObject ?? throw new InvalidOperationException("Missing result");
+        isError = result["isError"]?.GetValue<bool>() == true;
+        var content = result["content"] as JsonArray ?? throw new InvalidOperationException("Missing content array");
+        Check(content.Count == 1 && content[0]?["type"]?.GetValue<string>() == "text", "single text content block");
+        string text = content[0]!["text"]!.GetValue<string>();
+        return JsonNode.Parse(text) as JsonObject ?? throw new InvalidOperationException("Tool text payload is not JSON object");
+    }
+
+    // 2a. initialize (2025-03-26)
+    var initResp = await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 1,
+        method = "initialize",
+        @params = new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "test", version = "1.0" } }
+    });
+    Check(initResp["result"]?["protocolVersion"]?.GetValue<string>() == "2025-03-26", "initialize negotiates 2025-03-26");
+    Check(initResp["result"]?["serverInfo"]?["name"]?.GetValue<string>() == "launcher-vi", "initialize serverInfo.name");
+
+    // 2b. initialize (2024-11-05)
+    var initLegacy = await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 2,
+        method = "initialize",
+        @params = new { protocolVersion = "2024-11-05" }
+    });
+    Check(initLegacy["result"]?["protocolVersion"]?.GetValue<string>() == "2024-11-05", "initialize negotiates 2024-11-05");
+
+    // 2c. notifications/initialized (no id -> must NOT produce stdout response)
+    await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", method = "notifications/initialized" }));
+    await proc.StandardInput.FlushAsync();
+
+    // 2d. ping (verifies notification produced no stray line before id=3)
+    var pingResp = await SendAsync(new { jsonrpc = "2.0", id = 3, method = "ping" });
+    Check(pingResp["id"]?.GetValue<int>() == 3 && pingResp["result"] is JsonObject, "ping returns empty result with id=3");
+
+    // 2e. tools/list -> exact 13 tools
+    var listResp = await SendAsync(new { jsonrpc = "2.0", id = 4, method = "tools/list" });
+    var tools = listResp["result"]?["tools"] as JsonArray;
+    Check(tools is not null && tools.Count == 13, $"tools/list returns 13 tools (got {tools?.Count})");
+
+    // 2f. get_launcher_status
+    var statusPayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 5,
+        method = "tools/call",
+        @params = new { name = "get_launcher_status", arguments = new { } }
+    }), out bool statusErr);
+    Check(!statusErr && statusPayload["ok"]?.GetValue<bool>() == true, "get_launcher_status ok");
+    Check(string.Equals(statusPayload["directories"]?["dataDir"]?.GetValue<string>(), dataDir, StringComparison.OrdinalIgnoreCase),
+        "get_launcher_status uses isolated temp dataDir");
+    Check(statusPayload["installedPortsCount"]?.GetValue<int>() >= 1, "get_launcher_status sees seeded port");
+
+    // 2g. get_all_settings
+    var settingsPayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 6,
+        method = "tools/call",
+        @params = new { name = "get_all_settings", arguments = new { } }
+    }), out bool settingsErr);
+    Check(!settingsErr && settingsPayload["ok"]?.GetValue<bool>() == true, "get_all_settings ok");
+    Check(!settingsPayload.ToJsonString().Contains("accessToken", StringComparison.OrdinalIgnoreCase), "get_all_settings never leaks tokens");
+
+    // 2h. update_settings -> verifies .bak + persistence + unsafe dir rejection
+    var updatePayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 7,
+        method = "tools/call",
+        @params = new
+        {
+            name = "update_settings",
+            arguments = new
+            {
+                language = "en",
+                appearance = new { theme = "Light", material = "MicaAlt" },
+                connection = new { proxyUrl = "http://127.0.0.1:8888", automaticSource = false },
+                precompile = new { autoPruneCache = true, autoPruneMaxGb = 25, clearOnVersionChange = true }
+            }
+        }
+    }), out bool updErr);
+    Check(!updErr && updatePayload["ok"]?.GetValue<bool>() == true, "update_settings succeeds");
+    Check(File.Exists(Path.Combine(dataDir, "settings.json.bak")), "update_settings created settings.json.bak");
+
+    var settingsAfter = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 8,
+        method = "tools/call",
+        @params = new { name = "get_all_settings", arguments = new { } }
+    }), out _);
+    Check(settingsAfter["language"]?.GetValue<string>() == "en", "language persisted");
+    Check(settingsAfter["appearance"]?["theme"]?.GetValue<string>() == "Light", "appearance.theme persisted");
+    Check(settingsAfter["connection"]?["proxyPort"]?.GetValue<int>() == 8888, "connection.proxyPort persisted");
+    Check(settingsAfter["precompile"]?["autoPruneCache"]?.GetValue<bool>() == true &&
+          settingsAfter["precompile"]?["autoPruneMaxGb"]?.GetValue<int>() == 25,
+        "precompile auto-prune settings persisted");
+
+    // Unsafe directory guard
+    var unsafeDirPayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 9,
+        method = "tools/call",
+        @params = new
+        {
+            name = "update_settings",
+            arguments = new { directories = new { deployRoot = @"C:\Windows\System32\evil" } }
+        }
+    }), out bool unsafeDirErr);
+    Check(unsafeDirErr && unsafeDirPayload["error"]?.GetValue<string>() == "unsafe_directory", "unsafe system dir rejected");
+
+    // 2i. update_repo_config
+    var repoCfgPayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 10,
+        method = "tools/call",
+        @params = new
+        {
+            name = "update_repo_config",
+            arguments = new
+            {
+                repoId = "test-owner/test-port",
+                selectRepository = true,
+                useRepoOverride = true,
+                launchParams = new { res = "4k", dlss = "balanced", framegen = 2, fps = 120, extraArgs = new[] { "--mcp-test" } }
+            }
+        }
+    }), out bool repoCfgErr);
+    Check(!repoCfgErr && repoCfgPayload["effectiveParams"]?["res"]?.GetValue<string>() == "4k" &&
+          repoCfgPayload["effectiveParams"]?["fps"]?.GetValue<int>() == 120,
+        "update_repo_config persists launchParams");
+
+    // Invalid launchParam rejected
+    var badRepoCfg = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 11,
+        method = "tools/call",
+        @params = new
+        {
+            name = "update_repo_config",
+            arguments = new { launchParams = new { res = "999p-invalid" } }
+        }
+    }), out bool badRepoCfgErr);
+    Check(badRepoCfgErr && badRepoCfg["error"]?.GetValue<string>() == "invalid_res", "invalid res rejected");
+
+    // 2j. manage_shader_cache inspect & dryRun
+    var shaderInspect = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 12,
+        method = "tools/call",
+        @params = new { name = "manage_shader_cache", arguments = new { action = "inspect" } }
+    }), out bool shaderInspectErr);
+    Check(!shaderInspectErr && shaderInspect["totalBytes"]?.GetValue<long>() >= 2048, "manage_shader_cache inspect finds seeded shader");
+
+    var shaderDryRun = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 13,
+        method = "tools/call",
+        @params = new { name = "manage_shader_cache", arguments = new { action = "clear_repo", repoId = "test-owner/test-port" } }
+    }), out bool shaderDryErr);
+    Check(!shaderDryErr && shaderDryRun["dryRun"]?.GetValue<bool>() == true && File.Exists(fakeShaderFile),
+        "manage_shader_cache defaults to dryRun=true and does not delete file");
+
+    // 2k. delete_repository: ZERO direct deletion + strict validation
+    var delMissing = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 14,
+        method = "tools/call",
+        @params = new { name = "delete_repository", arguments = new { repoId = "missing/repo" } }
+    }), out bool delMissingErr);
+    Check(delMissingErr && delMissing["error"]?.GetValue<string>() == "repo_not_installed", "delete_repository rejects uninstalled repo");
+
+    var delInstalled = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 15,
+        method = "tools/call",
+        @params = new { name = "delete_repository", arguments = new { repoId = "test-owner/test-port" } }
+    }), out bool delInstalledErr);
+    Check(!delInstalledErr &&
+          delInstalled["status"]?.GetValue<string>() == "awaiting_user_confirmation" &&
+          delInstalled["estimatedBytes"]?.GetValue<long>() >= 4096 &&
+          Directory.Exists(fakeRepoDir) &&
+          File.Exists(fakeExePath),
+        "delete_repository returns awaiting_user_confirmation and NEVER deletes files directly");
+
+    // 2l. open_launcher_page allowlist & traversal rejection
+    var pageOk = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 16,
+        method = "tools/call",
+        @params = new { name = "open_launcher_page", arguments = new { page = "settings/shaders" } }
+    }), out bool pageOkErr);
+    Check(!pageOkErr && pageOk["uri"]?.GetValue<string>() == "ramirinkovi://open/settings/shaders", "open_launcher_page accepts allowlisted page");
+
+    var pageBad = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 17,
+        method = "tools/call",
+        @params = new { name = "open_launcher_page", arguments = new { page = "../secret" } }
+    }), out bool pageBadErr);
+    Check(pageBadErr && pageBad["error"]?.GetValue<string>() == "invalid_page", "open_launcher_page rejects traversal");
+
+    // 2m. JSON-RPC error codes (-32601, -32602, -32700)
+    var unknownMethod = await SendAsync(new { jsonrpc = "2.0", id = 18, method = "nonexistent/method" });
+    Check(unknownMethod["error"]?["code"]?.GetValue<int>() == -32601, "unknown method returns -32601");
+
+    var unknownTool = await SendAsync(new
+    {
+        jsonrpc = "2.0",
+        id = 19,
+        method = "tools/call",
+        @params = new { name = "no_such_tool", arguments = new { } }
+    });
+    Check(unknownTool["error"]?["code"]?.GetValue<int>() == -32602, "unknown tool returns -32602");
+
+    await proc.StandardInput.WriteLineAsync("{not-valid-json");
+    await proc.StandardInput.FlushAsync();
+    string? parseErrLine = await proc.StandardOutput.ReadLineAsync();
+    var parseErrObj = JsonNode.Parse(parseErrLine!) as JsonObject;
+    Check(parseErrObj?["error"]?["code"]?.GetValue<int>() == -32700, "malformed JSON returns -32700");
+
+    // 2n. Clean shutdown on stdin EOF & verify ZERO extra stdout lines
+    proc.StandardInput.Close();
+    string? trailingStdout = await proc.StandardOutput.ReadToEndAsync();
+    Check(string.IsNullOrEmpty(trailingStdout), $"zero trailing stdout pollution (got: '{trailingStdout}')");
+
+    bool exited = proc.WaitForExit(5000);
+    Check(exited && proc.ExitCode == 0, $"LauncherVI.exe --mcp exited cleanly with code 0 (exited={exited}, code={(exited ? proc.ExitCode : -1)})");
+    _ = await stderrTask;
+
+    Console.WriteLine($"ALL {passed} MCP SERVER CHECKS PASSED.");
+    return 0;
+}
+finally
+{
+    try
+    {
+        if (Directory.Exists(workRoot))
+            Directory.Delete(workRoot, recursive: true);
+    }
+    catch
+    {
+    }
+}
