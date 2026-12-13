@@ -188,7 +188,11 @@ public sealed partial class MainWindow : Window
         ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
         RepositoryPickerPanel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
         {
-            if (RepositoryPickerPanel.Visibility == Visibility.Visible)
+            bool open = RepositoryPickerPanel.Visibility == Visibility.Visible;
+            // 面板打开时底层触发卡片完全被盖住；隐藏之以避免焦点霜化 1.03x 放大时从浮窗右下角露边。
+            RepositoryPicker.Opacity = open ? 0 : 1;
+            RepositoryPicker.IsHitTestVisible = !open;
+            if (open)
                 SyncRepositoryPickerAnchor();
         });
         ControlPanel.Loaded += (_, _) =>
@@ -390,6 +394,7 @@ public sealed partial class MainWindow : Window
                 ? ControlPanel.Width
                 : ControlPanel.MaxWidth;
         double rightMargin = BottomDock.Margin.Right;
+        double bottomGap = 0;
         if (ControlPanel.IsLoaded && ControlPanel.ActualWidth > 0 && ScaledContent.ActualWidth > 0)
         {
             try
@@ -401,12 +406,22 @@ public sealed partial class MainWindow : Window
                     width = bounds.Width;
                     rightMargin = Math.Max(0, ScaledContent.ActualWidth - bounds.Right);
                 }
+
+                // 浮窗底边停在启动按钮行上方 6px 处：RowSpacing 为 8px，因此能彻底盖住上方的仓库触发卡片不露底边，
+                // 同时与底部「启动 / 选择目录」和参数按钮保持 6px 净空。
+                if (LaunchActionHost.IsLoaded && LaunchActionHost.ActualHeight > 0 && ScaledContent.ActualHeight > 0)
+                {
+                    var launchBounds = LaunchActionHost.TransformToVisual(ScaledContent)
+                        .TransformBounds(new Windows.Foundation.Rect(0, 0, LaunchActionHost.ActualWidth, LaunchActionHost.ActualHeight));
+                    if (launchBounds.Height > 0)
+                        bottomGap = Math.Max(0, ScaledContent.ActualHeight - launchBounds.Top) + 6;
+                }
             }
             catch (Exception error) when (error is InvalidOperationException or ArgumentException)
             {
             }
         }
-        RepositoryPickerPanel.SetDockAnchor(width, rightMargin);
+        RepositoryPickerPanel.SetDockAnchor(width, rightMargin, bottomGap);
     }
 
     private void Root_Loaded(object sender, RoutedEventArgs args)
