@@ -72,13 +72,32 @@ internal static class LauncherPrecompile
     private static string PortDataRoot(string repo) =>
         Path.Combine(LauncherPaths.DataDir, "ports", PortFolder(repo));
 
-    /// <summary>旧布局里"当前安装版本"的缓存根（<c>…\&lt;版本&gt;\home\cache</c>）；没装过就是空串。</summary>
-    internal static string VersionScopedCacheDir(LauncherSettings settings, string repo)
+    /// <summary>按版本隔离时的指定版本私有缓存根（<c>…\ports\&lt;端口&gt;\&lt;版本&gt;\home\cache</c>）。</summary>
+    internal static string VersionScopedCacheDir(string repo, string version)
     {
-        string version = InstalledVersionOf(settings, repo);
-        if (version.Length == 0)
+        if (string.IsNullOrWhiteSpace(repo) || string.IsNullOrWhiteSpace(version))
             return string.Empty;
         return Path.Combine(PortDataRoot(repo), LauncherPaths.RepoSegment(version), "home", "cache");
+    }
+
+    /// <summary>旧布局里"当前安装版本"的缓存根（<c>…\&lt;版本&gt;\home\cache</c>）；没装过就是空串。</summary>
+    internal static string VersionScopedCacheDir(LauncherSettings settings, string repo) =>
+        VersionScopedCacheDir(repo, InstalledVersionOf(settings, repo));
+
+    /// <summary>版本隔离（<c>perPort</c>）模式下指定版本的专属着色器缓存目录；共享模式下返回空串。</summary>
+    internal static string VersionIsolatedCacheDir(LauncherSettings settings, string repo, string version)
+    {
+        if (settings.Precompile.CacheMode != "perPort"
+            || string.IsNullOrWhiteSpace(repo)
+            || string.IsNullOrWhiteSpace(version))
+            return string.Empty;
+
+        if (!HasUserCacheDir(settings))
+            return VersionScopedCacheDir(repo, version);
+
+        string repoSegment = LauncherPaths.RepoSegment(repo);
+        string versionSegment = LauncherPaths.RepoSegment(version);
+        return Path.Combine(settings.ShaderRoot, "per-version", repoSegment, versionSegment);
     }
 
     /// <summary>

@@ -1,74 +1,143 @@
 using System.Globalization;
 using System.IO;
-using System.Text;
 using LauncherVI.Engine;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
 /// <summary>
-/// 本地仓库的破坏性动作：卸载、切换当前版本。
+/// 本地仓库的破坏性动作：单版本卸载、整仓卸载、切换当前版本。
 /// <para>
-/// 卸载顺序是刻意的：先按 <see cref="LauncherRepositoryRemoval"/> 的计划删文件，
-/// 确认删干净之后才清登记（launcher-builds.json + settings.json 里的
-/// Installed / LaunchProfiles / Precompile.Compiled）。文件删不掉时一个字段都不动，
-/// 列表里仍然"装着"，用户能重试，也不会出现列表与磁盘对不上的状态。
+/// 卸载顺序是刻意的：先按 <see cref="LauncherRepositoryRemoval.PlanVersionRemoval"/> 的计划删文件，
+/// 确认删干净之后才通过 <see cref="LauncherRepositoryRemoval.CommitRemoval"/> 提交登记变更
+/// （<c>launcher-builds.json</c> + <c>settings.json</c>）。文件删不掉时一个字段都不动，
+/// 列表里仍然保留，用户可关闭占用后重试，不会出现列表与磁盘状态不一致。
 /// </para>
 /// </summary>
 public sealed partial class RepositoryManagePane
 {
-    private async void Uninstall_Click(object sender, RoutedEventArgs args)
+    private async void UninstallRepo_Click(object sender, RoutedEventArgs args)
     {
-        if (_busy)
-            return;
         var repository = _repositories.FirstOrDefault(entry => Same(entry.Repo, _focusRepo));
-        if (repository is null || XamlRoot is null)
+        if (repository is null)
+            return;
+        await UninstallCoreAsync(repository, targetVersion: null);
+    }
+
+    private Task UninstallVersionAsync(LocalRepository repository, LocalVersion version) =>
+        UninstallCoreAsync(repository, targetVersion: version);
+
+    private async Task UninstallCoreAsync(LocalRepository repository, LocalVersion? targetVersion)
+    {
+        if (_busy || XamlRoot is null)
             return;
 
         var settings = LauncherRuntime.Settings;
-        bool deleteShaders = _deleteShaders && repository.ShaderDirectories.Count > 0;
+        bool perPort = settings.Precompile.CacheMode == "perPort";
+        var snapshots = repository.Versions.Select(ToSnapshot).ToList();
+
+        // 先按“删文件 + 依据勾选决定是否删着色器”生成预览计划，供确认弹窗准确展示受影响版本与目录。
+        bool hasRemovableShaders = targetVersion is null
+            ? repository.ShaderDirectories.Count > 0
+            : snapshots.Count <= 1
+                ? repository.ShaderDirectories.Count > 0
+                : perPort && targetVersion.ShaderDirectories.Count > 0;
+        bool deleteShadersRequested = _deleteShaders && hasRemovableShaders;
+
+        var previewPlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+            repository.Repo,
+            snapshots,
+            targetVersion?.Version,
+            repoExtraInstallDirs: [repository.PrimaryDirectory],
+            repoLevelShaderDirs: repository.RepoLevelShaderDirectories,
+            perVersionShaderIsolation: perPort,
+            deleteFiles: true,
+            deleteShaders: deleteShadersRequested,
+            dataDir: LauncherPaths.DataDir,
+            gameDir: settings.GameDir);
+
+        // 也算一份“如果勾选删着色器会删哪些目录”的候选，以便未勾选时向用户提示哪些缓存将被保留。
+        var shaderCandidatePlan = LauncherRepositoryRemoval.PlanVersionRemoval(
+            repository.Repo,
+            snapshots,
+            targetVersion?.Version,
+            repoExtraInstallDirs: [repository.PrimaryDirectory],
+            repoLevelShaderDirs: repository.RepoLevelShaderDirectories,
+            perVersionShaderIsolation: perPort,
+            deleteFiles: true,
+            deleteShaders: true,
+            dataDir: LauncherPaths.DataDir,
+            gameDir: settings.GameDir);
+
         var theme = DialogTheme();
-        var dialog = LauncherDialog.Create(XamlRoot, theme, _loc("repoManageConfirmTitle"),
-            LauncherDialog.Scroll(LauncherDialog.Text(DescribeRemoval(repository, deleteShaders), theme), maxHeight: 320),
+        string dialogTitle = targetVersion is not null
+            ? _loc("repoManageConfirmVersionTitle")
+            : _loc("repoManageConfirmTitle");
+
+        var dialog = LauncherDialog.Create(
+            XamlRoot,
+            theme,
+            dialogTitle,
+            LauncherDialog.Scroll(
+                BuildRemovalConfirmContent(repository, targetVersion, previewPlan, shaderCandidatePlan,
+                    perPort, deleteShadersRequested, theme),
+                maxHeight: 380),
             primaryButtonText: _loc("repoManageConfirmDeleteFiles"),
             secondaryButtonText: _loc("repoManageConfirmUnregister"),
             closeButtonText: _loc("cancel"),
             defaultButton: ContentDialogButton.Close);
 
-        var answer = await dialog.ShowAsync();
+        var answer = await LauncherDialog.ShowSerializedAsync(dialog, "repo");
         if (answer is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
             return;
 
         bool deleteFiles = answer == ContentDialogResult.Primary;
+        bool deleteShaders = deleteFiles && deleteShadersRequested;
+        string targetLabel = targetVersion is not null
+            ? $"{repository.Title} · {targetVersion.Title}"
+            : repository.Title;
+
         _busy = true;
-        SetRemovalBusyUi(true, repository.Title, deleteFiles);
+        SetRemovalBusyUi(true, targetLabel, deleteFiles);
         try
         {
-            var plan = LauncherRepositoryRemoval.Plan(
+            var plan = LauncherRepositoryRemoval.PlanVersionRemoval(
                 repository.Repo,
-                repository.Versions.SelectMany(version => version.Directories).Append(repository.PrimaryDirectory),
-                repository.ShaderDirectories,
-                deleteFiles,
-                // 着色器缓存只在"删除文件"这一支里跟开关走；"仅移出列表"不动磁盘。
-                deleteFiles && deleteShaders,
-                LauncherPaths.DataDir,
-                settings.GameDir);
+                snapshots,
+                targetVersion?.Version,
+                repoExtraInstallDirs: [repository.PrimaryDirectory],
+                repoLevelShaderDirs: repository.RepoLevelShaderDirectories,
+                perVersionShaderIsolation: perPort,
+                deleteFiles: deleteFiles,
+                deleteShaders: deleteShaders,
+                dataDir: LauncherPaths.DataDir,
+                gameDir: settings.GameDir);
 
             void ReportProgress(RepositoryRemovalProgress progress)
             {
-                DispatcherQueue?.TryEnqueue(() => UpdateRemovalProgressUi(repository.Title, progress));
+                DispatcherQueue?.TryEnqueue(() => UpdateRemovalProgressUi(targetLabel, progress));
             }
 
             var outcome = await Task.Run(() =>
             {
-                var result = LauncherRepositoryRemoval.Execute(plan, ReportProgress);
+                var result = LauncherRepositoryRemoval.Execute(plan.DiskPlan, ReportProgress);
                 if (result.Ok && deleteFiles)
                 {
-                    DispatcherQueue?.TryEnqueue(() => SetRemovalCleanupUi(repository.Title));
-                    // 版本目录删空之后把仓库目录也收掉，重装时不会留一串空壳。
-                    foreach (string folder in plan.Folders)
+                    DispatcherQueue?.TryEnqueue(() => SetRemovalCleanupUi(targetLabel));
+                    // 删空版本目录后顺手收掉空壳上级目录（停在仓库根 / 缓存根，绝不误删其它保留版本）。
+                    foreach (string folder in plan.PlannedInstallFolders)
                         LauncherRepositoryRemoval.PruneEmptyParents(folder, settings.EffectivePortsDir);
+                    foreach (string shaderFolder in plan.PlannedShaderFolders)
+                    {
+                        LauncherRepositoryRemoval.PruneEmptyShaderParents(
+                            shaderFolder,
+                            LauncherPaths.DataDir,
+                            settings.ShaderRoot,
+                            settings.EffectiveShaderDir);
+                    }
                 }
                 return result;
             }).ConfigureAwait(true);
@@ -80,27 +149,100 @@ public sealed partial class RepositoryManagePane
                 return;
             }
 
-            ForgetRepository(repository);
-            Notice(deleteFiles
-                ? string.Format(CultureInfo.CurrentCulture,
-                    _loc(deleteShaders ? "repoManageDoneFilesShaders" : "repoManageDoneFiles"), repository.Title)
-                : string.Format(CultureInfo.CurrentCulture, _loc("repoManageDoneUnregister"), repository.Title));
+            var registryOutcome = CommitRepositoryRemoval(repository, plan);
+            Notice(FormatRemovalDoneNotice(repository, targetVersion, plan, registryOutcome, deleteFiles));
             Reload();
             RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
                                           or InvalidOperationException or ObjectDisposedException)
         {
-            // async void：删除过程中任何异常都必须收口，否则直接崩进程。
-            LauncherLog.Write("repo", $"卸载 {repository.Repo} 失败：{error.Message}");
+            // async void / 事件入口：删除过程中任何异常都必须收口，否则直接崩进程。
+            LauncherLog.Write("repo", $"卸载 {repository.Repo}{(targetVersion is null ? string.Empty : $" ({targetVersion.Version})")} 失败：{error.Message}");
             Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageFailed"), error.Message));
             Reload();
         }
         finally
         {
             _busy = false;
-            SetRemovalBusyUi(false, repository.Title, deleteFiles);
+            SetRemovalBusyUi(false, targetLabel, deleteFiles);
         }
+    }
+
+    private RepositoryRegistryOutcome CommitRepositoryRemoval(LocalRepository repository, VersionRemovalPlan plan)
+    {
+        var settings = LauncherRuntime.Settings;
+        var existingAdapterId = settings.FindInstalled(repository.Repo)?.AdapterId ?? string.Empty;
+
+        var outcome = LauncherRepositoryRemoval.CommitRemoval(
+            plan,
+            currentInstalledVersion: repository.CurrentVersion,
+            selectedRepo: settings.Ui.SelectedRepo,
+            selectedVersion: settings.Ui.SelectedVersion,
+            setCurrentInstalledBuild: build =>
+            {
+                var adapter = LauncherRuntime.AdapterFor(repository.Repo);
+                settings.Installed[repository.Repo] = new InstalledPort
+                {
+                    Repo = repository.Repo,
+                    PortDir = build.Directory,
+                    Exe = build.FileName,
+                    Version = build.Version,
+                    DeployedAt = build.InstalledAt,
+                    SizeBytes = build.SizeBytes,
+                    AdapterId = adapter?.Id ?? existingAdapterId,
+                    Source = "repository",
+                    Launch = adapter?.Launch,
+                    Preload = adapter?.Preload,
+                };
+            },
+            clearRepositoryRegistration: () =>
+            {
+                settings.UnmarkInstalled(repository.Repo);
+                settings.ClearLaunchProfile(repository.Repo);
+            },
+            forgetShaderCompiled: () => settings.ForgetShaderCompiled(repository.Repo),
+            setSelectedVersion: nextVersion => settings.Ui.SelectedVersion = nextVersion);
+
+        LauncherSettingsStore.Save(settings);
+        return outcome;
+    }
+
+    private string FormatRemovalDoneNotice(
+        LocalRepository repository,
+        LocalVersion? targetVersion,
+        VersionRemovalPlan plan,
+        RepositoryRegistryOutcome registryOutcome,
+        bool deleteFiles)
+    {
+        if (targetVersion is null || registryOutcome.Scope == RepositoryRemovalScope.FullRepository)
+        {
+            string label = targetVersion is not null ? $"{repository.Title} · {targetVersion.Title}" : repository.Title;
+            if (!deleteFiles)
+                return string.Format(CultureInfo.CurrentCulture, _loc("repoManageDoneUnregister"), label);
+            return string.Format(CultureInfo.CurrentCulture,
+                _loc(plan.RemovesShaderCache ? "repoManageDoneFilesShaders" : "repoManageDoneFiles"),
+                label);
+        }
+
+        string baseMessage = !deleteFiles
+            ? string.Format(CultureInfo.CurrentCulture, _loc("repoManageVersionDoneUnregister"),
+                repository.Title, targetVersion.Title)
+            : string.Format(CultureInfo.CurrentCulture,
+                _loc(plan.RemovesShaderCache ? "repoManageVersionDoneFilesShaders" : "repoManageVersionDoneFiles"),
+                repository.Title, targetVersion.Title);
+
+        if (registryOutcome.Scope == RepositoryRemovalScope.SingleVersionPromoteFallback
+            && !string.IsNullOrWhiteSpace(registryOutcome.PromotedVersion))
+        {
+            string promotedTitle = repository.Versions
+                .FirstOrDefault(v => Same(v.Version, registryOutcome.PromotedVersion))?.Title
+                ?? DescribeVersion(registryOutcome.PromotedVersion, BuiltAtOf(_catalog?.Find(repository.Repo), registryOutcome.PromotedVersion));
+            return string.Format(CultureInfo.CurrentCulture, _loc("repoManageVersionDonePromoted"),
+                baseMessage, promotedTitle);
+        }
+
+        return baseMessage;
     }
 
     private void SetRemovalBusyUi(bool busy, string title, bool deleteFiles)
@@ -108,7 +250,6 @@ public sealed partial class RepositoryManagePane
         RefreshButton.IsEnabled = !busy;
         SearchBox.IsEnabled = !busy;
         List.IsEnabled = !busy;
-        BackButton.IsEnabled = !busy;
         RefreshDetail();
 
         if (!busy)
@@ -119,7 +260,7 @@ public sealed partial class RepositoryManagePane
             return;
         }
 
-        NoticeText.Visibility = Visibility.Collapsed;
+        NoticeBanner.Visibility = Visibility.Collapsed;
         UninstallProgressPanel.Visibility = Visibility.Visible;
         UninstallProgressBar.IsIndeterminate = true;
         UninstallProgressBar.Value = 0;
@@ -191,69 +332,127 @@ public sealed partial class RepositoryManagePane
         settings.Ui.SelectedVersion = build.Version;
         LauncherSettingsStore.Save(settings);
 
-        Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageSwitchDone"),
-            DescribeVersion(build.Version, BuiltAtOf(_catalog?.Find(repository.Repo), build.Version))));
+        Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageSwitchDone"), version.Title));
         Reload();
         RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>
-    /// 清登记：构建记录、端口登记、启动配置、编译完成标记，以及首页记着的版本名。
-    /// 这些都在文件删除成功之后才跑，所以任何一步失败都不会留下"半卸载"的界面状态。
-    /// </summary>
-    private static void ForgetRepository(LocalRepository repository)
+    /// <summary>结构化确认框正文：清晰展示受影响版本、本次会删除的确切目录、受保护共享目录与着色器处理方式。</summary>
+    private UIElement BuildRemovalConfirmContent(
+        LocalRepository repository,
+        LocalVersion? targetVersion,
+        VersionRemovalPlan previewPlan,
+        VersionRemovalPlan shaderCandidatePlan,
+        bool perPort,
+        bool deleteShaders,
+        LauncherDialogTheme theme)
     {
-        var settings = LauncherRuntime.Settings;
-        foreach (var version in repository.Versions)
+        var panel = new StackPanel { Spacing = 10 };
+        var mutedBrush = new SolidColorBrush(theme.Muted);
+        var lineBrush = new SolidColorBrush(theme.Line);
+        var pathBg = new SolidColorBrush(LauncherPalette.Mix(
+            theme.Surface,
+            theme.IsDark ? Windows.UI.Color.FromArgb(255, 0, 0, 0) : Windows.UI.Color.FromArgb(255, 255, 255, 255),
+            theme.IsDark ? 0.22 : 0.45));
+
+        TextBlock SectionHeader(string text) => new()
         {
-            foreach (string buildId in version.Builds)
-                LauncherInstalledBuilds.Forget(repository.Repo, version.Version, buildId);
+            Text = text,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        Border PathListBox(IEnumerable<string> paths)
+        {
+            var box = new Border
+            {
+                Background = pathBg,
+                BorderBrush = lineBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(theme.Rounded ? 6 : 0),
+                Padding = new Thickness(10, 8, 10, 8),
+            };
+            box.Child = LauncherDialog.Text(string.Join(Environment.NewLine, paths), theme, monospace: true, fontSize: 11.5);
+            return box;
         }
 
-        // 端口登记 + SeenVersions
-        settings.UnmarkInstalled(repository.Repo);
-        // 该仓库的启动配置（version.json 里 settings[] 的用户选择）
-        settings.ClearLaunchProfile(repository.Repo);
-        // 着色器编译完成标记（仓库一整条）
-        settings.ForgetShaderCompiled(repository.Repo);
-        // 首页记着的版本已经不存在了，清掉它；仓库名留着，按钮回到「一键部署」而不是「切换版本」。
-        if (Same(settings.Ui.SelectedRepo, repository.Repo))
-            settings.Ui.SelectedVersion = string.Empty;
-        LauncherSettingsStore.Save(settings);
-    }
+        // 1. 引导问题
+        string lead = targetVersion is not null
+            ? string.Format(CultureInfo.CurrentCulture, _loc("repoManageConfirmVersionBody"),
+                repository.Title, targetVersion.Title)
+            : string.Format(CultureInfo.CurrentCulture, _loc("repoManageConfirmBody"), repository.Title);
+        panel.Children.Add(LauncherDialog.Text(lead, theme, fontSize: 13.5));
 
-    /// <summary>确认框正文：列出这次会动哪些目录、着色器缓存删不删。</summary>
-    private string DescribeRemoval(LocalRepository repository, bool deleteShaders)
-    {
-        var body = new StringBuilder();
-        body.AppendLine(string.Format(CultureInfo.CurrentCulture, _loc("repoManageConfirmBody"), repository.Title));
-        body.AppendLine();
-        body.AppendLine(_loc("repoManageConfirmInstall"));
-        // 装了两个版本时两行都列出来：用户得知道这次会一起删掉哪些目录。
-        var directories = repository.Versions
-            .SelectMany(version => version.Directories)
-            .Append(repository.PrimaryDirectory)
-            .Where(directory => directory.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (directories.Count == 0)
-            body.AppendLine(_loc("repoManageFolderUnknown"));
+        // 2. 受影响版本与当前版本回退说明
+        if (targetVersion is null && repository.Versions.Count > 0)
+        {
+            var versionsBlock = new StackPanel { Spacing = 4 };
+            versionsBlock.Children.Add(SectionHeader(string.Format(CultureInfo.CurrentCulture,
+                _loc("repoManageConfirmRepoVersions"), repository.Versions.Count)));
+            versionsBlock.Children.Add(PathListBox(repository.Versions.Select(v =>
+                v.Current ? $"{v.Title} ({_loc("repoManageVersionCurrentBadge")})" : v.Title)));
+            panel.Children.Add(versionsBlock);
+        }
+
+        string scopeNote = previewPlan.Scope switch
+        {
+            RepositoryRemovalScope.SingleVersionKeepCurrent => string.Format(
+                CultureInfo.CurrentCulture,
+                _loc("repoManageConfirmKeepCurrentNote"),
+                VersionLabelOf(repository)),
+            RepositoryRemovalScope.SingleVersionPromoteFallback => string.Format(
+                CultureInfo.CurrentCulture,
+                _loc("repoManageConfirmPromoteNote"),
+                repository.Versions.FirstOrDefault(v =>
+                    previewPlan.PromotedVersion is not null && Same(v.Version, previewPlan.PromotedVersion.Version))?.Title
+                    ?? previewPlan.PromotedVersion?.DisplayLabel
+                    ?? _loc("repoManageVersionUnknown")),
+            _ => targetVersion is not null
+                ? _loc("repoManageConfirmLastVersionNote")
+                : _loc("repoManageConfirmFooter"),
+        };
+        panel.Children.Add(LauncherDialog.Text(scopeNote, theme, fontSize: 12.5));
+
+        // 3. 本次会删除的安装目录
+        var installSection = new StackPanel { Spacing = 4 };
+        installSection.Children.Add(SectionHeader(_loc("repoManageConfirmInstall")));
+        if (previewPlan.PlannedInstallFolders.Count > 0)
+            installSection.Children.Add(PathListBox(previewPlan.PlannedInstallFolders));
+        else if (previewPlan.ProtectedSharedFolders.Count > 0)
+            installSection.Children.Add(LauncherDialog.Text(_loc("repoManageConfirmNoFolderToDelete"), theme, fontSize: 12));
         else
-            foreach (string directory in directories)
-                body.AppendLine(directory);
-        if (repository.ShaderDirectories.Count > 0)
+            installSection.Children.Add(LauncherDialog.Text(_loc("repoManageFolderUnknown"), theme, fontSize: 12));
+        panel.Children.Add(installSection);
+
+        // 4. 多版本共享目录保护提示
+        if (previewPlan.ProtectedSharedFolders.Count > 0)
         {
-            body.AppendLine();
-            body.AppendLine(_loc("repoManageConfirmShaders"));
-            foreach (string folder in repository.ShaderDirectories)
-                body.AppendLine(folder);
-            body.AppendLine(deleteShaders
-                ? _loc("repoManageConfirmShadersDelete")
-                : _loc("repoManageConfirmShadersKeep"));
+            var sharedSection = new StackPanel { Spacing = 4 };
+            sharedSection.Children.Add(SectionHeader(_loc("repoManageConfirmProtectedShared")));
+            sharedSection.Children.Add(PathListBox(previewPlan.ProtectedSharedFolders));
+            panel.Children.Add(sharedSection);
         }
-        body.AppendLine();
-        body.Append(_loc("repoManageConfirmFooter"));
-        return body.ToString();
+
+        // 5. 着色器缓存处理
+        if (shaderCandidatePlan.PlannedShaderFolders.Count > 0)
+        {
+            var shaderSection = new StackPanel { Spacing = 4 };
+            shaderSection.Children.Add(SectionHeader(_loc("repoManageConfirmShaders")));
+            shaderSection.Children.Add(PathListBox(shaderCandidatePlan.PlannedShaderFolders));
+            shaderSection.Children.Add(LauncherDialog.Text(
+                deleteShaders ? _loc("repoManageConfirmShadersDelete") : _loc("repoManageConfirmShadersKeep"),
+                theme, fontSize: 12));
+            panel.Children.Add(shaderSection);
+        }
+        else if (previewPlan.Scope != RepositoryRemovalScope.FullRepository && !perPort)
+        {
+            panel.Children.Add(LauncherDialog.Text(_loc("repoManageConfirmShadersSharedNote"), theme, fontSize: 12));
+        }
+
+        LauncherCornerStyle.Sweep(panel, theme.Rounded);
+        return panel;
     }
 
     private LauncherDialogTheme DialogTheme() =>
