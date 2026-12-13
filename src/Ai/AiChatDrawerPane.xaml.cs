@@ -1,6 +1,7 @@
 using System.Text;
 using LauncherVI.Ai;
 using LauncherVI.Engine;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -10,6 +11,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.UI;
 using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace LauncherVI;
@@ -27,6 +29,15 @@ public sealed partial class AiChatDrawerPane : UserControl
     private bool _isOpen;
     private bool _isClosing;
     private bool _isStreaming;
+    private string _activityLanguage = "zh-CN";
+    private readonly DispatcherQueueTimer _activityTimer;
+    private int _tailFrame;
+    private int _activityCopyIndex;
+    private string _activityPhase = "thinking";
+    private bool _activityActive;
+    private Storyboard? _activityStoryboard;
+    private int _activityAnimationGeneration;
+    private bool _suppressActivityTerminal;
     private bool _reduceMotion;
     private bool _highContrast;
     private AppearanceMotionEffects _motionEffects = AppearanceMotionEffects.Full;
@@ -34,9 +45,18 @@ public sealed partial class AiChatDrawerPane : UserControl
     private Storyboard? _activeStoryboard;
     private int _animationGeneration;
     private Control? _returnFocus;
+    private bool _restoreFocusOnDismiss = true;
     private CancellationTokenSource? _turnCts;
     private string _statusActionKind = "settings";
     private AiErrorContext? _pendingErrorContext;
+    private Border? _officialDisclosureMessage;
+    private TextBlock? _officialDisclosureText;
+    private bool _hasConversationMessages;
+    private bool _isResettingConversation;
+    private int _conversationGeneration;
+    private AiServiceMode _conversationMode = LauncherAiSettings.Defaults.Mode;
+    private TaskCompletionSource? _activeTurnCompletion;
+
 
     internal event EventHandler? Dismissed;
     internal event EventHandler? OpenAiSettingsRequested;
@@ -48,15 +68,24 @@ public sealed partial class AiChatDrawerPane : UserControl
     public AiChatDrawerPane()
     {
         InitializeComponent();
+        _orchestrator.FileApproval = RequestFileApprovalAsync;
         SizeChanged += (_, _) => UpdateAdaptiveWidth();
         UpdateAdaptiveWidth();
         PaneTranslation.X = _paneWidth;
+        _activityTimer = DispatcherQueue.CreateTimer();
+        _activityTimer.Interval = TimeSpan.FromMilliseconds(42);
+        _activityTimer.Tick += (_, _) => AdvanceActivity();
+        Unloaded += (_, _) => StopActivity();
         LauncherAiSettingsStore.SettingsChanged += (_, updated) =>
         {
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (_settings.FileAccessMode != updated.FileAccessMode || (_settings.AllowLauncherTools && !updated.AllowLauncherTools))
+                    CancelActiveTurn();
                 _settings = updated;
                 UpdateHeaderBadges();
+                if (_conversationMode != _settings.Mode)
+                    _ = ResetConversationAsync();
             });
         };
     }
@@ -69,6 +98,7 @@ public sealed partial class AiChatDrawerPane : UserControl
     internal void ApplyLocalization(LauncherText text)
     {
         _text = text.Get;
+        _activityLanguage = text.Language;
         string T(string key, string fallback)
         {
             string v = _text(key);
@@ -88,7 +118,18 @@ public sealed partial class AiChatDrawerPane : UserControl
         AutomationProperties.SetName(NewChatButton, T("aiDrawerNewChat", "新对话"));
         AutomationProperties.SetName(OpenSettingsButton, T("aiDrawerSettings", "AI 设置"));
         AutomationProperties.SetName(CloseButton, T("close", "关闭"));
+        AutomationProperties.SetName(InputBox, T("aiInput", "向 AI 助手提问"));
+        AutomationProperties.SetName(SendOrStopButton, T("aiSend", "发送"));
+        PendingErrorInfoBar.Title = T("aiPendingTitle", "有一条报错待诊断");
+        ResumeErrorDiagnoseButton.Content = T("aiResume", "继续诊断报错");
+        SynchronizeOfficialDisclosure();
         UpdateHeaderBadges();
+    }
+
+    private string T(string key, string fallback)
+    {
+        string value = _text(key);
+        return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
     }
 
     internal void ApplyPalette(
@@ -138,7 +179,7 @@ public sealed partial class AiChatDrawerPane : UserControl
     internal void Open(Control returnFocus, bool reduceMotion)
     {
         _returnFocus = returnFocus;
-        _reduceMotion = reduceMotion;
+        _reduceMotion = reduceMotion || !new UISettings().AnimationsEnabled;
         _settings = LauncherAiSettingsStore.Load();
         UpdateHeaderBadges();
 
@@ -153,10 +194,10 @@ public sealed partial class AiChatDrawerPane : UserControl
         Visibility = Visibility.Visible;
         UpdateAdaptiveWidth();
         AnimateDrawer(show: true);
+        DeferFocus(InputBox);
         if (_settings.Mode == AiServiceMode.Official)
             _ = RefreshHeaderQuotaAsync();
         UpdatePendingErrorBanner();
-        InputBox.Focus(FocusState.Programmatic);
     }
 
     internal async Task OpenWithErrorContextAsync(AiErrorContext context, Control returnFocus, bool reduceMotion)
@@ -180,17 +221,16 @@ public sealed partial class AiChatDrawerPane : UserControl
             _pendingErrorContext = context;
             UpdatePendingErrorBanner();
             if (_settings.Mode == AiServiceMode.Official && AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn))
-                ShowErrorInfoBar("auth_required", "请先登录启动器账号解锁官方模型，或切换自定义 API 后点击下方「继续诊断刚才的报错」。", null);
+                ShowErrorInfoBar("auth_required", T("aiQuotaLoginRequired", "请先登录启动器账号解锁官方模型，或切换自定义 API 后点击下方「继续诊断刚才的报错」。"), null);
             else if (_settings.Mode == AiServiceMode.Custom)
-                ShowErrorInfoBar("missing_model", "请先完成自定义 API 配置，完成后点击下方「继续诊断刚才的报错」。", null);
+                ShowErrorInfoBar("missing_model", T("aiSetupRequired", "请先配置自定义 API，再继续诊断。"), null);
             return;
         }
 
         _pendingErrorContext = null;
         PendingErrorInfoBar.IsOpen = false;
         CancelActiveTurn();
-        _orchestrator.ClearHistory();
-        MessagesPanel.Children.Clear();
+        await ResetConversationAsync().ConfigureAwait(true);
         InputBox.Text = AiErrorContextFormatter.FormatDiagnosticPrompt(context);
         await SendCurrentInputAsync().ConfigureAwait(true);
     }
@@ -199,7 +239,8 @@ public sealed partial class AiChatDrawerPane : UserControl
     {
         if (_pendingErrorContext is { } ctx)
         {
-            PendingErrorInfoBar.Message = $"报错：{AiErrorContextFormatter.SanitizeText(ctx.Title, 80)}";
+            PendingErrorInfoBar.Message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                T("aiDrawerAuditLabel", "报错：{0}"), AiErrorContextFormatter.SanitizeText(ctx.Title, 80));
             PendingErrorInfoBar.IsOpen = true;
         }
         else
@@ -237,6 +278,7 @@ public sealed partial class AiChatDrawerPane : UserControl
         if (!_isOpen || _isClosing)
             return;
         _isClosing = true;
+        CancelPendingFileApproval();
         AnimateDrawer(show: false);
     }
 
@@ -319,7 +361,9 @@ public sealed partial class AiChatDrawerPane : UserControl
             _isClosing = false;
             Visibility = Visibility.Collapsed;
             Dismissed?.Invoke(this, EventArgs.Empty);
-            _returnFocus?.Focus(FocusState.Programmatic);
+            if (_restoreFocusOnDismiss)
+                _returnFocus?.Focus(FocusState.Programmatic);
+            _restoreFocusOnDismiss = true;
         }
     }
 
@@ -332,11 +376,11 @@ public sealed partial class AiChatDrawerPane : UserControl
             _lastQuota = q;
             UpdateHeaderBadges();
             if (q.Silenced || string.Equals(q.ErrorCode, "ai_abuse_silenced", StringComparison.Ordinal))
-                ShowErrorInfoBar("ai_abuse_silenced", q.ErrorMessage ?? "因再次触发滥用检测，官方 AI 已自动静默 3 天。", q);
+                ShowErrorInfoBar("ai_abuse_silenced", q.ErrorMessage ?? T("aiMuteDetails", "因重复滥用，官方 AI 已禁言 {0} 天。可切换自定义 API。").Replace("{0}", "3", StringComparison.Ordinal), q);
             else if (q.Banned || string.Equals(q.ErrorCode, "ai_quota_abuse_banned", StringComparison.Ordinal))
-                ShowErrorInfoBar("ai_quota_abuse_banned", q.ErrorMessage ?? "官方 AI 已因连续触顶暂时停用。", q);
+                ShowErrorInfoBar("ai_quota_abuse_banned", q.ErrorMessage ?? T("aiQuotaBannedTitle", "官方 AI 已暂时停用"), q);
             else if (string.Equals(q.ErrorCode, "auth_required", StringComparison.Ordinal))
-                ShowErrorInfoBar("auth_required", "请先登录启动器账号以使用官方 AI（哦鲸鲸），或切换为自定义 API。", q);
+                ShowErrorInfoBar("auth_required", T("aiQuotaLoginRequired", "请先登录启动器账号以使用官方 AI（哦鲸鲸），或切换为自定义 API。"), q);
             else
                 InlineStatusInfoBar.IsOpen = false;
         }
@@ -348,15 +392,21 @@ public sealed partial class AiChatDrawerPane : UserControl
 
     private void UpdateHeaderBadges()
     {
+        FullAccessBadge.Visibility = _settings.AllowLauncherTools && _settings.FileAccessMode == LauncherVI.Mcp.McpFileAccessMode.FullAccess
+            ? Visibility.Visible : Visibility.Collapsed;
+        var accessWarning = T("aiFileFull", "完全放行");
+        ToolTipService.SetToolTip(FullAccessBadge, accessWarning);
+        AutomationProperties.SetName(FullAccessBadge, accessWarning);
+        SynchronizeOfficialDisclosure();
         if (_settings.Mode == AiServiceMode.Official)
         {
-            OfficialDisclosureBanner.Visibility = Visibility.Visible;
             bool locked = AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn);
-            string persona = _lastQuota?.PersonaName is { Length: > 0 } p ? p : "哦鲸鲸";
+            string persona = _lastQuota?.PersonaName is { Length: > 0 } p ? p : T("aiPersonaDefault", "哦鲸鲸");
             if (locked)
             {
-                ModeBadgeText.Text = $"🔒 {persona} · 官方 AI（登录后解锁）";
-                QuotaBadgeText.Text = "请先登录启动器账号解锁官方模型，或切换自定义 API";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaLockedBadge", "🔒 {0} · 官方 AI（登录后解锁）"), persona);
+                QuotaBadgeText.Text = T("aiQuotaLoginRequired", "请先登录启动器账号解锁官方模型，或切换自定义 API");
                 QuotaBadgeText.Visibility = Visibility.Visible;
                 InputBox.IsEnabled = false;
                 SendOrStopButton.IsEnabled = false;
@@ -368,54 +418,51 @@ public sealed partial class AiChatDrawerPane : UserControl
             SendOrStopButton.IsEnabled = !blockedByModeration;
             if (_lastQuota is { Silenced: true })
             {
-                ModeBadgeText.Text = $"🔇 {persona} · 已自动静默";
-                string until = string.IsNullOrWhiteSpace(_lastQuota.SilencedUntil) ? "3 天后" : _lastQuota.SilencedUntil;
-                QuotaBadgeText.Text = $"自动静默至 {until} · 可切换自定义 API";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaSilencedBadge", "🔇 {0} · 已自动静默"), persona);
+                string until = string.IsNullOrWhiteSpace(_lastQuota.SilencedUntil) ? T("aiQuotaThreeDays", "3 天后") : _lastQuota.SilencedUntil;
+                QuotaBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaSilencedUntil", "自动静默至 {0} · 可切换自定义 API"), until);
                 QuotaBadgeText.Visibility = Visibility.Visible;
             }
             else if (_lastQuota is { Ok: true, IsUnlimited: true })
             {
-                ModeBadgeText.Text = $"{persona} · {_lastQuota.UnlimitedBadgeLabel}";
-                QuotaBadgeText.Text = $"今日已用 {_lastQuota.UsedTokens:N0} tokens · {_lastQuota.UnlimitedBadgeLabel}";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture, T("aiQuotaPersonaBadge", "{0} · {1}"), persona, GetUnlimitedBadge(_lastQuota));
+                QuotaBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaUnlimitedUsage", "今日已用 {0:N0} tokens · {1}"), _lastQuota.UsedTokens, GetUnlimitedBadge(_lastQuota));
                 QuotaBadgeText.Visibility = Visibility.Visible;
             }
             else if (_lastQuota is { Ok: true })
             {
-                ModeBadgeText.Text = $"{persona} · 官方 AI";
-                QuotaBadgeText.Text = $"今日剩余 {_lastQuota.RemainingTokens:N0} / {_lastQuota.DailyTokenLimit:N0} tokens";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaOfficialBadge", "{0} · 官方 AI"), persona);
+                QuotaBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaRemaining", "今日剩余 {0:N0} / {1:N0} tokens"), _lastQuota.RemainingTokens, _lastQuota.DailyTokenLimit);
                 QuotaBadgeText.Visibility = Visibility.Visible;
             }
             else if (_lastQuota is { Banned: true })
             {
-                ModeBadgeText.Text = $"{persona} · 官方 AI（已暂停）";
-                QuotaBadgeText.Text = "官方 AI 已暂停 · 可切换自定义 API";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaPausedBadge", "{0} · 官方 AI（已暂停）"), persona);
+                QuotaBadgeText.Text = T("aiQuotaPaused", "官方 AI 已暂停 · 可切换自定义 API");
                 QuotaBadgeText.Visibility = Visibility.Visible;
             }
             else
             {
-                ModeBadgeText.Text = $"{persona} · 官方 AI";
+                ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiQuotaOfficialBadge", "{0} · 官方 AI"), persona);
                 QuotaBadgeText.Visibility = Visibility.Collapsed;
             }
         }
         else
         {
-            OfficialDisclosureBanner.Visibility = Visibility.Collapsed;
             InputBox.IsEnabled = true;
             SendOrStopButton.IsEnabled = true;
-            string model = string.IsNullOrWhiteSpace(_settings.CustomModel) ? "未配置模型" : _settings.CustomModel;
-            ModeBadgeText.Text = $"自定义 AI · {model}";
-            QuotaBadgeText.Text = $"{_settings.CustomProtocol} · BYOK 无官方限额";
+            string model = string.IsNullOrWhiteSpace(_settings.CustomModel) ? T("aiQuotaNoModelText", "未配置模型") : _settings.CustomModel;
+            ModeBadgeText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                T("aiQuotaCustomBadge", "自定义 AI · {0}"), model);
+            QuotaBadgeText.Text = $"{_settings.CustomProtocol} · {T("aiQuotaCustomUnlimited", "BYOK 无官方限额")}";
             QuotaBadgeText.Visibility = Visibility.Visible;
-        }
-    }
-
-    private void Pane_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Escape && _isOpen && !_isClosing)
-        {
-            e.Handled = true;
-            SoundRequested?.Invoke(this, "back");
-            Dismiss();
         }
     }
 
@@ -433,12 +480,14 @@ public sealed partial class AiChatDrawerPane : UserControl
 
     private void OpenSettingsButton_Click(object sender, RoutedEventArgs e)
     {
+        _restoreFocusOnDismiss = false;
         Dismiss();
         OpenAiSettingsRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void InlineStatusActionButton_Click(object sender, RoutedEventArgs e)
     {
+        _restoreFocusOnDismiss = false;
         Dismiss();
         if (_statusActionKind == "account")
             OpenAccountSettingsRequested?.Invoke(this, EventArgs.Empty);
@@ -446,14 +495,77 @@ public sealed partial class AiChatDrawerPane : UserControl
             OpenAiSettingsRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private void NewChatButton_Click(object sender, RoutedEventArgs e)
+    private async void NewChatButton_Click(object sender, RoutedEventArgs e)
     {
-        CancelActiveTurn();
-        _orchestrator.ClearHistory();
-        MessagesPanel.Children.Clear();
-        MessagesPanel.Visibility = Visibility.Collapsed;
-        EmptyStatePanel.Visibility = Visibility.Visible;
-        InlineStatusInfoBar.IsOpen = false;
+        await ResetConversationAsync().ConfigureAwait(true);
+    }
+
+    private async Task ResetConversationAsync()
+    {
+        if (_isResettingConversation) return;
+        _isResettingConversation = true;
+        ++_conversationGeneration;
+        NewChatButton.IsEnabled = false;
+        try
+        {
+            CancelActiveTurn();
+            _suppressActivityTerminal = true;
+            StopActivity();
+            // Let the canceled turn finish before clearing its mutable history.
+            if (_activeTurnCompletion is { } completion)
+                await completion.Task.ConfigureAwait(true);
+            _orchestrator.ClearHistory();
+            await FadeAndClearMessagesAsync().ConfigureAwait(true);
+            _officialDisclosureMessage = null;
+            _officialDisclosureText = null;
+            _hasConversationMessages = false;
+            _conversationMode = _settings.Mode;
+            EmptyStatePanel.Visibility = Visibility.Visible;
+            InlineStatusInfoBar.IsOpen = false;
+            SynchronizeOfficialDisclosure();
+            ChatScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        finally
+        {
+            _isResettingConversation = false;
+            NewChatButton.IsEnabled = true;
+        }
+    }
+
+    private void SynchronizeOfficialDisclosure()
+    {
+        if (_settings.Mode != AiServiceMode.Official)
+        {
+            if (_officialDisclosureMessage is not null)
+                MessagesPanel.Children.Remove(_officialDisclosureMessage);
+            _officialDisclosureMessage = null;
+            _officialDisclosureText = null;
+            if (!_hasConversationMessages) MessagesPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (_officialDisclosureMessage is null)
+        {
+            _officialDisclosureText = new TextBlock
+            {
+                FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Foreground = (Brush)Resources["AiMutedBrush"]
+            };
+            _officialDisclosureMessage = new Border
+            {
+                Padding = new Thickness(10, 8, 10, 8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = (Brush)Resources["AiLineBrush"],
+                Background = (Brush)Resources["AiCardBrush"],
+                Child = _officialDisclosureText
+            };
+            AutomationProperties.SetAutomationId(_officialDisclosureMessage, "AiOfficialDisclosureMessage");
+            MessagesPanel.Children.Insert(0, _officialDisclosureMessage);
+            AnimateMessageEntry(_officialDisclosureMessage);
+        }
+        _officialDisclosureText!.Text = T("aiOfficialConversationNotice", AiOfficialDisclosureCopy.ConversationNotice);
+        AutomationProperties.SetName(_officialDisclosureMessage, T("aiDisclosureTitle", "官方 AI 使用与审核说明"));
+        MessagesPanel.Visibility = Visibility.Visible;
     }
 
     private void QuickPrompt_Click(object sender, RoutedEventArgs e)
@@ -493,15 +605,17 @@ public sealed partial class AiChatDrawerPane : UserControl
     private async Task SendCurrentInputAsync()
     {
         string text = InputBox.Text.Trim();
-        if (text.Length == 0 || _isStreaming)
+        if (text.Length == 0 || _isStreaming || _isResettingConversation)
             return;
 
         _settings = LauncherAiSettingsStore.Load();
+        if (_conversationMode != _settings.Mode)
+            await ResetConversationAsync().ConfigureAwait(true);
         UpdateHeaderBadges();
         if (_settings.Mode == AiServiceMode.Official &&
             AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn))
         {
-            ShowErrorInfoBar("auth_required", "请先登录启动器账号解锁官方模型（哦鲸鲸），或切换为自定义 API。", null);
+            ShowErrorInfoBar("auth_required", T("aiQuotaLoginRequired", "请先登录启动器账号解锁官方模型（哦鲸鲸），或切换为自定义 API。"), null);
             return;
         }
         InlineStatusInfoBar.IsOpen = false;
@@ -510,12 +624,19 @@ public sealed partial class AiChatDrawerPane : UserControl
         EmptyStatePanel.Visibility = Visibility.Collapsed;
         MessagesPanel.Visibility = Visibility.Visible;
 
+        // Insert synchronously before the first user message, including error-diagnosis entry points.
+        SynchronizeOfficialDisclosure();
+        _hasConversationMessages = true;
         AppendUserBubble(text);
         var (assistantBubbleText, toolStack) = AppendAssistantBubblePlaceholder();
+        _suppressActivityTerminal = false;
+        StartActivity("thinking");
         var streamedBuffer = new StringBuilder();
         var toolBadges = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
 
+        int turnGeneration = _conversationGeneration;
         SetStreamingState(true);
+        _activeTurnCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _turnCts = new CancellationTokenSource();
         var ct = _turnCts.Token;
 
@@ -525,12 +646,23 @@ public sealed partial class AiChatDrawerPane : UserControl
             {
                 OnTextDelta = chunk => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (turnGeneration != _conversationGeneration) return;
                     streamedBuffer.Append(chunk);
                     assistantBubbleText.Text = streamedBuffer.ToString();
+                    if (_activityActive)
+                    {
+                        StopActivity();
+                        ShowActivityTerminal("writing");
+                    }
                     ScrollToBottom();
                 }),
                 OnToolUpdate = update => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (turnGeneration != _conversationGeneration) return;
+                    if (!update.IsCompleted)
+                        StartActivity(update.ToolName.Contains("skill", StringComparison.OrdinalIgnoreCase) ? "skill" : "tool");
+                    else
+                        StartActivity("thinking");
                     string prefix = !update.IsCompleted
                         ? "⋯"
                         : update.ToolName == "delete_repository"
@@ -567,11 +699,13 @@ public sealed partial class AiChatDrawerPane : UserControl
                 }),
                 OnQuotaUpdated = quota => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (turnGeneration != _conversationGeneration) return;
                     _lastQuota = quota;
                     UpdateHeaderBadges();
                 }),
                 OnModeration = mod => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (turnGeneration != _conversationGeneration) return;
                     if (string.Equals(mod.Action, "silence", StringComparison.OrdinalIgnoreCase))
                     {
                         _lastQuota = (_lastQuota ?? new AiQuotaStatus()) with
@@ -582,7 +716,8 @@ public sealed partial class AiChatDrawerPane : UserControl
                         };
                         UpdateHeaderBadges();
                         ShowErrorInfoBar("ai_abuse_silenced",
-                            string.IsNullOrWhiteSpace(mod.Message) ? $"因再次触发官方 AI 滥用检测，已自动静默 {mod.SilenceDays} 天。" : mod.Message,
+                            string.IsNullOrWhiteSpace(mod.Message) ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                                T("aiMuteDetails", "因重复滥用，官方 AI 已禁言 {0} 天。可切换自定义 API。"), mod.SilenceDays) : mod.Message,
                             _lastQuota);
                     }
                     else
@@ -590,11 +725,12 @@ public sealed partial class AiChatDrawerPane : UserControl
                         _statusActionKind = "settings";
                         InlineStatusInfoBar.Severity = InfoBarSeverity.Warning;
                         string reasonPart = string.IsNullOrWhiteSpace(mod.Reason) ? string.Empty : $"{mod.Reason}。";
-                        InlineStatusInfoBar.Title = "⚠ 哦鲸鲸发出滥用警告";
+                        InlineStatusInfoBar.Title = T("aiWarning", "官方 AI 使用警告");
                         InlineStatusInfoBar.Message = string.IsNullOrWhiteSpace(mod.Message)
-                            ? $"⚠ 哦鲸鲸发出滥用警告：{reasonPart}再次触发将自动静默 {mod.SilenceDays} 天。"
+                            ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                                T("aiWarningText", "再次检测到滥用将禁言 {0} 天。"), mod.SilenceDays) + reasonPart
                             : mod.Message;
-                        InlineStatusActionButton.Content = "去配置自定义 API";
+                        InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
                         InlineStatusInfoBar.IsOpen = true;
                     }
                 })
@@ -602,16 +738,24 @@ public sealed partial class AiChatDrawerPane : UserControl
 
             await _orchestrator.SendUserMessageAsync(text, _settings, callbacks, ct).ConfigureAwait(true);
 
+            if (turnGeneration != _conversationGeneration) return;
             if (streamedBuffer.Length == 0 && toolStack.Children.Count == 0)
-                assistantBubbleText.Text = "（模型未返回文本内容）";
+                assistantBubbleText.Text = T("aiEmptyReply", "模型未返回文本。" );
+            ShowActivityTerminal("done");
+            LiveAnnouncementText.Text = T("aiResponseAvailable", "AI 回复已就绪。");
         }
         catch (OperationCanceledException)
         {
+            if (turnGeneration != _conversationGeneration) return;
+            ShowActivityTerminal("stopped");
             if (streamedBuffer.Length == 0)
-                assistantBubbleText.Text = "（已停止生成）";
+                assistantBubbleText.Text = T("aiStopped", "已停止生成。");
+            LiveAnnouncementText.Text = T("aiStopped", "已停止生成。");
         }
         catch (AiApiException apiEx)
         {
+            if (turnGeneration != _conversationGeneration) return;
+            ShowActivityTerminal("error");
             if (apiEx.QuotaStatus is not null)
             {
                 _lastQuota = apiEx.QuotaStatus;
@@ -619,20 +763,28 @@ public sealed partial class AiChatDrawerPane : UserControl
             }
             ShowErrorInfoBar(apiEx.ErrorCode, apiEx.Message, apiEx.QuotaStatus);
             if (streamedBuffer.Length == 0)
-                assistantBubbleText.Text = $"请求未完成：{apiEx.Message}";
+                assistantBubbleText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiFailure", "请求未完成：{0}"), apiEx.Message);
+            LiveAnnouncementText.Text = T("aiRequestError", "AI 请求未完成");
         }
         catch (Exception ex)
         {
+            if (turnGeneration != _conversationGeneration) return;
+            ShowActivityTerminal("error");
             ShowErrorInfoBar("error", ex.Message, null);
             if (streamedBuffer.Length == 0)
-                assistantBubbleText.Text = $"发生错误：{ex.Message}";
+                assistantBubbleText.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    T("aiFailure", "请求未完成：{0}"), ex.Message);
+            LiveAnnouncementText.Text = T("aiRequestError", "AI 请求未完成");
         }
         finally
         {
             SetStreamingState(false);
             _turnCts?.Dispose();
             _turnCts = null;
-            ScrollToBottom();
+            _activeTurnCompletion?.TrySetResult();
+            _activeTurnCompletion = null;
+            if (turnGeneration == _conversationGeneration) ScrollToBottom();
         }
     }
 
@@ -642,69 +794,72 @@ public sealed partial class AiChatDrawerPane : UserControl
         {
             _statusActionKind = "account";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Informational;
-            InlineStatusInfoBar.Title = "需要登录账号";
+            InlineStatusInfoBar.Title = T("aiSignInTitle", "需要登录账号");
             InlineStatusInfoBar.Message = message;
-            InlineStatusActionButton.Content = "登录账号";
+            InlineStatusActionButton.Content = T("aiQuotaLoginAction", "登录账号");
         }
         else if (code == "ai_abuse_silenced")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "官方 AI 已自动静默 3 天";
+            InlineStatusInfoBar.Title = T("aiQuotaSilencedTitle", "官方 AI 已自动静默 3 天");
             string until = quota?.SilencedUntil is { Length: > 0 } u ? $"（至 {u}）" : string.Empty;
-            InlineStatusInfoBar.Message = $"{message}{until} 期间无法发送官方 AI 消息，可随时切换为自定义 API（BYOK）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                T("aiSilencedUntilMessage", "{0} {1} 内无法使用官方 AI，可切换自定义 API。"), message, until);
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else if (code == "ai_machine_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "当前设备（机器码）已被禁止使用官方 AI";
-            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Title = T("aiMachineBan", "此设备无法使用官方 AI");
+            InlineStatusInfoBar.Message = message + " " + T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。");
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else if (code == "ai_ip_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "当前 IP 已被禁止使用官方 AI";
-            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Title = T("aiIpBan", "此 IP 无法使用官方 AI");
+            InlineStatusInfoBar.Message = message + " " + T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。");
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else if (code == "ai_abuse_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "账号已被禁止使用官方 AI 功能";
-            InlineStatusInfoBar.Message = $"{message}（仅禁用官方 AI，不影响正常登录与使用）如需继续使用，请切换为自定义 API（BYOK）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Title = T("aiAccountBan", "此账号无法使用官方 AI");
+            InlineStatusInfoBar.Message = message + " " + T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。");
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else if (code == "ai_quota_abuse_banned")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Error;
-            InlineStatusInfoBar.Title = "官方 AI 已暂时停用";
+            InlineStatusInfoBar.Title = T("aiQuotaBannedTitle", "官方 AI 已暂时停用");
             string until = quota?.BannedUntil is { Length: > 0 } u ? $"（至 {u}）" : string.Empty;
-            InlineStatusInfoBar.Message = $"{message}{until} 可立即切换为自定义 API（BYOK）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                T("aiBannedUntilMessage", "{0} {1} 可切换自定义 API。"), message, until);
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else if (code == "daily_quota_exceeded")
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Warning;
-            InlineStatusInfoBar.Title = "今日官方免费额度已用完";
-            InlineStatusInfoBar.Message = $"{message}（注意：连续 3 天触顶将暂停官方 AI 7 天）。";
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusInfoBar.Title = T("aiQuotaCap", "今日免费额度已用完");
+            InlineStatusInfoBar.Message = message + " " + T("aiQuotaRule", "连续 3 天用完每日额度将暂停官方 AI 7 天。");
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         else
         {
             _statusActionKind = "settings";
             InlineStatusInfoBar.Severity = InfoBarSeverity.Warning;
-            InlineStatusInfoBar.Title = "AI 请求受限或配置异常";
+            InlineStatusInfoBar.Title = T("aiRequestError", "AI 请求未完成");
             InlineStatusInfoBar.Message = message;
-            InlineStatusActionButton.Content = "去配置自定义 API";
+            InlineStatusActionButton.Content = T("aiQuotaSwitchCustom", "去配置自定义 API");
         }
         InlineStatusInfoBar.IsOpen = true;
+        LiveAnnouncementText.Text = InlineStatusInfoBar.Title + ". " + InlineStatusInfoBar.Message;
     }
 
     private void AppendUserBubble(string text)
@@ -726,6 +881,7 @@ public sealed partial class AiChatDrawerPane : UserControl
             }
         };
         MessagesPanel.Children.Add(border);
+        AnimateMessageEntry(border);
         ScrollToBottom();
     }
 
@@ -734,7 +890,7 @@ public sealed partial class AiChatDrawerPane : UserControl
         var toolStack = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
         var textBlock = new TextBlock
         {
-            Text = "思考中…",
+            Text = string.Empty,
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
@@ -756,15 +912,248 @@ public sealed partial class AiChatDrawerPane : UserControl
             Child = content
         };
         MessagesPanel.Children.Add(border);
+        AnimateMessageEntry(border);
         ScrollToBottom();
         return (textBlock, toolStack);
     }
+
+    private string ActivityText(string key)
+    {
+        string resourceKey = key + "." + _activityLanguage;
+        return Resources.TryGetValue(resourceKey, out object value) && value is string text
+            ? text : T("aiThinking", "思考中…");
+    }
+
+    private void StartActivity(string phase)
+    {
+        _activityActive = true;
+        _activityPhase = phase;
+        _activityCopyIndex = 0;
+        _tailFrame = 0;
+        bool entering = ActivityRow.Visibility != Visibility.Visible;
+        ActivityRow.Visibility = Visibility.Visible;
+        if (entering)
+            AnimateActivityRow(show: true);
+        ActivityLabel.Text = ActivityText(phase switch
+        {
+            "tool" => "aiActivityTool", "skill" => "aiActivitySkill", _ => "aiActivityThinking"
+        });
+        ActivityDetail.Text = ActivityText(phase switch
+        {
+            "tool" => "aiActivityCheck", "skill" => "aiActivitySkill", _ => "aiActivityWaiting"
+        });
+        AutomationProperties.SetName(ActivityRow, ActivityLabel.Text + "，" + ActivityDetail.Text);
+        UpdateActivityMotion();
+    }
+
+    private void ShowActivityTerminal(string state)
+    {
+        if (_suppressActivityTerminal) return;
+        _activityActive = false;
+        _activityTimer.Stop();
+        bool entering = ActivityRow.Visibility != Visibility.Visible;
+        ActivityRow.Visibility = Visibility.Visible;
+        if (entering)
+            AnimateActivityRow(show: true);
+        ActivityLabel.Text = ActivityText(state switch
+        {
+            "done" => "aiActivityDone", "stopped" => "aiActivityStopped",
+            "error" => "aiActivityError", _ => "aiActivityWriting"
+        });
+        ActivityDetail.Text = string.Empty;
+        AutomationProperties.SetName(ActivityRow, ActivityLabel.Text);
+    }
+
+    private void StopActivity()
+    {
+        _activityActive = false;
+        _activityTimer.Stop();
+        if (_reduceMotion || ActivityRow.Visibility != Visibility.Visible)
+        {
+            ActivityRow.Visibility = Visibility.Collapsed;
+            ActivityRow.Opacity = 0;
+            ActivityTranslation.Y = 3;
+            return;
+        }
+        AnimateActivityRow(show: false);
+    }
+
+    private void AnimateActivityRow(bool show)
+    {
+        int generation = ++_activityAnimationGeneration;
+        _activityStoryboard?.Stop();
+        _activityStoryboard = null;
+        if (_reduceMotion)
+        {
+            ActivityRow.Opacity = show ? 1 : 0;
+            ActivityTranslation.Y = show ? 0 : 3;
+            if (!show) ActivityRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (show)
+        {
+            ActivityRow.Opacity = 0;
+            ActivityTranslation.Y = 3;
+        }
+        var storyboard = new Storyboard();
+        var opacity = new DoubleAnimation
+        {
+            To = show ? 1 : 0, Duration = TimeSpan.FromMilliseconds(show ? 150 : 110),
+            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
+        };
+        Storyboard.SetTarget(opacity, ActivityRow);
+        Storyboard.SetTargetProperty(opacity, "Opacity");
+        storyboard.Children.Add(opacity);
+        var offset = new DoubleAnimation
+        {
+            To = show ? 0 : 3, Duration = TimeSpan.FromMilliseconds(show ? 170 : 110),
+            EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
+        };
+        Storyboard.SetTarget(offset, ActivityTranslation);
+        Storyboard.SetTargetProperty(offset, "Y");
+        storyboard.Children.Add(offset);
+        storyboard.Completed += (_, _) =>
+        {
+            if (generation != _activityAnimationGeneration) return;
+            _activityStoryboard = null;
+            if (!show) ActivityRow.Visibility = Visibility.Collapsed;
+        };
+        _activityStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    private void UpdateActivityMotion()
+    {
+        if (_reduceMotion || !_activityActive)
+        {
+            _activityTimer.Stop();
+            TailOffset.X = 0;
+            TailOffset.Y = 0;
+            return;
+        }
+        if (!_activityTimer.IsRunning)
+            _activityTimer.Start();
+    }
+
+    private void AdvanceActivity()
+    {
+        if (!_activityActive || _reduceMotion)
+        {
+            UpdateActivityMotion();
+            return;
+        }
+        _tailFrame = (_tailFrame + 1) % 24;
+        TailOffset.X = -(_tailFrame % 6) * 25;
+        TailOffset.Y = -(_tailFrame / 6) * 20;
+        if (_tailFrame % 64 != 0)
+            return;
+
+        _activityCopyIndex++;
+        if (_activityPhase == "thinking")
+        {
+            string[] copies = ["aiActivityThink1", "aiActivityThink2", "aiActivityThink3", "aiActivityThink4"];
+            ActivityDetail.Text = ActivityText(copies[_activityCopyIndex % copies.Length]);
+        }
+        else
+            ActivityDetail.Text = ActivityText(_activityPhase == "skill" ? "aiActivitySkill" : "aiActivityCheck");
+        AutomationProperties.SetName(ActivityRow, ActivityLabel.Text + "，" + ActivityDetail.Text);
+    }
+
+    private void Drawer_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            SoundRequested?.Invoke(this, "back");
+            Dismiss();
+            return;
+        }
+        if (e.Key != VirtualKey.Tab)
+            return;
+
+        var stops = GetDrawerFocusStops();
+        if (stops.Count == 0)
+            return;
+        object? focused = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) : null;
+        int index = stops.FindIndex(control => ReferenceEquals(control, focused));
+        bool reverse = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        int next = index < 0 ? (reverse ? stops.Count - 1 : 0)
+            : (index + (reverse ? -1 : 1) + stops.Count) % stops.Count;
+        e.Handled = true;
+        stops[next].Focus(FocusState.Keyboard);
+    }
+
+    private List<Control> GetDrawerFocusStops() => new Control[]
+    {
+        NewChatButton, OpenSettingsButton, CloseButton,
+        ResumeErrorDiagnoseButton, InlineStatusActionButton,
+        QuickPrompt1, QuickPrompt2, QuickPrompt3, QuickPrompt4,
+        InputBox, SendOrStopButton
+    }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled && control.IsTabStop).ToList();
+
+    private void DeferFocus(Control control)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_isOpen && !_isClosing && control.Visibility == Visibility.Visible)
+                control.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void AnimateMessageEntry(Border border)
+    {
+        if (_reduceMotion)
+            return;
+        border.Opacity = 0;
+        var fade = new DoubleAnimation
+        {
+            From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(150),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, border);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(fade);
+        storyboard.Begin();
+    }
+
+    private async Task FadeAndClearMessagesAsync()
+    {
+        if (!_reduceMotion && MessagesPanel.Children.Count > 0)
+        {
+            var storyboard = new Storyboard();
+            var fade = new DoubleAnimation
+            {
+                To = 0, Duration = TimeSpan.FromMilliseconds(110),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+            Storyboard.SetTarget(fade, MessagesPanel);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            storyboard.Children.Add(fade);
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            storyboard.Completed += (_, _) => completed.TrySetResult();
+            storyboard.Begin();
+            await completed.Task.ConfigureAwait(true);
+        }
+        MessagesPanel.Children.Clear();
+        MessagesPanel.Opacity = 1;
+    }
+
+    private string GetUnlimitedBadge(AiQuotaStatus quota) => quota.ExemptReason?.ToLowerInvariant() switch
+    {
+        "cocreator" => T("aiCoCreator", "共创不限额"),
+        "owner" => T("aiOwner", "站长不限额"),
+        "admin" => T("aiAdmin", "管理员不限额"),
+        _ => T("aiUnlimited", "不限额")
+    };
 
     private void SetStreamingState(bool streaming)
     {
         _isStreaming = streaming;
         SendOrStopIcon.Glyph = streaming ? "\uE71A" : "\uE724";
-        ToolTipService.SetToolTip(SendOrStopButton, streaming ? "停止生成" : "发送");
+        ToolTipService.SetToolTip(SendOrStopButton, streaming ? T("aiStop", "停止生成") : T("aiSend", "发送"));
+        AutomationProperties.SetName(SendOrStopButton, streaming ? T("aiStop", "停止生成") : T("aiSend", "发送"));
     }
 
     private void CancelActiveTurn()

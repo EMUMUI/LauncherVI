@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using LauncherVI.Engine;
+using LauncherVI.Mcp;
 
 namespace LauncherVI.Ai;
 
@@ -38,6 +39,7 @@ internal sealed record LauncherAiSettings
     public bool ShowHomeQuickButton { get; init; } = true;
     public bool AllowLauncherTools { get; init; } = true;
     public bool AllowWebsiteMcp { get; init; } = true;
+    public McpFileAccessMode FileAccessMode { get; init; } = McpFileAccessMode.Ask;
 
     [JsonIgnore]
     public bool HasCustomApiKey => !string.IsNullOrWhiteSpace(CustomApiKeyProtected);
@@ -68,6 +70,7 @@ internal sealed record LauncherAiSettings
         return this with
         {
             Mode = mode,
+            FileAccessMode = Enum.IsDefined(FileAccessMode) ? FileAccessMode : McpFileAccessMode.Ask,
             CustomProtocol = proto,
             CustomBaseUrl = baseUrl,
             CustomModel = model,
@@ -101,7 +104,8 @@ internal sealed record LauncherAiSettings
         ["hasCustomApiKey"] = HasCustomApiKey,
         ["showHomeQuickButton"] = ShowHomeQuickButton,
         ["allowLauncherTools"] = AllowLauncherTools,
-        ["allowWebsiteMcp"] = AllowWebsiteMcp
+        ["allowWebsiteMcp"] = AllowWebsiteMcp,
+        ["fileAccessMode"] = FileAccessMode.ToString()
     };
 }
 

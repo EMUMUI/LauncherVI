@@ -3,7 +3,24 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LauncherVI;
+using LauncherVI.Mcp;
 
+if (args is ["--files-only", var fileTemp] && Path.IsPathFullyQualified(fileTemp))
+{
+    string fixture = Directory.CreateDirectory(Path.Combine(fileTemp, $"mcp-files-{Guid.NewGuid():N}")).FullName;
+    int checks = 0;
+    try
+    {
+        await LocalFileChecks.RunAsync(fixture, (ok, description) =>
+        {
+            if (!ok) throw new InvalidOperationException($"CHECK FAILED: {description}");
+            checks++;
+        });
+        Console.WriteLine($"MCP file checks passed: {checks}");
+        return 0;
+    }
+    finally { try { Directory.Delete(fixture, recursive: true); } catch { } }
+}
 if (args.Length < 2 || !Path.IsPathFullyQualified(args[0]) || !File.Exists(args[1]))
 {
     Console.Error.WriteLine("Usage: McpServerChecks <absolute-temp-dir> <path-to-LauncherVI.exe>");
@@ -47,6 +64,8 @@ string initialSettingsJson = JsonSerializer.Serialize(new
 }, new JsonSerializerOptions { WriteIndented = true });
 File.WriteAllText(Path.Combine(dataDir, "settings.json"), initialSettingsJson, new UTF8Encoding(false));
 
+File.WriteAllText(Path.Combine(dataDir, "ai-settings.json"), "{\"fileAccessMode\":\"fullAccess\"}");
+
 int passed = 0;
 
 void Check(bool condition, string message)
@@ -58,6 +77,8 @@ void Check(bool condition, string message)
 
 try
 {
+    await LocalHardwareChecks.RunAsync(Check);
+
     // ── 1. Protocol URI parsing & strict rejection unit tests ─────────────
     Check(LauncherProtocol.TryParseRequest("ramirinkovi://open", out var openReq) &&
           openReq.Activation == LauncherProtocolActivation.Open,
@@ -201,10 +222,10 @@ try
     var pingResp = await SendAsync(new { jsonrpc = "2.0", id = 3, method = "ping" });
     Check(pingResp["id"]?.GetValue<int>() == 3 && pingResp["result"] is JsonObject, "ping returns empty result with id=3");
 
-    // 2e. tools/list -> exact 13 tools
+    // 2e. tools/list -> exact 21 tools
     var listResp = await SendAsync(new { jsonrpc = "2.0", id = 4, method = "tools/list" });
     var tools = listResp["result"]?["tools"] as JsonArray;
-    Check(tools is not null && tools.Count == 13, $"tools/list returns 13 tools (got {tools?.Count})");
+    Check(tools is not null && tools.Count == 21, $"tools/list returns 21 tools (got {tools?.Count})");
 
     // 2f. get_launcher_status
     var statusPayload = UnwrapToolResult(await SendAsync(new
@@ -218,6 +239,58 @@ try
     Check(string.Equals(statusPayload["directories"]?["dataDir"]?.GetValue<string>(), dataDir, StringComparison.OrdinalIgnoreCase),
         "get_launcher_status uses isolated temp dataDir");
     Check(statusPayload["installedPortsCount"]?.GetValue<int>() >= 1, "get_launcher_status sees seeded port");
+
+    Check(statusPayload["hardwareSummary"]?["gpus"] is JsonArray && statusPayload["hardwareSummary"]?["cpu"] is JsonObject,
+        "get_launcher_status includes GPU/CPU hardwareSummary even on collection failure");
+    Check(tools!.OfType<JsonObject>().Count(t => t["name"]?.GetValue<string>() == "get_local_hardware") == 1,
+        "tools/list includes get_local_hardware exactly once");
+    var hardwareTimer = Stopwatch.StartNew();
+    var hardwarePayload = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 50, method = "tools/call",
+        @params = new { name = "get_local_hardware", arguments = new { } }
+    }), out bool hardwareErr);
+    Check(!hardwareErr && hardwarePayload["ok"]?.GetValue<bool>() == true, "get_local_hardware succeeds or degrades gracefully");
+    Check(hardwareTimer.Elapsed < TimeSpan.FromSeconds(9), "get_local_hardware response is bounded");
+    LocalHardwareChecks.CheckSchema(hardwarePayload, Check);
+    Check(JsonNode.DeepEquals(statusPayload["hardwareSummary"], LocalHardwareReader.Summarize(hardwarePayload)),
+        "status hardwareSummary matches cached detailed hardware");
+    Check(!hardwarePayload.ToJsonString().Contains(dataDir, StringComparison.OrdinalIgnoreCase),
+        "hardware payload does not include isolated launcher data path");
+
+    var fileRead = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 51, method = "tools/call",
+        @params = new { name = "file_read", arguments = new { path = fakeShaderFile } }
+    }), out bool fileReadError);
+    Check(!fileReadError && fileRead["text"]?.GetValue<string>() == File.ReadAllText(fakeShaderFile), "stdio can read ordinary trusted files");
+    var fileOutside = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 52, method = "tools/call",
+        @params = new { name = "file_read", arguments = new { path = fakeExePath } }
+    }), out bool fileOutsideError);
+    Check(fileOutsideError && fileOutside["error"]?.GetValue<string>() == "approval_required", "stdio fails closed for external files");
+    var fileDelete = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 53, method = "tools/call",
+        @params = new { name = "file_delete", arguments = new { path = fakeShaderFile } }
+    }), out bool fileDeleteError);
+    Check(fileDeleteError && fileDelete["error"]?.GetValue<string>() == "confirmation_required" && File.Exists(fakeShaderFile),
+        "stdio does not inherit FullAccess from a stored setting");
+    await proc.StandardInput.WriteLineAsync(new string('x', 512 * 1024 + 1));
+    await proc.StandardInput.FlushAsync();
+    var oversized = JsonNode.Parse((await proc.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(8)))!);
+    Check(oversized?["error"]?["code"]?.GetValue<int>() == -32600, "stdio bounds oversized input at the transport boundary");
+    var nextRequest = await SendAsync(new { jsonrpc = "2.0", id = 54, method = "ping" });
+    Check(nextRequest["id"]?.GetValue<int>() == 54, "stdio continues after rejecting an oversized line");
+    if (args.Length == 3 && args[2] == "--files-stdio")
+    {
+        proc.StandardInput.Close();
+        string remaining = await proc.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(8));
+        Check(remaining.Length == 0 && proc.WaitForExit(5000) && proc.ExitCode == 0, "file stdio exits cleanly on EOF");
+        Console.WriteLine($"MCP stdio file checks passed ({passed} assertions including protocol and hardware prechecks).");
+        return 0;
+    }
 
     // 2g. get_all_settings
     var settingsPayload = UnwrapToolResult(await SendAsync(new

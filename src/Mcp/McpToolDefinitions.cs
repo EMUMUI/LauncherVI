@@ -7,6 +7,7 @@ internal static class McpToolDefinitions
     private static readonly HashSet<string> KnownTools = new(StringComparer.Ordinal)
     {
         "get_launcher_status",
+        "get_local_hardware",
         "get_all_settings",
         "list_repositories",
         "get_diagnostics",
@@ -19,6 +20,7 @@ internal static class McpToolDefinitions
         "download_repository",
         "delete_repository",
         "open_launcher_page",
+        "file_list", "file_read", "file_write", "file_create_directory", "file_copy", "file_move", "file_delete",
     };
 
     internal static bool IsKnownTool(string name) => KnownTools.Contains(name);
@@ -33,8 +35,21 @@ internal static class McpToolDefinitions
         {
             Tool(
                 "get_launcher_status",
-                "Read-only summary of Launcher VI version, OS/runtime, active repository/version, key directories, running GUI/game process status, and installed port count.",
+                "Read-only summary of Launcher VI version, sanitized CPU/GPU/memory hardwareSummary, OS/runtime, active repository/version, key directories, running GUI/game process status, and installed port count.",
                 Obj()),
+
+            Tool(
+                "get_local_hardware",
+                "Read-only sanitized local hardware: GPU model and dedicated VRAM (unknown when not reliably available), CPU model/physical cores/logical threads, total RAM, Windows version/architecture and .NET/Launcher runtime versions. Bounded collection with partial/timeout fallback; no serials, user names, personal paths or credentials. Use for hardware questions, performance advice and compatibility troubleshooting.",
+                Obj(), readOnly: true),
+
+            FileTool("file_list", "List ordinary entries in a local directory (at most 100).", readOnly: true),
+            FileTool("file_read", "Read a local ordinary UTF-8 text file up to 64 KiB.", readOnly: true),
+            FileTool("file_write", "Create or overwrite an ordinary local file with UTF-8 text up to 64 KiB.", text: true),
+            FileTool("file_create_directory", "Create a single directory. Its parent must already exist."),
+            FileTool("file_copy", "Copy an ordinary local file up to 16 MiB. A destination directory is not accepted.", twoPaths: true),
+            FileTool("file_move", "Move or rename an ordinary local file on the same volume. A destination directory is not accepted.", twoPaths: true),
+            FileTool("file_delete", "Delete one ordinary local file or empty directory. There is no recursive deletion."),
 
             Tool(
                 "get_all_settings",
@@ -269,12 +284,32 @@ internal static class McpToolDefinitions
         };
     }
 
-    private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
+    private static JsonObject FileTool(string name, string description, bool readOnly = false, bool twoPaths = false, bool text = false)
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["inputSchema"] = inputSchema
-    };
+        string[] required = twoPaths ? ["source", "destination"] : text ? ["path", "text"] : ["path"];
+        var properties = new JsonObject();
+        foreach (string key in required)
+            properties[key] = new JsonObject
+            {
+                ["type"] = "string",
+                ["maxLength"] = key == "text" ? McpFileTools.MaxTextBytes : McpLocalPath.MaxLength,
+                ["description"] = key == "text" ? "UTF-8 text to write." : "Absolute local drive path with backslashes."
+            };
+        return Tool(name, description + " Access is restricted to verified local NTFS paths and the launcher's file permission mode.",
+            Obj(properties, required), readOnly);
+    }
+    private static JsonObject Tool(string name, string description, JsonObject inputSchema, bool readOnly = false)
+    {
+        var tool = new JsonObject
+        {
+            ["name"] = name,
+            ["description"] = description,
+            ["inputSchema"] = inputSchema
+        };
+        if (readOnly)
+            tool["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["destructiveHint"] = false, ["openWorldHint"] = false };
+        return tool;
+    }
 
     private static JsonObject Obj(JsonObject? properties = null, string[]? required = null)
     {

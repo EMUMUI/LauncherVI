@@ -18,6 +18,10 @@ public sealed partial class AiIntegrationPane : UserControl
     private Func<string, string> _text = static key => key;
     private bool _syncing;
     private CancellationTokenSource? _opCts;
+    private AiLocalCapabilitiesSnapshot? _lastReloadSnapshot;
+    private string _localReloadState = string.Empty;
+    private DateTimeOffset? _localReloadCompletedAt;
+
 
     internal event EventHandler? AccountLoginRequested;
     internal event EventHandler<LauncherAiSettings>? SettingsChanged;
@@ -28,13 +32,16 @@ public sealed partial class AiIntegrationPane : UserControl
         RefreshLocalMcpAndSkillsPaths();
     }
 
+    internal ComboBox? OpenComboBox => new[] { ProtocolComboBox, ModelComboBox }
+        .FirstOrDefault(combo => combo.IsDropDownOpen);
+
     internal Control[] FocusStops() =>
     [
         OfficialModeRadio, CustomModeRadio,
         RefreshQuotaButton, GoLoginButton,
         ProtocolComboBox, BaseUrlBox, ApiKeyBox, ModelComboBox, FetchModelsButton, SaveCustomButton, TestConnectionButton,
-        ShowQuickButtonToggle, AllowToolsToggle, AllowWebsiteMcpToggle,
-        CopyLocalMcpButton, TestLocalMcpButton, OpenSkillsDirButton
+        ShowQuickButtonToggle, AllowToolsToggle, AllowWebsiteMcpToggle, FileAccessButton,
+        CopyLocalMcpButton, TestLocalMcpButton, OpenSkillsDirButton, ReloadLocalCapabilitiesButton
     ];
 
     internal void ApplyPalette(
@@ -63,7 +70,7 @@ public sealed partial class AiIntegrationPane : UserControl
             PresetDeepSeekButton, PresetOpenAiButton, PresetAnthropicButton, PresetGeminiButton, PresetOllamaButton,
             ProtocolComboBox, BaseUrlBox, ApiKeyBox, ClearApiKeyButton, ModelComboBox, FetchModelsButton,
             SaveCustomButton, TestConnectionButton,
-            CopyLocalMcpButton, TestLocalMcpButton, CopyRemotePrimaryButton, CopyRemoteMirrorButton, OpenSkillsDirButton
+            CopyLocalMcpButton, TestLocalMcpButton, CopyRemotePrimaryButton, CopyRemoteMirrorButton, OpenSkillsDirButton, ReloadLocalCapabilitiesButton
         })
         {
             c.CornerRadius = controlRadius;
@@ -79,6 +86,12 @@ public sealed partial class AiIntegrationPane : UserControl
             return string.IsNullOrEmpty(v) || string.Equals(v, key, StringComparison.Ordinal) ? fallback : v;
         }
 
+        OfficialDisclosureTitle.Text = T("aiDisclosureTitle", "官方 AI 使用与审核说明");
+        OfficialDisclosureText.Text = T("aiOfficialConversationNotice", AiOfficialDisclosureCopy.ConversationNotice)
+            + "\n\n" + T("aiOfficialDisclosure", AiOfficialDisclosureCopy.ReviewDetails);
+        ApiKeyBox.PlaceholderText = _settings.HasCustomApiKey
+            ? T("aiStoredKey", "已用 DPAPI 加密保存，留空不更改")
+            : T("aiNewKey", "输入 API Key（本地 Ollama 可留空）");
         ModeCardTitle.Text = T("aiModeCardTitle", "AI 服务模式");
         ModeCardHint.Text = T("aiModeCardHint", "选择官网托管的官方 AI（哦鲸鲸），或接入你自己的 API 密钥（BYOK，本地 DPAPI 加密存储）。");
         OfficialModeRadio.Content = T("aiModeOfficial", "官方 AI（哦鲸鲸 · 免费额度）");
@@ -116,7 +129,22 @@ public sealed partial class AiIntegrationPane : UserControl
         CopyRemoteMirrorButton.Content = T("aiCopyUrl", "复制");
         SkillsDirLabel.Text = T("aiSkillsDirLabel", "内置 Skill 目录");
         OpenSkillsDirButton.Content = T("aiOpenDir", "打开目录");
+        UpdateFileAccessUi();
+        ReloadLocalCapabilitiesLabel.Text = T("aiReloadLocalCapabilities", "刷新本地 MCP 与 Skill");
+        AutomationProperties.SetName(ReloadLocalCapabilitiesButton, ReloadLocalCapabilitiesLabel.Text);
+        LocalCapabilitiesReloadHint.Text = T("aiLocalCapabilitiesReloadHint",
+            "重新读取当前安装目录的 .agents/skills，并刷新内置工具定义；内置 AI 下一轮即生效，无需重启启动器。外部 stdio 客户端需重启其 LauncherVI --mcp 子进程才能重新发现 tools/list。此操作不能热加载新的程序代码。");
+        RenderLocalReloadStatus();
     }
+
+    private string T(string key, string fallback)
+    {
+        string value = _text(key);
+        return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+    }
+
+    private string F(string key, string fallback, params object?[] args) =>
+        string.Format(System.Globalization.CultureInfo.CurrentCulture, T(key, fallback), args);
 
     internal void Refresh()
     {
@@ -153,14 +181,15 @@ public sealed partial class AiIntegrationPane : UserControl
             BaseUrlBox.Text = _settings.CustomBaseUrl;
             ApiKeyBox.Password = string.Empty;
             ApiKeyBox.PlaceholderText = _settings.HasCustomApiKey
-                ? "已通过 DPAPI 加密保存（留空保持不变，输入新值可覆盖）"
-                : "输入 API Key（Ollama 本地可留空）";
+                ? T("aiStoredKey", "已用 DPAPI 加密保存，留空不更改")
+                : T("aiNewKey", "输入 API Key（本地 Ollama 可留空）");
             ClearApiKeyButton.IsEnabled = _settings.HasCustomApiKey;
             ModelComboBox.Text = _settings.CustomModel;
 
             ShowQuickButtonToggle.IsOn = _settings.ShowHomeQuickButton;
             AllowToolsToggle.IsOn = _settings.AllowLauncherTools;
             AllowWebsiteMcpToggle.IsOn = _settings.AllowWebsiteMcp;
+            UpdateFileAccessUi();
         }
         finally
         {
@@ -185,7 +214,7 @@ public sealed partial class AiIntegrationPane : UserControl
         var ct = _opCts.Token;
 
         RefreshQuotaButton.IsEnabled = false;
-        OfficialQuotaSummaryText.Text = "正在查询官方 AI 额度…";
+        OfficialQuotaSummaryText.Text = T("aiQuotaLoading", "正在查询官方 AI 额度…");
         OfficialModelMetaText.Text = string.Empty;
         OfficialResetText.Text = string.Empty;
         OfficialAuthInfoBar.IsOpen = false;
@@ -214,15 +243,15 @@ public sealed partial class AiIntegrationPane : UserControl
             string.Equals(q.ErrorCode, "auth_required", StringComparison.Ordinal))
         {
             OfficialModelLockIcon.Glyph = "\uE72E"; // Lock
-            OfficialModelTitleText.Text = "官方模型 · 哦鲸鲸（已锁定）";
-            OfficialModelStatusText.Text = "请先登录启动器账号解锁官方模型";
-            OfficialModelBadgeText.Text = "🔒 登录后解锁";
+            OfficialModelTitleText.Text = F("aiQuotaLocked", "官方模型 · 哦鲸鲸（已锁定）");
+            OfficialModelStatusText.Text = T("aiQuotaLoginRequired", "请先登录启动器账号解锁官方模型");
+            OfficialModelBadgeText.Text = T("aiLocked", "🔒 登录后解锁");
             OfficialModelRow.Opacity = 0.78;
 
-            OfficialAuthInfoBar.Title = "请先登录启动器账号解锁官方模型";
-            OfficialAuthInfoBar.Message = "官方 AI（哦鲸鲸）严格要求登录启动器账号后使用，未登录状态下已锁定不可发送；或可切换为自定义 API（BYOK）。";
+            OfficialAuthInfoBar.Title = T("aiQuotaLoginRequired", "请先登录启动器账号解锁官方模型");
+            OfficialAuthInfoBar.Message = T("aiQuotaLoginRequired", "官方 AI（哦鲸鲸）严格要求登录启动器账号后使用，未登录状态下已锁定不可发送；或可切换为自定义 API（BYOK）。");
             OfficialAuthInfoBar.IsOpen = true;
-            OfficialQuotaSummaryText.Text = "未登录账号 · 官方模型已锁定";
+            OfficialQuotaSummaryText.Text = T("aiQuotaLocked", "未登录账号 · 官方模型已锁定");
             OfficialQuotaProgress.Visibility = Visibility.Collapsed;
             OfficialQuotaProgress.Value = 0;
             OfficialResetText.Text = string.Empty;
@@ -234,84 +263,84 @@ public sealed partial class AiIntegrationPane : UserControl
 
         if (q.IsUnlimited && q.Ok)
         {
-            string badge = q.UnlimitedBadgeLabel;
+            string badge = GetUnlimitedBadge(q);
             OfficialModelTitleText.Text = string.IsNullOrWhiteSpace(q.Model)
-                ? $"官方模型 · {q.PersonaName}"
-                : $"官方模型 · {q.PersonaName} ({q.Model})";
-            OfficialModelStatusText.Text = $"已解锁 · 享有{badge}特权（免每日上限与 3 天触顶封禁）";
+                ? F("aiOfficialModel", "官方模型 · {0}", q.PersonaName)
+                : F("aiOfficialModelNamed", "官方模型 · {0} ({1})", q.PersonaName, q.Model);
+            OfficialModelStatusText.Text = F("aiUnlimitedStatus", "已解锁 · {0}（无每日上限）", badge);
             OfficialModelBadgeText.Text = badge;
 
-            OfficialQuotaSummaryText.Text = $"{q.PersonaName} · 今日已用 {q.UsedTokens:N0} tokens（{badge}）";
+            OfficialQuotaSummaryText.Text = F("aiQuotaUnlimitedSummary", "{0} · 今日已用 {1:N0} tokens（{2}）", q.PersonaName, q.UsedTokens, badge);
             OfficialModelMetaText.Text = string.IsNullOrWhiteSpace(q.Model)
-                ? $"状态：{(q.Enabled ? "运行中" : "管理员暂未开放")}"
-                : $"当前模型：{q.Model} · {(q.Enabled ? "运行中" : "暂未开放")}";
+                ? F("aiStatus", "状态：{0}", q.Enabled ? T("aiRunning", "运行中") : T("aiOffline", "管理员暂未开放"))
+                : F("aiModelStatus", "当前模型：{0} · {1}", q.Model, q.Enabled ? T("aiRunning", "运行中") : T("aiOffline", "暂未开放"));
             OfficialQuotaProgress.Visibility = Visibility.Collapsed;
-            OfficialResetText.Text = $"已豁免每日额度上限与连续触顶封禁（按 {q.Timezone} 统计今日用量）";
+            OfficialResetText.Text = F("aiDayZone", "今日用量按 {0} 统计", q.Timezone);
             return;
         }
 
         OfficialModelTitleText.Text = string.IsNullOrWhiteSpace(q.Model)
-            ? $"官方模型 · {q.PersonaName}"
-            : $"官方模型 · {q.PersonaName} ({q.Model})";
-        OfficialModelStatusText.Text = q.Banned ? "当前已暂停，可切换自定义 API" : "已登录解锁 · 每日免费额度";
-        OfficialModelBadgeText.Text = q.Banned ? "已暂停" : "已解锁";
+            ? F("aiOfficialModel", "官方模型 · {0}", q.PersonaName)
+            : F("aiOfficialModelNamed", "官方模型 · {0} ({1})", q.PersonaName, q.Model);
+        OfficialModelStatusText.Text = q.Banned ? T("aiPaused", "已暂停") : T("aiDaily", "已登录，每天可用免费额度");
+        OfficialModelBadgeText.Text = q.Banned ? T("aiPaused", "已暂停") : T("aiUnlocked", "已解锁");
 
         if (string.Equals(q.ErrorCode, "ai_machine_banned", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "当前设备（机器码）已被禁止使用官方 AI";
+            OfficialBannedInfoBar.Title = T("aiMachineBan", "此设备无法使用官方 AI");
             OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
-                ? "当前设备因滥用已被禁止访问官方 AI 功能（不影响正常登录与使用）。你可以切换为自定义 API（BYOK）直连个人接口。"
+                ? T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。")
                 : q.ErrorMessage;
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (string.Equals(q.ErrorCode, "ai_ip_banned", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "当前 IP 已被禁止访问官方 AI";
+            OfficialBannedInfoBar.Title = T("aiIpBan", "此 IP 无法使用官方 AI");
             OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
-                ? "当前网络 IP 因滥用已被禁止访问官方 AI 功能（不影响正常登录与使用）。你可以切换为自定义 API（BYOK）直连个人接口。"
+                ? T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。")
                 : q.ErrorMessage;
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (string.Equals(q.ErrorCode, "ai_abuse_banned", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "账号已被禁止使用官方 AI 功能";
+            OfficialBannedInfoBar.Title = T("aiAccountBan", "此账号无法使用官方 AI");
             OfficialBannedInfoBar.Message = string.IsNullOrWhiteSpace(q.ErrorMessage)
-                ? "该账号因违反官方 AI 使用规范已被禁用官方 AI（不影响正常登录、弹幕与工坊）。你可以切换为自定义 API（BYOK）。"
+                ? T("aiBanDetails", "限制仅针对官方 AI，不影响登录或其他功能。可切换自定义 API。")
                 : q.ErrorMessage;
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (q.Silenced || string.Equals(q.ErrorCode, "ai_abuse_silenced", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "官方 AI 已自动静默 3 天";
-            string until = string.IsNullOrWhiteSpace(q.SilencedUntil) ? "3 天后" : q.SilencedUntil;
-            string reasonPart = string.IsNullOrWhiteSpace(q.LastAbuseReason) ? string.Empty : $"（原因：{q.LastAbuseReason}）";
-            OfficialBannedInfoBar.Message = $"因多次触发官方 AI 滥用检测{reasonPart}，已自动静默至 {until}。你可以切换为自定义 API（BYOK）。";
+            OfficialBannedInfoBar.Title = T("aiQuotaSilencedTitle", "官方 AI 已禁言");
+            string until = string.IsNullOrWhiteSpace(q.SilencedUntil) ? T("aiQuotaThreeDays", "3 天后") : q.SilencedUntil;
+            string reasonPart = string.IsNullOrWhiteSpace(q.LastAbuseReason) ? string.Empty : F("aiReason", "原因：{0}", q.LastAbuseReason);
+            OfficialBannedInfoBar.Message = F("aiMuteDetails", "因重复滥用，官方 AI 已禁言 {0} 天。可切换自定义 API。", 3) + " " + (reasonPart.Length == 0 ? string.Empty : reasonPart + " ") + F("aiUntil", "解除时间：{0}", until);
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (q.Banned || string.Equals(q.ErrorCode, "ai_quota_abuse_banned", StringComparison.Ordinal))
         {
-            OfficialBannedInfoBar.Title = "官方 AI 已暂时停用";
-            string until = string.IsNullOrWhiteSpace(q.BannedUntil) ? $"{q.BanDurationDays} 天后" : q.BannedUntil;
-            OfficialBannedInfoBar.Message = $"因连续 {q.BanThresholdDays} 天耗尽官方免费额度，官方 AI 已暂停至 {until}。你可以随时切换为自定义 API（BYOK）继续使用。";
+            OfficialBannedInfoBar.Title = T("aiQuotaBannedTitle", "官方 AI 已暂时停用");
+            string until = string.IsNullOrWhiteSpace(q.BannedUntil) ? F("aiDaysLater", "{0} 天后", q.BanDurationDays) : q.BannedUntil;
+            OfficialBannedInfoBar.Message = F("aiQuotaBanUntil", "连续 {0} 天用完额度，官方 AI 暂停至 {1}。可切换自定义 API。", q.BanThresholdDays, until);
             OfficialBannedInfoBar.IsOpen = true;
         }
         else if (q.AbuseWarnCount > 0 && !q.Exempt)
         {
             string reasonPart = string.IsNullOrWhiteSpace(q.LastAbuseReason) ? string.Empty : $"（{q.LastAbuseReason}）";
-            OfficialStreakInfoBar.Title = $"⚠ 哦鲸鲸发出滥用警告（当前 {q.AbuseWarnCount} 次）";
-            OfficialStreakInfoBar.Message = $"官方 AI 检测到疑似滥用行为{reasonPart}，再次触发将自动静默官方 AI 3 天。";
+            OfficialStreakInfoBar.Title = F("aiWarningCount", "官方 AI 使用警告（第 {0} 次）", q.AbuseWarnCount);
+            OfficialStreakInfoBar.Message = F("aiWarningText", "再次检测到滥用将禁言 {0} 天。", 3) + reasonPart;
             OfficialStreakInfoBar.IsOpen = true;
         }
         else if (q.ConsecutiveCapDays > 0 && !q.Exempt)
         {
-            OfficialStreakInfoBar.Title = $"连续触顶提醒（第 {q.ConsecutiveCapDays}/{q.BanThresholdDays} 天）";
-            OfficialStreakInfoBar.Message = $"连续 {q.BanThresholdDays} 天耗尽官方每日免费额度将自动暂停官方 AI {q.BanDurationDays} 天，建议高频使用时切换为自定义 API。";
+            OfficialStreakInfoBar.Title = F("aiStreak", "连续用完额度（{0}/{1} 天）", q.ConsecutiveCapDays, q.BanThresholdDays);
+            OfficialStreakInfoBar.Message = F("aiQuotaRule", "连续 {0} 天用完每日额度将暂停官方 AI {1} 天。", q.BanThresholdDays, q.BanDurationDays);
             OfficialStreakInfoBar.IsOpen = true;
         }
 
         if (!q.Ok && !q.Banned)
         {
-            OfficialQuotaSummaryText.Text = string.IsNullOrWhiteSpace(q.ErrorMessage) ? "暂时无法获取官方 AI 额度" : q.ErrorMessage;
+            OfficialQuotaSummaryText.Text = string.IsNullOrWhiteSpace(q.ErrorMessage) ? T("aiQuotaFailed", "暂时无法获取官方 AI 额度。") : q.ErrorMessage;
             OfficialQuotaProgress.Visibility = Visibility.Collapsed;
             OfficialQuotaProgress.Value = 0;
             return;
@@ -321,13 +350,13 @@ public sealed partial class AiIntegrationPane : UserControl
         double pct = Math.Clamp((double)q.UsedTokens / limit * 100.0, 0, 100);
         OfficialQuotaProgress.Visibility = Visibility.Visible;
         OfficialQuotaProgress.Value = pct;
-        OfficialQuotaSummaryText.Text = $"{q.PersonaName} · 今日已用 {q.UsedTokens:N0} / {q.DailyTokenLimit:N0} tokens（剩余 {q.RemainingTokens:N0}）";
+        OfficialQuotaSummaryText.Text = F("aiQuotaUsage", "今日已用 {0:N0} / {1:N0} tokens，剩余 {2:N0}", q.UsedTokens, q.DailyTokenLimit, q.RemainingTokens);
         OfficialModelMetaText.Text = string.IsNullOrWhiteSpace(q.Model)
-            ? $"状态：{(q.Enabled ? "已启用" : "管理员暂未开放")}"
-            : $"当前模型：{q.Model} · {(q.Enabled ? "运行中" : "暂未开放")}";
+            ? F("aiStatus", "状态：{0}", q.Enabled ? T("aiRunning", "运行中") : T("aiOffline", "管理员暂未开放"))
+            : F("aiModelStatus", "当前模型：{0} · {1}", q.Model, q.Enabled ? T("aiRunning", "运行中") : T("aiOffline", "暂未开放"));
         OfficialResetText.Text = string.IsNullOrWhiteSpace(q.ResetAt)
-            ? $"每日额度按 {q.Timezone} 零点重置"
-            : $"下次额度重置时间：{q.ResetAt}（{q.Timezone}）";
+            ? F("aiResetDaily", "每日按 {0} 零点重置", q.Timezone)
+            : F("aiResetAt", "下次重置：{0}（{1}）", q.ResetAt, q.Timezone);
     }
 
     private void ModeRadio_Checked(object sender, RoutedEventArgs e)
@@ -379,7 +408,7 @@ public sealed partial class AiIntegrationPane : UserControl
         {
             _syncing = false;
         }
-        SaveCustomFieldsFromUi(showStatus: true, statusMessage: $"已应用 {preset.DisplayName} 预设并保存。");
+        SaveCustomFieldsFromUi(showStatus: true, statusMessage: F("aiPresetSaved", "已应用并保存 {0} 预设。", preset.DisplayName));
     }
 
     private void ProtocolComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -397,14 +426,14 @@ public sealed partial class AiIntegrationPane : UserControl
     }
 
     private void SaveCustomButton_Click(object sender, RoutedEventArgs e) =>
-        SaveCustomFieldsFromUi(showStatus: true, statusMessage: "自定义 API 配置已加密保存（含 .bak 备份）。");
+        SaveCustomFieldsFromUi(showStatus: true, statusMessage: T("aiSaved", "已保存配置和 .bak 备份，密钥已加密。"));
 
     private void ClearApiKeyButton_Click(object sender, RoutedEventArgs e)
     {
         ApiKeyBox.Password = string.Empty;
         CommitSettings(_settings with { CustomApiKeyProtected = string.Empty });
         SyncControlsFromSettings();
-        ShowCustomStatus("已清除本地保存的 API Key。");
+        ShowCustomStatus(T("aiKeyCleared", "已清除保存的 API Key。"));
     }
 
     private LauncherAiSettings BuildDraftFromUi()
@@ -445,7 +474,7 @@ public sealed partial class AiIntegrationPane : UserControl
         var ct = _opCts.Token;
 
         FetchModelsButton.IsEnabled = false;
-        ShowCustomStatus("正在拉取模型列表…");
+        ShowCustomStatus(T("aiFetching", "正在获取模型列表…"));
         try
         {
             string key = _settings.GetDecryptedApiKey();
@@ -462,14 +491,14 @@ public sealed partial class AiIntegrationPane : UserControl
             else if (models.Count > 0)
                 ModelComboBox.Text = models[0];
 
-            ShowCustomStatus(models.Count > 0 ? $"已拉取 {models.Count} 个模型。" : "接口返回了空模型列表，可手动输入模型名。");
+            ShowCustomStatus(models.Count > 0 ? F("aiFetched", "已获取 {0} 个模型。", models.Count) : T("aiNoModels", "列表为空，请手动输入模型名称。"));
         }
         catch (OperationCanceledException)
         {
         }
         catch (Exception ex)
         {
-            ShowCustomStatus($"拉取模型失败：{ex.Message}");
+            ShowCustomStatus(F("aiFetchFailed", "获取模型失败：{0}", ex.Message));
         }
         finally
         {
@@ -485,7 +514,7 @@ public sealed partial class AiIntegrationPane : UserControl
         var ct = _opCts.Token;
 
         TestConnectionButton.IsEnabled = false;
-        ShowCustomStatus("正在测试连接…");
+        ShowCustomStatus(T("aiTesting", "正在测试连接…"));
         try
         {
             string key = _settings.GetDecryptedApiKey();
@@ -493,8 +522,8 @@ public sealed partial class AiIntegrationPane : UserControl
             if (ct.IsCancellationRequested)
                 return;
             ShowCustomStatus(result.Ok
-                ? $"连接成功（{result.LatencyMs} ms）：{result.Summary}"
-                : $"连接失败（{result.LatencyMs} ms）：{result.Summary}");
+                ? F("aiConnected", "连接成功（{0} ms）：{1}", result.LatencyMs, result.Summary)
+                : F("aiConnectFailed", "连接失败（{0} ms）：{1}", result.LatencyMs, result.Summary));
         }
         catch (OperationCanceledException)
         {
@@ -520,7 +549,7 @@ public sealed partial class AiIntegrationPane : UserControl
     private void CopyLocalMcpButton_Click(object sender, RoutedEventArgs e)
     {
         CopyToClipboard(LocalMcpJsonBox.Text);
-        ShowMcpStatus("已复制本地 MCP JSON 配置到剪贴板。");
+        ShowMcpStatus(T("aiJsonCopied", "已复制本地 MCP JSON 配置。"));
     }
 
     private void CopyUrlButton_Click(object sender, RoutedEventArgs e)
@@ -528,14 +557,14 @@ public sealed partial class AiIntegrationPane : UserControl
         if (sender is Button btn && btn.Tag is string url)
         {
             CopyToClipboard(url);
-            ShowMcpStatus($"已复制 {url}");
+            ShowMcpStatus(F("aiCopied", "已复制 {0}", url));
         }
     }
 
     private async void TestLocalMcpButton_Click(object sender, RoutedEventArgs e)
     {
         TestLocalMcpButton.IsEnabled = false;
-        ShowMcpStatus("正在执行 LauncherVI --mcp 握手测试…");
+        ShowMcpStatus(T("aiHandshake", "正在测试 LauncherVI --mcp 握手…"));
         try
         {
             string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "LauncherVI.exe");
@@ -544,7 +573,7 @@ public sealed partial class AiIntegrationPane : UserControl
         }
         catch (Exception ex)
         {
-            ShowMcpStatus($"MCP 握手失败：{ex.Message}");
+            ShowMcpStatus(F("aiHandshakeFailed", "MCP 握手失败：{0}", ex.Message));
         }
         finally
         {
@@ -552,7 +581,7 @@ public sealed partial class AiIntegrationPane : UserControl
         }
     }
 
-    private static string RunMcpHandshake(string exePath)
+    private string RunMcpHandshake(string exePath)
     {
         using var proc = new Process
         {
@@ -581,7 +610,7 @@ public sealed partial class AiIntegrationPane : UserControl
         }
 
         if (string.IsNullOrWhiteSpace(line))
-            return "MCP 握手无响应（stdout 为空）。";
+            return T("aiNoResponse", "MCP 握手无响应（标准输出为空）。");
 
         if (JsonNode.Parse(line) is JsonObject obj && obj["result"] is JsonObject res &&
             res["serverInfo"] is JsonObject info)
@@ -589,9 +618,58 @@ public sealed partial class AiIntegrationPane : UserControl
             string name = info["name"]?.GetValue<string>() ?? "launcher-vi";
             string ver = info["version"]?.GetValue<string>() ?? "?";
             string proto = res["protocolVersion"]?.GetValue<string>() ?? "?";
-            return $"MCP 握手成功：{name} v{ver}（protocol {proto}）";
+            return F("aiHandshakeOk", "MCP 握手成功：{0} v{1}（协议 {2}）", name, ver, proto);
         }
-        return "MCP 握手返回异常 JSON。";
+        return T("aiInvalidJson", "MCP 握手返回的 JSON 异常。");
+    }
+
+    private async void ReloadLocalCapabilitiesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ReloadLocalCapabilitiesButton.IsEnabled) return;
+        ReloadLocalCapabilitiesButton.IsEnabled = false;
+        _localReloadState = "loading";
+        RenderLocalReloadStatus();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            _lastReloadSnapshot = await AiChatOrchestrator.ReloadLocalCapabilitiesAsync(timeout.Token).ConfigureAwait(true);
+            _localReloadCompletedAt = DateTimeOffset.Now;
+            RefreshLocalMcpAndSkillsPaths();
+            SkillsDirBox.Text = _lastReloadSnapshot.SkillsPath;
+            _localReloadState = "success";
+        }
+        catch (OperationCanceledException)
+        {
+            _localReloadState = "cancelled";
+        }
+        catch
+        {
+            // Do not show exception text, credentials or filesystem details in a refresh error.
+            _localReloadState = "failed";
+        }
+        finally
+        {
+            ReloadLocalCapabilitiesButton.IsEnabled = true;
+            RenderLocalReloadStatus();
+        }
+    }
+
+    private void RenderLocalReloadStatus()
+    {
+        string message = _localReloadState switch
+        {
+            "loading" => T("aiLocalCapabilitiesReloading", "正在刷新本地 MCP 与 Skill…"),
+            "cancelled" => T("aiLocalCapabilitiesReloadCancelled", "刷新已超时或取消，仍使用上一份可用内容。请稍后重试。"),
+            "failed" => T("aiLocalCapabilitiesReloadFailed", "无法刷新本地 MCP 与 Skill，仍使用上一份可用内容。请检查安装目录的读取权限后重试。"),
+            "success" when _lastReloadSnapshot is { } snapshot =>
+                F("aiLocalCapabilitiesReloaded", "已刷新 {0} 个 MCP 工具、{1} 份 Skill（{2:T}）。内置 AI 下一轮使用新内容。",
+                    snapshot.ToolCount, snapshot.SkillCount, _localReloadCompletedAt)
+                + (snapshot.SkillsDirectoryMissing ? " " + T("aiLocalSkillsDirectoryMissing", "当前安装目录没有 Skill 文件夹；本地 MCP 工具仍可使用。") : string.Empty)
+                + (snapshot.SkippedCount > 0 ? " " + F("aiLocalSkillsSkipped", "有 {0} 项因链接、格式、读取权限或大小限制未载入。", snapshot.SkippedCount) : string.Empty),
+            _ => string.Empty
+        };
+        LocalCapabilitiesReloadStatus.Text = message;
+        LocalCapabilitiesReloadStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OpenSkillsDirButton_Click(object sender, RoutedEventArgs e)
@@ -602,11 +680,11 @@ public sealed partial class AiIntegrationPane : UserControl
             if (Directory.Exists(path))
                 Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
             else
-                ShowMcpStatus($"目录尚不存在：{path}");
+                ShowMcpStatus(F("aiDirMissing", "目录不存在：{0}", path));
         }
         catch (Exception ex)
         {
-            ShowMcpStatus($"打开目录失败：{ex.Message}");
+            ShowMcpStatus(F("aiDirFailed", "打开目录失败：{0}", ex.Message));
         }
     }
 
@@ -627,6 +705,14 @@ public sealed partial class AiIntegrationPane : UserControl
         McpHandshakeStatusText.Text = message;
         McpHandshakeStatusText.Visibility = Visibility.Visible;
     }
+
+    private string GetUnlimitedBadge(AiQuotaStatus quota) => quota.ExemptReason?.ToLowerInvariant() switch
+    {
+        "cocreator" => T("aiCoCreator", "共创不限额"),
+        "owner" => T("aiOwner", "站长不限额"),
+        "admin" => T("aiAdmin", "管理员不限额"),
+        _ => T("aiUnlimited", "不限额")
+    };
 
     private static void CopyToClipboard(string text)
     {

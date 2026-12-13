@@ -9,6 +9,17 @@ description: Troubleshoot Launcher VI (GTA VI PC Port Launcher) crashes, shader 
 
 ---
 
+## 本机配置：先用只读 MCP，不要猜硬件
+
+- 用户问“我的配置 / 显卡 / CPU / 显存 / 内存”，或需要判断帧率、兼容性、Mesh Shaders 与显存压力时，先调用本地 stdio MCP（`LauncherVI.exe --mcp`）的 `get_local_hardware`，参数 `{}`。官网 Remote MCP 不能读取访客电脑，必须区分本机与远端服务。
+- `get_launcher_status` 已包含 `hardwareSummary`（GPU 具体型号、CPU 型号/物理核心/逻辑线程、总内存）；概览足够时不要重复采集，需要系统和运行时版本、显存来源或降级原因时再调用 `get_local_hardware`。
+- 返回 `gpus[]`（多显卡分别列出）、`cpu.processors[]`、`memory`、`os`、`runtime`、`collectionStatus` 与 `warnings`。容量以 bytes 与 GiB（1024³）表示；`dedicatedMemoryBytes` 是驱动可提供的专用显存，不是当前空闲显存。核显/混合显卡不要把共享系统内存说成独立显存，也不要未经证实替用户选定游戏使用的显卡。
+- 工具只读 CIM，并尝试读取对应显示驱动的 64 位显存字段；`Win32_VideoController.AdapterRAM` 只有 32 位，`wmiReportedAdapterRamBytes` 仅供参考，不能把它当真实专用显存或把大显存卡报成 4 GB。可靠容量不可得时 `dedicatedMemoryBytes` 为 `null`，向用户说明“型号已读取，显存未知”，不猜容量。
+- 采集最多等待 6 秒，单进程共享约 60 秒缓存；超时/权限不足/WMI 不可用时仍返回 `ok: true`、可用的 OS/.NET/Launcher 版本和 `partial` / `timeout` / `unavailable` 状态。`null`、空数组不代表硬件不存在；不要要求提权或循环重试，也不要把 `ok` 当作采集完整的证明。
+- **脱敏规则**：仅保留硬件型号、容量、核心线程数、系统/运行时版本。禁止添加或索取序列号、UUID、PNP/设备 ID、MAC、机器名、用户名、完整个人路径、token、API Key 或原始异常；写报告仍须脱敏其他工具返回的目录/日志。硬件工具不会自动上传或写配置，外发诊断报告另行遵守用户授权。
+
+---
+
 ## 1. 安全与隐私红线（执行排查前必读）
 
 1. **只读优先**：除非用户明确要求修复、清理缓存或回滚，**禁止**修改或删除 `saves/`、`save-backups/`、`settings.json`、`appearance.json`、`connection.json`、游戏本体目录或 Windows 注册表。
