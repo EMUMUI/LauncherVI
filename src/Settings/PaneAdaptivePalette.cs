@@ -95,9 +95,21 @@ internal static class PaneAdaptivePalette
             ? brush.Color
             : fallback;
 
+    /// <summary>Missing keys already reported, so a stale page doesn't spam the log on every theme switch.</summary>
+    private static readonly HashSet<string> ReportedMissingKeys = new(StringComparer.OrdinalIgnoreCase);
+
     private static void SetBrush(ResourceDictionary resources, string key, Color color)
     {
-        if (resources.TryGetValue(key, out object? value) && value is SolidColorBrush brush && brush.Color != color)
-            brush.Color = color;
+        if (resources.TryGetValue(key, out object? value) && value is SolidColorBrush brush)
+        {
+            if (brush.Color != color)
+                brush.Color = color;
+            return;
+        }
+
+        // 资源不存在时以前是静默跳过：新页面漏声明一个 {prefix}xxxBrush，对应的控件就永远
+        // 停在 XAML 的初始颜色上，而且没有任何提示。记一次日志，接新页面时能立刻发现。
+        if (ReportedMissingKeys.Add(key))
+            LauncherVI.Engine.LauncherLog.Write("settings", $"调色板资源缺失：{key}（页面 XAML 未声明，该项颜色不会随主题更新）");
     }
 }
