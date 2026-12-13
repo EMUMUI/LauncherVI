@@ -171,9 +171,10 @@ pwsh -NoProfile -File tools/Compress-Resources.ps1 -Root "."
 
 ---
 
-## 7. 提交与合并铁律（一律推 PR 再合并）
+## 7. 提交与合并铁律（日常改代码走 PR，纯发版可直接推 main）
 
-- **禁止直接向 `main` 裸推更新**：以后的所有代码、资源、文档与发版改动，一律从最新 `main` 切出独立分支，推送到远端后创建 Pull Request（等待 CI 通过或完成本批最小范围验证），再通过 PR 合并入 `main`。
+- **日常代码、资源、文档与重构改动禁止直接向 `main` 裸推**：一律从最新 `main` 切出独立分支，推送到远端后创建 Pull Request（等待 CI 通过或完成本批最小范围验证），再通过 PR 合并入 `main`。
+- **发版（Release）例外**：所有待发功能与修复 PR 均已合并进 `main` 后，纯发版 bump 提交（仅更新 `LauncherVI.csproj`、`bootstrap/Prereq/LauncherVI.Prereq.csproj` 版本号与 `CHANGELOG.md`）**无需额外开 Release PR**，确认工作树干净、资源已重压且本地构建/校验通过后，可直接提交并推送到 `main`，随后立即执行第 10 节推包流程。
 
 ### 提交前自检
 
@@ -289,7 +290,7 @@ bootstrap/Prereq/LauncherVI.Prereq.csproj   Version
 CHANGELOG.md                                顶部新增本次版本条目
 ```
 
-发版前先确认工作树只包含本轮已审阅的代码、资源和文档，远端 `origin/main` 已 fetch 并与本地提交关系明确；若改过 `launcher-strings.json` 或 `launch-profiles.json`，务必先跑 `tools\Compress-Resources.ps1 -Root "."`。不要把 `.preview/`、`.tmp/`、`tools/secrets/`、运行日志、运维脚本或用户数据提交进仓库。
+发版前先确认所有待发 PR 均已合入 `main`、工作树只包含本次发版 bump 与已审阅内容，远端 `origin/main` 已 fetch 并与本地提交关系明确；若改过 `launcher-strings.json` 或 `launch-profiles.json`，务必先跑 `tools\Compress-Resources.ps1 -Root "."`。纯发版 bump 提交直接提交并推送到 `main` 即可（无需再开 Release PR）。不要把 `.preview/`、`.tmp/`、`tools/secrets/`、运行日志、运维脚本或用户数据提交进仓库。
 
 #### 发版更新日志格式与口吻约定（Release Notes，面向玩家）
 

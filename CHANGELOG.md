@@ -1,5 +1,23 @@
 # 变更记录
 
+## 0.3.4.1 · 2026-12-13
+
+- 版本：`0.3.4.1`，文件版本：`0.3.4.1`（正式热修 Release）。
+- **「设置 → 仓库」支持单独卸载仓库小版本 + WinUI 3 / Fluent 2 界面重构**（PR #108）：
+  - 新增纯引擎单版本/整仓卸载规划与提交（`LauncherRepositoryRemoval.PlanVersionRemoval` / `CommitRemoval`、`LauncherInstalledBuilds.ForgetVersion` / `ForgetRepository`），支持按版本独立卸载：卸载非当前版本保留当前版本与共享缓存，卸载当前版本自动回退至磁盘实际存在的剩余最新已装版本，卸载最后一个版本自动等价完整清仓，并对多版本共享目录与版本隔离着色器缓存提供路径保护；
+  - 按 WinUI 3 / Fluent 2 重构 `RepositoryManagePane` 为主从双栏自适应布局，右侧直接展开「已安装版本」卡片清单，每个版本提供直达「设为当前 / 打开目录 / 卸载此版本」按钮与结构化双选项确认框；同步补齐 28 组四语词条并重压 `launcher-strings.json.gz`。
+- **首页仓库选择面板分组头与分割线优化**（PR #106）：
+  - 覆写 `ListViewHeaderItem` 模板移除 WinUI 3 默认底部灰线并关闭透明吸顶分组头，改为左对齐 `● 已部署` / `更多仓库` + 右对齐计数，仅在两组之间保留一条上下对称留白的克制细线。
+- **每次启动前轻量对比云端仓库契约**（PR #105）：
+  - `RepositoryDownloader.RefreshCatalogIfChangedAsync` 携带 `If-None-Match` 与 4 秒短超时对比云端 `repos` 目录（304 零解析复用、变更即刻同步并刷新 `repo-contract-cache.json`、404/超时/断网优雅回退本地），统一由 `ActiveRepositoryCatalog` 读取并双向同步 `shaderCache.supported` 状态，无需重启启动器即可生效线上热修。
+- **AMD RDNA 4 禁用超分规避开关与崩溃诊断提示**（PR #103）：
+  - 在 `launch-profiles.json` 的 `vodka` 配置档补充四语 `disableUpscalerEnv`（注入 `LARP_UPSCALER=off`），检测 RDNA 4（RX 9000 系列）超分层断言崩溃后给出明确诊断引导与一键规避入口，并补齐 `EngineShared.projitems` 测试工程引用。
+- **自更新覆盖/回滚锁加固与高频崩溃回执集中修复**（PR #104）：
+  - 调整 `OverlayJournal` 覆盖写入顺序（先落盘资源/XBF、最后覆盖核心 DLL/EXE），引入 `.launchervi-update.lock` 互斥锁与启动等待，修复回滚中途残留锁文件/半新半旧资源树引发的 `XamlParseException`；
+  - 同步修复 `UpdateCaptionInset` 非法 `GridLength`、缺失 Win2D 时的 JIT 崩溃（隔离 `CreateHomeBlurCore` 优雅降级）、弹幕账号偏好超时未捕获异常、并发 `ContentDialog` 弹窗崩溃（`ShowSerializedAsync` + 重入守卫）及 `LauncherInfoWindowClient.Dispose` 无效句柄异常，并完善 `launch-profiles.json` 默认项四语标签。
+- **调色板缺失资源键日志可观测性改进**（PR #107，感谢 **@EMUMUI**）：
+  - `PaneAdaptivePalette.SetBrush` 遇到页面 XAML 漏声明的画刷键时按去重记录一次日志，便于新页面适配排障。
+
 ## 0.3.4 · 2026-12-13
 
 - 版本：`0.3.4`，文件版本：`0.3.4.0`（正式 Release）。
