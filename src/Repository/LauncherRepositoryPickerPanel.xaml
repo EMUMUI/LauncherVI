@@ -13,38 +13,38 @@
         <SolidColorBrush x:Key="PanelMutedBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelAccentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PanelAccentSoftBrush" Color="Transparent" />
+        <!-- Fluent 2 中性微边线、卡片底与分割线：克制不染粉，深浅主题自适应。 -->
+        <SolidColorBrush x:Key="PanelCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PanelCardBorderBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PanelDividerBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PanelFocusBrush" Color="Transparent" />
+
+        <CollectionViewSource x:Name="GroupedItemsSource" IsSourceGrouped="True" />
 
         <Style x:Key="PickerItemTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="MaxLines" Value="1" />
             <Setter Property="Foreground" Value="{StaticResource PanelTextBrush}" />
         </Style>
         <Style x:Key="PickerItemSummary" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource PanelMutedBrush}" />
+        </Style>
+        <Style x:Key="PickerItemMeta" TargetType="TextBlock">
             <Setter Property="FontSize" Value="10" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="MaxLines" Value="1" />
             <Setter Property="Foreground" Value="{StaticResource PanelMutedBrush}" />
         </Style>
-        <Style x:Key="PickerItemStatus" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="MaxLines" Value="1" />
-        </Style>
-        <Style x:Key="PickerItemBrand" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="9" />
-            <Setter Property="Foreground" Value="{StaticResource PanelAccentBrush}" />
-        </Style>
         <Style x:Key="PickerItemIcon" TargetType="FontIcon">
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
             <Setter Property="Foreground" Value="{StaticResource PanelAccentBrush}" />
-        </Style>
-        <!-- 「New」小胶囊上的字：比仓库名小两号、半粗、字距略宽，避免和 12px 半粗的仓库名抢视线。 -->
-        <Style x:Key="PickerItemNewBadge" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="CharacterSpacing" Value="80" />
         </Style>
     </UserControl.Resources>
 
@@ -56,9 +56,9 @@
             </Grid.Background>
         </Grid>
 
-        <Border x:Name="Sheet" Width="384" MaxHeight="468" MinHeight="0"
-                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,88"
-                BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1" CornerRadius="10"
+        <Border x:Name="Sheet" Width="420" MaxHeight="520" MinHeight="156"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,4,22,100"
+                BorderBrush="{StaticResource PanelCardBorderBrush}" BorderThickness="1" CornerRadius="11"
                 RenderTransformOrigin="0.5,1">
             <Border.Background>
                 <AcrylicBrush x:Name="SheetAcrylic" TintColor="#FF211B27" TintOpacity="0.90" TintLuminosityOpacity="0.92" FallbackColor="#FF211B27" />
@@ -69,51 +69,48 @@
                     <TranslateTransform x:Name="SheetMotion" Y="12" />
                 </TransformGroup>
             </Border.RenderTransform>
-            <Grid RowSpacing="9" Padding="10,11,10,10">
+            <!-- 不使用统一 RowSpacing，避免一级页隐藏 BackButton 后顶部仍白留死空隙。 -->
+            <Grid x:Name="SheetContentGrid" Padding="10,8,10,8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <!-- 列表行必须是 *(而不是 Auto)：小窗口时让它自己变矮并内部滚动，
-                         否则整张面板会撑破窗口，下半截既看不见也滚不到。 -->
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- 面包屑：只在构建日期页出现。它同时是鼠标用户的返回入口，
-                     键盘走 ← / Backspace / Esc。 -->
+                <!-- 面包屑：只在二级版本页出现，自带下边距，隐藏时不占任何空间。 -->
                 <Button x:Name="BackButton" Visibility="Collapsed" Click="BackButton_Click"
-                        HorizontalAlignment="Left" MinHeight="22" Padding="2,0,10,0"
+                        HorizontalAlignment="Left" MinHeight="22" Padding="2,0,8,0" Margin="0,0,0,5"
                         Background="Transparent" BorderThickness="0"
                         AutomationProperties.AutomationId="RepositoryPickerBack">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE72B;" FontSize="10"
+                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                   Foreground="{StaticResource PanelMutedBrush}" />
-                        <TextBlock x:Name="BackLabel" FontSize="11" MaxLines="1"
+                        <TextBlock x:Name="BackLabel" FontSize="12" FontWeight="SemiBold" MaxLines="1"
                                    TextTrimming="CharacterEllipsis"
-                                   Foreground="{StaticResource PanelMutedBrush}" />
+                                   Foreground="{StaticResource PanelTextBrush}" />
                     </StackPanel>
                 </Button>
 
                 <!-- 分类与搜索同一行：左边是显卡分类下拉，右边是搜索图标；
                      点图标后搜索框在原位向左展开，盖住分类下拉。 -->
-                <Grid Grid.Row="1" ColumnSpacing="6">
+                <Grid x:Name="FilterBar" Grid.Row="1" ColumnSpacing="6" Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <ComboBox x:Name="BrandCombo" MinHeight="34" HorizontalAlignment="Stretch"
-                              VerticalAlignment="Center" FontSize="12" Padding="9,5,0,5"
-                              BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                    <ComboBox x:Name="BrandCombo" MinHeight="30" HorizontalAlignment="Stretch"
+                              VerticalAlignment="Center" FontSize="12" Padding="9,3,0,3"
+                              BorderBrush="{StaticResource PanelCardBorderBrush}" BorderThickness="1"
                               Background="{StaticResource PanelSurfaceBrush}"
                               AutomationProperties.AutomationId="RepositoryBrandFilter"
                               SelectionChanged="BrandCombo_SelectionChanged" />
 
-                    <!-- 占位符与输入文字在模板里共用 Padding，只设 ContentAlignment 会左右错开；
-                         用 MinHeight + 对称 Padding 让两者落在同一基线。 -->
-                    <TextBox x:Name="SearchBox" Visibility="Collapsed" FontSize="12" MinHeight="34"
-                             Padding="10,7,10,7" CornerRadius="7"
-                             BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                    <TextBox x:Name="SearchBox" Visibility="Collapsed" FontSize="12" MinHeight="30"
+                             Padding="9,4,9,4" CornerRadius="7"
+                             BorderBrush="{StaticResource PanelCardBorderBrush}" BorderThickness="1"
                              Background="{StaticResource PanelSurfaceBrush}"
                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
                              TextAlignment="Left" VerticalAlignment="Center"
@@ -123,12 +120,13 @@
                         </TextBox.RenderTransform>
                     </TextBox>
 
-                    <Button x:Name="SearchToggle" Grid.Column="1" Width="34" Height="34" Padding="0"
+                    <Button x:Name="SearchToggle" Grid.Column="1" Width="30" Height="30" Padding="0"
                             VerticalAlignment="Center" Background="{StaticResource PanelSurfaceBrush}"
-                            BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
+                            BorderBrush="{StaticResource PanelCardBorderBrush}" BorderThickness="1"
                             CornerRadius="7" Click="SearchToggle_Click"
                             AutomationProperties.AutomationId="RepositorySearchToggle">
                         <FontIcon x:Name="SearchGlyph" Glyph="&#xE721;" FontSize="12"
+                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                   Foreground="{StaticResource PanelMutedBrush}" />
                     </Button>
                 </Grid>
@@ -138,104 +136,334 @@
                         <TranslateTransform x:Name="LevelMotion" />
                     </Grid.RenderTransform>
 
-                    <ListView x:Name="List" MinHeight="90"
+                    <ListView x:Name="List" MinHeight="64" Padding="1,1,0,3"
                               SelectionMode="Single" IsItemClickEnabled="True"
                               ItemClick="List_ItemClick"
+                              SelectionChanged="List_SelectionChanged"
                               ContainerContentChanging="List_ContainerContentChanging"
-                              ScrollViewer.VerticalScrollBarVisibility="Visible"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                               ScrollViewer.VerticalScrollMode="Enabled"
                               ScrollViewer.IsVerticalRailEnabled="True"
                               ScrollViewer.IsVerticalScrollChainingEnabled="False"
                               AutomationProperties.AutomationId="RepositoryList">
+                        <ListView.Resources>
+                            <!-- 接通 WinUI 3 ListViewItem 原生圆角，消除选中态与焦点框 0px 直角穿帮。 -->
+                            <CornerRadius x:Key="ListViewItemCornerRadius">8</CornerRadius>
+                            <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
+                        </ListView.Resources>
+                        <ListView.GroupStyle>
+                            <GroupStyle HidesIfEmpty="True">
+                                <GroupStyle.HeaderContainerStyle>
+                                    <Style TargetType="ListViewHeaderItem">
+                                        <Setter Property="MinHeight" Value="0" />
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0,0,10,1" />
+                                        <Setter Property="IsTabStop" Value="False" />
+                                        <Setter Property="IsHitTestVisible" Value="False" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </GroupStyle.HeaderContainerStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate x:DataType="local:LauncherRepositoryPickerGroup">
+                                        <StackPanel Spacing="0">
+                                            <Border Height="1" Margin="4,6,4,6"
+                                                    Background="{StaticResource PanelDividerBrush}"
+                                                    Visibility="{x:Bind TopDividerVisibility, Mode=OneTime}" />
+                                            <TextBlock Text="{x:Bind Title, Mode=OneTime}"
+                                                       Foreground="{x:Bind TitleBrush, Mode=OneTime}"
+                                                       FontSize="10.5" FontWeight="SemiBold"
+                                                       Margin="6,2,0,4" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListView.GroupStyle>
                         <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
+                            <!-- 继承 DefaultListViewItemStyle 并微调 ListViewItemPresenter：
+                                 选中态底纹改由轻卡片自身整张抬升（避免 WinUI 内置 4px 内缩暗缝），
+                                 键盘焦点框使用克制中性 1px 细边，搭配左侧固定 3×18px 强调色胶囊，视觉清爽无套框。 -->
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                                 <Setter Property="MinHeight" Value="0" />
-                                <Setter Property="Padding" Value="7,6,7,6" />
-                                <Setter Property="Margin" Value="0,0,0,3" />
-                                <Setter Property="CornerRadius" Value="6" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,10,4" />
+                                <Setter Property="CornerRadius" Value="8" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource PanelAccentBrush}" />
-                                <Setter Property="FocusVisualSecondaryBrush" Value="{StaticResource PanelAccentSoftBrush}" />
-                                <Setter Property="FocusVisualPrimaryThickness" Value="1.5" />
+                                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource PanelFocusBrush}" />
+                                <Setter Property="FocusVisualSecondaryBrush" Value="Transparent" />
+                                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
                                 <Setter Property="FocusVisualSecondaryThickness" Value="0" />
                                 <Setter Property="FocusVisualMargin" Value="0" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListViewItem">
+                                            <ListViewItemPresenter x:Name="Root"
+                                                ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                Control.IsTemplateFocusTarget="True"
+                                                FocusVisualMargin="{TemplateBinding FocusVisualMargin}"
+                                                FocusVisualPrimaryBrush="{TemplateBinding FocusVisualPrimaryBrush}"
+                                                FocusVisualPrimaryThickness="{TemplateBinding FocusVisualPrimaryThickness}"
+                                                FocusVisualSecondaryBrush="{TemplateBinding FocusVisualSecondaryBrush}"
+                                                FocusVisualSecondaryThickness="{TemplateBinding FocusVisualSecondaryThickness}"
+                                                SelectionCheckMarkVisualEnabled="False"
+                                                SelectionIndicatorVisualEnabled="False"
+                                                ContentMargin="0"
+                                                CornerRadius="{TemplateBinding CornerRadius}"
+                                                PointerOverBackground="Transparent"
+                                                PressedBackground="Transparent"
+                                                SelectedBackground="Transparent"
+                                                SelectedPointerOverBackground="Transparent"
+                                                SelectedPressedBackground="Transparent"
+                                                DisabledOpacity="{ThemeResource ListViewItemDisabledThemeOpacity}"
+                                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:LauncherRepositoryPickerItem">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="26" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border Width="26" Height="26"
-                                            CornerRadius="{x:Bind IconCornerRadius, Mode=OneTime}"
-                                            VerticalAlignment="Center"
-                                            Background="{StaticResource PanelAccentSoftBrush}">
+                                <Grid>
+                                    <!-- ==================== 一级页（方案 1 WinUI 3 轻卡片外壳 + 分组工具内部控件与右侧 >） ==================== -->
+                                    <Border Visibility="{x:Bind RepoRowVisibility, Mode=OneTime}"
+                                            Background="{x:Bind CardBackground, Mode=OneWay}"
+                                            BorderBrush="{x:Bind CardBorderBrush, Mode=OneWay}"
+                                            BorderThickness="1"
+                                            CornerRadius="{x:Bind CardCornerRadius, Mode=OneTime}"
+                                            PointerEntered="Card_PointerEntered"
+                                            PointerExited="Card_PointerExited">
                                         <Grid>
-                                            <Image Source="{x:Bind Icon, Mode=OneTime}" Stretch="UniformToFill"
-                                                   Visibility="{x:Bind IconVisibility, Mode=OneTime}" />
-                                            <FontIcon Glyph="&#xE8B7;" Style="{StaticResource PickerItemIcon}"
-                                                      Visibility="{x:Bind FallbackVisibility, Mode=OneTime}" />
+                                            <!-- 固定 3×18 主题强调色胶囊：始终锚定标题区，展开简介时不被拉长。 -->
+                                            <Border Width="3" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                    Margin="2,13,0,0" IsHitTestVisible="False"
+                                                    CornerRadius="{x:Bind PillCornerRadius, Mode=OneTime}"
+                                                    Background="{StaticResource PanelAccentBrush}"
+                                                    Visibility="{x:Bind SelectedPillVisibility, Mode=OneWay}" />
+                                            <Grid Padding="13,7,10,7" ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- 32×32 图标 + 右上角精准 8×8 正圆 NEW 角标点 -->
+                                        <Grid Width="32" Height="32" VerticalAlignment="Top" Margin="0,1,0,0">
+                                            <Border CornerRadius="{x:Bind IconCornerRadius, Mode=OneTime}"
+                                                    Background="{StaticResource PanelAccentSoftBrush}">
+                                                <Grid>
+                                                    <Image Source="{x:Bind Icon, Mode=OneTime}" Stretch="UniformToFill"
+                                                           Visibility="{x:Bind IconVisibility, Mode=OneTime}" />
+                                                    <FontIcon Glyph="&#xE8B7;" Style="{StaticResource PickerItemIcon}"
+                                                              Visibility="{x:Bind FallbackVisibility, Mode=OneTime}" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                    Margin="0,-2,-2,0"
+                                                    CornerRadius="{x:Bind DotCornerRadius, Mode=OneTime}"
+                                                    Background="{x:Bind NewBadgeBrush, Mode=OneTime}"
+                                                    BorderBrush="{StaticResource PanelSurfaceBrush}"
+                                                    BorderThickness="1.5"
+                                                    Visibility="{x:Bind NewDotVisibility, Mode=OneTime}"
+                                                    ToolTipService.ToolTip="{x:Bind NewBadgeText, Mode=OneTime}" />
+                                        </Grid>
+
+                                        <!-- 中间主体：标题 + 紧跟版本号、简介、显卡 + 无焦「展开简介 ⌄」微按钮 -->
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <!-- HorizontalAlignment=Left + */Auto：短标题时版本号紧贴其后，长标题时优先截断标题不吞版本号。 -->
+                                            <Grid HorizontalAlignment="Left">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Title, Mode=OneTime}"
+                                                           Style="{StaticResource PickerItemTitle}"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="{x:Bind TitleTrim, Mode=OneWay}"
+                                                           MaxLines="{x:Bind TitleLines, Mode=OneWay}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{x:Bind InlineVersionText, Mode=OneTime}"
+                                                           Visibility="{x:Bind InlineVersionVisibility, Mode=OneTime}"
+                                                           Margin="6,1.5,0,0"
+                                                           VerticalAlignment="Top"
+                                                           FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{x:Bind VersionTagBrush, Mode=OneTime}" />
+                                            </Grid>
+
+                                            <Grid x:Name="SummaryHost" Visibility="{x:Bind SummaryRowVisibility, Mode=OneTime}">
+                                                <TextBlock x:Name="SummaryText"
+                                                           Text="{x:Bind Summary, Mode=OneTime}"
+                                                           Style="{StaticResource PickerItemSummary}"
+                                                           VerticalAlignment="Top"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="{x:Bind SummaryTrim, Mode=OneWay}"
+                                                           MaxLines="{x:Bind SummaryLines, Mode=OneWay}" />
+                                            </Grid>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,1,0,0"
+                                                        Visibility="{x:Bind RepoMetaRowVisibility, Mode=OneTime}">
+                                                <TextBlock Text="{x:Bind Brands, Mode=OneTime}"
+                                                           Style="{StaticResource PickerItemMeta}"
+                                                           Opacity="0.92" VerticalAlignment="Center"
+                                                           Visibility="{x:Bind BrandsVisibility, Mode=OneTime}" />
+                                                <!-- 仅鼠标交互，不进键盘焦点链也不抢走 ListView 焦点。 -->
+                                                <Button Padding="5,1" MinHeight="20" MinWidth="0"
+                                                        VerticalAlignment="Center"
+                                                        IsTabStop="False" AllowFocusOnInteraction="False"
+                                                        Background="Transparent" BorderThickness="0"
+                                                        CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                                        Visibility="{x:Bind SummaryToggleVisibility, Mode=OneTime}"
+                                                        AutomationProperties.Name="{x:Bind SummaryToggleName, Mode=OneWay}"
+                                                        Click="SummaryToggle_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind SummaryToggleText, Mode=OneWay}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{StaticResource PanelMutedBrush}" />
+                                                        <FontIcon x:Name="SummaryChevron" Glyph="&#xE70D;"
+                                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                  FontSize="8.5" RenderTransformOrigin="0.5,0.5"
+                                                                  Foreground="{StaticResource PanelMutedBrush}">
+                                                            <FontIcon.RenderTransform>
+                                                                <RotateTransform Angle="{x:Bind SummaryChevronAngle, Mode=OneTime}" />
+                                                            </FontIcon.RenderTransform>
+                                                        </FontIcon>
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                            <!-- 一级页右侧：干净统一的 > 导航箭头 -->
+                                            <FontIcon Grid.Column="2" Glyph="&#xE76C;"
+                                                      FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                      FontSize="10.5"
+                                                      Foreground="{StaticResource PanelMutedBrush}"
+                                                      Opacity="0.72"
+                                                      VerticalAlignment="Center"
+                                                      Margin="0,0,2,0" />
+                                            </Grid>
                                         </Grid>
                                     </Border>
 
-                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                        <!-- 名字与 New 标记同一行：名字占满剩余宽度并保留省略号，
-                                             标记贴在名字右边，出现 / 消失都不改变行高（行高由 26px 图标决定）。 -->
-                                        <Grid ColumnSpacing="6">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{x:Bind Title, Mode=OneTime}" Style="{StaticResource PickerItemTitle}" />
-                                            <Border Grid.Column="1" VerticalAlignment="Center"
-                                                    Visibility="{x:Bind NewBadgeVisibility, Mode=OneTime}"
-                                                    CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
-                                                    Padding="4,0,4,1" BorderThickness="1"
-                                                    BorderBrush="{x:Bind NewBadgeBrush, Mode=OneTime}"
-                                                    Background="{x:Bind NewBadgeBackground, Mode=OneTime}">
-                                                <TextBlock Text="{x:Bind NewBadgeText, Mode=OneTime}"
-                                                           Style="{StaticResource PickerItemNewBadge}"
-                                                           Foreground="{x:Bind NewBadgeBrush, Mode=OneTime}" />
-                                            </Border>
-                                        </Grid>
-                                        <Grid ColumnSpacing="4">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{x:Bind Summary, Mode=OneTime}" Style="{StaticResource PickerItemSummary}"
-                                                       VerticalAlignment="Center" TextWrapping="Wrap"
-                                                       TextTrimming="{x:Bind SummaryTrim, Mode=OneWay}"
-                                                       MaxLines="{x:Bind SummaryLines, Mode=OneWay}" />
-                                            <Button Grid.Column="1" VerticalAlignment="Top" Padding="5,2" MinHeight="24"
-                                                    Background="Transparent" BorderThickness="0" FontSize="11"
-                                                    CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
-                                                    Visibility="{x:Bind SummaryToggleVisibility, Mode=OneTime}"
-                                                    AutomationProperties.Name="{x:Bind SummaryToggleName, Mode=OneWay}"
-                                                    Content="{x:Bind SummaryToggleText, Mode=OneWay}"
-                                                    Click="{x:Bind ToggleSummary}" />
-                                        </Grid>
-                                        <Border Visibility="{x:Bind BrandsVisibility, Mode=OneTime}" HorizontalAlignment="Left"
-                                                CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
-                                                Padding="4,0,4,1" Margin="0,1,0,0"
-                                                Background="{StaticResource PanelAccentSoftBrush}">
-                                            <TextBlock Text="{x:Bind Brands, Mode=OneTime}" Style="{StaticResource PickerItemBrand}" />
-                                        </Border>
-                                    </StackPanel>
+                                    <!-- ==================== 二级页（方向 A Fluent 2 轻卡片 + 无遮罩云/磁盘图标） ==================== -->
+                                    <Border Visibility="{x:Bind VersionRowVisibility, Mode=OneTime}"
+                                            Background="{x:Bind CardBackground, Mode=OneWay}"
+                                            BorderBrush="{x:Bind CardBorderBrush, Mode=OneWay}"
+                                            BorderThickness="1"
+                                            CornerRadius="{x:Bind CardCornerRadius, Mode=OneTime}"
+                                            PointerEntered="Card_PointerEntered"
+                                            PointerExited="Card_PointerExited">
+                                        <Grid>
+                                            <Border Width="3" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                    Margin="2,9,0,0" IsHitTestVisible="False"
+                                                    CornerRadius="{x:Bind PillCornerRadius, Mode=OneTime}"
+                                                    Background="{StaticResource PanelAccentBrush}"
+                                                    Visibility="{x:Bind SelectedPillVisibility, Mode=OneWay}" />
+                                            <StackPanel Spacing="0" Padding="13,7,10,7">
+                                            <!-- 第 1 行：版本号（已下架紧跟其后，非绿色暖琥珀）+ 右侧无遮罩纯云/磁盘图标 -->
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Title, Mode=OneTime}"
+                                                               Style="{StaticResource PickerItemTitle}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{x:Bind InlineRetiredText, Mode=OneTime}"
+                                                               Visibility="{x:Bind RetiredVisibility, Mode=OneTime}"
+                                                               Margin="6,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="10.5" FontWeight="SemiBold"
+                                                               Foreground="{x:Bind RetiredBrush, Mode=OneTime}" />
+                                                </Grid>
+                                                <FontIcon Grid.Column="1"
+                                                          Glyph="{x:Bind StatusGlyph, Mode=OneTime}"
+                                                          FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                          FontSize="14"
+                                                          Foreground="{x:Bind StatusIconBrush, Mode=OneTime}"
+                                                          Opacity="{x:Bind StatusIconOpacity, Mode=OneTime}"
+                                                          VerticalAlignment="Center"
+                                                          ToolTipService.ToolTip="{x:Bind Status, Mode=OneTime}" />
+                                            </Grid>
 
-                                    <!-- 状态用带外框的小标签：浅色主题下只靠文字颜色分不清「可部署」和禁用态。 -->
-                                    <Border Grid.Column="2" VerticalAlignment="Center"
-                                            CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
-                                            Padding="6,1,6,2" BorderThickness="1"
-                                            BorderBrush="{x:Bind StatusBrush, Mode=OneTime}"
-                                            Background="{x:Bind StatusBackground, Mode=OneTime}">
-                                        <TextBlock Text="{x:Bind Status, Mode=OneTime}"
-                                                   Foreground="{x:Bind StatusBrush, Mode=OneTime}"
-                                                   Style="{StaticResource PickerItemStatus}" />
+                                            <!-- 第 2 行：精简发布时间 + 右对齐无边框「更新日志 ⌄」（不参与键盘焦点） -->
+                                            <Grid Margin="0,3,0,0" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Summary, Mode=OneTime}"
+                                                           Style="{StaticResource PickerItemMeta}"
+                                                           VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Padding="6,2" MinHeight="22" MinWidth="0"
+                                                        Margin="0,-2,-6,-2" VerticalAlignment="Center"
+                                                        IsTabStop="False" AllowFocusOnInteraction="False"
+                                                        Background="Transparent" BorderThickness="0"
+                                                        CornerRadius="{x:Bind ChipCornerRadius, Mode=OneTime}"
+                                                        Visibility="{x:Bind NotesToggleVisibility, Mode=OneTime}"
+                                                        AutomationProperties.Name="{x:Bind NotesToggleName, Mode=OneWay}"
+                                                        Click="NotesToggle_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE8A5;"
+                                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                  FontSize="9.5"
+                                                                  Foreground="{StaticResource PanelMutedBrush}" />
+                                                        <TextBlock Text="{x:Bind NotesToggleText, Mode=OneWay}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{StaticResource PanelMutedBrush}" />
+                                                        <FontIcon x:Name="NotesChevron" Glyph="&#xE70D;"
+                                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                  FontSize="8.5" RenderTransformOrigin="0.5,0.5"
+                                                                  Foreground="{StaticResource PanelMutedBrush}">
+                                                            <FontIcon.RenderTransform>
+                                                                <RotateTransform Angle="{x:Bind NotesChevronAngle, Mode=OneTime}" />
+                                                            </FontIcon.RenderTransform>
+                                                        </FontIcon>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- 卡片内 1px 中性细线自然分隔的更新日志（悬挂缩进，无框中框；由代码驱动贝塞尔展开/收起动画） -->
+                                            <Border x:Name="NotesHost" Margin="0,6,0,0" Padding="0,6,0,0"
+                                                    BorderThickness="0,1,0,0"
+                                                    BorderBrush="{StaticResource PanelDividerBrush}"
+                                                    Visibility="{x:Bind NotesExpandedVisibility, Mode=OneTime}"
+                                                    PointerPressed="NotesBox_PointerPressed">
+                                                <Border.RenderTransform>
+                                                    <TranslateTransform />
+                                                </Border.RenderTransform>
+                                                <ItemsControl ItemsSource="{x:Bind Notes, Mode=OneTime}" IsTabStop="False"
+                                                              VerticalAlignment="Top">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Spacing="3" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="x:String">
+                                                            <Grid ColumnSpacing="6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="•" FontSize="10.5" LineHeight="14.5"
+                                                                           Foreground="{StaticResource PanelMutedBrush}" />
+                                                                <TextBlock Grid.Column="1" Text="{x:Bind}"
+                                                                           FontSize="10.5" LineHeight="14.5"
+                                                                           TextWrapping="Wrap"
+                                                                           Foreground="{StaticResource PanelTextBrush}"
+                                                                           Opacity="0.92" />
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Border>
+                                        </StackPanel>
+                                        </Grid>
                                     </Border>
                                 </Grid>
                             </DataTemplate>
@@ -244,39 +472,42 @@
 
                     <TextBlock x:Name="EmptyText" Visibility="Collapsed" FontSize="11"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                               TextAlignment="Center" TextWrapping="Wrap" Margin="16,0"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="16,24"
                                Foreground="{StaticResource PanelMutedBrush}" />
                 </Grid>
 
-                <Grid Grid.Row="3" ColumnSpacing="6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="SummaryText" Margin="1,0" FontSize="10"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
-                               Foreground="{StaticResource PanelMutedBrush}" />
-                    <!-- 重新拉取仓库目录：走面板自己那条加载路径，不另开一套请求。
-                         刷新中按钮禁用、图标换成进度环，失败时在左下角那行文字里说明原因。 -->
-                    <Button x:Name="RefreshButton" Grid.Column="1" Width="32" Height="32" Padding="0"
-                            VerticalAlignment="Center" Background="{StaticResource PanelSurfaceBrush}"
-                            BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1"
-                            CornerRadius="8" Click="RefreshButton_Click"
-                            AutomationProperties.AutomationId="RepositoryRefreshButton">
-                        <Grid>
-                            <FontIcon x:Name="RefreshGlyph" Glyph="&#xE72C;" FontSize="12"
-                                      FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                      Foreground="{StaticResource PanelMutedBrush}" />
-                            <ProgressRing x:Name="RefreshRing" Width="14" Height="14" IsActive="False"
-                                          Visibility="Collapsed"
-                                          Foreground="{StaticResource PanelAccentBrush}" />
-                        </Grid>
-                    </Button>
-                    <Button x:Name="CustomRepositoryButton" Grid.Column="2" Padding="9,4" MinHeight="32"
-                            CornerRadius="8" AutomationProperties.AutomationId="CustomRepositoryButton"
-                            Click="CustomRepositoryButton_Click" />
-                </Grid>
+                <!-- 底栏：上方加 1px 极淡中性分隔线，与滚动列表 cleanly 隔开。 -->
+                <Border x:Name="FooterBar" Grid.Row="3" Margin="0,5,0,0" Padding="0,6,0,0"
+                        BorderThickness="0,1,0,0" BorderBrush="{StaticResource PanelDividerBrush}">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SummaryText" Margin="2,0" FontSize="10.5"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                                   Foreground="{StaticResource PanelMutedBrush}" />
+                        <Button x:Name="RefreshButton" Grid.Column="1" Width="28" Height="28" Padding="0"
+                                VerticalAlignment="Center" Background="{StaticResource PanelSurfaceBrush}"
+                                BorderBrush="{StaticResource PanelCardBorderBrush}" BorderThickness="1"
+                                CornerRadius="8" Click="RefreshButton_Click"
+                                AutomationProperties.AutomationId="RepositoryRefreshButton">
+                            <Grid>
+                                <FontIcon x:Name="RefreshGlyph" Glyph="&#xE72C;" FontSize="11.5"
+                                          FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                          Foreground="{StaticResource PanelMutedBrush}" />
+                                <ProgressRing x:Name="RefreshRing" Width="13" Height="13" IsActive="False"
+                                              Visibility="Collapsed"
+                                              Foreground="{StaticResource PanelAccentBrush}" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="CustomRepositoryButton" Grid.Column="2" Padding="9,3" MinHeight="28"
+                                FontSize="12" CornerRadius="8"
+                                AutomationProperties.AutomationId="CustomRepositoryButton"
+                                Click="CustomRepositoryButton_Click" />
+                    </Grid>
+                </Border>
             </Grid>
         </Border>
     </Grid>
