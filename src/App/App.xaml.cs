@@ -192,6 +192,23 @@ public partial class App : Application
             return;
         }
 
+        // 若 UpdateHelper 正在向安装目录覆盖或回滚文件，先等待锁释放，
+        // 避免用户在更新中途双击启动读到新旧混杂的 DLL / XBF 导致 XamlParseException。
+        if (!MainWindow.IsUpdateHealthProbeActive())
+        {
+            string? installDir = Updates.UpdateWatchdog.TryGetCurrentInstallDirectory();
+            if (installDir is not null)
+            {
+                if (!Updates.UpdateWatchdog.WaitForInstallLockRelease(installDir, TimeSpan.FromSeconds(15)))
+                {
+                    Engine.LauncherLog.Warn("update", "检测到自更新事务仍在进行，本次启动已让位退出。");
+                    Exit();
+                    return;
+                }
+                Updates.UpdateWatchdog.CleanupReplacedArtifacts(installDir);
+            }
+        }
+
         // 启动观察期检查：跳过自更新首次 --launchervi-health-v1 探测本身，
         // 仅在后续正常启动发现前几次未达稳定观察期便退出/崩溃超限时立即触发自动回退。
         if (!MainWindow.IsUpdateHealthProbeActive() && TryHandlePendingBootCrashLimit())
