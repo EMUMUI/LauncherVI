@@ -4,11 +4,16 @@ using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
-/// <summary>一级仓库列表的视觉分组（如「已部署 · 2」「更多仓库 · 9」）；组头不参与键盘焦点。</summary>
+/// <summary>一级仓库列表的视觉分组（如「● 已部署   3」「更多仓库   6」）；组头不参与键盘焦点。</summary>
 internal sealed class LauncherRepositoryPickerGroup : List<LauncherRepositoryPickerItem>
 {
     internal string Title { get; init; } = string.Empty;
+    internal string CountText { get; init; } = string.Empty;
+    internal string AccessibleName => CountText.Length > 0 ? $"{Title} {CountText}" : Title;
     internal Brush? TitleBrush { get; init; }
+    internal Brush? CountBrush { get; init; }
+    internal Brush? DotBrush { get; init; }
+    internal Visibility DotVisibility { get; init; } = Visibility.Collapsed;
     internal Visibility TopDividerVisibility { get; init; } = Visibility.Collapsed;
 }
 
