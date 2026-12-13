@@ -151,28 +151,71 @@
                             <CornerRadius x:Key="ListViewItemCornerRadius">8</CornerRadius>
                             <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
                         </ListView.Resources>
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <!-- 禁用透明吸顶分组头，避免滚动或布局时组标题与下方卡片叠字、裁切。 -->
+                                <ItemsStackPanel AreStickyGroupHeadersEnabled="False" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
                         <ListView.GroupStyle>
                             <GroupStyle HidesIfEmpty="True">
                                 <GroupStyle.HeaderContainerStyle>
+                                    <!-- 显式覆写 ListViewHeaderItem 模板：移除 WinUI 3 默认模板底部的 1px 灰线，
+                                         避免与下方圆角卡片上边线形成双重线。 -->
                                     <Style TargetType="ListViewHeaderItem">
                                         <Setter Property="MinHeight" Value="0" />
                                         <Setter Property="Padding" Value="0" />
-                                        <Setter Property="Margin" Value="0,0,10,1" />
+                                        <Setter Property="Margin" Value="0,0,10,0" />
+                                        <Setter Property="Background" Value="Transparent" />
                                         <Setter Property="IsTabStop" Value="False" />
                                         <Setter Property="IsHitTestVisible" Value="False" />
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListViewHeaderItem">
+                                                    <ContentPresenter x:Name="ContentPresenter"
+                                                        Content="{TemplateBinding Content}"
+                                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                        ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                        Padding="{TemplateBinding Padding}" />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
                                     </Style>
                                 </GroupStyle.HeaderContainerStyle>
                                 <GroupStyle.HeaderTemplate>
                                     <DataTemplate x:DataType="local:LauncherRepositoryPickerGroup">
-                                        <StackPanel Spacing="0">
-                                            <Border Height="1" Margin="4,6,4,6"
+                                        <StackPanel Spacing="0"
+                                                    AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneTime}">
+                                            <!-- 仅在第二组顶部保留一条克制分割线，上下留足 12px 呼吸感。 -->
+                                            <Border Height="1" Margin="2,8,2,10"
                                                     Background="{StaticResource PanelDividerBrush}"
                                                     Visibility="{x:Bind TopDividerVisibility, Mode=OneTime}" />
-                                            <TextBlock Text="{x:Bind Title, Mode=OneTime}"
-                                                       Foreground="{x:Bind TitleBrush, Mode=OneTime}"
-                                                       FontSize="10.5" FontWeight="SemiBold"
-                                                       Margin="6,2,0,4" />
+                                            <Grid Padding="6,2,6,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Border Width="6" Height="6" CornerRadius="3"
+                                                            VerticalAlignment="Center"
+                                                            Background="{x:Bind DotBrush, Mode=OneTime}"
+                                                            Visibility="{x:Bind DotVisibility, Mode=OneTime}" />
+                                                    <TextBlock Text="{x:Bind Title, Mode=OneTime}"
+                                                               Foreground="{x:Bind TitleBrush, Mode=OneTime}"
+                                                               FontSize="11" FontWeight="SemiBold"
+                                                               VerticalAlignment="Center"
+                                                               MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{x:Bind CountText, Mode=OneTime}"
+                                                           Foreground="{x:Bind CountBrush, Mode=OneTime}"
+                                                           FontSize="11"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,0,0" />
+                                            </Grid>
                                         </StackPanel>
                                     </DataTemplate>
                                 </GroupStyle.HeaderTemplate>

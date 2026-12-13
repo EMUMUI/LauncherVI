@@ -731,18 +731,25 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private List<LauncherRepositoryPickerGroup> BuildRepositoryGroups(IReadOnlyList<LauncherRepositoryPickerItem> items)
     {
+        int installedCount = items.Count(item => item.Installed);
+        int availableCount = items.Count - installedCount;
         var installed = new LauncherRepositoryPickerGroup
         {
-            Title = string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryGroupInstalled"),
-                items.Count(item => item.Installed)),
+            Title = GroupTitleOf(_text.Get("repositoryGroupInstalled")),
+            CountText = installedCount.ToString(CultureInfo.CurrentCulture),
             TitleBrush = _installedBrush,
+            CountBrush = _mutedBrush,
+            DotBrush = _installedBrush,
+            DotVisibility = Visibility.Visible,
             TopDividerVisibility = Visibility.Collapsed,
         };
         var available = new LauncherRepositoryPickerGroup
         {
-            Title = string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryGroupAvailable"),
-                items.Count(item => !item.Installed)),
+            Title = GroupTitleOf(_text.Get("repositoryGroupAvailable")),
+            CountText = availableCount.ToString(CultureInfo.CurrentCulture),
             TitleBrush = _mutedBrush,
+            CountBrush = _mutedBrush,
+            DotVisibility = Visibility.Collapsed,
             TopDividerVisibility = Visibility.Visible,
         };
         foreach (var item in items)
@@ -763,7 +770,10 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 available = new LauncherRepositoryPickerGroup
                 {
                     Title = available.Title,
+                    CountText = available.CountText,
                     TitleBrush = available.TitleBrush,
+                    CountBrush = available.CountBrush,
+                    DotVisibility = Visibility.Collapsed,
                     TopDividerVisibility = Visibility.Collapsed,
                 };
                 available.AddRange(items);
@@ -771,6 +781,13 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             groups.Add(available);
         }
         return groups;
+    }
+
+    private static string GroupTitleOf(string template)
+    {
+        int placeholder = template.IndexOf("{0}", StringComparison.Ordinal);
+        string label = placeholder >= 0 ? template[..placeholder] : template;
+        return label.Trim().TrimEnd('·', '•', ':', '：', '-', '—', '(', '（').Trim();
     }
 
     private static bool ItemsEquivalent(IReadOnlyList<LauncherRepositoryPickerItem> left,
@@ -2355,8 +2372,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private void LoadSavedBrands()
     {
         _brands.Clear();
-        foreach (string brand in LauncherRepositoryFilterStore.SelectedBrands)
-            _brands.Add(brand);
+        try
+        {
+            foreach (string brand in LauncherRepositoryFilterStore.SelectedBrands)
+                _brands.Add(brand);
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("repository", $"读取仓库品牌筛选失败：{error.GetType().Name} — {error.Message}");
+        }
     }
 
     private void BrandCombo_SelectionChanged(object sender, SelectionChangedEventArgs args)

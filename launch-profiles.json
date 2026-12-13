@@ -1336,10 +1336,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无边框全屏 (默认)",
+                        "zh-Hant": "無邊框全螢幕 (預設)",
+                        "en": "Borderless (Default)",
+                        "ja": "ボーダーレス (デフォルト)"
                       }
                     },
                     {
@@ -1389,10 +1389,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -1442,10 +1442,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无上限 (默认)",
+                        "zh-Hant": "無上限 (預設)",
+                        "en": "Uncapped (Default)",
+                        "ja": "上限なし (デフォルト)"
                       }
                     },
                     {
@@ -1659,10 +1659,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "15 (默认)",
+                        "zh-Hant": "15 (預設)",
+                        "en": "15 (Default)",
+                        "ja": "15 (デフォルト)"
                       }
                     },
                     {
@@ -1990,10 +1990,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "完整质量 (默认)",
+                        "zh-Hant": "完整品質 (預設)",
+                        "en": "Full (Default)",
+                        "ja": "フル (デフォルト)"
                       }
                     },
                     {
@@ -2186,10 +2186,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -2248,10 +2248,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -2382,10 +2382,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -2516,10 +2516,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -2650,10 +2650,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -2703,10 +2703,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -2756,10 +2756,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -2809,10 +2809,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -2862,10 +2862,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -2915,10 +2915,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -2968,10 +2968,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -3021,10 +3021,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "16 (默认)",
+                        "zh-Hant": "16 (預設)",
+                        "en": "16 (Default)",
+                        "ja": "16 (デフォルト)"
                       }
                     },
                     {
@@ -3110,10 +3110,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -3964,10 +3964,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "RCAS 锐化 (默认)",
+                        "zh-Hant": "RCAS 銳化 (預設)",
+                        "en": "AMD RCAS (Default)",
+                        "ja": "AMD RCAS (デフォルト)"
                       }
                     },
                     {
@@ -4078,10 +4078,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default (K)",
-                        "ja": "デフォルト"
+                        "zh-CN": "预设 K (默认)",
+                        "zh-Hant": "預設 K (預設)",
+                        "en": "Preset K (Default)",
+                        "ja": "プリセット K (デフォルト)"
                       }
                     },
                     {
@@ -4297,10 +4297,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -8679,10 +8679,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "高 (默认)",
+                        "zh-Hant": "高 (預設)",
+                        "en": "High (Default)",
+                        "ja": "高 (デフォルト)"
                       }
                     },
                     {
@@ -12534,10 +12534,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "跟随桌面 (默认)",
+                        "zh-Hant": "跟隨桌面 (預設)",
+                        "en": "Desktop (Default)",
+                        "ja": "デスクトップ (デフォルト)"
                       }
                     },
                     {
@@ -13231,10 +13231,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无上限 (默认)",
+                        "zh-Hant": "無上限 (預設)",
+                        "en": "Uncapped (Default)",
+                        "ja": "上限なし (デフォルト)"
                       }
                     },
                     {
@@ -13578,10 +13578,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -13861,10 +13861,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -13914,10 +13914,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "预设 F (默认)",
+                        "zh-Hant": "預設 F (預設)",
+                        "en": "Preset F (Default)",
+                        "ja": "プリセット F (デフォルト)"
                       }
                     },
                     {
@@ -14321,10 +14321,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "原版 (默认)",
+                        "zh-Hant": "原版 (預設)",
+                        "en": "Stock (Default)",
+                        "ja": "標準 (デフォルト)"
                       }
                     },
                     {
@@ -14383,10 +14383,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "原版 (默认)",
+                        "zh-Hant": "原版 (預設)",
+                        "en": "Stock (Default)",
+                        "ja": "標準 (デフォルト)"
                       }
                     },
                     {
@@ -14453,10 +14453,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -14559,10 +14559,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "自动峰值 (默认)",
+                        "zh-Hant": "自動峰值 (預設)",
+                        "en": "Auto Peak (Default)",
+                        "ja": "自動ピーク (デフォルト)"
                       }
                     },
                     {
@@ -14978,10 +14978,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "高 (默认)",
+                        "zh-Hant": "高 (預設)",
+                        "en": "High (Default)",
+                        "ja": "高 (デフォルト)"
                       }
                     },
                     {
@@ -15040,10 +15040,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "完整质量 (默认)",
+                        "zh-Hant": "完整品質 (預設)",
+                        "en": "Full (Default)",
+                        "ja": "フル (デフォルト)"
                       }
                     },
                     {
@@ -15102,10 +15102,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -15146,10 +15146,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -15199,10 +15199,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -15252,10 +15252,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -15305,10 +15305,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -15358,10 +15358,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -15411,10 +15411,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -15545,10 +15545,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -15679,10 +15679,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -15947,10 +15947,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -16009,10 +16009,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -16062,10 +16062,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "16 (默认)",
+                        "zh-Hant": "16 (預設)",
+                        "en": "16 (Default)",
+                        "ja": "16 (デフォルト)"
                       }
                     },
                     {
@@ -16151,10 +16151,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -16240,10 +16240,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "15 (默认)",
+                        "zh-Hant": "15 (預設)",
+                        "en": "15 (Default)",
+                        "ja": "15 (デフォルト)"
                       }
                     },
                     {
@@ -27339,10 +27339,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "跟随桌面 (默认)",
+                        "zh-Hant": "跟隨桌面 (預設)",
+                        "en": "Desktop (Default)",
+                        "ja": "デスクトップ (デフォルト)"
                       }
                     },
                     {
@@ -27419,10 +27419,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无边框全屏 (默认)",
+                        "zh-Hant": "無邊框全螢幕 (預設)",
+                        "en": "Borderless (Default)",
+                        "ja": "ボーダーレス (デフォルト)"
                       }
                     },
                     {
@@ -27472,10 +27472,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无上限 (默认)",
+                        "zh-Hant": "無上限 (預設)",
+                        "en": "Uncapped (Default)",
+                        "ja": "上限なし (デフォルト)"
                       }
                     },
                     {
@@ -27801,10 +27801,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "RCAS 锐化 (默认)",
+                        "zh-Hant": "RCAS 銳化 (預設)",
+                        "en": "AMD RCAS (Default)",
+                        "ja": "AMD RCAS (デフォルト)"
                       }
                     },
                     {
@@ -27907,10 +27907,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -28093,10 +28093,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "完整质量 (默认)",
+                        "zh-Hant": "完整品質 (預設)",
+                        "en": "Full (Default)",
+                        "ja": "フル (デフォルト)"
                       }
                     },
                     {
@@ -28155,10 +28155,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28208,10 +28208,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -28261,10 +28261,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28314,10 +28314,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28367,10 +28367,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28420,10 +28420,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28607,10 +28607,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -28669,10 +28669,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -28722,10 +28722,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "16 (默认)",
+                        "zh-Hant": "16 (預設)",
+                        "en": "16 (Default)",
+                        "ja": "16 (デフォルト)"
                       }
                     },
                     {
@@ -28811,10 +28811,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -28900,10 +28900,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "15 (默认)",
+                        "zh-Hant": "15 (預設)",
+                        "en": "15 (Default)",
+                        "ja": "15 (デフォルト)"
                       }
                     },
                     {
@@ -33526,10 +33526,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "高 (默认)",
+                        "zh-Hant": "高 (預設)",
+                        "en": "High (Default)",
+                        "ja": "高 (デフォルト)"
                       }
                     },
                     {
@@ -37253,10 +37253,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "跟随桌面 (默认)",
+                        "zh-Hant": "跟隨桌面 (預設)",
+                        "en": "Desktop (Default)",
+                        "ja": "デスクトップ (デフォルト)"
                       }
                     },
                     {
@@ -37593,10 +37593,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "无上限 (默认)",
+                        "zh-Hant": "無上限 (預設)",
+                        "en": "Uncapped (Default)",
+                        "ja": "上限なし (デフォルト)"
                       }
                     },
                     {
@@ -37708,10 +37708,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "100% (默认)",
+                        "zh-Hant": "100% (預設)",
+                        "en": "100% (Default)",
+                        "ja": "100% (デフォルト)"
                       }
                     },
                     {
@@ -37788,10 +37788,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "0.0 (默认)",
+                        "zh-Hant": "0.0 (預設)",
+                        "en": "0.0 (Default)",
+                        "ja": "0.0 (デフォルト)"
                       }
                     },
                     {
@@ -37940,10 +37940,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -38109,10 +38109,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "自动峰值 (默认)",
+                        "zh-Hant": "自動峰值 (預設)",
+                        "en": "Auto Peak (Default)",
+                        "ja": "自動ピーク (デフォルト)"
                       }
                     },
                     {
@@ -38207,10 +38207,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "完整质量 (默认)",
+                        "zh-Hant": "完整品質 (預設)",
+                        "en": "Full (Default)",
+                        "ja": "フル (デフォルト)"
                       }
                     },
                     {
@@ -38269,10 +38269,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -38322,10 +38322,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -38375,10 +38375,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -38428,10 +38428,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -38481,10 +38481,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -38534,10 +38534,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -38721,10 +38721,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -38783,10 +38783,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "开启 (默认)",
+                        "zh-Hant": "開啟 (預設)",
+                        "en": "On (Default)",
+                        "ja": "オン (デフォルト)"
                       }
                     },
                     {
@@ -38836,10 +38836,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "16 (默认)",
+                        "zh-Hant": "16 (預設)",
+                        "en": "16 (Default)",
+                        "ja": "16 (デフォルト)"
                       }
                     },
                     {
@@ -38925,10 +38925,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "1 (默认)",
+                        "zh-Hant": "1 (預設)",
+                        "en": "1 (Default)",
+                        "ja": "1 (デフォルト)"
                       }
                     },
                     {
@@ -39014,10 +39014,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "15 (默认)",
+                        "zh-Hant": "15 (預設)",
+                        "en": "15 (Default)",
+                        "ja": "15 (デフォルト)"
                       }
                     },
                     {
@@ -39729,10 +39729,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "关闭 (默认)",
+                        "zh-Hant": "關閉 (預設)",
+                        "en": "Off (Default)",
+                        "ja": "オフ (デフォルト)"
                       }
                     },
                     {
@@ -44701,10 +44701,10 @@
                     {
                       "value": "default",
                       "label": {
-                        "zh-CN": "默认（游戏内）",
-                        "zh-Hant": "預設（游戲內）",
-                        "en": "Default",
-                        "ja": "デフォルト"
+                        "zh-CN": "高 (默认)",
+                        "zh-Hant": "高 (預設)",
+                        "en": "High (Default)",
+                        "ja": "高 (デフォルト)"
                       }
                     },
                     {

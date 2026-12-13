@@ -32,8 +32,15 @@ public sealed partial class MainWindow
             _accountPreferencesFetchedAt = DateTimeOffset.UtcNow;
             ApplyAccountPreferences(result, pushToPane: true);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or LauncherAuthorizationUnavailableException)
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException
+                                          or InvalidDataException or LauncherAuthorizationUnavailableException
+                                          or OperationCanceledException or TimeoutException)
         {
+            if (!_closed) PreferencesPane.SetAccountPreferences(null, _text.Get("accountPreferenceUnavailable"));
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("account", $"加载账号弹幕偏好失败：{error.GetType().Name} — {error.Message}");
             if (!_closed) PreferencesPane.SetAccountPreferences(null, _text.Get("accountPreferenceUnavailable"));
         }
     }
@@ -66,8 +73,15 @@ public sealed partial class MainWindow
                 ApplyAccountPreferences(result, pushToPane: true, _text.Get("accountPreferenceSaved"));
             }
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or LauncherAuthorizationUnavailableException)
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException
+                                          or InvalidDataException or LauncherAuthorizationUnavailableException
+                                          or OperationCanceledException or TimeoutException)
         {
+            if (!_closed) PreferencesPane.SetAccountPreferencesSaving(false, _text.Get("accountPreferenceSaveFailed"));
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("account", $"保存账号弹幕偏好失败：{error.GetType().Name} — {error.Message}");
             if (!_closed) PreferencesPane.SetAccountPreferencesSaving(false, _text.Get("accountPreferenceSaveFailed"));
         }
     }

@@ -18,6 +18,9 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _launchCancellation;
     /// <summary>最近一次从目录接口读到的仓库目录，启动/预编译从这里取 version.json 契约。</summary>
     private RepositoryCatalog? _repositoryCatalog;
+
+    /// <summary>始终优先读取进程级共享目录：仓库页刷新目录后启动链路立刻生效，不再被旧字段遮蔽。</summary>
+    private RepositoryCatalog? ActiveRepositoryCatalog => LauncherRuntime.RepositoryCatalog ?? _repositoryCatalog;
     private bool _launchInFlight;
     /// <summary>启动流程代次：60 秒强制复位时自增，让过期流程的收尾不再动共享状态。</summary>
     private int _launchFlowGeneration;
@@ -448,7 +451,7 @@ public sealed partial class MainWindow
     /// </summary>
     private bool? ContractNeedsGamePath(string repo, string version, LauncherAdapter? adapter)
     {
-        if (version.Length > 0 && _repositoryCatalog?.Find(repo) is { } project)
+        if (version.Length > 0 && ActiveRepositoryCatalog?.Find(repo) is { } project)
         {
             RepositoryVersion? contract = project.Versions.FirstOrDefault(item =>
                 string.Equals(item.Name, version, StringComparison.OrdinalIgnoreCase));
@@ -724,8 +727,8 @@ public sealed partial class MainWindow
     private string ComposeLaunchStatus()
     {
         EnsureLaunchDiagnostics();
-        // 别的面板可能已经把仓库目录拉回来了：拿到就用，状态行才不会在"查不到契约"上含糊。
-        _repositoryCatalog ??= LauncherRuntime.RepositoryCatalog;
+        // 别的面板可能已经刷新过仓库目录：同步过来，状态行与后续启动始终对齐最新契约。
+        _repositoryCatalog = ActiveRepositoryCatalog;
 
         // 这两句与选没选仓库无关：低完整性 / 日志写不进去的时候，用户连仓库那一栏都可能是空的，
         // 而偏偏这两种情况才是"点了就是不动"的真正原因。
@@ -928,8 +931,8 @@ public sealed partial class MainWindow
         bool openFullProfileSettingsAfterExit = false;
         try
         {
-            // 契约来自目录接口：已安装的端口不会再走安装分支，这里单独补齐一次。
-            await EnsureRepositoryCatalogAsync(token).ConfigureAwait(true);
+            // 每次启动前轻量对比云端契约（If-None-Match + 短超时）：有变更立刻更新，404/断网优雅沿用本地。
+            await EnsureRepositoryCatalogAsync(job, token).ConfigureAwait(true);
             LogLaunchDiagnostics(job, repo);
 
             // 启动前预检游戏路径（issue #39 / #43）：只查这份契约真的用到的路径。
@@ -946,12 +949,24 @@ public sealed partial class MainWindow
             bool needsInstall = installedBefore is null
                 || (wantedVersion.Length > 0
                     && !string.Equals(installedBefore.Version, wantedVersion, StringComparison.OrdinalIgnoreCase));
+            RepositoryVersion? beforeContract = installedBefore is not null
+                ? VersionFor(repo, installedBefore.Version)
+                : null;
+            if (installedBefore is not null
+                && beforeContract is { ShaderCache: { Supported: true, Precompile: not null } }
+                && settings.IsPrecompileUnsupported(repo, installedBefore.Version))
+            {
+                settings.Precompile.Unsupported.Remove(repo);
+                LauncherRuntime.Save();
+            }
+            bool contractDisablesPrecompile = beforeContract is { ShaderCache.Supported: false };
             bool shadersTranslated = installedBefore is not null && ShadersReady(repo, installedBefore.Version);
             // 翻译过一次不再翻译，但管线预热是另一件事：它得等端口攒出"已知管线"，所以有补跑窗口。
             bool pipelinesPending = false;
-            if (settings.Precompile.OnLaunch && shadersTranslated && installedBefore is { } ready)
+            if (settings.Precompile.OnLaunch && !contractDisablesPrecompile && shadersTranslated && installedBefore is { } ready)
                 pipelinesPending = PipelineWarmupPending(job, settings, repo, ready.Version);
             bool needsCompile = settings.Precompile.OnLaunch
+                && !contractDisablesPrecompile
                 && (installedBefore is null || !shadersTranslated || pipelinesPending);
 
             var installed = await EnsureInstalledAsync(job, adapter, repo, token).ConfigureAwait(true);
@@ -972,9 +987,20 @@ public sealed partial class MainWindow
                 return;
             }
 
-            // extras 若刚合并了新的社区管线种子（drawn-pipelines.txt），索引指纹会变：复查一次是否需要补热。
-            if (settings.Precompile.OnLaunch && !needsCompile && shadersTranslated)
+            RepositoryVersion? installedContract = VersionFor(repo, installed.Version);
+            if (installedContract is { ShaderCache.Supported: false })
             {
+                needsCompile = false;
+                if (!settings.IsPrecompileUnsupported(repo, installed.Version))
+                {
+                    settings.MarkPrecompileUnsupported(repo, installed.Version);
+                    LauncherRuntime.Save();
+                    job.Log("云端契约声明该版本无需离线预编译，已跳过并直接启动游戏");
+                }
+            }
+            else if (settings.Precompile.OnLaunch && !needsCompile && shadersTranslated)
+            {
+                // extras 若刚合并了新的社区管线种子（drawn-pipelines.txt），索引指纹会变：复查一次是否需要补热。
                 pipelinesPending = PipelineWarmupPending(job, settings, repo, installed.Version);
                 needsCompile = pipelinesPending;
             }
@@ -1003,7 +1029,7 @@ public sealed partial class MainWindow
             // 若该移植仓库拥有专属 JSON 配置档且从未弹出过首次引导，在真正启动前弹出快速配置框；
             // 更新端口版本不清空已提示记录，仅卸载后重新部署才会再次引导；未匹配配置档的仓库永不弹窗。
             RepositoryVersion? contractVersion = VersionFor(repo, installed.Version);
-            RepositoryRecord? repoRecord = _repositoryCatalog?.Find(repo);
+            RepositoryRecord? repoRecord = ActiveRepositoryCatalog?.Find(repo);
             PortLaunchProfile? portProfile = LauncherPortProfiles.ResolveForRepo(
                 repo, contractVersion, repoRecord, installed.PortDir);
 
@@ -1700,29 +1726,33 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>找出版本契约：仓库 + 版本名都匹配才算数。</summary>
-    /// <summary>确保已读到仓库目录：启动/预编译都要从这里取 version.json 契约。</summary>
-    private async Task EnsureRepositoryCatalogAsync(CancellationToken token)
+    /// <summary>每次启动前轻量对比云端仓库目录：有变更就刷新本地契约，304 零开销复用，404/断网沿用本地。</summary>
+    private async Task EnsureRepositoryCatalogAsync(LauncherJob job, CancellationToken token)
     {
-        _repositoryCatalog ??= LauncherRuntime.RepositoryCatalog;
-        if (_repositoryCatalog is not null)
-            return;
-        try
+        RepositoryCatalog? current = ActiveRepositoryCatalog;
+        _repositoryCatalog = current;
+
+        var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
+        CatalogRefreshResult result = await downloader
+            .RefreshCatalogIfChangedAsync(current, token, RepositoryDownloader.DefaultLaunchRefreshTimeout)
+            .ConfigureAwait(true);
+
+        if (result.Catalog is not null)
         {
-            var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
-            _repositoryCatalog = await downloader.FetchCatalogAsync(token).ConfigureAwait(true);
-            LauncherRuntime.RepositoryCatalog = _repositoryCatalog;
+            _repositoryCatalog = result.Catalog;
+            LauncherRuntime.RepositoryCatalog = result.Catalog;
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
-                                          or TaskCanceledException or UnauthorizedAccessException)
-        {
-            // 读不到契约不该拦住本地启动：记录一条，后面按"没有契约"回落适配器/报错。
-            LauncherLog.Write("repository", $"启动前读取仓库目录失败：{error.Message}");
-        }
+
+        if (result.Updated && current is not null)
+            job.Log("检测到云端仓库契约更新，已同步最新配置");
+        else if (result.UsedFallback && !string.IsNullOrWhiteSpace(result.Error))
+            job.Log(result.Catalog is not null
+                ? $"云端契约对比未成功（{result.Error}），继续使用本地契约"
+                : $"云端契约读取失败（{result.Error}），且无本地契约快照", "warn");
     }
 
     private RepositoryVersion? VersionFor(string repo, string version) =>
-        _repositoryCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
+        ActiveRepositoryCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
             string.Equals(item.Name, version, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>展开契约用的路径上下文：安装目录、游戏目录、缓存、数据目录、仓库 slug 与设置参数。</summary>
