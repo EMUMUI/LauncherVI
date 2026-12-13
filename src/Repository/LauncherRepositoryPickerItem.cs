@@ -4,6 +4,14 @@ using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
+/// <summary>一级仓库列表的视觉分组（如「已部署 · 2」「更多仓库 · 9」）；组头不参与键盘焦点。</summary>
+internal sealed class LauncherRepositoryPickerGroup : List<LauncherRepositoryPickerItem>
+{
+    internal string Title { get; init; } = string.Empty;
+    internal Brush? TitleBrush { get; init; }
+    internal Visibility TopDividerVisibility { get; init; } = Visibility.Collapsed;
+}
+
 /// <summary>
 /// 仓库面板的一行数据（仓库页 = 一个仓库，构建日期页 = 一个版本）。
 /// 面板用 <see cref="ListView"/> 承载它，键盘导航交给平台，所以这里只负责"这一行长什么样"，
@@ -13,23 +21,160 @@ internal sealed class LauncherRepositoryPickerItem : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    // 展开状态跟随数据项，避免 ListView 复用容器时把状态带到别的行。
+    // 展开状态与选中胶囊跟随数据项，避免 ListView 复用容器时把状态带到别的行。
     private bool _summaryExpanded;
+    private bool _notesExpanded;
+    private bool _isSelected;
+    private bool _isHovered;
+
+    internal bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value)
+                return;
+            _isSelected = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedPillVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardBackground)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardBorderBrush)));
+        }
+    }
+
+    internal bool IsHovered
+    {
+        get => _isHovered;
+        set
+        {
+            if (_isHovered == value)
+                return;
+            _isHovered = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardBackground)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardBorderBrush)));
+        }
+    }
+
+    internal Brush? NormalCardBrush { get; init; }
+    internal Brush? HoverCardBrush { get; init; }
+    internal Brush? SelectedCardBrush { get; init; }
+    internal Brush? NormalCardBorderBrush { get; init; }
+    internal Brush? SelectedCardBorderBrush { get; init; }
+
+    internal Brush? CardBackground => _isSelected
+        ? SelectedCardBrush ?? NormalCardBrush
+        : _isHovered
+            ? HoverCardBrush ?? NormalCardBrush
+            : NormalCardBrush;
+    internal Brush? CardBorderBrush => _isSelected || _isHovered
+        ? SelectedCardBorderBrush ?? NormalCardBorderBrush
+        : NormalCardBorderBrush;
+
+    internal Visibility SelectedPillVisibility => _isSelected ? Visibility.Visible : Visibility.Collapsed;
+    internal CornerRadius PillCornerRadius =>
+        ChipCornerRadius.TopLeft > 0 ? new CornerRadius(1.5) : new CornerRadius(0);
+
+    internal bool IsVersionItem { get; init; }
+    internal bool Retired { get; init; }
+
+    /// <summary>展开 / 收起时的轻量回调（由面板用来同步音效、记忆展开态并平滑调整浮窗高度）。</summary>
+    internal Action<LauncherRepositoryPickerItem, bool>? OnToggleChanged { get; init; }
+
     internal string ExpandText { get; init; } = string.Empty;
     internal string CollapseText { get; init; } = string.Empty;
+    internal string NotesExpandText { get; init; } = string.Empty;
+    internal string NotesCollapseText { get; init; } = string.Empty;
+    internal IReadOnlyList<string> Notes { get; init; } = [];
+    internal string NotesText { get; init; } = string.Empty;
+
+    /// <summary>一级页紧跟在仓库名后的已装版本号（含前置间隔，如 <c>  v0.6.3 中文版</c>）；未装为空。</summary>
+    internal string InlineVersionText { get; init; } = string.Empty;
+
+    /// <summary>一级/二级页已下架版本的轻量文字提示（如 <c>  · 已下架</c>），使用非绿色暖琥珀色。</summary>
+    internal string InlineRetiredText { get; init; } = string.Empty;
+
+    /// <summary>版本号与已下架标记的语义画刷（在线绿 / 已下架暖琥珀）。</summary>
+    internal Brush? VersionTagBrush { get; init; }
+    internal Brush? RetiredBrush { get; init; }
+
+    /// <summary>一级页底部元信息行显示的已装版本号（兼容旧字段检查）。</summary>
+    internal string InstalledVersionLabel { get; init; } = string.Empty;
+
+    /// <summary>二级页已下架版本的轻量文字提示（例如 <c>· 已下架</c>）。</summary>
+    internal string RetiredTagText { get; init; } = string.Empty;
+
+    internal bool SummaryExpanded => _summaryExpanded;
+    internal bool NotesExpanded => _notesExpanded;
+    internal double SummaryChevronAngle => _summaryExpanded ? 180 : 0;
+    internal double NotesChevronAngle => _notesExpanded ? 180 : 0;
+
+    internal int TitleLines => !IsVersionItem && _summaryExpanded ? 0 : 1;
+    internal TextTrimming TitleTrim => !IsVersionItem && _summaryExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
     internal int SummaryLines => _summaryExpanded ? 0 : 1;
     internal TextTrimming SummaryTrim => _summaryExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
-    internal Visibility SummaryToggleVisibility => string.IsNullOrWhiteSpace(Summary) ? Visibility.Collapsed : Visibility.Visible;
+
+    internal Visibility RepoRowVisibility => IsVersionItem ? Visibility.Collapsed : Visibility.Visible;
+    internal Visibility VersionRowVisibility => IsVersionItem ? Visibility.Visible : Visibility.Collapsed;
+    internal Visibility InlineVersionVisibility =>
+        !IsVersionItem && InlineVersionText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    internal Visibility RetiredVisibility =>
+        IsVersionItem && InlineRetiredText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    internal Visibility SummaryRowVisibility =>
+        !IsVersionItem && !string.IsNullOrWhiteSpace(Summary) ? Visibility.Visible : Visibility.Collapsed;
+    internal Visibility SummaryToggleVisibility =>
+        !IsVersionItem && !string.IsNullOrWhiteSpace(Summary) ? Visibility.Visible : Visibility.Collapsed;
     internal string SummaryToggleText => _summaryExpanded ? CollapseText : ExpandText;
+    internal string SummaryToggleGlyph => _summaryExpanded ? "\uE70E" : "\uE70D";
     internal string SummaryToggleName => $"{SummaryToggleText} · {Title}";
 
-    internal void ToggleSummary()
+    internal Visibility RepoMetaRowVisibility =>
+        !IsVersionItem && (Brands.Length > 0 || !string.IsNullOrWhiteSpace(Summary))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    internal Visibility NotesToggleVisibility =>
+        IsVersionItem && Notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    internal Visibility NotesExpandedVisibility =>
+        IsVersionItem && _notesExpanded && Notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    internal string NotesToggleText => _notesExpanded ? NotesCollapseText : NotesExpandText;
+    internal string NotesToggleGlyph => _notesExpanded ? "\uE70E" : "\uE70D";
+    internal string NotesToggleName => $"{NotesToggleText} · {Title}";
+
+    internal void SetSummaryExpandedSilent(bool expanded) => _summaryExpanded = expanded;
+    internal void SetNotesExpandedSilent(bool expanded) => _notesExpanded = expanded;
+
+    internal void ToggleSummary() => ToggleSummary(deferCollapseLines: false);
+
+    internal void ToggleSummary(bool deferCollapseLines)
     {
         _summaryExpanded = !_summaryExpanded;
+        if (_summaryExpanded || !deferCollapseLines)
+            CommitSummaryLines();
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryToggleText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryToggleGlyph)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryToggleName)));
+        OnToggleChanged?.Invoke(this, _summaryExpanded);
+    }
+
+    /// <summary>简介收起动画结束后再落回单行截断，避免动画第 0 帧文字直接跳成省略号。</summary>
+    internal void CommitSummaryLines()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitleLines)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitleTrim)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryLines)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryTrim)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryToggleText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryToggleName)));
+    }
+
+    internal void ToggleNotes()
+    {
+        if (Notes.Count == 0)
+            return;
+        _notesExpanded = !_notesExpanded;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NotesExpandedVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NotesToggleText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NotesToggleGlyph)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NotesToggleName)));
+        OnToggleChanged?.Invoke(this, _notesExpanded);
     }
 
     /// <summary>仓库页是 <c>owner/name</c>，构建日期页是 <c>owner/name|版本</c>。</summary>
@@ -43,9 +188,16 @@ internal sealed class LauncherRepositoryPickerItem : INotifyPropertyChanged
     internal Brush? StatusBrush { get; init; }
     internal Brush? StatusBackground { get; init; }
 
+    /// <summary>二级页右侧纯状态图标（无遮罩）：已部署=磁盘(绿/暖琥珀)，可部署=云端(淡灰)，不可用=禁用。</summary>
+    internal string StatusGlyph { get; init; } = "\uE753";
+    internal Brush? StatusIconBrush { get; init; }
+    internal double StatusIconOpacity { get; init; } = 1.0;
+
     /// <summary>行内圆角：跟随启动器的圆角 / 直角设置。</summary>
     internal CornerRadius ChipCornerRadius { get; init; }
     internal CornerRadius IconCornerRadius { get; init; }
+    internal CornerRadius CardCornerRadius { get; init; }
+    internal CornerRadius DotCornerRadius { get; init; }
     internal string Brands { get; init; } = string.Empty;
     internal ImageSource? Icon { get; init; }
     internal string IconPath { get; init; } = string.Empty;
@@ -69,6 +221,8 @@ internal sealed class LauncherRepositoryPickerItem : INotifyPropertyChanged
     internal Visibility BrandsVisibility => Brands.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     internal Visibility NewBadgeVisibility =>
         IsNew && NewBadgeText.Length > 0 && NewBadgeBrush is not null ? Visibility.Visible : Visibility.Collapsed;
+    internal Visibility NewDotVisibility =>
+        !IsVersionItem && IsNew && NewBadgeBrush is not null ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>读屏念这一行时用的完整描述：标题、仓库、状态、显卡标签，有新更新时补一句。</summary>
     internal string AutomationName => BuildAutomationName();
