@@ -28,6 +28,54 @@ internal sealed record RepositoryRemovalProgress(
     string CurrentFolder,
     bool Indeterminate);
 
+/// <summary>一次卸载操作的影响范围：整仓卸载、仅删非当前版本、或删当前版本并自动回退到剩余最新已装版本。</summary>
+internal enum RepositoryRemovalScope
+{
+    FullRepository,
+    SingleVersionKeepCurrent,
+    SingleVersionPromoteFallback,
+}
+
+/// <summary>纯数据的已装版本快照，用于无 UI 依赖的卸载规划、目录冲突保护与回退版本选择。</summary>
+internal sealed record InstalledVersionSnapshot(
+    string Version,
+    string DisplayLabel,
+    string BuiltAt,
+    string InstalledAt,
+    IReadOnlyList<string> BuildIds,
+    IReadOnlyList<string> Directories,
+    IReadOnlyList<string> ShaderDirectories,
+    bool IsCurrent,
+    bool FolderExists);
+
+/// <summary>
+/// 面向单版本 / 整仓卸载的完整规划：
+/// <see cref="DiskPlan"/> 是实际要删除的安全目录；
+/// <see cref="ProtectedSharedFolders"/> 记录因仍被其它保留版本使用而被保护跳过的目录；
+/// <see cref="PromotedVersion"/> 在卸载当前版本且同仓仍有其它版本时指明新的当前版本。
+/// </summary>
+internal sealed record VersionRemovalPlan(
+    string Repo,
+    string? TargetVersion,
+    RepositoryRemovalScope Scope,
+    RepositoryRemovalPlan DiskPlan,
+    IReadOnlyList<string> PlannedInstallFolders,
+    IReadOnlyList<string> PlannedShaderFolders,
+    IReadOnlyList<string> ProtectedSharedFolders,
+    InstalledVersionSnapshot? PromotedVersion,
+    bool RemovesShaderCache);
+
+/// <summary>磁盘清理完成后提交登记变更的结果摘要。</summary>
+internal sealed record RepositoryRegistryOutcome(
+    RepositoryRemovalScope Scope,
+    string? PromotedVersion,
+    InstalledBuild? PromotedBuild,
+    bool ClearedRepository,
+    bool ForgotShaderCompiled,
+    bool ClearedLaunchProfile,
+    bool UpdatedSelectedVersion,
+    string NextSelectedVersion);
+
 /// <summary>
 /// 卸载一个本地仓库时的"删什么"判定与执行。
 /// <para>
@@ -65,6 +113,416 @@ internal static class LauncherRepositoryRemoval
         // 深的先删：同一次卸载里既可能给出版本目录，也可能给出仓库根目录。
         folders.Sort((left, right) => right.Length.CompareTo(left.Length));
         return new RepositoryRemovalPlan(repo, folders, refused);
+    }
+
+    /// <summary>
+    /// 规划单版本卸载或整仓卸载：
+    /// <list type="bullet">
+    /// <item>当 <paramref name="targetVersion"/> 为空，或移除后不再剩余任何已装版本时，走 <see cref="RepositoryRemovalScope.FullRepository"/>；</item>
+    /// <item>卸载非当前版本时，仅删除该版本独占目录，保护仍被其它保留版本使用的目录，共享着色器缓存绝不触碰；</item>
+    /// <item>卸载当前版本且仍有其它已装版本时，自动选出剩余最新已装版本作为回退目标（优先磁盘上实际存在的版本）。</item>
+    /// </list>
+    /// </summary>
+    internal static VersionRemovalPlan PlanVersionRemoval(
+        string repo,
+        IReadOnlyList<InstalledVersionSnapshot> allVersions,
+        string? targetVersion,
+        IEnumerable<string> repoExtraInstallDirs,
+        IEnumerable<string> repoLevelShaderDirs,
+        bool perVersionShaderIsolation,
+        bool deleteFiles,
+        bool deleteShaders,
+        string dataDir,
+        string gameDir)
+    {
+        bool explicitFullRepo = string.IsNullOrWhiteSpace(targetVersion);
+        InstalledVersionSnapshot? target = explicitFullRepo
+            ? null
+            : allVersions.FirstOrDefault(v => Same(v.Version, targetVersion!));
+        var remaining = explicitFullRepo
+            ? new List<InstalledVersionSnapshot>()
+            : allVersions.Where(v => !Same(v.Version, targetVersion!)).ToList();
+
+        bool effectiveDeleteShaders = deleteFiles && deleteShaders;
+        var protectedShared = new List<string>();
+        var extraRefused = new List<RefusedFolder>();
+
+        if (explicitFullRepo || remaining.Count == 0)
+        {
+            var installCandidates = allVersions
+                .SelectMany(v => v.Directories)
+                .Concat(repoExtraInstallDirs);
+            var shaderCandidates = allVersions
+                .SelectMany(v => v.ShaderDirectories)
+                .Concat(repoLevelShaderDirs);
+
+            var installPreview = Plan(repo, installCandidates, [], deleteFiles: true, deleteShaders: false, dataDir, gameDir);
+            var shaderPreview = Plan(repo, [], shaderCandidates, deleteFiles: false, deleteShaders: true, dataDir, gameDir);
+            var diskPlan = Plan(repo, installCandidates, shaderCandidates, deleteFiles, effectiveDeleteShaders, dataDir, gameDir);
+
+            return new VersionRemovalPlan(
+                Repo: repo,
+                TargetVersion: explicitFullRepo ? null : targetVersion,
+                Scope: RepositoryRemovalScope.FullRepository,
+                DiskPlan: diskPlan,
+                PlannedInstallFolders: deleteFiles ? installPreview.Folders : [],
+                PlannedShaderFolders: effectiveDeleteShaders ? shaderPreview.Folders : [],
+                ProtectedSharedFolders: [],
+                PromotedVersion: null,
+                RemovesShaderCache: effectiveDeleteShaders && shaderPreview.Folders.Count > 0);
+        }
+
+        if (target is null)
+        {
+            return new VersionRemovalPlan(
+                Repo: repo,
+                TargetVersion: targetVersion,
+                Scope: RepositoryRemovalScope.SingleVersionKeepCurrent,
+                DiskPlan: new RepositoryRemovalPlan(repo, [], []),
+                PlannedInstallFolders: [],
+                PlannedShaderFolders: [],
+                ProtectedSharedFolders: [],
+                PromotedVersion: null,
+                RemovesShaderCache: false);
+        }
+
+        var scope = target.IsCurrent
+            ? RepositoryRemovalScope.SingleVersionPromoteFallback
+            : RepositoryRemovalScope.SingleVersionKeepCurrent;
+        var promoted = scope == RepositoryRemovalScope.SingleVersionPromoteFallback
+            ? SelectFallbackCurrentVersion(remaining)
+            : null;
+
+        var keptInstallDirs = NormalizeValidFolders(remaining.SelectMany(v => v.Directories));
+        var keptShaderDirs = NormalizeValidFolders(remaining.SelectMany(v => v.ShaderDirectories));
+        var keptAllDirs = keptInstallDirs.Concat(keptShaderDirs).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var safeInstallDirs = FilterProtectedFolders(target.Directories, keptInstallDirs, protectedShared, extraRefused);
+        // 仅在版本隔离（perPort）模式下清理该版本专属着色器目录；共享着色器缓存绝不随单版本删除。
+        var safeShaderDirs = perVersionShaderIsolation
+            ? FilterProtectedFolders(target.ShaderDirectories, keptAllDirs, protectedShared, extraRefused)
+            : new List<string>();
+
+        var singleInstallPreview = Plan(repo, safeInstallDirs, [], deleteFiles: true, deleteShaders: false, dataDir, gameDir);
+        var singleShaderPreview = Plan(repo, [], safeShaderDirs, deleteFiles: false, deleteShaders: true, dataDir, gameDir);
+        var rawDiskPlan = Plan(repo, safeInstallDirs, safeShaderDirs, deleteFiles, effectiveDeleteShaders, dataDir, gameDir);
+        var mergedRefused = rawDiskPlan.Refused.Concat(extraRefused).ToList();
+        var mergedDiskPlan = rawDiskPlan with { Refused = mergedRefused };
+
+        return new VersionRemovalPlan(
+            Repo: repo,
+            TargetVersion: target.Version,
+            Scope: scope,
+            DiskPlan: mergedDiskPlan,
+            PlannedInstallFolders: deleteFiles ? singleInstallPreview.Folders : [],
+            PlannedShaderFolders: effectiveDeleteShaders ? singleShaderPreview.Folders : [],
+            ProtectedSharedFolders: protectedShared,
+            PromotedVersion: promoted,
+            RemovesShaderCache: effectiveDeleteShaders && singleShaderPreview.Folders.Count > 0);
+    }
+
+    /// <summary>
+    /// 磁盘文件确认删除成功（或“仅移出列表”）之后，原子提交 <see cref="LauncherInstalledBuilds"/> 与设置侧登记变更。
+    /// 任何磁盘删除失败时调用方不得调用本方法。
+    /// </summary>
+    internal static RepositoryRegistryOutcome CommitRemoval(
+        VersionRemovalPlan plan,
+        string currentInstalledVersion,
+        string selectedRepo,
+        string selectedVersion,
+        Action<InstalledBuild> setCurrentInstalledBuild,
+        Action clearRepositoryRegistration,
+        Action forgetShaderCompiled,
+        Action<string> setSelectedVersion)
+    {
+        bool repoSelected = Same(selectedRepo, plan.Repo);
+
+        if (plan.Scope == RepositoryRemovalScope.FullRepository)
+        {
+            LauncherInstalledBuilds.ForgetRepository(plan.Repo);
+            clearRepositoryRegistration();
+            forgetShaderCompiled();
+            if (repoSelected)
+                setSelectedVersion(string.Empty);
+            return new RepositoryRegistryOutcome(
+                Scope: RepositoryRemovalScope.FullRepository,
+                PromotedVersion: null,
+                PromotedBuild: null,
+                ClearedRepository: true,
+                ForgotShaderCompiled: true,
+                ClearedLaunchProfile: true,
+                UpdatedSelectedVersion: repoSelected,
+                NextSelectedVersion: string.Empty);
+        }
+
+        if (!string.IsNullOrWhiteSpace(plan.TargetVersion))
+            LauncherInstalledBuilds.ForgetVersion(plan.Repo, plan.TargetVersion);
+
+        if (plan.Scope == RepositoryRemovalScope.SingleVersionKeepCurrent)
+        {
+            bool needSyncSelected = repoSelected
+                && !string.IsNullOrWhiteSpace(plan.TargetVersion)
+                && Same(selectedVersion, plan.TargetVersion)
+                && !string.IsNullOrWhiteSpace(currentInstalledVersion);
+            if (needSyncSelected)
+                setSelectedVersion(currentInstalledVersion);
+
+            return new RepositoryRegistryOutcome(
+                Scope: RepositoryRemovalScope.SingleVersionKeepCurrent,
+                PromotedVersion: null,
+                PromotedBuild: null,
+                ClearedRepository: false,
+                ForgotShaderCompiled: false,
+                ClearedLaunchProfile: false,
+                UpdatedSelectedVersion: needSyncSelected,
+                NextSelectedVersion: needSyncSelected ? currentInstalledVersion : selectedVersion);
+        }
+
+        // 卸载当前版本且同仓还有其它版本：从剩余记录中选取回退构建并提升为新的当前版本。
+        var promotedBuild = PickPromotedBuild(plan.Repo, plan.PromotedVersion?.Version);
+        if (promotedBuild is null)
+        {
+            // 极端竞态（所有剩余构建同时从 launcher-builds.json 消失）：安全退化为整仓清登记，避免悬挂引用。
+            LauncherInstalledBuilds.ForgetRepository(plan.Repo);
+            clearRepositoryRegistration();
+            forgetShaderCompiled();
+            if (repoSelected)
+                setSelectedVersion(string.Empty);
+            return new RepositoryRegistryOutcome(
+                Scope: RepositoryRemovalScope.FullRepository,
+                PromotedVersion: null,
+                PromotedBuild: null,
+                ClearedRepository: true,
+                ForgotShaderCompiled: true,
+                ClearedLaunchProfile: true,
+                UpdatedSelectedVersion: repoSelected,
+                NextSelectedVersion: string.Empty);
+        }
+
+        setCurrentInstalledBuild(promotedBuild);
+        forgetShaderCompiled();
+        if (repoSelected)
+            setSelectedVersion(promotedBuild.Version);
+
+        return new RepositoryRegistryOutcome(
+            Scope: RepositoryRemovalScope.SingleVersionPromoteFallback,
+            PromotedVersion: promotedBuild.Version,
+            PromotedBuild: promotedBuild,
+            ClearedRepository: false,
+            ForgotShaderCompiled: true,
+            ClearedLaunchProfile: false,
+            UpdatedSelectedVersion: repoSelected,
+            NextSelectedVersion: repoSelected ? promotedBuild.Version : selectedVersion);
+    }
+
+    /// <summary>负数表示 <paramref name="left"/> 比 <paramref name="right"/> 更新（排在前面）。</summary>
+    internal static int CompareVersionRecency(InstalledVersionSnapshot left, InstalledVersionSnapshot right)
+    {
+        if (ReferenceEquals(left, right))
+            return 0;
+
+        bool leftLabelled = LauncherVersionNames.TryParseReleaseLabel(left.DisplayLabel, out long[] leftDigits);
+        bool rightLabelled = LauncherVersionNames.TryParseReleaseLabel(right.DisplayLabel, out long[] rightDigits);
+        if (leftLabelled && rightLabelled)
+        {
+            int byLabel = LauncherVersionNames.CompareReleaseDigits(leftDigits, rightDigits);
+            if (byLabel != 0)
+                return -byLabel;
+        }
+
+        DateTime leftBuilt = LauncherVersionNames.ParseTime(left.BuiltAt);
+        DateTime rightBuilt = LauncherVersionNames.ParseTime(right.BuiltAt);
+        if (leftBuilt != DateTime.MinValue && rightBuilt != DateTime.MinValue)
+        {
+            int byBuilt = rightBuilt.CompareTo(leftBuilt);
+            if (byBuilt != 0)
+                return byBuilt;
+        }
+
+        bool leftStamped = LauncherVersionNames.TryParse(left.Version, out var leftStamp);
+        bool rightStamped = LauncherVersionNames.TryParse(right.Version, out var rightStamp);
+        if (leftStamped && rightStamped)
+        {
+            int byDate = rightStamp.Date.CompareTo(leftStamp.Date);
+            if (byDate != 0)
+                return byDate;
+            int byOrdinal = rightStamp.Ordinal.CompareTo(leftStamp.Ordinal);
+            if (byOrdinal != 0)
+                return byOrdinal;
+        }
+
+        DateTime leftEffective = leftBuilt != DateTime.MinValue
+            ? leftBuilt
+            : leftStamped ? leftStamp.Date : LauncherVersionNames.ParseTime(left.InstalledAt);
+        DateTime rightEffective = rightBuilt != DateTime.MinValue
+            ? rightBuilt
+            : rightStamped ? rightStamp.Date : LauncherVersionNames.ParseTime(right.InstalledAt);
+        int byEffective = rightEffective.CompareTo(leftEffective);
+        if (byEffective != 0)
+            return byEffective;
+
+        int byInstalled = LauncherVersionNames.ParseTime(right.InstalledAt)
+            .CompareTo(LauncherVersionNames.ParseTime(left.InstalledAt));
+        if (byInstalled != 0)
+            return byInstalled;
+
+        return string.Compare(right.Version, left.Version, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>从剩余版本中挑选回退用的新当前版本：磁盘上实际存在的版本优先，其次按最新版本号/构建时间。</summary>
+    internal static InstalledVersionSnapshot? SelectFallbackCurrentVersion(
+        IEnumerable<InstalledVersionSnapshot> remainingVersions)
+    {
+        var list = remainingVersions.ToList();
+        if (list.Count == 0)
+            return null;
+
+        list.Sort((left, right) =>
+        {
+            int byExists = (right.FolderExists ? 1 : 0) - (left.FolderExists ? 1 : 0);
+            if (byExists != 0)
+                return byExists;
+            return CompareVersionRecency(left, right);
+        });
+        return list[0];
+    }
+
+    /// <summary>统计多个目录的总占用空间，自动去重并跳过被上级目录已覆盖的子目录，避免重复累加。</summary>
+    internal static long SumNonOverlappingDirSizes(IEnumerable<string> directories, int maxEntries = 50_000)
+    {
+        var normalized = NormalizeValidFolders(directories)
+            .Where(Directory.Exists)
+            .OrderBy(path => path.Length)
+            .ToList();
+        var topLevel = new List<string>(normalized.Count);
+        foreach (string path in normalized)
+        {
+            if (topLevel.Any(parent => LauncherPaths.IsInside(parent, path)))
+                continue;
+            topLevel.Add(path);
+        }
+        return topLevel.Sum(dir => LauncherPaths.DirSize(dir, maxEntries));
+    }
+
+    /// <summary>删掉着色器缓存目录后收掉空壳上级目录（停在对应缓存根，绝不越界）。</summary>
+    internal static void PruneEmptyShaderParents(string folder, string dataDir, string shaderRoot, string effectiveShaderDir)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+            return;
+        string portsRoot = string.IsNullOrWhiteSpace(dataDir) ? string.Empty : Path.Combine(dataDir, "ports");
+        if (portsRoot.Length > 0 && LauncherPaths.IsInside(portsRoot, folder))
+        {
+            PruneEmptyParents(folder, portsRoot);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(shaderRoot) && LauncherPaths.IsInside(shaderRoot, folder))
+        {
+            PruneEmptyParents(folder, shaderRoot);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(effectiveShaderDir) && LauncherPaths.IsInside(effectiveShaderDir, folder))
+            PruneEmptyParents(folder, effectiveShaderDir);
+    }
+
+    private static InstalledBuild? PickPromotedBuild(string repo, string? preferredVersion)
+    {
+        var remainingBuilds = LauncherInstalledBuilds.Load()
+            .Where(entry => Same(entry.Repo, repo))
+            .ToList();
+        if (remainingBuilds.Count == 0)
+            return null;
+
+        if (!string.IsNullOrWhiteSpace(preferredVersion))
+        {
+            var preferredBuilds = remainingBuilds
+                .Where(entry => Same(entry.Version, preferredVersion))
+                .ToList();
+            var presentPreferred = preferredBuilds.FirstOrDefault(entry =>
+                LauncherInstalledBuilds.Find(entry.Repo, entry.Version, entry.BuildId) is not null);
+            if (presentPreferred is not null)
+                return presentPreferred;
+            if (preferredBuilds.Count > 0)
+                return preferredBuilds[0];
+        }
+
+        // 若首选版本记录已丢失，按构建快照重新选最新的剩余构建（仍优先磁盘上存在的 EXE）。
+        var presentFallback = remainingBuilds
+            .Where(entry => LauncherInstalledBuilds.Find(entry.Repo, entry.Version, entry.BuildId) is not null)
+            .ToList();
+        var pool = presentFallback.Count > 0 ? presentFallback : remainingBuilds;
+        return pool
+            .OrderByDescending(entry => LauncherVersionNames.TryParse(entry.Version, out var stamp)
+                ? (stamp.Date, stamp.Ordinal)
+                : (LauncherVersionNames.ParseTime(entry.InstalledAt), 0))
+            .ThenByDescending(entry => LauncherVersionNames.ParseTime(entry.InstalledAt))
+            .FirstOrDefault();
+    }
+
+    private static List<string> NormalizeValidFolders(IEnumerable<string> rawFolders)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in rawFolders)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !Path.IsPathFullyQualified(raw))
+                continue;
+            try
+            {
+                string full = Path.GetFullPath(raw).TrimEnd(Separators);
+                if (full.Length > 0 && seen.Add(full))
+                    result.Add(full);
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Ignore malformed paths when building protection sets.
+            }
+        }
+        return result;
+    }
+
+    private static List<string> FilterProtectedFolders(
+        IEnumerable<string> candidates,
+        IReadOnlyList<string> protectedRoots,
+        List<string> protectedShared,
+        List<RefusedFolder> refused)
+    {
+        var safe = new List<string>();
+        var seenSafe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenProtected = new HashSet<string>(protectedShared, StringComparer.OrdinalIgnoreCase);
+
+        foreach (string raw in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            string full;
+            try
+            {
+                full = Path.IsPathFullyQualified(raw) ? Path.GetFullPath(raw) : raw;
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                safe.Add(raw); // 让 Plan 统一产出「路径无效」的 Refused 记录
+                continue;
+            }
+
+            if (Path.IsPathFullyQualified(full) &&
+                protectedRoots.Any(kept => LauncherPaths.IsInside(full, kept)))
+            {
+                if (seenProtected.Add(full))
+                {
+                    protectedShared.Add(full);
+                    refused.Add(new RefusedFolder(full, "仍有其它已装版本正在使用该目录"));
+                    LauncherLog.Write("repository", $"单版本卸载保护：跳过仍被其它已装版本使用的目录：{full}");
+                }
+                continue;
+            }
+
+            if (seenSafe.Add(full))
+                safe.Add(full);
+        }
+
+        return safe;
     }
 
     /// <summary>

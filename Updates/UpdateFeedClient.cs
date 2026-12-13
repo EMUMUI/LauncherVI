@@ -474,6 +474,86 @@ public sealed class UpdateFeedClient : IDisposable
 
 internal static class UpdateInstallTransaction
 {
+    internal const string LockFileName = ".launchervi-update.lock";
+    internal const string ReplacedFileMarker = ".launchervi-replaced-";
+
+    /// <summary>
+    /// 覆盖式更新时延后写入的顶层核心二进制：先把 XAML(.xbf)/PRI/资源全部落盘，
+    /// 最后再替换核心 DLL 与 EXE，避免中途被外部抢跑启动读到半新半旧的资源树。
+    /// </summary>
+    private static readonly string[] DeferredCoreEntries =
+    [
+        "LauncherVI.deps.json",
+        "LauncherVI.PluginApi.dll",
+        "LauncherVI.Updates.dll",
+        "LauncherVI.dll",
+        "LauncherVI.exe",
+    ];
+
+    /// <summary>
+    /// 若同目录的 <see cref="LockFileName"/> 正被 UpdateHelper 独占（覆盖或回滚进行中），
+    /// 轮询等待直到锁释放或超时，防止用户在更新写盘中途双击启动读到混合版本文件。
+    /// </summary>
+    internal static bool WaitForInstallLockRelease(string installDirectory, TimeSpan timeout)
+    {
+        string install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory));
+        string? parent = Directory.GetParent(install)?.FullName;
+        if (string.IsNullOrEmpty(parent))
+            return true;
+        string lockPath = Path.Combine(parent, LockFileName);
+        if (!File.Exists(lockPath))
+            return true;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (!File.Exists(lockPath))
+                return true;
+            try
+            {
+                EnsureNoReparsePoints(lockPath);
+                using var probe = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (sw.Elapsed >= timeout)
+                    return false;
+                Thread.Sleep(150);
+            }
+        }
+    }
+
+    /// <summary>尝试清理历史热替换留下的 <c>*.launchervi-replaced-*.old</c> 占位文件。</summary>
+    internal static void CleanupReplacedArtifacts(string installDirectory, Action<string>? log = null)
+    {
+        if (!Directory.Exists(installDirectory))
+            return;
+        try
+        {
+            foreach (string stale in Directory.EnumerateFiles(installDirectory, "*" + ReplacedFileMarker + "*.old", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    if ((File.GetAttributes(stale) & FileAttributes.ReparsePoint) == 0)
+                        File.Delete(stale);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    log?.Invoke($"Deferred cleanup of '{Path.GetFileName(stale)}': {error.Message}");
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"Cleanup scan skipped: {error.Message}");
+        }
+    }
+
     /// <summary>
     /// 旧布局留下的目录：新版本不再发布它们，但覆盖式更新不会自动收拾，留着就是几百 MB 的死重量。
     /// （0.2.1.x 及以前把 InfoHost 的整套运行时放在 <c>info-host\</c>。）
@@ -496,7 +576,7 @@ internal static class UpdateInstallTransaction
             throw new InvalidDataException("Staged package no longer matches the trusted manifest.");
         package.Position = 0;
         UpdateHelperStaging.EnsureAvailableSpace(parent, checked(package.Length + UpdateHelperStaging.FreeSpaceReserveBytes));
-        string lockPath = Path.Combine(parent, ".launchervi-update.lock");
+        string lockPath = Path.Combine(parent, LockFileName);
         EnsureNoReparsePoints(lockPath);
         using var installLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         string staging = Path.Combine(parent, ".launchervi-update-" + Guid.NewGuid().ToString("N"));
@@ -618,8 +698,13 @@ internal static class UpdateInstallTransaction
 
         internal async Task ApplyAsync(string prepared, CancellationToken cancellationToken)
         {
+            CleanupReplacedArtifacts(_install, _log);
             string preparedPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(prepared)) + Path.DirectorySeparatorChar;
-            foreach (string source in Directory.EnumerateFiles(prepared, "*", SearchOption.AllDirectories))
+            // 先覆盖 XBF/PRI/资源与子目录文件，最后再替换核心 DLL/EXE，避免覆盖中途被抢跑加载半新半旧 XAML。
+            var orderedSources = Directory.EnumerateFiles(prepared, "*", SearchOption.AllDirectories)
+                .OrderBy(source => CoreEntryOrder(source[preparedPrefix.Length..]))
+                .ThenBy(source => source, StringComparer.OrdinalIgnoreCase);
+            foreach (string source in orderedSources)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string relative = source[preparedPrefix.Length..];
@@ -774,6 +859,7 @@ internal static class UpdateInstallTransaction
 
             EnsureNoReparsePoints(install);
             UpdateHelperStaging.EnsureNoReparseTree(backup);
+            CleanupReplacedArtifacts(install, log);
 
             var failures = new List<Exception>();
 
@@ -974,6 +1060,16 @@ internal static class UpdateInstallTransaction
                 throw lastError;
         }
 
+        private static int CoreEntryOrder(string relative)
+        {
+            for (int i = 0; i < DeferredCoreEntries.Length; i++)
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(relative, DeferredCoreEntries[i]))
+                    return i + 1;
+            }
+            return 0;
+        }
+
         private static void ReplaceFileOnce(string source, string target, bool allowDirectCopyFallback)
         {
             string? targetDir = Path.GetDirectoryName(target);
@@ -989,6 +1085,34 @@ internal static class UpdateInstallTransaction
             }
             catch (Exception error) when (allowDirectCopyFallback && error is IOException or UnauthorizedAccessException)
             {
+                // Windows 允许重命名正在运行的 EXE/DLL（即使不能直接覆盖写）。
+                // 回滚第二轮遇到顽固锁定时，先移开旧映像再移入备份文件，彻底避免 DLL/XBF 版本错位变砖。
+                if (File.Exists(target))
+                {
+                    string displaced = target + ReplacedFileMarker + Guid.NewGuid().ToString("N") + ".old";
+                    try
+                    {
+                        File.Move(target, displaced, overwrite: false);
+                        try
+                        {
+                            File.Move(temporary, target, overwrite: false);
+                            TryDeleteFileBestEffort(displaced);
+                            return;
+                        }
+                        catch
+                        {
+                            // 若新文件移入失败，立刻把原文件还原回去，绝不留下缺失。
+                            try { if (!File.Exists(target) && File.Exists(displaced)) File.Move(displaced, target, overwrite: false); }
+                            catch { }
+                            throw;
+                        }
+                    }
+                    catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
+                    {
+                        // 重命名策略也不可用时，再走直接覆盖兜底。
+                    }
+                }
+
                 TryDeleteFileBestEffort(temporary);
                 File.Copy(source, target, overwrite: true);
             }

@@ -307,7 +307,7 @@ public sealed partial class MainWindow
         SetMainInteractive(false);
         try
         {
-            var result = await dialog.ShowAsync();
+            var result = await LauncherDialog.ShowSerializedAsync(dialog, "repository");
             if (result == ContentDialogResult.Primary && IsLocal() && IsCustomExecutable(path))
             {
                 ui.CustomRepositoryExecutable = path;
