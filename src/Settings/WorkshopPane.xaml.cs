@@ -128,22 +128,35 @@ public sealed partial class WorkshopPane : UserControl
 
     internal void ApplyPalette(Brush card, Brush line, Brush text, Brush muted, Brush accent, Brush accentSoft)
     {
-        _cardBrush = card;
-        _lineBrush = line;
-        _textBrush = text;
-        _mutedBrush = muted;
-        _accentBrush = accent;
-        _accentSoftBrush = accentSoft;
-        Resources["WorkshopCardBrush"] = card;
-        Resources["WorkshopLineBrush"] = line;
-        Resources["WorkshopTextBrush"] = text;
-        Resources["WorkshopMutedBrush"] = muted;
-        Resources["WorkshopAccentBrush"] = accent;
-        Resources["WorkshopAccentSoftBrush"] = accentSoft;
-        HeaderCard.Background = card;
-        HeaderCard.BorderBrush = line;
+        // 与 ModsPane 同一个坑：XAML 用 {StaticResource WorkshopTextBrush} 这类静态绑定，
+        // 而 StaticResource 在资源被替换后不会重新解析。必须改颜色、复用同一实例，
+        // 否则浅色主题下标题、说明、搜索框、筛选标签、卡片正文会停在写死的暗色上。
+        _cardBrush = Recolor("WorkshopCardBrush", card);
+        _lineBrush = Recolor("WorkshopLineBrush", line);
+        _textBrush = Recolor("WorkshopTextBrush", text);
+        _mutedBrush = Recolor("WorkshopMutedBrush", muted);
+        _accentBrush = Recolor("WorkshopAccentBrush", accent);
+        _accentSoftBrush = Recolor("WorkshopAccentSoftBrush", accentSoft);
+
+        HeaderCard.Background = _cardBrush;
+        HeaderCard.BorderBrush = _lineBrush;
         UpdateKindFilterVisuals();
         RenderList();
+    }
+
+    /// <summary>
+    /// Pushes <paramref name="source"/>'s colour into the existing resource brush and returns it,
+    /// so everything bound to that resource (XAML included) updates in place.
+    /// </summary>
+    private SolidColorBrush Recolor(string key, Brush source)
+    {
+        if (Resources[key] is SolidColorBrush target && source is SolidColorBrush solid)
+        {
+            if (target.Color != solid.Color)
+                target.Color = solid.Color;
+            return target;
+        }
+        return source as SolidColorBrush ?? new SolidColorBrush(Microsoft.UI.Colors.White);
     }
 
     internal Control[] FocusStops()
