@@ -155,15 +155,20 @@
 
 端口不打这些也能用——客户端的解析器已经认常见形态（`N shaders in the cache`、`file x of y`、`N of M pipelines`、`x %`）。写了 `progress` 就自动套用，不必改客户端。
 
-## `launchProfile`：端口专项启动配置档（可选）
+## `launchProfile` 与云端 `launch-profiles.json`：端口专项启动配置档（可选）
 
-仓库对象和版本对象均可附带可选字段 `launchProfile`，用于为特定端口指定或定制 Launcher VI 的数据驱动专项设置页、按键编辑器与首次启动弹窗：
+Launcher VI 的端口专项设置页、主界面右栏浮层与首次启动弹窗**完全由 JSON 驱动**（页面数量、标题/描述/图标 `iconGlyph`、分区、每个选项的名称/描述/默认值/依赖条件与控件类型均定义在配置档 JSON 中）。
+
+- **云端目录**：`https://api.ramirinko.top/launch-profiles.json`（R2 对象 `launch-profiles.json`，`Cache-Control: public, max-age=30`；客户端启动前与 `/repos` 并发条件对比 `If-None-Match`，打开参数页/浮层时后台静默同步，点击「刷新配置」立即拉取；本地缓存于 `<DataDir>\launch-profiles-cache.json`，断网或 404 时优雅回退到内嵌 `Resources/compiled/launch-profiles.json.gz`）。
+- **支持的控件类型（`options[].kind`）**：`toggle`（开关）、`checkbox`（复选框）、`radio`（单选框组，支持可选 `layout: "horizontal" | "vertical"`）、`select`（下拉选择框）、`number`（数字输入框）、`text`（文本输入框）、`path`（路径输入框 + 浏览）、`keybinds`（键鼠键位表）。
+
+仓库对象和版本对象均可附带可选字段 `launchProfile`，用于为特定端口指定或微调专项配置档：
 
 | 取值形态 | 示例 | 语义 |
 |---|---|---|
-| 内置配置档 ID 字符串 | `"vodka"` / `"larp-d"` / `"revictory"` / `"mandy"` / `"vida"` / `"larp-upstream"` | 绑定到内置 `launch-profiles.json` 中对应 ID 的专项配置档 |
+| 配置档 ID 字符串 | `"vodka"` / `"larp-d"` / `"revictory"` / `"mandy"` / `"vida"` / `"larp-upstream"` | 绑定到云端/内置 `launch-profiles.json` 中对应 ID 的专项配置档 |
 | 显式停用 | `"none"` 或 `false` | 强制关闭专项配置档，回退到传统 `settings[]` 经典启动参数界面 |
-| 增量补丁对象（`extends`） | `{ "extends": "vodka", "removeOptions": [...], "overrideOptions": { ... }, "extraPages": [...] }` | 基于某个内置配置档增删或覆盖选项、存储路径与附加页面，无需升级客户端 |
+| 增量补丁对象（`extends`） | `{ "extends": "vodka", "removePages": [...], "addOptions": [...], "removeOptions": [...], "overrideOptions": { ... }, "extraPages": [...] }` | 基于某个配置档增删页面或选项、覆盖默认值/文案/存储路径，无需升级客户端 |
 | 完整内联对象 | `{ "id": "custom-port", "storage": { ... }, "pages": [ ... ] }` | 直接在目录里声明完整专项配置档（四语文案与存储契约同内置格式） |
 
 ### 解析优先级（`LauncherPortProfiles.ResolveForRepo`）
@@ -171,6 +176,6 @@
 1. **版本级** `version.launchProfile`
 2. **仓库级** `repo.launchProfile`
 3. **本地覆盖**：端口安装目录下的 `launch-profile.json`，或其 `version.json` 中的 `launchProfile`
-4. **内置自动匹配**：启动器内嵌 `launch-profiles.json` 的 `matchRepos` / `matchPatterns`
+4. **云端/内置自动匹配**：云端同步（或内嵌兜底）的 `launch-profiles.json` 中的 `matchRepos` / `matchPatterns`
 
 命中 `"none"` / `false` 或上述四级均未命中时返回 `null`，客户端保持经典启动参数界面与原始启动计划 100% 不变；生效时以「仅覆盖」方式合并专项环境变量与参数，不会删除 `version.json` 中原有的底层默认环境变量。
