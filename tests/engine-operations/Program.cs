@@ -133,6 +133,17 @@ void TestShaderCleanup()
         "auto-prune removes oldest shaders first and preserves newest shaders");
     Check(File.Exists(keepIndex) && File.Exists(keepSource),
         "auto-prune preserves pipeline index and non-compiled shader source files");
+
+    // 清理途中被叫停：玩家在清理多 GB 缓存时点了启动，必须立刻停手。
+    string pruneRootC = Path.Combine(root, "prune-cache-c");
+    for (int i = 0; i < 20; i++)
+        PutSized(pruneRootC, $"shaders/f{i:00}.dxil", 10, now.AddDays(-20 + i));
+    int stopChecks = 0;
+    var stopped = LauncherShaderCleanup.PruneOldest([pruneRootC], maxBytes: 50, protectedPaths: null,
+        shouldStop: () => ++stopChecks >= 1);
+    // 每 16 个文件复查一次；第 16 个进来时发现该停，所以已删 15 个、剩 5 个。
+    Check(stopped.Files == 15 && Directory.GetFiles(Path.Combine(pruneRootC, "shaders")).Length == 5,
+        "auto-prune stops within one poll window when the caller asks it to");
 }
 
 void Check(bool condition, string name)
