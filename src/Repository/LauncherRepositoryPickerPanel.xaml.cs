@@ -75,6 +75,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private bool _heightSyncQueued;
     private int _heightSyncGeneration;
     private bool _isGroupedView;
+    private readonly LauncherOverlayBlur _overlayBlur;
 
     /// <summary>遮罩可见时的不透明度。半透明观感由背板画刷自身提供。</summary>
     private const double ScrimTargetOpacity = 1.0;
@@ -135,6 +136,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     public LauncherRepositoryPickerPanel()
     {
         InitializeComponent();
+        _overlayBlur = new LauncherOverlayBlur(HomeBlur, Scrim, "Repository");
+        HomeBlur.Unloaded += (_, _) => _overlayBlur.Release();
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility == Visibility.Collapsed)
+                _overlayBlur.Release();
+            else
+                ApplySurfaceEffects();
+        });
         // 面板贴在窗口右下方，MaxHeight 写死 468 时，小窗口会把整张表撑破：
         // 列表下半截既看不见也滚不到（用户实测"只能显示四个半"）。
         // 这里按当前窗口高度算一次上限，剩下的交给列表行 * 内部滚动。
@@ -296,6 +306,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             SheetSurfaceBrush.Color = targetColor;
         if (!ReferenceEquals(Sheet.Background, SheetSurfaceBrush))
             Sheet.Background = SheetSurfaceBrush;
+
+        _overlayBlur.Update(_motionEffects == AppearanceMotionEffects.Full && !_highContrast && Visibility == Visibility.Visible,
+            _elevatedColor);
     }
 
     /// <summary>跟随启动器的圆角 / 直角设置：面板、搜索框、下拉、行与状态标签一起换。</summary>
