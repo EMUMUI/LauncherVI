@@ -81,6 +81,7 @@ public sealed partial class LauncherConsolePane : UserControl
     private Color _levelDebug;
 
     private Control? _returnFocus;
+    private readonly LauncherOverlayBlur _overlayBlur;
 
     /// <summary>正文中央那条提示现在在说什么 —— 换语言 / 换主题时按它重取文案。</summary>
     private enum HintState
@@ -99,6 +100,15 @@ public sealed partial class LauncherConsolePane : UserControl
     public LauncherConsolePane()
     {
         InitializeComponent();
+        _overlayBlur = new LauncherOverlayBlur(HomeBlur, Backdrop, "Console");
+        HomeBlur.Unloaded += (_, _) => _overlayBlur.Release();
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility == Visibility.Collapsed)
+                _overlayBlur.Release();
+            else
+                ApplySurfaceEffects();
+        });
         FollowCheck.IsChecked = true;
         LogModeCheck.IsChecked = LauncherRuntime.Settings.Ui.LogMode;
         LogModeCheck.Checked += (_, _) => SetLogMode(true);
@@ -262,8 +272,8 @@ public sealed partial class LauncherConsolePane : UserControl
 
     private void ApplySurfaceEffects()
     {
-        // 整窗遮罩在完整档用毛玻璃：它压在云母上，做成实色 tint 就把桌面糊成一片白，
-        // 用户看到的是「打开面板后背景没有模糊了」。极速档 / 高对比度才退成实色。
+        // 固定实色遮罩叠在共享高斯模糊之上，透明度动画只作用于遮罩。
+        // 极速档 / 高对比度释放模糊层，保留现有实色降级。
         _backdropSpeedTint ??= new SolidColorBrush();
         var backdropTint = _highContrast
             ? LauncherPalette.OpaqueSpeedTint(BackdropAcrylic)
@@ -274,6 +284,9 @@ public sealed partial class LauncherConsolePane : UserControl
         Brush backdropWanted = _backdropSpeedTint;
         if (!ReferenceEquals(Backdrop.Background, backdropWanted))
             Backdrop.Background = backdropWanted;
+
+        _overlayBlur.Update(_motionEffects == AppearanceMotionEffects.Full && !_highContrast && Visibility == Visibility.Visible,
+            BackdropAcrylic.TintColor);
 
         // 面板层根据动效设置保留亚克力
         if (!_highContrast && _motionEffects == AppearanceMotionEffects.Full)
@@ -305,6 +318,7 @@ public sealed partial class LauncherConsolePane : UserControl
         _animationGeneration++;
         Visibility = Visibility.Visible;
         RestoreBackdropBrush();
+        ApplySurfaceEffects();
         OverlayRoot.Opacity = 1;
         Backdrop.Opacity = 0;
         PaneTranslation.X = PaneWidthValue;

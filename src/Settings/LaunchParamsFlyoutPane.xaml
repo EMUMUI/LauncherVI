@@ -62,6 +62,7 @@
     </UserControl.Resources>
 
     <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
+        <Border x:Name="HomeBlur" IsHitTestVisible="False" />
         <!-- 点空白处关闭：给背景叠加与设置页/日志页一致的毛玻璃虚化遮罩，隔离主页底层按钮并保留层次感。 -->
         <Grid x:Name="Backdrop" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="ParamsBackdrop">
             <Grid.Background>
