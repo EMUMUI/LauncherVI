@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.UI;
 
 namespace LauncherVI;
@@ -39,6 +40,12 @@ internal sealed record RepositoryExtrasSelection(
 /// </summary>
 internal static class RepositoryExtrasDialog
 {
+    /// <summary>两页共用的列表视口高度上限：切页不改变弹窗高度，内容少的页把余量摊到上下留白。</summary>
+    private const double PageViewportHeight = 320;
+
+    /// <summary>列表框里给底部「上一步 / 页码」那一行预留的高度。</summary>
+    private const double NavRowAllowance = 54;
+
     private sealed class Section
     {
         internal required StackPanel Panel { get; init; }
@@ -236,53 +243,137 @@ internal static class RepositoryExtrasDialog
         int currentPage = 0;
         var pageHost = new Grid();
         var pageScrolls = new List<ScrollViewer>(sections.Count);
+
+        // Both pages get the same height: the taller page decides it (capped at the viewport
+        // limit), so a one-card page never sits inside a fixed 300px void. The spare height of
+        // the shorter page is then split above and below its cards by BalancePage.
+        const double MeasureWidth = 540;
+        double tallestContent = 0;
         foreach (Section section in sections)
         {
-            var sectionScroll = LauncherDialog.Scroll(section.Panel, maxHeight: 320);
-            sectionScroll.Padding = new Thickness(0, 0, 12, 0);
+            section.Panel.Measure(new Size(MeasureWidth, double.PositiveInfinity));
+            tallestContent = Math.Max(tallestContent, section.Panel.DesiredSize.Height);
+        }
+        double pageHeight = Math.Clamp(tallestContent + NavRowAllowance, 148, PageViewportHeight);
+
+        for (int index = 0; index < sections.Count; index++)
+        {
+            Section section = sections[index];
+            // Both pages share one fixed viewport height, so flipping between them never
+            // resizes the dialog. A page with only one or two cards gets its spare height
+            // split above and below the cards instead of leaving one blank strip at the bottom.
+            var sectionScroll = new ScrollViewer
+            {
+                Content = section.Panel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 12, 0),
+            };
             AutomationProperties.SetAutomationId(sectionScroll,
                 section.Boxes.Any(entry => entry.Item.Extra.IsMod) ? "ExtrasListMods" : "ExtrasListComponents");
+            int pageIndex = index;
+            sectionScroll.SizeChanged += (_, _) => BalancePage(pageIndex);
             pageScrolls.Add(sectionScroll);
             pageHost.Children.Add(sectionScroll);
         }
-        rootPanel.Children.Add(pageHost);
 
-        var navPanel = new Grid { ColumnSpacing = 8 };
-        navPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        navPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Give a sparse page even padding above and below: measure what the cards actually
+        // take, then hand the leftover to both edges. Overflowing pages keep margin 0 and scroll.
+        void BalancePage(int index)
+        {
+            if (index < 0 || index >= sections.Count)
+                return;
+            Section section = sections[index];
+            ScrollViewer scroll = pageScrolls[index];
+            if (scroll.Visibility != Visibility.Visible)
+                return;
+            double viewport = scroll.ActualHeight > 0 ? scroll.ActualHeight : PageViewportHeight;
+            double content = 0;
+            foreach (UIElement child in section.Panel.Children)
+            {
+                if (child is FrameworkElement element)
+                    content += element.ActualHeight;
+            }
+            int childCount = section.Panel.Children.Count;
+            if (childCount > 1)
+                content += section.Panel.Spacing * (childCount - 1);
+            double spare = viewport - scroll.Padding.Top - scroll.Padding.Bottom - content;
+            double pad = spare > 2 ? spare / 2 : 0;
+            var margin = new Thickness(0, pad, 0, pad);
+            if (section.Panel.Margin != margin)
+                section.Panel.Margin = margin;
+        }
+
+        // One framed list area holds every page: the frame height comes from the tallest page
+        // (capped), so switching steps never resizes the dialog, and the page nav lives inside
+        // the frame at the bottom instead of taking an extra row outside it.
+        var frameContent = new Grid();
+        frameContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        frameContent.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(pageHost, 0);
+        frameContent.Children.Add(pageHost);
+
         var backButton = new Button
         {
             Content = text.Get("extraPageBack"),
             MinWidth = 0,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(12, 4, 12, 4),
             Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetAutomationId(backButton, "ExtrasBackButton");
         var pageIndicator = new TextBlock
         {
-            Text = text.Get("extraPageNumberFormat"),
+            FontSize = 12,
             Foreground = mutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
         AutomationProperties.SetAutomationId(pageIndicator, "ExtrasPageIndicator");
+
+        var navRow = new Grid { Margin = new Thickness(0, 10, 12, 0) };
+        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(backButton, 0);
         Grid.SetColumn(pageIndicator, 1);
-        navPanel.Children.Add(backButton);
-        navPanel.Children.Add(pageIndicator);
-        if (splitPages)
-            rootPanel.Children.Add(navPanel);
+        navRow.Children.Add(backButton);
+        navRow.Children.Add(pageIndicator);
+        Grid.SetRow(navRow, 1);
+        frameContent.Children.Add(navRow);
+
+        var frame = new Border
+        {
+            Height = pageHeight,
+            Background = new SolidColorBrush(theme.IsDark
+                ? Color.FromArgb(10, 255, 255, 255)
+                : Color.FromArgb(6, 0, 0, 0)),
+            BorderBrush = itemBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = corner,
+            Padding = new Thickness(12, 10, 0, 10),
+            Child = frameContent,
+        };
+        rootPanel.Children.Add(frame);
+
+        // Page identity lives in the dialog title; the step number stays inside the frame.
+        var titleText = new TextBlock
+        {
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = titleBrush,
+            TextWrapping = TextWrapping.Wrap,
+        };
 
         LauncherCornerStyle.Sweep(rootPanel, theme.Rounded);
 
         var dialog = LauncherDialog.Create(
             root,
             theme,
-            sections[0].Boxes.First().Item.Extra.IsMod ? text.Get("extraSectionModsTitle") : text.Get("extraSectionComponentsTitle"),
+            titleText.Text,
             rootPanel,
             primaryButtonText: splitPages ? text.Get("extraPageNext") : FormatDownloadButton(text, items.Count),
             closeButtonText: text.Get("extraDownloadSkip"),
             defaultButton: ContentDialogButton.Primary);
+        dialog.Title = titleText;
         dialog.Resources["ContentDialogMaxWidth"] = 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
         dialog.IsPrimaryButtonEnabled = !splitPages && items.Count > 0;
@@ -292,20 +383,25 @@ internal static class RepositoryExtrasDialog
         {
             for (int i = 0; i < pageScrolls.Count; i++)
                 pageScrolls[i].Visibility = i == currentPage ? Visibility.Visible : Visibility.Collapsed;
+            int shownPage = currentPage;
+            dispatcher.TryEnqueue(() => BalancePage(shownPage));
+
+            bool isModPage = sections[currentPage].Boxes[0].Item.Extra.IsMod;
+            titleText.Text = isModPage ? text.Get("extraSectionModsTitle") : text.Get("extraSectionComponentsTitle");
+
             if (splitPages)
             {
                 backButton.Visibility = currentPage == 0 ? Visibility.Collapsed : Visibility.Visible;
-                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : FormatDownloadButton(text, CountSelected());
-                dialog.IsPrimaryButtonEnabled = currentPage == 0 || CountSelected() > 0;
                 pageIndicator.Text = string.Format(CultureInfo.CurrentCulture,
                     text.Get("extraPageNumberFormat"), currentPage + 1, sections.Count);
-                if (dialog.Title is TextBlock title)
-                    title.Text = sections[currentPage].Boxes[0].Item.Extra.IsMod
-                        ? text.Get("extraSectionModsTitle")
-                        : text.Get("extraSectionComponentsTitle");
+                pageIndicator.Visibility = Visibility.Visible;
+                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : FormatDownloadButton(text, CountSelected());
+                dialog.IsPrimaryButtonEnabled = currentPage == 0 || CountSelected() > 0;
             }
             else
             {
+                backButton.Visibility = Visibility.Collapsed;
+                pageIndicator.Visibility = Visibility.Collapsed;
                 dialog.PrimaryButtonText = FormatDownloadButton(text, CountSelected());
                 dialog.IsPrimaryButtonEnabled = CountSelected() > 0;
             }
@@ -362,7 +458,7 @@ internal static class RepositoryExtrasDialog
 
         backButton.Click += (_, _) =>
         {
-            if (currentPage <= 0)
+            if (!splitPages || currentPage <= 0)
                 return;
             currentPage--;
             UpdatePage();
