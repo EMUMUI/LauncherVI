@@ -69,6 +69,7 @@ public sealed partial class LaunchParamsPane
     private bool _advancedModifiedOnly;
     private int _lastNavLayoutBucket = -1;
     private bool _headerActionsStacked;
+    private int _cloudProfileRefreshInFlight;
 
     private readonly Dictionary<string, bool> _sectionExpandedState = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SubPageTabEntry> _subPageTabs = [];
@@ -125,6 +126,7 @@ public sealed partial class LaunchParamsPane
 
     private void RefreshPortProfileMode(PortLaunchProfile? profile, string repo)
     {
+        TriggerCloudProfileRefresh(force: false);
         if (profile is null)
         {
             CancelKeybindCapture(playSound: false);
@@ -1039,8 +1041,131 @@ public sealed partial class LaunchParamsPane
             return binding;
         }
 
+        if (kind == "checkbox")
+        {
+            var checkBox = new CheckBox
+            {
+                IsChecked = LauncherPortProfiles.IsTruthy(currentValue),
+                MinWidth = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            AutomationProperties.SetAutomationId(checkBox, $"PortOption_{option.Key}");
+            AutomationProperties.SetName(checkBox, label);
+
+            var rowGrid = new Grid { ColumnSpacing = 10 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Grid.SetColumn(headerBlock, 0);
+            Grid.SetColumn(checkBox, 1);
+            rowGrid.Children.Add(headerBlock);
+            rowGrid.Children.Add(checkBox);
+
+            OptionBinding binding = null!;
+            binding = new OptionBinding
+            {
+                Option = option,
+                RowRoot = rowGrid,
+                InputControl = checkBox,
+                ModifiedDot = modifiedDot,
+                ResetButton = resetButton,
+                SyncControl = val => checkBox.IsChecked = LauncherPortProfiles.IsTruthy(val),
+            };
+
+            checkBox.Click += (_, _) =>
+            {
+                if (_profileLoading)
+                    return;
+                SoundRequested?.Invoke(this, "toggle");
+                string encoded = EncodeToggleValue(option, checkBox.IsChecked == true);
+                CommitOptionValue(profile, binding, encoded);
+            };
+            resetButton.Click += (_, _) => ResetOptionToDefault(profile, binding);
+            _subPageFocusStops.Add(checkBox);
+            return binding;
+        }
+
         var rowStack = new StackPanel { Spacing = 5 };
         rowStack.Children.Add(headerBlock);
+
+        if (kind == "radio" && option.Choices.Count > 0)
+        {
+            bool horizontal = string.Equals(option.Layout, "horizontal", StringComparison.OrdinalIgnoreCase)
+                || (option.Layout.Length == 0 && option.Choices.Count <= 3
+                    && option.Choices.All(c => c.Label(locale).Length <= 18));
+            var radios = new RadioButtons
+            {
+                MaxColumns = horizontal ? Math.Max(1, option.Choices.Count) : 1,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(radios, $"PortOption_{option.Key}");
+            AutomationProperties.SetName(radios, label);
+
+            string defaultSuffix = TextOr("portProfileDefaultSuffix", "（默认）");
+            foreach (PortProfileChoice choice in option.Choices)
+            {
+                string choiceLabel = choice.Label(locale);
+                bool isDefault = string.Equals(choice.Value, option.DefaultValue, StringComparison.OrdinalIgnoreCase);
+                string display = isDefault
+                    && !choiceLabel.Contains("默认", StringComparison.Ordinal)
+                    && !choiceLabel.Contains("預設", StringComparison.Ordinal)
+                    && !choiceLabel.Contains("Default", StringComparison.OrdinalIgnoreCase)
+                    && !choiceLabel.Contains("デフォルト", StringComparison.Ordinal)
+                    ? choiceLabel + defaultSuffix
+                    : choiceLabel;
+                radios.Items.Add(new RadioButton
+                {
+                    Content = display,
+                    Tag = choice.Value,
+                    Foreground = (Brush)Resources["PaneTextBrush"],
+                    FontSize = 12.5,
+                    MinWidth = 0,
+                });
+            }
+
+            SelectRadioTag(radios, currentValue, option.DefaultValue);
+
+            var choiceHint = new TextBlock
+            {
+                Style = (Style)Resources["PaneHintStyle"],
+                Visibility = Visibility.Collapsed,
+            };
+            UpdateChoiceHint(option, currentValue, locale, choiceHint);
+
+            rowStack.Children.Add(radios);
+            rowStack.Children.Add(choiceHint);
+
+            OptionBinding binding = null!;
+            binding = new OptionBinding
+            {
+                Option = option,
+                RowRoot = rowStack,
+                InputControl = radios,
+                ModifiedDot = modifiedDot,
+                ResetButton = resetButton,
+                ChoiceHintText = choiceHint,
+                SyncControl = val =>
+                {
+                    SelectRadioTag(radios, val, option.DefaultValue);
+                    UpdateChoiceHint(option, val, locale, choiceHint);
+                },
+            };
+
+            radios.SelectionChanged += (_, _) =>
+            {
+                if (_profileLoading)
+                    return;
+                if (radios.SelectedItem is RadioButton { Tag: string tag })
+                {
+                    SoundRequested?.Invoke(this, "select");
+                    UpdateChoiceHint(option, tag, locale, choiceHint);
+                    CommitOptionValue(profile, binding, tag);
+                }
+            };
+            resetButton.Click += (_, _) => ResetOptionToDefault(profile, binding);
+            _subPageFocusStops.Add(radios);
+            return binding;
+        }
 
         if (kind == "select")
         {
@@ -1425,6 +1550,30 @@ public sealed partial class LaunchParamsPane
         return string.Empty;
     }
 
+    private static void SelectRadioTag(RadioButtons radios, string value, string fallbackDefault)
+    {
+        for (int i = 0; i < radios.Items.Count; i++)
+        {
+            if (radios.Items[i] is RadioButton { Tag: string tag }
+                && string.Equals(tag, value, StringComparison.OrdinalIgnoreCase))
+            {
+                radios.SelectedIndex = i;
+                return;
+            }
+        }
+        for (int i = 0; i < radios.Items.Count; i++)
+        {
+            if (radios.Items[i] is RadioButton { Tag: string tag }
+                && string.Equals(tag, fallbackDefault, StringComparison.OrdinalIgnoreCase))
+            {
+                radios.SelectedIndex = i;
+                return;
+            }
+        }
+        if (radios.Items.Count > 0)
+            radios.SelectedIndex = 0;
+    }
+
     private static void SelectComboTag(ComboBox combo, string value, string fallbackDefault)
     {
         for (int i = 0; i < combo.Items.Count; i++)
@@ -1529,8 +1678,10 @@ public sealed partial class LaunchParamsPane
         else
         {
             var settings = LauncherRuntime.Settings;
-            bool isDefault = string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
-                || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
+            bool isDefault = LauncherPortProfiles.IsBooleanKind(option.Kind)
+                ? LauncherPortProfiles.IsTruthy(newValue) == LauncherPortProfiles.IsTruthy(option.DefaultValue)
+                : string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
+                  || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
             settings.SetPortProfileValue(_activeRepo, option.Key, isDefault ? null : newValue);
             LauncherRuntime.Save();
 
@@ -1751,6 +1902,53 @@ public sealed partial class LaunchParamsPane
         ProfileSyncStatusText.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void TriggerCloudProfileRefresh(bool force)
+    {
+        if (!force && !LauncherPortProfiles.ShouldAutoRefreshCloud(TimeSpan.FromSeconds(30)))
+            return;
+        if (System.Threading.Interlocked.CompareExchange(ref _cloudProfileRefreshInFlight, 1, 0) != 0)
+            return;
+
+        _ = RefreshCloudProfilesAsync(showStatusWhenUnchanged: force);
+    }
+
+    private async Task RefreshCloudProfilesAsync(bool showStatusWhenUnchanged)
+    {
+        try
+        {
+            PortProfileCatalogRefreshResult result = await LauncherPortProfiles
+                .RefreshCloudCatalogIfChangedAsync(
+                    LauncherHttpAccess.Client,
+                    CancellationToken.None,
+                    LauncherPortProfiles.DefaultCloudRefreshTimeout,
+                    markAutoRefresh: true)
+                .ConfigureAwait(false);
+
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!IsLoaded)
+                    return;
+                if (result.Updated && !IsCapturingKeybind)
+                {
+                    Refresh();
+                    SetProfileSyncStatus(TextOr("portProfileCloudSynced", "已同步云端最新专项配置档"));
+                }
+                else if (showStatusWhenUnchanged && _activeProfile is not null)
+                {
+                    SetProfileSyncStatus(TextOr("portProfileReloaded", "已从磁盘同步最新配置"));
+                }
+            });
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Write("port-profiles", $"界面刷新云端配置档异常：{error.Message}");
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _cloudProfileRefreshInFlight, 0);
+        }
+    }
+
     private void ProfileReload_Click(object sender, RoutedEventArgs args)
     {
         if (_activeProfile is null)
@@ -1758,6 +1956,7 @@ public sealed partial class LaunchParamsPane
         SoundRequested?.Invoke(this, "selected");
         Refresh();
         SetProfileSyncStatus(TextOr("portProfileReloaded", "已从磁盘同步最新配置"));
+        TriggerCloudProfileRefresh(force: true);
     }
 
     private string? CurrentProfileInstallDir() =>
