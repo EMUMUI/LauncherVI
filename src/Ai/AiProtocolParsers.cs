@@ -474,6 +474,62 @@ internal static class AiProtocolParsers
         return result;
     }
 
+    internal static JsonArray BuildAnthropicMessages(IReadOnlyList<AiChatMessage> messages)
+    {
+        var arr = new JsonArray();
+        for (int i = 0; i < messages.Count; i++)
+        {
+            var msg = messages[i];
+            if (msg.Role == "assistant" && msg.ToolCalls is { Count: > 0 })
+            {
+                var contentArr = new JsonArray();
+                if (!string.IsNullOrEmpty(msg.Content))
+                    contentArr.Add(new JsonObject { ["type"] = "text", ["text"] = msg.Content });
+                foreach (var tc in msg.ToolCalls)
+                {
+                    JsonNode inputNode;
+                    try { inputNode = JsonNode.Parse(tc.ArgumentsJson) ?? new JsonObject(); }
+                    catch { inputNode = new JsonObject(); }
+                    contentArr.Add(new JsonObject
+                    {
+                        ["type"] = "tool_use",
+                        ["id"] = tc.Id,
+                        ["name"] = tc.Name,
+                        ["input"] = inputNode
+                    });
+                }
+                arr.Add(new JsonObject { ["role"] = "assistant", ["content"] = contentArr });
+            }
+            else if (msg.Role == "tool")
+            {
+                // All results from a parallel tool_use turn belong to one user message.
+                var results = new JsonArray();
+                for (; i < messages.Count && messages[i].Role == "tool"; i++)
+                {
+                    var result = messages[i];
+                    results.Add(new JsonObject
+                    {
+                        ["type"] = "tool_result",
+                        ["tool_use_id"] = result.ToolCallId ?? "toolu_0",
+                        ["content"] = result.Content,
+                        ["is_error"] = result.ToolFailed
+                    });
+                }
+                i--;
+                arr.Add(new JsonObject { ["role"] = "user", ["content"] = results });
+            }
+            else
+            {
+                arr.Add(new JsonObject
+                {
+                    ["role"] = msg.Role == "assistant" ? "assistant" : "user",
+                    ["content"] = msg.Content
+                });
+            }
+        }
+        return arr;
+    }
+
     internal static JsonArray ConvertMcpToolsToAnthropic(JsonArray mcpTools)
     {
         var result = new JsonArray();

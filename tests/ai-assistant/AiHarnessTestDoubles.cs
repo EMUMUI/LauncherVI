@@ -9,6 +9,7 @@ namespace LauncherVI
 }
 namespace LauncherVI.Engine
 {
+    internal static class LauncherPaths { internal static string DataDir => throw new InvalidOperationException("Use an isolated settings path."); }
     internal sealed record AiCheckUi(string Language = "en", string SelectedRepo = "test/repo", string SelectedVersion = "test");
     internal sealed record AiCheckSettings { internal AiCheckUi Ui { get; } = new(); }
     internal static class LauncherSettingsStore { internal static AiCheckSettings Reload() => new(); }
@@ -26,17 +27,6 @@ namespace LauncherVI.Mcp
 }
 namespace LauncherVI.Ai
 {
-    internal enum AiServiceMode { Official, Custom }
-    internal enum AiCustomProtocol { OpenAi, Anthropic, Gemini }
-    internal sealed record LauncherAiSettings
-    {
-        internal static readonly LauncherAiSettings Defaults = new();
-        internal AiServiceMode Mode { get; init; }
-        internal bool AllowLauncherTools { get; init; } = true;
-        internal bool AllowWebsiteMcp { get; init; }
-        internal LauncherVI.Mcp.McpFileAccessMode FileAccessMode { get; init; } = LauncherVI.Mcp.McpFileAccessMode.Ask;
-        internal string GetDecryptedApiKey() => string.Empty;
-    }
     internal static class AiProtocolClient
     {
         internal static AiChatOrchestrator.StreamTurnDelegate? StreamHandler { get; set; }

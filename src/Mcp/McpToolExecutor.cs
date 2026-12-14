@@ -12,9 +12,23 @@ internal static class McpToolExecutor
 {
     private static readonly LocalHardwareReader HardwareReader = new(LauncherBuildInfo.DisplayVersion, LauncherBuildInfo.Version);
     private static readonly McpFileSession StdioFileSession = new(McpFileAccessMode.Ask);
+    private static readonly McpFileSession StdioReadOnlySession = new(McpFileAccessMode.ReadOnly);
+
+    // A running external client must honor a downgrade, but never inherit FullAccess
+    // or a grant from an in-app conversation.
+    private static McpFileSession CurrentStdioSession =>
+        LauncherAiSettingsStore.Load().FileAccessMode == McpFileAccessMode.ReadOnly ? StdioReadOnlySession : StdioFileSession;
+
+    internal static JsonArray ListStdioTools()
+    {
+        var tools = McpToolDefinitions.BuildToolsArray();
+        if (CurrentStdioSession.Mode == McpFileAccessMode.ReadOnly)
+            McpToolDefinitions.RestrictToReadOnly(tools);
+        return tools;
+    }
 
     internal static Task<McpToolResult> ExecuteAsync(string toolName, JsonObject args, CancellationToken cancellation) =>
-        ExecuteAsync(toolName, args, StdioFileSession, cancellation);
+        ExecuteAsync(toolName, args, CurrentStdioSession, cancellation);
 
     internal static async Task<McpToolResult> ExecuteAsync(
         string toolName,
@@ -22,6 +36,9 @@ internal static class McpToolExecutor
         McpFileSession fileSession,
         CancellationToken cancellation)
     {
+        if (fileSession.Mode == McpFileAccessMode.ReadOnly && !McpToolDefinitions.IsReadOnlyCall(toolName, args))
+            return McpToolResult.Fail("read_only", "The current session permits only read-only operations.");
+
         if (McpFileTools.TryGetOperation(toolName, out McpFileOperation operation))
             return await McpFileTools.ExecuteAsync(operation, args, fileSession, McpLauncherFilePolicy.Load, cancellation).ConfigureAwait(false);
 
@@ -666,7 +683,11 @@ internal static class McpToolExecutor
 
     private static McpToolResult UpdateSettings(JsonObject args)
     {
-        var settings = LauncherSettingsStore.Reload();
+        if (args.ContainsKey("telemetry"))
+            return McpToolResult.Fail("user_consent_required", "Only the user can change telemetry consent in Launcher account settings.");
+
+        // Validate on an unpublished copy. Reload() would expose partial changes to the GUI.
+        var settings = LauncherSettingsStore.Load(persistMigration: false);
         var appearance = LauncherAppearanceFile.Load();
         var connection = LauncherConnectionFile.Load();
 
@@ -1019,22 +1040,6 @@ internal static class McpToolExecutor
             }
         }
 
-        // Telemetry
-        if (args.TryGetPropertyValue("telemetry", out JsonNode? telNode) && telNode is not null)
-        {
-            if (telNode is not JsonObject telObj)
-                return McpToolResult.Fail("invalid_telemetry", "'telemetry' must be an object.");
-            if (TryGetString(telObj, "consentState", out string? cs))
-            {
-                string lower = cs.Trim().ToLowerInvariant();
-                if (lower is not ("unset" or "accepted" or "declined"))
-                    return McpToolResult.Fail("invalid_consent_state", "telemetry.consentState must be 'unset', 'accepted', or 'declined'.");
-                settings.Telemetry.ConsentState = lower;
-                settingsChanged = true;
-                updatedFields.Add("telemetry.consentState");
-            }
-        }
-
         // Build
         if (args.TryGetPropertyValue("build", out JsonNode? buildNode) && buildNode is not null)
         {
@@ -1241,7 +1246,7 @@ internal static class McpToolExecutor
 
     private static McpToolResult UpdateRepoConfig(JsonObject args)
     {
-        var settings = LauncherSettingsStore.Reload();
+        var settings = LauncherSettingsStore.Load(persistMigration: false);
         bool changed = false;
 
         string targetRepo = settings.Ui.SelectedRepo;
@@ -1257,6 +1262,8 @@ internal static class McpToolExecutor
         {
             if (string.IsNullOrWhiteSpace(targetRepo))
                 return McpToolResult.Fail("missing_repo_id", "repoId is required when selectRepository=true.");
+            if (!string.Equals(settings.Ui.SelectedRepo, targetRepo, StringComparison.OrdinalIgnoreCase))
+                settings.Ui.SelectedVersion = string.Empty;
             settings.Ui.SelectedRepo = targetRepo;
             changed = true;
         }
@@ -1415,7 +1422,7 @@ internal static class McpToolExecutor
         if (action is not ("inspect" or "prune_old" or "clear_repo" or "clear_all"))
             return McpToolResult.Fail("invalid_action", $"Unsupported action '{action}'. Allowed: inspect, prune_old, clear_repo, clear_all.");
 
-        bool dryRun = action != "inspect" && (!TryGetBool(args, "dryRun", out bool reqDryRun) || reqDryRun);
+        bool dryRun = McpToolDefinitions.IsShaderCachePreview(args);
         var settings = LauncherSettingsStore.Reload();
 
         if (action != "inspect" && !dryRun)

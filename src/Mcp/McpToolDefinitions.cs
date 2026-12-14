@@ -25,6 +25,42 @@ internal static class McpToolDefinitions
 
     internal static bool IsKnownTool(string name) => KnownTools.Contains(name);
 
+    // Share the same allowlist between discovery, in-process UI actions and the executor.
+    // A model can still request tools from an earlier turn after permissions change.
+    internal static bool IsReadOnlyCall(string name, JsonObject? args = null) => name switch
+    {
+        "get_launcher_status" or "get_local_hardware" or "get_all_settings" or "list_repositories"
+            or "get_diagnostics" or "list_saves_and_mods" or "check_updates" or "open_launcher_page"
+            or "file_list" or "file_read" => true,
+        "manage_shader_cache" => args is null || IsShaderCachePreview(args),
+        _ => false
+    };
+
+    internal static bool IsShaderCachePreview(JsonObject args)
+    {
+        if (args["action"] is JsonValue action && action.TryGetValue<string>(out var name) &&
+            string.Equals(name?.Trim(), "inspect", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // Cache cleanup only runs when dryRun is explicitly false.
+        return args["dryRun"] is not JsonValue dryRun || !dryRun.TryGetValue<bool>(out var preview) || preview;
+    }
+
+    internal static void RestrictToReadOnly(JsonArray tools)
+    {
+        for (int i = tools.Count - 1; i >= 0; i--)
+        {
+            var tool = tools[i]!.AsObject();
+            string name = tool["name"]!.GetValue<string>();
+            if (!IsReadOnlyCall(name))
+                tools.RemoveAt(i);
+            else if (name == "manage_shader_cache")
+            {
+                tool["description"] = "Inspect the shader cache or preview cleanup. This session cannot delete cache files.";
+                tool["inputSchema"]!["properties"]!.AsObject().Remove("dryRun");
+            }
+        }
+    }
+
     internal static JsonArray BuildToolsArray()
     {
         var pagesEnum = new JsonArray();
@@ -96,7 +132,7 @@ internal static class McpToolDefinitions
 
             Tool(
                 "update_settings",
-                "Atomically update any Launcher VI setting (language, appearance, connection/proxy/mirror, directories with safety guards, version isolation, shader auto-prune, precompile, telemetry, build, updates, launch, saves, UI flags). Creates .bak backups before writing and notifies a running GUI to reload.",
+                "Update Launcher VI settings (language, appearance, connection/proxy/mirror, directories with safety guards, version isolation, shader auto-prune, precompile, build, updates, launch, saves, UI flags). Creates .bak backups before writing and notifies a running GUI to reload.",
                 Obj(new JsonObject
                 {
                     ["language"] = new JsonObject
@@ -123,11 +159,6 @@ internal static class McpToolDefinitions
                     {
                         ["type"] = "object",
                         ["description"] = "Precompile & shader cache settings: onLaunch, cacheMode (perPort|shared), jobs (0-256), mode (auto|used|all), extraArgs (string[]), clearOnVersionChange, autoPruneCache, autoPruneMaxGb (1-200)."
-                    },
-                    ["telemetry"] = new JsonObject
-                    {
-                        ["type"] = "object",
-                        ["description"] = "Telemetry settings: consentState (unset|accepted|declined)."
                     },
                     ["build"] = new JsonObject
                     {

@@ -54,7 +54,9 @@ public sealed partial class AiChatDrawerPane : UserControl
     private bool _hasConversationMessages;
     private bool _isResettingConversation;
     private int _conversationGeneration;
-    private AiServiceMode _conversationMode = LauncherAiSettings.Defaults.Mode;
+    private LauncherAiSettings _conversationSettings = LauncherAiSettings.Defaults;
+    private long? _accountUid;
+    private int _quotaGeneration;
     private TaskCompletionSource? _activeTurnCompletion;
 
 
@@ -84,8 +86,11 @@ public sealed partial class AiChatDrawerPane : UserControl
                     CancelActiveTurn();
                 _settings = updated;
                 UpdateHeaderBadges();
-                if (_conversationMode != _settings.Mode)
+                if (!_conversationSettings.SameConversationOwner(updated, _accountUid, _accountUid))
+                {
+                    ++_quotaGeneration;
                     _ = ResetConversationAsync();
+                }
             });
         };
     }
@@ -263,11 +268,24 @@ public sealed partial class AiChatDrawerPane : UserControl
             Open(returnFocus, reduceMotion);
     }
 
-    internal void NotifyAccountStateChanged()
+    internal void NotifyAccountStateChanged(long? uid)
     {
         _settings = LauncherAiSettingsStore.Load();
-        if (!LauncherAuth.IsSignedIn)
+        bool changed = !_conversationSettings.SameConversationOwner(_settings, _accountUid, uid);
+        if (_accountUid != uid)
+        {
+            ++_quotaGeneration;
             _lastQuota = null;
+            if (_accountUid is not null && _settings.Mode == AiServiceMode.Official)
+            {
+                InputBox.Text = string.Empty;
+                _pendingErrorContext = null;
+                UpdatePendingErrorBanner();
+            }
+        }
+        _accountUid = uid;
+        if (changed)
+            _ = ResetConversationAsync();
         UpdateHeaderBadges();
         if (_isOpen && !_isClosing && _settings.Mode == AiServiceMode.Official)
             _ = RefreshHeaderQuotaAsync();
@@ -369,10 +387,12 @@ public sealed partial class AiChatDrawerPane : UserControl
 
     private async Task RefreshHeaderQuotaAsync()
     {
+        int generation = ++_quotaGeneration;
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var q = await AiProtocolClient.GetOfficialQuotaAsync(cts.Token).ConfigureAwait(true);
+            if (generation != _quotaGeneration || _settings.Mode != AiServiceMode.Official) return;
             _lastQuota = q;
             UpdateHeaderBadges();
             if (q.Silenced || string.Equals(q.ErrorCode, "ai_abuse_silenced", StringComparison.Ordinal))
@@ -519,7 +539,7 @@ public sealed partial class AiChatDrawerPane : UserControl
             _officialDisclosureMessage = null;
             _officialDisclosureText = null;
             _hasConversationMessages = false;
-            _conversationMode = _settings.Mode;
+            _conversationSettings = _settings;
             EmptyStatePanel.Visibility = Visibility.Visible;
             InlineStatusInfoBar.IsOpen = false;
             SynchronizeOfficialDisclosure();
@@ -609,7 +629,7 @@ public sealed partial class AiChatDrawerPane : UserControl
             return;
 
         _settings = LauncherAiSettingsStore.Load();
-        if (_conversationMode != _settings.Mode)
+        if (!_conversationSettings.SameConversationOwner(_settings, _accountUid, _accountUid))
             await ResetConversationAsync().ConfigureAwait(true);
         UpdateHeaderBadges();
         if (_settings.Mode == AiServiceMode.Official &&
@@ -1120,7 +1140,7 @@ public sealed partial class AiChatDrawerPane : UserControl
 
     private async Task FadeAndClearMessagesAsync()
     {
-        if (!_reduceMotion && MessagesPanel.Children.Count > 0)
+        if (_isOpen && !_isClosing && !_reduceMotion && MessagesPanel.Children.Count > 0)
         {
             var storyboard = new Storyboard();
             var fade = new DoubleAnimation

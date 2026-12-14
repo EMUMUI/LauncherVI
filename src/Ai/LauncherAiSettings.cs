@@ -80,6 +80,24 @@ internal sealed record LauncherAiSettings
 
     internal string GetDecryptedApiKey() => LauncherAiSecretStore.UnprotectFromBase64(CustomApiKeyProtected);
 
+    private bool SameEndpoint(LauncherAiSettings other) =>
+        CustomProtocol == other.CustomProtocol &&
+        string.Equals(CustomBaseUrl, other.CustomBaseUrl, StringComparison.Ordinal);
+
+    internal bool SameConversationOwner(LauncherAiSettings other, long? currentUid, long? nextUid) =>
+        Mode == other.Mode && (Mode == AiServiceMode.Official
+            ? currentUid == nextUid
+            : SameEndpoint(other) && CustomApiKeyProtected == other.CustomApiKeyProtected);
+
+    internal LauncherAiSettings WithCustomProvider(AiCustomProtocol protocol, string baseUrl, string model, string password)
+    {
+        var draft = (this with { CustomProtocol = protocol, CustomBaseUrl = baseUrl, CustomModel = model }).Normalized();
+        // Neither a saved secret nor an uncommitted password belongs to a different endpoint.
+        if (!SameEndpoint(draft))
+            return draft with { CustomApiKeyProtected = string.Empty };
+        return string.IsNullOrWhiteSpace(password) ? draft : draft.WithPlaintextApiKey(password);
+    }
+
     internal LauncherAiSettings WithPlaintextApiKey(string? plaintextApiKey)
     {
         string trimmed = (plaintextApiKey ?? string.Empty).Trim();

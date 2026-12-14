@@ -5,6 +5,87 @@ using LauncherVI.Mcp;
 
 internal static class AiLocalCapabilitiesChecks
 {
+    private static async Task CheckReadOnlySessionAsync(Action<bool, string> check)
+    {
+        string[] writes = ["update_settings", "update_repo_config", "backup_saves", "download_repository",
+            "delete_repository", "file_write", "file_create_directory", "file_move", "file_copy", "file_delete"];
+        var chat = new AiChatOrchestrator();
+        int dispatched = 0;
+        chat.LocalProtocolDispatch = _ => dispatched++;
+        AiProtocolClient.StreamHandler = (history, tools, onEvent, _) =>
+        {
+            if (history.Last().Role == "user")
+            {
+                var catalog = tools!.Select(t => t!["function"]!).ToDictionary(f => f["name"]!.GetValue<string>());
+                check(writes.All(name => !catalog.ContainsKey(name)), "Read-only chat omits mutating tools from discovery");
+                check(catalog.ContainsKey("file_read") && catalog.ContainsKey("get_diagnostics") && catalog.ContainsKey("read_local_skill")
+                    && catalog["manage_shader_cache"]["parameters"]!["properties"]!["dryRun"] is null,
+                    "Read-only chat keeps diagnostics, Skills and cache previews");
+                // Request stale definitions anyway. The executor double throws if any call gets through.
+                var calls = writes.Select(name => new AiToolCall(name, name, """{"repoId":"test/repo"}""")).ToList();
+                calls.Add(new AiToolCall("clear", "manage_shader_cache", """{"action":"clear_all","dryRun":false}"""));
+                onEvent(new AiStreamEvent(AiStreamEventKind.ToolCalls) { ToolCalls = calls });
+            }
+            else onEvent(new AiStreamEvent(AiStreamEventKind.Delta) { DeltaText = "done" });
+            return Task.CompletedTask;
+        };
+        await chat.SendUserMessageAsync("read only", LauncherAiSettings.Defaults with { FileAccessMode = McpFileAccessMode.ReadOnly },
+            new(), CancellationToken.None);
+        var results = chat.History.Where(m => m.Role == "tool").ToArray();
+        check(dispatched == 0 && results.Length == writes.Length + 1 &&
+            results.All(m => JsonNode.Parse(m.Content)?["error"]?.GetValue<string>() == "read_only"),
+            "Read-only chat refuses stale calls before any UI dispatch or file changes");
+        check(McpToolDefinitions.IsReadOnlyCall("manage_shader_cache", new() { ["action"] = "inspect" }) &&
+            McpToolDefinitions.IsReadOnlyCall("manage_shader_cache", new() { ["action"] = "clear_repo" }) &&
+            McpToolDefinitions.IsReadOnlyCall("manage_shader_cache", new() { ["action"] = "clear_all", ["dryRun"] = true }) &&
+            !McpToolDefinitions.IsReadOnlyCall("manage_shader_cache", new() { ["action"] = "prune_old", ["dryRun"] = false }),
+            "Cache inspection and default or explicit previews remain available without deletion");
+        check(AiLocalCapabilities.Current.BuildToolsArray().Any(t => t?["name"]?.GetValue<string>() == "file_write"),
+            "Filtering one session leaves the shared catalog unchanged");
+    }
+
+    private static async Task CheckInterruptedToolsAsync(Action<bool, string> check, bool cancel)
+    {
+        var chat = new AiChatOrchestrator();
+        using var cts = new CancellationTokenSource();
+        int executions = 0;
+        bool interrupted = false;
+        try
+        {
+            await chat.SendUserMessageCoreAsync("batch", LauncherAiSettings.Defaults, new(),
+                (_, _, onEvent, _) =>
+                {
+                    onEvent(new AiStreamEvent(AiStreamEventKind.ToolCalls)
+                    {
+                        ToolCalls = [new("a", "first", "{}"), new("b", "second", "{}"), new("c", "third", "{}")]
+                    });
+                    return Task.CompletedTask;
+                },
+                (_, _, token) =>
+                {
+                    if (++executions == 1) return Task.FromResult((true, "done", "ok"));
+                    if (cancel) cts.Cancel();
+                    token.ThrowIfCancellationRequested();
+                    throw new IOException("test interruption");
+                }, cts.Token);
+        }
+        catch (OperationCanceledException) when (cancel) { interrupted = true; }
+        catch (IOException) when (!cancel) { interrupted = true; }
+        check(interrupted && executions == 2, "Interrupted batch stops and propagates cancellation or failure");
+        await chat.SendUserMessageCoreAsync("continue", LauncherAiSettings.Defaults, new(),
+            (history, _, onEvent, _) =>
+            {
+                var messages = AiProtocolParsers.BuildAnthropicMessages(history);
+                var results = messages[2]!["content"]!.AsArray();
+                check(messages.Count == 4 && results.Select(t => t!["tool_use_id"]!.GetValue<string>()).SequenceEqual(["a", "b", "c"])
+                    && results.Select(t => t!["is_error"]!.GetValue<bool>()).SequenceEqual([false, true, true])
+                    && results[0]!["content"]!.GetValue<string>() == "done",
+                    "Next turn receives all parallel tool results together, including failures, in call order");
+                onEvent(new AiStreamEvent(AiStreamEventKind.Delta) { DeltaText = "ok" });
+                return Task.CompletedTask;
+            }, null, CancellationToken.None);
+    }
+
     internal static async Task RunAsync(Action<bool, string> check)
     {
         string root = Path.Combine(Path.GetTempPath(), "ai-local-capabilities-" + Guid.NewGuid().ToString("N"));
@@ -114,6 +195,7 @@ internal static class AiLocalCapabilitiesChecks
         string liveFile = Path.Combine(liveDir, "SKILL.md");
         try
         {
+            await CheckReadOnlySessionAsync(check);
             File.WriteAllText(liveFile, "live-v1");
             var sharedV1 = await AiChatOrchestrator.ReloadLocalCapabilitiesAsync();
             check(ReadSkill(sharedV1, liveId) == "live-v1", "Settings reload entry point scans the current installation, not the repository cwd");
@@ -165,6 +247,10 @@ internal static class AiLocalCapabilitiesChecks
                 (_, _, onEvent, _) => { onEvent(new AiStreamEvent(AiStreamEventKind.ToolCalls) { ToolCalls = [new AiToolCall("loop", "list_local_skills", "{}")] }); return Task.CompletedTask; },
                 (_, _, _) => { actualExecutions++; return Task.FromResult((true, "{}", "ok")); }, CancellationToken.None);
             check(actualExecutions == AiChatOrchestrator.MaxToolCallRounds, "Actual production orchestrator preserves its six-round safety cap");
+            check(cap.History.Last().ToolCalls is null && cap.History.Sum(m => m.ToolCalls?.Count ?? 0) == actualExecutions,
+                "The round limit leaves no unanswered tool call in the next request");
+            await CheckInterruptedToolsAsync(check, cancel: true);
+            await CheckInterruptedToolsAsync(check, cancel: false);
             var beforeCancel = AiLocalCapabilities.Current;
             using var cts = new CancellationTokenSource(); cts.Cancel();
             try { await AiChatOrchestrator.ReloadLocalCapabilitiesAsync(cts.Token); }

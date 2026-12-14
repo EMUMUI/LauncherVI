@@ -17,6 +17,7 @@
     <Compile Include="../mcp-server/LauncherLogShim.cs" Link="LauncherLogShim.cs" />
     <Compile Include="../../src/Shared/LauncherProtocol.cs" Link="LauncherProtocol.cs" />
     <Compile Include="../../src/Ai/LauncherAiSecretStore.cs" Link="LauncherAiSecretStore.cs" />
+    <Compile Include="../../src/Ai/LauncherAiSettings.cs" Link="LauncherAiSettings.cs" />
     <Compile Include="../../src/Ai/AiModels.cs" Link="AiModels.cs" />
     <Compile Include="../../src/Ai/AiProtocolParsers.cs" Link="AiProtocolParsers.cs" />
     <Compile Include="../../src/Ai/AiErrorContext.cs" Link="AiErrorContext.cs" />
