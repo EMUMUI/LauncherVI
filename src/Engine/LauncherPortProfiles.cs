@@ -1,6 +1,10 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -61,6 +65,7 @@ internal sealed class PortProfileOption
     internal IReadOnlyDictionary<string, string> CompanionEnv { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
     internal IReadOnlyDictionary<string, string> ValueMap { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     internal string SpecialRule { get; init; } = string.Empty;
+    internal string Layout { get; init; } = string.Empty;
     internal PortOptionCondition? DependsOn { get; init; }
 
     internal bool IsIniBacked => Target is "ini" or "controls-ini";
@@ -286,25 +291,231 @@ internal sealed class PortSidecarRule
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }
 
+/// <summary>云端专项配置档（<c>launch-profiles.json</c>）轻量条件刷新结果。</summary>
+internal sealed record PortProfileCatalogRefreshResult(
+    bool Updated,
+    bool NotModified,
+    bool UsedFallback,
+    int ProfileCount,
+    string? Error);
+
 /// <summary>
 /// 数据驱动的端口专项启动配置档引擎。
-/// 负责读取内嵌 <c>launch-profiles.json.gz</c>、按仓库或 <c>repos.json</c>/<c>version.json</c>
-/// 的 <c>launchProfile</c> 声明解析配置档、计算有效值与修改数，并将非 INI 选项以「仅覆盖」方式合成到 <see cref="LaunchPlan"/>。
+/// 优先加载云端同步到本地缓存的 <c>launch-profiles-cache.json</c>（当其仍匹配当前安装包内置基线哈希时），
+/// 否则回退到内嵌 <c>launch-profiles.json.gz</c>；并支持按仓库或 <c>repos.json</c>/<c>version.json</c>
+/// 的 <c>launchProfile</c> 声明解析配置档、计算有效值与修改数，以及将非 INI 选项以「仅覆盖」方式合成到 <see cref="LaunchPlan"/>。
 /// 未命中任何配置档的仓库一律返回 <c>null</c>，确保经典界面与启动行为 100% 不变。
 /// </summary>
 internal static class LauncherPortProfiles
 {
     internal const string ResourceName = "LauncherVI.PortProfiles";
+    internal const string CloudCatalogUrl = "https://api.ramirinko.top/launch-profiles.json";
+    internal const string CloudCatalogUrlVariable = "LAUNCHER_PORT_PROFILES_URL";
+    internal static readonly TimeSpan DefaultCloudRefreshTimeout = TimeSpan.FromSeconds(4);
+
+    private const string CacheFileName = "launch-profiles-cache.json";
+    private const string CacheMetaFileName = "launch-profiles-cache.meta.json";
 
     private static readonly object Gate = new();
+    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
     private static IReadOnlyList<PortLaunchProfile>? _builtIn;
+    private static string? _activeEtag;
+    private static string? _activeContentHash;
+    private static string? _bundledHash;
+    private static string? _cacheDirOverride;
+    private static DateTime _lastAutoRefreshUtc = DateTime.MinValue;
+
+    /// <summary>云端 <c>launch-profiles.json</c> 校验通过并热替换内存配置档后触发。</summary>
+    internal static event EventHandler? CloudCatalogUpdated;
 
     internal static IReadOnlyList<PortLaunchProfile> BuiltInProfiles
     {
         get
         {
             lock (Gate)
-                return _builtIn ??= LoadEmbeddedProfiles();
+                return _builtIn ??= LoadInitialProfilesLocked();
+        }
+    }
+
+    internal static bool IsBooleanKind(string? kind) =>
+        string.Equals(kind, "toggle", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(kind, "checkbox", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ShouldAutoRefreshCloud(TimeSpan minInterval)
+    {
+        lock (Gate)
+            return DateTime.UtcNow - _lastAutoRefreshUtc >= minInterval;
+    }
+
+    internal static string ResolveCloudCatalogUrl(string? explicitUrl = null)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitUrl))
+            return explicitUrl.Trim();
+        string configured = AllowCatalogOverride
+            ? Environment.GetEnvironmentVariable(CloudCatalogUrlVariable)?.Trim() ?? string.Empty
+            : string.Empty;
+        return configured.Length > 0 ? configured : CloudCatalogUrl;
+    }
+
+    private static bool AllowCatalogOverride
+    {
+        get
+        {
+            string? flag = Environment.GetEnvironmentVariable("LAUNCHER_ALLOW_CATALOG_OVERRIDE");
+#if DEBUG
+            return flag != "0";
+#else
+            return flag == "1";
+#endif
+        }
+    }
+
+    private static string ActiveCacheDir =>
+        !string.IsNullOrWhiteSpace(_cacheDirOverride) ? _cacheDirOverride! : LauncherPaths.DataDir;
+
+    internal static void ResetCatalogStateForTesting(string? cacheDir = null)
+    {
+        lock (Gate)
+        {
+            _builtIn = null;
+            _activeEtag = null;
+            _activeContentHash = null;
+            _bundledHash = null;
+            _cacheDirOverride = cacheDir;
+            _lastAutoRefreshUtc = DateTime.MinValue;
+        }
+    }
+
+    /// <summary>
+    /// 向云端 <c>launch-profiles.json</c> 做轻量条件对比（携带 <c>If-None-Match</c> 与短超时）：
+    /// 服务端有变更则校验并原子落盘缓存 + 热更新内存目录；304 零解析复用；
+    /// 404 / 超时 / 断网 / 畸形 JSON 一律优雅回退到当前有效配置档，绝不阻塞启动或界面。
+    /// </summary>
+    internal static async Task<PortProfileCatalogRefreshResult> RefreshCloudCatalogIfChangedAsync(
+        HttpClient client,
+        CancellationToken cancellation,
+        TimeSpan? timeout = null,
+        string? catalogUrl = null,
+        bool markAutoRefresh = false)
+    {
+        _ = BuiltInProfiles;
+        await RefreshGate.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            string? etag;
+            string? contentHash;
+            string bundledHash;
+            string cacheDir;
+            int currentCount;
+            lock (Gate)
+            {
+                if (markAutoRefresh)
+                    _lastAutoRefreshUtc = DateTime.UtcNow;
+                etag = _activeEtag;
+                contentHash = _activeContentHash;
+                bundledHash = _bundledHash ?? string.Empty;
+                cacheDir = ActiveCacheDir;
+                currentCount = _builtIn?.Count ?? 0;
+            }
+
+            string targetUrl = ResolveCloudCatalogUrl(catalogUrl);
+            using var timeoutCts = timeout is { } limit && limit > TimeSpan.Zero
+                ? new CancellationTokenSource(limit)
+                : null;
+            using var linked = timeoutCts is not null
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeoutCts.Token)
+                : null;
+            CancellationToken requestToken = linked?.Token ?? cancellation;
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
+                if (!string.IsNullOrWhiteSpace(etag))
+                    request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, requestToken)
+                    .ConfigureAwait(false);
+
+                if (response.StatusCode == HttpStatusCode.NotModified)
+                {
+                    string? freshEtag = response.Headers.ETag?.ToString();
+                    if (!string.IsNullOrWhiteSpace(freshEtag))
+                    {
+                        lock (Gate)
+                            _activeEtag = freshEtag;
+                    }
+                    return new PortProfileCatalogRefreshResult(
+                        Updated: false, NotModified: true, UsedFallback: false, ProfileCount: currentCount, Error: null);
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new HttpRequestException(
+                        $"云端专项配置档不可用 HTTP {(int)response.StatusCode}", null, response.StatusCode);
+                }
+
+                string? responseEtag = response.Headers.ETag?.ToString();
+                string body = await response.Content.ReadAsStringAsync(requestToken).ConfigureAwait(false);
+                string bodyHash = HashCatalogBody(body);
+
+                if (string.Equals(contentHash, bodyHash, StringComparison.Ordinal))
+                {
+                    if (!string.IsNullOrWhiteSpace(responseEtag) && !string.Equals(etag, responseEtag, StringComparison.Ordinal))
+                    {
+                        lock (Gate)
+                            _activeEtag = responseEtag;
+                        TryWriteCache(cacheDir, body, responseEtag, bodyHash, bundledHash);
+                    }
+                    return new PortProfileCatalogRefreshResult(
+                        Updated: false, NotModified: true, UsedFallback: false, ProfileCount: currentCount, Error: null);
+                }
+
+                IReadOnlyList<PortLaunchProfile> parsed = ParseCatalog(body);
+                if (parsed.Count == 0)
+                {
+                    const string invalidReason = "云端专项配置档为空或格式无效";
+                    LauncherLog.Write("port-profiles", $"{invalidReason}，继续使用当前配置档");
+                    return new PortProfileCatalogRefreshResult(
+                        Updated: false, NotModified: false, UsedFallback: true, ProfileCount: currentCount, Error: invalidReason);
+                }
+
+                TryWriteCache(cacheDir, body, responseEtag, bodyHash, bundledHash);
+                lock (Gate)
+                {
+                    _builtIn = parsed;
+                    _activeEtag = responseEtag;
+                    _activeContentHash = bodyHash;
+                }
+
+                LauncherLog.Write("port-profiles", $"已同步云端专项配置档：{parsed.Count} 套（etag={responseEtag ?? "-"}）");
+                try
+                {
+                    CloudCatalogUpdated?.Invoke(null, EventArgs.Empty);
+                }
+                catch (Exception listenerError)
+                {
+                    LauncherLog.Write("port-profiles", $"通知配置档热更新失败：{listenerError.Message}");
+                }
+
+                return new PortProfileCatalogRefreshResult(
+                    Updated: true, NotModified: false, UsedFallback: false, ProfileCount: parsed.Count, Error: null);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                              or OperationCanceledException or UnauthorizedAccessException)
+            {
+                string reason = error is OperationCanceledException ? "请求超时" : error.Message;
+                LauncherLog.Write("port-profiles", $"云端专项配置档对比失败（{reason}），继续使用本地配置档");
+                return new PortProfileCatalogRefreshResult(
+                    Updated: false, NotModified: false, UsedFallback: true, ProfileCount: currentCount, Error: reason);
+            }
+        }
+        finally
+        {
+            RefreshGate.Release();
         }
     }
 
@@ -899,13 +1110,35 @@ internal static class LauncherPortProfiles
         return result;
     }
 
-    private static IReadOnlyList<PortLaunchProfile> LoadEmbeddedProfiles()
+    private static IReadOnlyList<PortLaunchProfile> LoadInitialProfilesLocked()
+    {
+        string embeddedJson = ReadEmbeddedCatalogJson();
+        string bundledHash = embeddedJson.Length > 0 ? HashCatalogBody(embeddedJson) : string.Empty;
+        _bundledHash = bundledHash;
+
+        string cacheDir = ActiveCacheDir;
+        if (TryLoadCachedCatalog(cacheDir, bundledHash,
+                out IReadOnlyList<PortLaunchProfile> cached,
+                out string? cachedEtag,
+                out string? cachedHash))
+        {
+            _activeEtag = cachedEtag;
+            _activeContentHash = cachedHash;
+            return cached;
+        }
+
+        _activeEtag = null;
+        _activeContentHash = bundledHash.Length > 0 ? bundledHash : null;
+        return embeddedJson.Length > 0 ? ParseCatalog(embeddedJson) : [];
+    }
+
+    private static string ReadEmbeddedCatalogJson()
     {
         try
         {
             using Stream? stream = typeof(LauncherPortProfiles).Assembly.GetManifestResourceStream(ResourceName);
             if (stream is null)
-                return [];
+                return string.Empty;
 
             Stream readerStream = stream;
             GZipStream? gz = null;
@@ -924,8 +1157,8 @@ internal static class LauncherPortProfiles
 
             try
             {
-                using var reader = new StreamReader(readerStream);
-                return ParseCatalog(reader.ReadToEnd());
+                using var reader = new StreamReader(readerStream, Encoding.UTF8);
+                return reader.ReadToEnd();
             }
             finally
             {
@@ -935,9 +1168,110 @@ internal static class LauncherPortProfiles
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             LauncherLog.Write("port-profiles", $"读取内嵌专项配置档失败：{error.Message}");
-            return [];
+            return string.Empty;
         }
     }
+
+    private static bool TryLoadCachedCatalog(string cacheDir, string bundledHash,
+        out IReadOnlyList<PortLaunchProfile> profiles, out string? etag, out string? contentHash)
+    {
+        profiles = [];
+        etag = null;
+        contentHash = null;
+
+        if (string.IsNullOrWhiteSpace(cacheDir))
+            return false;
+
+        try
+        {
+            string dataPath = Path.Combine(cacheDir, CacheFileName);
+            string metaPath = Path.Combine(cacheDir, CacheMetaFileName);
+            if (!File.Exists(dataPath) || !File.Exists(metaPath))
+                return false;
+
+            JsonNode? metaNode = JsonNode.Parse(File.ReadAllText(metaPath, Encoding.UTF8),
+                documentOptions: new JsonDocumentOptions { MaxDepth = 16 });
+            if (metaNode is not JsonObject metaObj)
+                return false;
+
+            string cachedBundledHash = Text(metaObj["bundledHash"]);
+            if (bundledHash.Length > 0
+                && !string.Equals(cachedBundledHash, bundledHash, StringComparison.Ordinal))
+            {
+                // 启动器已升级并携带更新的内置配置档，避免旧版云端缓存遮蔽新版内置修复。
+                return false;
+            }
+
+            string json = File.ReadAllText(dataPath, Encoding.UTF8);
+            IReadOnlyList<PortLaunchProfile> parsed = ParseCatalog(json);
+            if (parsed.Count == 0)
+                return false;
+
+            profiles = parsed;
+            etag = Text(metaObj["etag"]) is { Length: > 0 } e ? e : null;
+            string metaHash = Text(metaObj["contentHash"]);
+            contentHash = metaHash.Length > 0 ? metaHash : HashCatalogBody(json);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static void TryWriteCache(string cacheDir, string body, string? etag, string contentHash, string bundledHash)
+    {
+        if (string.IsNullOrWhiteSpace(cacheDir))
+            return;
+
+        try
+        {
+            Directory.CreateDirectory(cacheDir);
+            string dataPath = Path.Combine(cacheDir, CacheFileName);
+            string metaPath = Path.Combine(cacheDir, CacheMetaFileName);
+            WriteAtomicUtf8(dataPath, body);
+
+            var metaObj = new JsonObject
+            {
+                ["etag"] = etag ?? string.Empty,
+                ["contentHash"] = contentHash,
+                ["bundledHash"] = bundledHash,
+                ["updatedAt"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            };
+            WriteAtomicUtf8(metaPath, metaObj.ToJsonString());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("port-profiles", $"写入云端配置档缓存失败：{error.Message}");
+        }
+    }
+
+    private static void WriteAtomicUtf8(string targetPath, string content)
+    {
+        string tempPath = $"{targetPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, content, new UTF8Encoding(false));
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static string HashCatalogBody(string body) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
 
     private static string? ReadDiskOverrideJson(string? portDir)
     {
@@ -1023,6 +1357,7 @@ internal static class LauncherPortProfiles
     private static PortLaunchProfile MergeOverride(PortLaunchProfile baseProfile, JsonObject patch)
     {
         var removeSet = new HashSet<string>(Strings(patch["removeOptions"]), StringComparer.OrdinalIgnoreCase);
+        var removePageSet = new HashSet<string>(Strings(patch["removePages"]), StringComparer.OrdinalIgnoreCase);
         var optionOverrides = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         if (patch["overrideOptions"] is JsonObject overrideMap)
         {
@@ -1033,9 +1368,27 @@ internal static class LauncherPortProfiles
             }
         }
 
+        var addRules = new List<(string PageId, string SectionId, bool Prepend, PortProfileOption Option)>();
+        if (patch["addOptions"] is JsonArray addNodes)
+        {
+            foreach (JsonObject entry in addNodes.OfType<JsonObject>())
+            {
+                PortProfileOption? parsed = ParseOption(entry["option"] as JsonObject ?? entry);
+                if (parsed is null)
+                    continue;
+                string pageId = Text(entry["pageId"]);
+                string sectionId = Text(entry["sectionId"]);
+                bool prepend = string.Equals(Text(entry["position"]), "start", StringComparison.OrdinalIgnoreCase);
+                addRules.Add((pageId, sectionId, prepend, parsed));
+            }
+        }
+
         var pages = new List<PortProfilePage>();
         foreach (PortProfilePage page in baseProfile.Pages)
         {
+            if (removePageSet.Contains(page.Id))
+                continue;
+
             var sections = new List<PortProfileSection>();
             foreach (PortProfileSection section in page.Sections)
             {
@@ -1049,6 +1402,26 @@ internal static class LauncherPortProfiles
                     else
                         options.Add(opt);
                 }
+
+                foreach (var rule in addRules)
+                {
+                    bool pageMatch = rule.PageId.Length == 0
+                        || string.Equals(rule.PageId, page.Id, StringComparison.OrdinalIgnoreCase);
+                    bool sectionMatch = rule.SectionId.Length > 0
+                        && string.Equals(rule.SectionId, section.Id, StringComparison.OrdinalIgnoreCase);
+                    if (!pageMatch || !sectionMatch)
+                        continue;
+
+                    int existingIdx = options.FindIndex(o =>
+                        string.Equals(o.Key, rule.Option.Key, StringComparison.OrdinalIgnoreCase));
+                    if (existingIdx >= 0)
+                        options[existingIdx] = rule.Option;
+                    else if (rule.Prepend)
+                        options.Insert(0, rule.Option);
+                    else
+                        options.Add(rule.Option);
+                }
+
                 if (options.Count > 0)
                 {
                     sections.Add(new PortProfileSection
@@ -1102,6 +1475,7 @@ internal static class LauncherPortProfiles
             Storage = storage,
             KeybindSchema = patch["keybindSchema"] is JsonObject kb ? ParseKeybindSchema(kb) : baseProfile.KeybindSchema,
             Pages = pages,
+            SidecarRule = patch["sidecarRule"] is JsonObject sr ? ParseSidecarRule(sr) : baseProfile.SidecarRule,
         };
     }
 
@@ -1139,6 +1513,7 @@ internal static class LauncherPortProfiles
         CompanionEnv = ov["companionEnv"] is JsonObject ce ? StringMapOrdinal(ce) : baseOpt.CompanionEnv,
         ValueMap = ov["valueMap"] is JsonObject vm ? StringMapCI(vm) : baseOpt.ValueMap,
         SpecialRule = ov["specialRule"] is not null ? Text(ov["specialRule"]) : baseOpt.SpecialRule,
+        Layout = ov["layout"] is not null ? Text(ov["layout"]) : baseOpt.Layout,
         DependsOn = ov["dependsOn"] is JsonObject dep ? ParseCondition(dep) : baseOpt.DependsOn,
     };
 
@@ -1167,7 +1542,7 @@ internal static class LauncherPortProfiles
         string mapped;
         if (option.ValueMap.Count > 0 && option.ValueMap.TryGetValue(effective, out string? custom))
             mapped = custom;
-        else if (string.Equals(option.Kind, "toggle", StringComparison.OrdinalIgnoreCase))
+        else if (IsBooleanKind(option.Kind))
             mapped = IsTruthy(effective) ? option.EnvTrueValue : option.EnvFalseValue;
         else
             mapped = effective;
@@ -1206,7 +1581,7 @@ internal static class LauncherPortProfiles
         }
 
         string flag = option.CliFlag.Trim();
-        if (string.Equals(option.Kind, "toggle", StringComparison.OrdinalIgnoreCase))
+        if (IsBooleanKind(option.Kind))
         {
             if (flag.Length == 0)
                 return false;
@@ -1287,7 +1662,7 @@ internal static class LauncherPortProfiles
         }
 
         if (option is not null
-            && !string.Equals(option.Kind, "toggle", StringComparison.OrdinalIgnoreCase)
+            && !IsBooleanKind(option.Kind)
             && !string.Equals(effective, "auto", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(effective, "follow", StringComparison.OrdinalIgnoreCase))
         {
@@ -1343,7 +1718,7 @@ internal static class LauncherPortProfiles
         string d = defaultValue.Trim();
         if (string.Equals(a, d, StringComparison.OrdinalIgnoreCase))
             return true;
-        if (string.Equals(kind, "toggle", StringComparison.OrdinalIgnoreCase))
+        if (IsBooleanKind(kind))
             return IsTruthy(a) == IsTruthy(d);
         if (string.Equals(kind, "number", StringComparison.OrdinalIgnoreCase)
             && double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out double na)
@@ -1687,6 +2062,7 @@ internal static class LauncherPortProfiles
             CompanionEnv = StringMapOrdinal(obj["companionEnv"]),
             ValueMap = StringMapCI(obj["valueMap"]),
             SpecialRule = Text(obj["specialRule"]),
+            Layout = Text(obj["layout"]),
             DependsOn = ParseCondition(obj["dependsOn"] as JsonObject),
         };
     }

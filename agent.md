@@ -156,8 +156,10 @@ DeferFocus(SearchToggle, FocusState.Programmatic);   // LauncherRepositoryPicker
 四条语言表都要加：`launcher-strings.json` 的 `zh-CN` / `en` / `ja` / `zh-Hant`，
 键名风格跟随现有前缀（`settingsXxx` / `appearanceXxx` / `repositoryXxx` / `consoleXxx`）。
 
-**端口专项启动配置档（`launch-profiles.json`）**：
-- 内置 6 套数据驱动配置档（`vodka`、`larp-d`、`revictory`、`mandy`、`vida`、`larp-upstream`），编译时以逻辑名 `LauncherVI.PortProfiles` 内嵌自 `Resources/compiled/launch-profiles.json.gz`；
+**端口专项启动配置档（`launch-profiles.json` — 云端热同步 + 本地兜底）**：
+- 内置 6 套数据驱动配置档（`vodka`、`larp-d`、`revictory`、`mandy`、`vida`、`larp-upstream`），编译时以逻辑名 `LauncherVI.PortProfiles` 内嵌自 `Resources/compiled/launch-profiles.json.gz`，同时在线托管于 **`https://api.ramirinko.top/launch-profiles.json`**（R2 桶 `launcher-assets` 对象 `launch-profiles.json`）；
+- **云端热更新**：每次启动游戏前（与 `repos` 目录并发 `If-None-Match` 条件请求，4 秒超时）、打开启动参数页/右栏浮层（30 秒节流后台检查）或点击「刷新配置」按钮时自动对比云端 JSON；有更新时原子写入本地缓存 `<DataDir>\launch-profiles-cache.json` + `.meta.json` 并热刷新界面，304 零开销复用，404/断网沿用本地缓存或内嵌基线；日后增删端口页面、页面标题、分区、选项与控件类型**只需更新云端 `launch-profiles.json` 上传 R2，无需重新打包发版启动器**；
+- **全 JSON 驱动 UI 结构**：页面数量、页面标题/描述/图标（`pages[]`）、分区（`sections[]`）、每个选项的名称/描述/默认值/依赖条件与 WinUI 3 控件类型均完全由 JSON 描述，支持 `toggle`（开关）、`checkbox`（复选框）、`radio`（单选框组，可选 `layout: "horizontal"|"vertical"`）、`select`（下拉选择框）、`number`（数字输入框）、`text`（文本输入框）、`path`（路径选择框）、`keybinds`（键鼠映射表）；`extends` 补丁还支持 `removePages`、`addOptions`、`removeOptions`、`overrideOptions`、`extraPages`；
 - 增删选项、选择项或页面文案时必须同批维护 `zh-CN` / `zh-Hant` / `en` / `ja` 四语字段（避免 `label == description` 重复或裸 ASCII 键名），且所有 INI 键、CLI 开关与环境变量均须与端口二进制实测一致，禁止跨端口泄漏不支持的标志；
 - 未命中配置档或显式声明 `launchProfile: "none"` / `false` 的仓库必须保持 `ResolveForRepo(...) == null`，确保经典启动参数界面与启动行为 100% 不变。
 
