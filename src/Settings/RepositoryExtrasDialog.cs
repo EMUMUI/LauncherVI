@@ -31,8 +31,11 @@ internal sealed record RepositoryExtrasSelection(
     IReadOnlyList<PendingRepositoryExtra> Unselected);
 
 /// <summary>
-/// 部署 / 启动前的可选组件批量勾选弹窗：把同一仓库缺失的所有 extras 汇总到一张清单里，
-/// 默认全选，避免组件较多时连续弹出多个确认框。
+/// 部署 / 启动前的可选组件批量勾选弹窗：把同一仓库缺失的 extras 汇总成一张清单。
+/// <para>
+/// 有 Mod 时按 <see cref="RepositoryExtra.IsMod"/> 分成两步：第一页「可选组件」、第二页「Mod」，
+/// 两页的勾选互不影响，最后一次性提交；组件默认勾选，Mod 默认不勾。只有一类时保持单页。
+/// </para>
 /// </summary>
 internal static class RepositoryExtrasDialog
 {
@@ -86,14 +89,12 @@ internal static class RepositoryExtrasDialog
 
         var mods = items.Where(item => item.Extra.IsMod).ToList();
         var components = items.Where(item => !item.Extra.IsMod).ToList();
-        bool splitColumns = mods.Count > 0 && components.Count > 0;
-        if (splitColumns)
-            rootPanel.MinWidth = 760;
+        bool splitPages = mods.Count > 0 && components.Count > 0;
 
         var sections = new List<Section>();
 
-        Section BuildSection(IReadOnlyList<PendingRepositoryExtra> sectionItems, string title,
-            bool defaultChecked, string selectAllAutomationId, bool showTitle)
+        Section BuildSection(IReadOnlyList<PendingRepositoryExtra> sectionItems,
+            bool defaultChecked, string selectAllAutomationId)
         {
             var panel = new StackPanel { Spacing = 6 };
             var boxes = new List<(PendingRepositoryExtra Item, CheckBox Box)>(sectionItems.Count);
@@ -101,82 +102,47 @@ internal static class RepositoryExtrasDialog
             TextBlock? sectionSelectAllLabel = null;
             TextBlock? sectionSizeText = null;
 
-            if (showTitle || sectionItems.Count > 1)
+            // The page title already names the category, so each page only carries its
+            // Select All / estimated size row on top of the item cards.
+            if (sectionItems.Count > 1)
             {
                 var header = new Grid { ColumnSpacing = 12 };
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                if (showTitle)
+                sectionSelectAllLabel = new TextBlock
                 {
-                    var titleBlock = new TextBlock
-                    {
-                        Text = title,
-                        FontSize = 14,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = titleBrush,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        TextWrapping = TextWrapping.Wrap,
-                    };
-                    Grid.SetColumn(titleBlock, 0);
-                    header.Children.Add(titleBlock);
-                }
-
-                var headerActions = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = titleBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
+                sectionSelectAll = new CheckBox
+                {
+                    Content = sectionSelectAllLabel,
+                    IsChecked = defaultChecked,
+                    IsThreeState = true,
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    Padding = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                };
+                AutomationProperties.SetAutomationId(sectionSelectAll, selectAllAutomationId);
+                AutomationProperties.SetName(sectionSelectAll, text.Get("extraBatchSelectAllName"));
+
                 sectionSizeText = new TextBlock
                 {
                     FontSize = 12,
                     Foreground = mutedBrush,
                     VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right,
                 };
-                headerActions.Children.Add(sectionSizeText);
 
-                if (sectionItems.Count > 1)
-                {
-                    sectionSelectAllLabel = new TextBlock
-                    {
-                        FontSize = 13,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = titleBrush,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    };
-                    sectionSelectAll = new CheckBox
-                    {
-                        Content = sectionSelectAllLabel,
-                        IsChecked = defaultChecked,
-                        IsThreeState = true,
-                        MinWidth = 0,
-                        MinHeight = 0,
-                        Padding = new Thickness(8, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        VerticalContentAlignment = VerticalAlignment.Center,
-                    };
-                    AutomationProperties.SetAutomationId(sectionSelectAll, selectAllAutomationId);
-                    AutomationProperties.SetName(sectionSelectAll, text.Get("extraBatchSelectAllName"));
-                    headerActions.Children.Add(sectionSelectAll);
-                }
-
-                if (showTitle)
-                {
-                    Grid.SetColumn(headerActions, 1);
-                    header.Children.Add(headerActions);
-                }
-                else
-                {
-                    // Single group keeps the compact legacy header: Select All on the left, size on the right.
-                    if (sectionSelectAll is not null)
-                    {
-                        Grid.SetColumn(sectionSelectAll, 0);
-                        header.Children.Add(sectionSelectAll);
-                    }
-                    Grid.SetColumn(sectionSizeText, 1);
-                    header.Children.Add(sectionSizeText);
-                }
+                Grid.SetColumn(sectionSelectAll, 0);
+                Grid.SetColumn(sectionSizeText, 1);
+                header.Children.Add(sectionSelectAll);
+                header.Children.Add(sectionSizeText);
                 panel.Children.Add(header);
             }
 
@@ -263,54 +229,92 @@ internal static class RepositoryExtrasDialog
         }
 
         if (components.Count > 0)
-            sections.Add(BuildSection(components, text.Get("extraSectionComponentsTitle"),
-                defaultChecked: true, "ExtrasSelectAllComponents", showTitle: splitColumns));
+            sections.Add(BuildSection(components, defaultChecked: true, "ExtrasSelectAllComponents"));
         if (mods.Count > 0)
-            sections.Add(BuildSection(mods, text.Get("extraSectionModsTitle"),
-                defaultChecked: false, "ExtrasSelectAllMods", showTitle: splitColumns));
+            sections.Add(BuildSection(mods, defaultChecked: false, "ExtrasSelectAllMods"));
 
-        var listArea = new Grid { ColumnSpacing = 16 };
-        AutomationProperties.SetAutomationId(listArea, "ExtrasList");
-        if (splitColumns)
+        int currentPage = 0;
+        var pageHost = new Grid();
+        var pageScrolls = new List<ScrollViewer>(sections.Count);
+        foreach (Section section in sections)
         {
-            listArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            listArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int i = 0; i < sections.Count; i++)
-            {
-                // Each category has its own scroll viewport and select-all controls.
-                var sectionScroll = LauncherDialog.Scroll(sections[i].Panel, maxHeight: 320);
-                sectionScroll.Padding = new Thickness(0, 0, 8, 0);
-                Grid.SetColumn(sectionScroll, i);
-                listArea.Children.Add(sectionScroll);
-            }
-            rootPanel.Children.Add(listArea);
-        }
-        else
-        {
-            Section section = sections[0];
             var sectionScroll = LauncherDialog.Scroll(section.Panel, maxHeight: 320);
             sectionScroll.Padding = new Thickness(0, 0, 12, 0);
-            AutomationProperties.SetAutomationId(sectionScroll, "ExtrasList");
-            rootPanel.Children.Add(sectionScroll);
+            AutomationProperties.SetAutomationId(sectionScroll,
+                section.Boxes.Any(entry => entry.Item.Extra.IsMod) ? "ExtrasListMods" : "ExtrasListComponents");
+            pageScrolls.Add(sectionScroll);
+            pageHost.Children.Add(sectionScroll);
         }
+        rootPanel.Children.Add(pageHost);
+
+        var navPanel = new Grid { ColumnSpacing = 8 };
+        navPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        navPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var backButton = new Button
+        {
+            Content = text.Get("extraPageBack"),
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(backButton, "ExtrasBackButton");
+        var pageIndicator = new TextBlock
+        {
+            Text = text.Get("extraPageNumberFormat"),
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        AutomationProperties.SetAutomationId(pageIndicator, "ExtrasPageIndicator");
+        Grid.SetColumn(backButton, 0);
+        Grid.SetColumn(pageIndicator, 1);
+        navPanel.Children.Add(backButton);
+        navPanel.Children.Add(pageIndicator);
+        if (splitPages)
+            rootPanel.Children.Add(navPanel);
 
         LauncherCornerStyle.Sweep(rootPanel, theme.Rounded);
 
         var dialog = LauncherDialog.Create(
             root,
             theme,
-            text.Get("extraBatchTitle"),
+            sections[0].Boxes.First().Item.Extra.IsMod ? text.Get("extraSectionModsTitle") : text.Get("extraSectionComponentsTitle"),
             rootPanel,
-            primaryButtonText: FormatDownloadButton(text, items.Count),
+            primaryButtonText: splitPages ? text.Get("extraPageNext") : FormatDownloadButton(text, items.Count),
             closeButtonText: text.Get("extraDownloadSkip"),
             defaultButton: ContentDialogButton.Primary);
-        dialog.Resources["ContentDialogMaxWidth"] = splitColumns ? 900d : 620d;
+        dialog.Resources["ContentDialogMaxWidth"] = 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
+        dialog.IsPrimaryButtonEnabled = !splitPages && items.Count > 0;
 
         bool syncing = false;
+        void UpdatePage()
+        {
+            for (int i = 0; i < pageScrolls.Count; i++)
+                pageScrolls[i].Visibility = i == currentPage ? Visibility.Visible : Visibility.Collapsed;
+            if (splitPages)
+            {
+                backButton.Visibility = currentPage == 0 ? Visibility.Collapsed : Visibility.Visible;
+                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : FormatDownloadButton(text, CountSelected());
+                dialog.IsPrimaryButtonEnabled = currentPage == 0 || CountSelected() > 0;
+                pageIndicator.Text = string.Format(CultureInfo.CurrentCulture,
+                    text.Get("extraPageNumberFormat"), currentPage + 1, sections.Count);
+                if (dialog.Title is TextBlock title)
+                    title.Text = sections[currentPage].Boxes[0].Item.Extra.IsMod
+                        ? text.Get("extraSectionModsTitle")
+                        : text.Get("extraSectionComponentsTitle");
+            }
+            else
+            {
+                dialog.PrimaryButtonText = FormatDownloadButton(text, CountSelected());
+                dialog.IsPrimaryButtonEnabled = CountSelected() > 0;
+            }
+        }
+
+        int CountSelected() => sections.Sum(section => section.Boxes.Count(entry => entry.Box.IsChecked == true));
+
         void UpdateSummary()
         {
-            int selectedCount = 0;
             foreach (Section section in sections)
             {
                 int sectionSelected = 0;
@@ -324,7 +328,6 @@ internal static class RepositoryExtrasDialog
                             sectionBytes += item.SizeBytes;
                     }
                 }
-                selectedCount += sectionSelected;
 
                 if (section.SelectAll is not null && section.SelectAllLabel is not null)
                 {
@@ -354,10 +357,26 @@ internal static class RepositoryExtrasDialog
                         section.SizeText.Visibility = Visibility.Collapsed;
                 }
             }
-
-            dialog.PrimaryButtonText = FormatDownloadButton(text, selectedCount);
-            dialog.IsPrimaryButtonEnabled = selectedCount > 0;
+            UpdatePage();
         }
+
+        backButton.Click += (_, _) =>
+        {
+            if (currentPage <= 0)
+                return;
+            currentPage--;
+            UpdatePage();
+        };
+        // The dialog's primary button advances to the next step instead of closing;
+        // only the last page lets the ContentDialog finish with a Primary result.
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            if (!splitPages || currentPage >= sections.Count - 1)
+                return;
+            args.Cancel = true;
+            currentPage++;
+            UpdatePage();
+        };
 
         foreach (Section section in sections)
         {
