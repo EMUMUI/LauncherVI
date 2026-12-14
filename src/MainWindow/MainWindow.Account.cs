@@ -222,7 +222,7 @@ public sealed partial class MainWindow
         // 插件订阅 IPluginAccount.Changed 就能回落到匿名或切到带身份发送。
         _pluginHost?.NotifyAccountChanged();
         PreferencesPane.NotifyAccountStateChanged();
-        AiChatDrawer.NotifyAccountStateChanged();
+        AiChatDrawer.NotifyAccountStateChanged(LauncherAuth.IsSignedIn ? _account?.Uid : null);
     }
 
     private static byte[]? ReadAccountAvatar(string? data)
@@ -465,12 +465,9 @@ public sealed partial class MainWindow
             if (_closed || _account is not { } current || current.Uid != account.Uid)
                 return false;
             var outcome = await LauncherAccountClient.RenewWithOutcomeAsync(current, cancellation).ConfigureAwait(false);
-            if (outcome == LauncherRenewalOutcome.Renewed)
-            {
-                DispatcherQueue.TryEnqueue(UpdateAccountDisplay);
-                return true;
-            }
-            return false;
+            // The caller retries once with the new token. Refreshing the account UI here would
+            // start a new quota request (and a new retry budget) on every persistent 401.
+            return outcome == LauncherRenewalOutcome.Renewed && _account?.Uid == account.Uid;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

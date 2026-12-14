@@ -38,6 +38,22 @@ void Check(bool condition, string name)
     Check(masked == "sk-••••3210", $"MaskKey masks correctly ({masked})");
     Check(LauncherAiSecretStore.UnprotectFromBase64("not-valid-base64!!!") == string.Empty, "Invalid ciphertext returns empty string safely");
 
+    var official = LauncherAiSettings.Defaults;
+    var provider = (official with { Mode = AiServiceMode.Custom }).WithPlaintextApiKey(secret);
+    var same = provider.WithCustomProvider(provider.CustomProtocol, provider.CustomBaseUrl + "/", "another-model", "");
+    var switched = provider.WithCustomProvider(provider.CustomProtocol, "https://other.example/v1", "model", "");
+    var changedProtocol = provider.WithCustomProvider(AiCustomProtocol.Anthropic, provider.CustomBaseUrl, "model", secret);
+    Check(same.GetDecryptedApiKey() == secret && provider.SameConversationOwner(same, null, null),
+        "Changing only the model or trailing slash preserves the endpoint key and conversation");
+    Check(!switched.HasCustomApiKey && !changedProtocol.HasCustomApiKey, "Changing the endpoint or protocol drops saved and pending secrets");
+    Check(!provider.SameConversationOwner(switched, null, null) &&
+        !provider.SameConversationOwner(changedProtocol, null, null) &&
+        !provider.SameConversationOwner(provider.WithPlaintextApiKey("different"), null, null),
+        "Different custom providers and credentials cannot share history or file grants");
+    Check(official.SameConversationOwner(official, 101, 101) && !official.SameConversationOwner(official, 101, 102) &&
+        !official.SameConversationOwner(official, 101, null) && !official.SameConversationOwner(provider, 101, 101),
+        "Same-account token renewal keeps history while logout, account and mode changes reset it");
+
     // Verify temp file storage never contains plaintext
     string tempDir = Path.Combine(Path.GetTempPath(), "launcher-vi-ai-test-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(tempDir);

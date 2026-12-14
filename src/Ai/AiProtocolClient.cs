@@ -339,7 +339,7 @@ internal static class AiProtocolClient
             ["model"] = model,
             ["max_tokens"] = 2048,
             ["system"] = systemPrompt,
-            ["messages"] = BuildAnthropicMessages(messages),
+            ["messages"] = AiProtocolParsers.BuildAnthropicMessages(messages),
             ["stream"] = true
         };
         if (mcpTools is { Count: > 0 })
@@ -707,59 +707,6 @@ internal static class AiProtocolClient
                 obj["tool_calls"] = tcArr;
             }
             arr.Add(obj);
-        }
-        return arr;
-    }
-
-    private static JsonArray BuildAnthropicMessages(IReadOnlyList<AiChatMessage> messages)
-    {
-        var arr = new JsonArray();
-        foreach (var msg in messages)
-        {
-            if (msg.Role == "assistant" && msg.ToolCalls is { Count: > 0 })
-            {
-                var contentArr = new JsonArray();
-                if (!string.IsNullOrEmpty(msg.Content))
-                    contentArr.Add(new JsonObject { ["type"] = "text", ["text"] = msg.Content });
-                foreach (var tc in msg.ToolCalls)
-                {
-                    JsonNode inputNode;
-                    try { inputNode = JsonNode.Parse(tc.ArgumentsJson) ?? new JsonObject(); }
-                    catch { inputNode = new JsonObject(); }
-                    contentArr.Add(new JsonObject
-                    {
-                        ["type"] = "tool_use",
-                        ["id"] = tc.Id,
-                        ["name"] = tc.Name,
-                        ["input"] = inputNode
-                    });
-                }
-                arr.Add(new JsonObject { ["role"] = "assistant", ["content"] = contentArr });
-            }
-            else if (msg.Role == "tool")
-            {
-                arr.Add(new JsonObject
-                {
-                    ["role"] = "user",
-                    ["content"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["type"] = "tool_result",
-                            ["tool_use_id"] = msg.ToolCallId ?? "toolu_0",
-                            ["content"] = msg.Content
-                        }
-                    }
-                });
-            }
-            else
-            {
-                arr.Add(new JsonObject
-                {
-                    ["role"] = msg.Role == "assistant" ? "assistant" : "user",
-                    ["content"] = msg.Content
-                });
-            }
         }
         return arr;
     }

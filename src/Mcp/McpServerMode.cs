@@ -198,7 +198,7 @@ internal static class McpServerMode
                 "ping" => SerializeResult(idNode, new JsonObject()),
                 "tools/list" => SerializeResult(idNode, new JsonObject
                 {
-                    ["tools"] = McpToolDefinitions.BuildToolsArray()
+                    ["tools"] = McpToolExecutor.ListStdioTools()
                 }),
                 "tools/call" => await HandleToolsCallAsync(idNode, @params, cancellation).ConfigureAwait(false),
                 _ => SerializeError(idNode, -32601, $"Method not found: {method}"),

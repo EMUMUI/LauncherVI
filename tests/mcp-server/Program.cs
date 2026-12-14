@@ -226,6 +226,8 @@ try
     var listResp = await SendAsync(new { jsonrpc = "2.0", id = 4, method = "tools/list" });
     var tools = listResp["result"]?["tools"] as JsonArray;
     Check(tools is not null && tools.Count == 21, $"tools/list returns 21 tools (got {tools?.Count})");
+    var writableSettings = tools!.Single(t => t?["name"]?.GetValue<string>() == "update_settings")!["inputSchema"]!["properties"]!.AsObject();
+    Check(!writableSettings.ContainsKey("telemetry"), "Consent is not advertised as a writable setting");
 
     // 2f. get_launcher_status
     var statusPayload = UnwrapToolResult(await SendAsync(new
@@ -337,6 +339,25 @@ try
     Check(settingsAfter["precompile"]?["autoPruneCache"]?.GetValue<bool>() == true &&
           settingsAfter["precompile"]?["autoPruneMaxGb"]?.GetValue<int>() == 25,
         "precompile auto-prune settings persisted");
+
+    string beforeRejectedChanges = File.ReadAllText(Path.Combine(dataDir, "settings.json"));
+    var deniedConsent = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 55, method = "tools/call",
+        @params = new { name = "update_settings", arguments = new { language = "ja", telemetry = new { consentState = "accepted" } } }
+    }), out bool deniedConsentError);
+    Check(deniedConsentError && deniedConsent["error"]?.GetValue<string>() == "user_consent_required"
+        && File.ReadAllText(Path.Combine(dataDir, "settings.json")) == beforeRejectedChanges,
+        "Mixed setting updates cannot change consent or persist a partial update");
+
+    var invalidBatch = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 56, method = "tools/call",
+        @params = new { name = "update_repo_config", arguments = new { repoId = "test-owner/other", selectRepository = true, launchParams = new { fps = 10 } } }
+    }), out bool invalidBatchError);
+    Check(invalidBatchError && invalidBatch["error"]?.GetValue<string>() == "invalid_fps"
+        && File.ReadAllText(Path.Combine(dataDir, "settings.json")) == beforeRejectedChanges,
+        "Invalid launch parameters do not persist the earlier repository change");
 
     // Unsafe directory guard
     var unsafeDirPayload = UnwrapToolResult(await SendAsync(new
@@ -469,6 +490,41 @@ try
     string? parseErrLine = await proc.StandardOutput.ReadLineAsync();
     var parseErrObj = JsonNode.Parse(parseErrLine!) as JsonObject;
     Check(parseErrObj?["error"]?["code"]?.GetValue<int>() == -32700, "malformed JSON returns -32700");
+
+    var switched = UnwrapToolResult(await SendAsync(new
+    {
+        jsonrpc = "2.0", id = 57, method = "tools/call",
+        @params = new { name = "update_repo_config", arguments = new { repoId = "test-owner/next", selectRepository = true } }
+    }), out bool switchError);
+    var selected = JsonNode.Parse(File.ReadAllText(Path.Combine(dataDir, "settings.json")))!["ui"]!;
+    Check(!switchError && switched["activeRepoId"]?.GetValue<string>() == "test-owner/next" &&
+        selected["selectedVersion"]?.GetValue<string>() == "", "Switching repositories drops the previous repository's version");
+
+    // Keep this client connected while the user switches to read-only.
+    File.WriteAllText(Path.Combine(dataDir, "ai-settings.json"), """{"fileAccessMode":"readOnly"}""");
+    var limited = await SendAsync(new { jsonrpc = "2.0", id = 58, method = "tools/list" });
+    var names = limited["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToHashSet();
+    Check(names.Contains("file_read") && names.Contains("manage_shader_cache") && !names.Contains("update_settings")
+        && !names.Contains("backup_saves") && !names.Contains("file_write"), "stdio refreshes its read-only catalog");
+    string beforeReadOnly = File.ReadAllText(Path.Combine(dataDir, "settings.json"));
+    int requestId = 59;
+    foreach (var attempt in new (string name, object arguments)[]
+    {
+        ("update_settings", new { language = "ja" }),
+        ("update_repo_config", new { selectedVersion = "v2" }),
+        ("manage_shader_cache", new { action = "clear_all", dryRun = false }),
+        ("backup_saves", new { }),
+        ("file_delete", new { path = fakeShaderFile }),
+    })
+    {
+        var refused = UnwrapToolResult(await SendAsync(new
+        {
+            jsonrpc = "2.0", id = requestId++, method = "tools/call", @params = new { attempt.name, attempt.arguments }
+        }), out bool refusedError);
+        Check(refusedError && refused["error"]?.GetValue<string>() == "read_only", $"Read-only stdio refuses {attempt.name}");
+    }
+    Check(File.Exists(fakeShaderFile) && beforeReadOnly == File.ReadAllText(Path.Combine(dataDir, "settings.json")),
+        "Read-only attempts preserve settings and cache files");
 
     // 2n. Clean shutdown on stdin EOF & verify ZERO extra stdout lines
     proc.StandardInput.Close();

@@ -158,7 +158,7 @@ public sealed partial class AiIntegrationPane : UserControl
     internal void NotifyAccountStateChanged()
     {
         _settings = LauncherAiSettingsStore.Load();
-        if (_settings.Mode == AiServiceMode.Official)
+        if (Visibility == Visibility.Visible && _settings.Mode == AiServiceMode.Official)
             _ = RefreshOfficialQuotaAsync();
     }
 
@@ -444,23 +444,21 @@ public sealed partial class AiIntegrationPane : UserControl
             2 => AiCustomProtocol.Gemini,
             _ => AiCustomProtocol.OpenAi
         };
-        var draft = _settings with
-        {
-            CustomProtocol = proto,
-            CustomBaseUrl = BaseUrlBox.Text.Trim(),
-            CustomModel = (ModelComboBox.Text ?? string.Empty).Trim()
-        };
-        if (!string.IsNullOrWhiteSpace(ApiKeyBox.Password))
-            draft = draft.WithPlaintextApiKey(ApiKeyBox.Password);
-        return draft;
+        return _settings.WithCustomProvider(proto, BaseUrlBox.Text, ModelComboBox.Text ?? string.Empty, ApiKeyBox.Password);
     }
 
     private void SaveCustomFieldsFromUi(bool showStatus, string? statusMessage = null)
     {
-        bool hadNewPassword = !string.IsNullOrWhiteSpace(ApiKeyBox.Password);
         var updated = BuildDraftFromUi();
+        bool endpointChanged = updated.CustomBaseUrl != _settings.CustomBaseUrl || updated.CustomProtocol != _settings.CustomProtocol;
+        if (endpointChanged)
+        {
+            CancelPendingOp();
+            ModelComboBox.Items.Clear();
+            CustomStatusText.Visibility = Visibility.Collapsed;
+        }
         CommitSettings(updated);
-        if (hadNewPassword)
+        if (endpointChanged || !string.IsNullOrEmpty(ApiKeyBox.Password))
             SyncControlsFromSettings();
         if (showStatus && !string.IsNullOrWhiteSpace(statusMessage))
             ShowCustomStatus(statusMessage);

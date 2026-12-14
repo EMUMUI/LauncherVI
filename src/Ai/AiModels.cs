@@ -64,6 +64,7 @@ internal sealed record AiChatMessage
     public string Content { get; init; } = string.Empty;
     public IReadOnlyList<AiToolCall>? ToolCalls { get; init; }
     public string? ToolCallId { get; init; }
+    public bool ToolFailed { get; init; }
     public string? ToolName { get; init; }
 }
 

@@ -64,7 +64,9 @@ public sealed partial class MainWindow
 
         string key = ProtocolRequestKey(request);
         long now = Environment.TickCount64;
-        if (string.Equals(key, _lastProtocolKey, StringComparison.OrdinalIgnoreCase) &&
+        // Identical reload requests can represent distinct writes in the same tool round.
+        if (request.Activation != LauncherProtocolActivation.ReloadSettings &&
+            string.Equals(key, _lastProtocolKey, StringComparison.OrdinalIgnoreCase) &&
             now - _lastProtocolTick < ProtocolDedupeWindowMs)
         {
             LauncherLog.Write("protocol", $"忽略重复协议激活：{request.Activation} target={request.Target ?? "(none)"}");
@@ -465,7 +467,7 @@ public sealed partial class MainWindow
             }
 
             ApplyAppearance();
-            RefreshRepositoryList();
+            RefreshRepositoryList(deferPanelLoad: false, useSavedSelection: true);
             RefreshPortUpdatePanel();
             LauncherLog.Write("protocol", "已从磁盘热重载设置（MCP reload-settings）");
         }
