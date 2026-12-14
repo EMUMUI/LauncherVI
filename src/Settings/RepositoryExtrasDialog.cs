@@ -350,13 +350,13 @@ internal static class RepositoryExtrasDialog
             titleText.Text,
             rootPanel,
             primaryButtonText: splitPages ? text.Get("extraPageNext") : FormatDownloadButton(text, items.Count),
-            secondaryButtonText: splitPages ? text.Get("extraPageBack") : null,
-            closeButtonText: text.Get("extraDownloadSkip"),
+            secondaryButtonText: text.Get("extraPageReturn"),
             defaultButton: ContentDialogButton.Primary);
         dialog.Title = titleRow;
         dialog.Resources["ContentDialogMaxWidth"] = 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
-        dialog.IsPrimaryButtonEnabled = !splitPages && items.Count > 0;
+        // 没有「暂时跳过」了：主按钮永远可点，一件不勾也是「完成=本次不装」。
+        dialog.IsPrimaryButtonEnabled = true;
 
         bool syncing = false;
         void UpdatePage()
@@ -374,16 +374,17 @@ internal static class RepositoryExtrasDialog
                 pageIndicator.Text = string.Format(CultureInfo.CurrentCulture,
                     text.Get("extraPageNumberFormat"), currentPage + 1, sections.Count);
                 pageIndicator.Visibility = Visibility.Visible;
-                // Back only exists from the second step; the button bar keeps its height either way.
-                dialog.SecondaryButtonText = currentPage > 0 ? text.Get("extraPageBack") : null!;
-                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : FormatDownloadButton(text, CountSelected());
-                dialog.IsPrimaryButtonEnabled = currentPage == 0 || CountSelected() > 0;
+                // First step: 返回 / 下一步. Second step: 上一步 / 完成.
+                dialog.SecondaryButtonText = currentPage > 0 ? text.Get("extraPageBack") : text.Get("extraPageReturn");
+                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : text.Get("extraPageDone");
+                dialog.IsPrimaryButtonEnabled = true;
             }
             else
             {
                 pageIndicator.Visibility = Visibility.Collapsed;
+                dialog.SecondaryButtonText = text.Get("extraPageReturn");
                 dialog.PrimaryButtonText = FormatDownloadButton(text, CountSelected());
-                dialog.IsPrimaryButtonEnabled = CountSelected() > 0;
+                dialog.IsPrimaryButtonEnabled = true;
             }
         }
 
@@ -436,7 +437,8 @@ internal static class RepositoryExtrasDialog
             UpdatePage();
         }
 
-        // "Back" is the dialog's secondary button: cancel the close and flip the page instead.
+        // Second step's 上一步 only flips back; first step's 返回 closes the dialog, which the
+        // caller reads as "skip everything this launch".
         dialog.SecondaryButtonClick += (_, args) =>
         {
             if (!splitPages || currentPage <= 0)
