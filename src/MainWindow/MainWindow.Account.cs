@@ -465,9 +465,12 @@ public sealed partial class MainWindow
             if (_closed || _account is not { } current || current.Uid != account.Uid)
                 return false;
             var outcome = await LauncherAccountClient.RenewWithOutcomeAsync(current, cancellation).ConfigureAwait(false);
-            // The caller retries once with the new token. Refreshing the account UI here would
-            // start a new quota request (and a new retry budget) on every persistent 401.
-            return outcome == LauncherRenewalOutcome.Renewed && _account?.Uid == account.Uid;
+            if (outcome == LauncherRenewalOutcome.Renewed)
+            {
+                DispatcherQueue.TryEnqueue(UpdateAccountDisplay);
+                return true;
+            }
+            return false;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

@@ -23,6 +23,13 @@ void Check(bool condition, string name)
     }
 }
 
+// Official credentials may only reach HTTPS origins, except HTTP loopback for local development.
+Check(AiOfficialOriginPolicy.IsAllowed(new Uri("https://vi.ramirinko.top")), "Official origin policy accepts HTTPS");
+Check(AiOfficialOriginPolicy.IsAllowed(new Uri("http://127.0.0.1:8787")), "Official origin policy permits HTTP loopback development");
+Check(AiOfficialOriginPolicy.IsAllowed(new Uri("http://[::1]:8787")), "Official origin policy permits IPv6 loopback development");
+Check(!AiOfficialOriginPolicy.IsAllowed(new Uri("http://example.com")), "Official origin policy rejects remote HTTP");
+Check(!AiOfficialOriginPolicy.IsAllowed(new Uri("ftp://localhost")), "Official origin policy rejects non-HTTP schemes");
+
 // 1. DPAPI encrypt/decrypt round-trip + zero plaintext on disk + zero leak in sanitized JSON
 {
     const string secret = "sk-test-super-secret-key-9876543210";
@@ -219,6 +226,16 @@ void Check(bool condition, string name)
         "Co-Creator quota parses unlimited=true, exemptReason=cocreator -> 共创无限额");
     Check(AiOfficialAccessPolicy.CanSendOfficialRequest(isSignedIn: true, quota: coCreatorQuota),
         "Co-Creator can send Official chat even when usedTokens > dailyTokenLimit");
+}
+
+// Usage chunks from OpenAI-compatible streams can arrive without a choices array.
+{
+    var events = AiProtocolParsers.ParseOpenAiSseData("""{"usage":{"prompt_tokens":123,"completion_tokens":27}}""", new Dictionary<int, AiToolCallAccumulator>());
+    Check(events.Count == 1 && events[0].Kind == AiStreamEventKind.Usage && events[0].PromptTokens == 123 && events[0].CompletionTokens == 27,
+        "OpenAI streaming usage-only chunk updates context and generation metrics");
+    var done = AiProtocolParsers.ParseOfficialSseEvent("done", """{"finishReason":"stop","usage":{"promptTokens":50,"completionTokens":10}}""");
+    Check(done?.Kind == AiStreamEventKind.Done && done.PromptTokens == 50 && done.CompletionTokens == 10,
+        "Official done event reports trusted token usage");
 }
 
 // 3. OpenAI-compatible SSE chunked text + chunked tool_calls accumulation

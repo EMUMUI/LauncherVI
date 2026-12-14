@@ -69,6 +69,10 @@ internal static class AiProtocolParsers
             Model = GetString(obj, "model") ?? string.Empty,
             Day = GetString(obj, "day") ?? string.Empty,
             Timezone = GetString(obj, "timezone") is { Length: > 0 } tz ? tz : "Asia/Shanghai",
+            WeeklyUsedTokens = GetLong(obj, "weeklyUsedTokens", -1) is >= 0 and var weekly ? weekly : null,
+            ContextWindow = GetLong(obj, "contextWindow", 0) is > 0 and var window ? window : null,
+            ModelLabel = GetString(obj, "modelLabel") ?? string.Empty,
+            SupportsReasoningEffort = GetBool(obj, "supportsReasoningEffort", false),
             UsedTokens = GetLong(obj, "usedTokens", 0),
             DailyTokenLimit = GetLong(obj, "dailyTokenLimit", 0),
             RemainingTokens = GetLong(obj, "remainingTokens", 0),
@@ -167,7 +171,7 @@ internal static class AiProtocolParsers
         {
             var calls = ParseOpenAiToolCallsArray(obj["tool_calls"] as JsonArray);
             return calls.Count > 0
-                ? new AiStreamEvent(AiStreamEventKind.ToolCalls, ToolCalls: calls)
+                ? new AiStreamEvent(AiStreamEventKind.ToolCalls, ToolCalls: calls, ReasoningContent: GetString(obj, "reasoning_content"))
                 : null;
         }
 
@@ -190,7 +194,10 @@ internal static class AiProtocolParsers
 
         if (evt == "done")
         {
-            return new AiStreamEvent(AiStreamEventKind.Done, FinishReason: GetString(obj, "finishReason") ?? "stop");
+            var usage = obj["usage"] as JsonObject;
+            return new AiStreamEvent(AiStreamEventKind.Done, FinishReason: GetString(obj, "finishReason") ?? "stop",
+                PromptTokens: usage is not null && GetLong(usage, "promptTokens", -1) is >= 0 and var prompt ? prompt : null,
+                CompletionTokens: usage is not null && GetLong(usage, "completionTokens", -1) is >= 0 and var completion ? completion : null);
         }
 
         if (evt == "error")
@@ -207,7 +214,8 @@ internal static class AiProtocolParsers
     /// <summary>Parses a single SSE <c>data:</c> line from OpenAI-compatible <c>/v1/chat/completions</c>.</summary>
     internal static List<AiStreamEvent> ParseOpenAiSseData(
         string dataJson,
-        Dictionary<int, AiToolCallAccumulator> toolAccumulators)
+        Dictionary<int, AiToolCallAccumulator> toolAccumulators,
+        StringBuilder? reasoningContent = null)
     {
         var events = new List<AiStreamEvent>();
         string trimmed = (dataJson ?? string.Empty).Trim();
@@ -217,7 +225,7 @@ internal static class AiProtocolParsers
         if (trimmed == "[DONE]")
         {
             FlushAccumulatedToolCalls(toolAccumulators, events);
-            events.Add(new AiStreamEvent(AiStreamEventKind.Done, FinishReason: "stop"));
+            events.Add(new AiStreamEvent(AiStreamEventKind.Done, FinishReason: "stop", ReasoningContent: reasoningContent?.ToString()));
             return events;
         }
 
@@ -242,11 +250,20 @@ internal static class AiProtocolParsers
             return events;
         }
 
+        if (obj["usage"] is JsonObject usage)
+        {
+            long prompt = GetLong(usage, "prompt_tokens", -1);
+            long completion = GetLong(usage, "completion_tokens", -1);
+            if (prompt >= 0 || completion >= 0)
+                events.Add(new AiStreamEvent(AiStreamEventKind.Usage, PromptTokens: prompt >= 0 ? prompt : null,
+                    CompletionTokens: completion >= 0 ? completion : null));
+        }
         if (obj["choices"] is not JsonArray choices || choices.Count == 0 || choices[0] is not JsonObject choice)
             return events;
 
         if (choice["delta"] is JsonObject delta)
         {
+            if (GetString(delta, "reasoning_content") is { Length: > 0 } thought) reasoningContent?.Append(thought);
             string? content = GetString(delta, "content");
             if (!string.IsNullOrEmpty(content))
                 events.Add(new AiStreamEvent(AiStreamEventKind.Delta, DeltaText: content));
@@ -280,7 +297,7 @@ internal static class AiProtocolParsers
         if (!string.IsNullOrEmpty(finishReason))
         {
             FlushAccumulatedToolCalls(toolAccumulators, events);
-            events.Add(new AiStreamEvent(AiStreamEventKind.Done, FinishReason: finishReason));
+            events.Add(new AiStreamEvent(AiStreamEventKind.Done, FinishReason: finishReason, ReasoningContent: reasoningContent?.ToString()));
         }
 
         return events;
@@ -353,8 +370,14 @@ internal static class AiProtocolParsers
                 }
                 break;
             }
+            case "message_start":
+                if (obj["message"] is JsonObject message && message["usage"] is JsonObject initialUsage)
+                    events.Add(new AiStreamEvent(AiStreamEventKind.Usage, PromptTokens: GetLong(initialUsage, "input_tokens", -1)));
+                break;
             case "message_delta":
             {
+                if (obj["usage"] is JsonObject anthropicUsage)
+                    events.Add(new AiStreamEvent(AiStreamEventKind.Usage, CompletionTokens: GetLong(anthropicUsage, "output_tokens", -1)));
                 string? stopReason = obj["delta"] is JsonObject d ? GetString(d, "stop_reason") : null;
                 if (!string.IsNullOrEmpty(stopReason))
                 {
@@ -411,6 +434,10 @@ internal static class AiProtocolParsers
             return events;
         }
 
+        if (obj["usageMetadata"] is JsonObject usage)
+            events.Add(new AiStreamEvent(AiStreamEventKind.Usage,
+                PromptTokens: GetLong(usage, "promptTokenCount", -1),
+                CompletionTokens: GetLong(usage, "candidatesTokenCount", -1)));
         if (obj["candidates"] is not JsonArray candidates || candidates.Count == 0 || candidates[0] is not JsonObject cand)
             return events;
 

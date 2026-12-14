@@ -41,7 +41,7 @@ public sealed partial class AiIntegrationPane : UserControl
         RefreshQuotaButton, GoLoginButton,
         ProtocolComboBox, BaseUrlBox, ApiKeyBox, ModelComboBox, FetchModelsButton, SaveCustomButton, TestConnectionButton,
         ShowQuickButtonToggle, AllowToolsToggle, AllowWebsiteMcpToggle, FileAccessButton,
-        CopyLocalMcpButton, TestLocalMcpButton, OpenSkillsDirButton, ReloadLocalCapabilitiesButton
+        CopyLocalMcpButton, TestLocalMcpButton, OpenSkillsDirButton, OpenOfficialMemePacksButton, ReloadLocalCapabilitiesButton
     ];
 
     internal void ApplyPalette(
@@ -70,7 +70,7 @@ public sealed partial class AiIntegrationPane : UserControl
             PresetDeepSeekButton, PresetOpenAiButton, PresetAnthropicButton, PresetGeminiButton, PresetOllamaButton,
             ProtocolComboBox, BaseUrlBox, ApiKeyBox, ClearApiKeyButton, ModelComboBox, FetchModelsButton,
             SaveCustomButton, TestConnectionButton,
-            CopyLocalMcpButton, TestLocalMcpButton, CopyRemotePrimaryButton, CopyRemoteMirrorButton, OpenSkillsDirButton, ReloadLocalCapabilitiesButton
+            CopyLocalMcpButton, TestLocalMcpButton, CopyRemotePrimaryButton, CopyRemoteMirrorButton, OpenSkillsDirButton, OpenOfficialMemePacksButton, ReloadLocalCapabilitiesButton
         })
         {
             c.CornerRadius = controlRadius;
@@ -129,6 +129,9 @@ public sealed partial class AiIntegrationPane : UserControl
         CopyRemoteMirrorButton.Content = T("aiCopyUrl", "复制");
         SkillsDirLabel.Text = T("aiSkillsDirLabel", "内置 Skill 目录");
         OpenSkillsDirButton.Content = T("aiOpenDir", "打开目录");
+        RenderSkillBundleVersion();
+        OpenOfficialMemePacksButton.Content = T("aiOpenMemePacks", "打开表情包目录");
+        OfficialMemePacksHint.Text = T("aiOfficialMemePacksHint", "经审核并确认授权的 PNG 表情包放入该目录后，官方 AI 可按包名和 ID 引用；自定义 API 不使用。目录受 AI 文件工具保护。");
         UpdateFileAccessUi();
         ReloadLocalCapabilitiesLabel.Text = T("aiReloadLocalCapabilities", "刷新本地 MCP 与 Skill");
         AutomationProperties.SetName(ReloadLocalCapabilitiesButton, ReloadLocalCapabilitiesLabel.Text);
@@ -205,6 +208,22 @@ public sealed partial class AiIntegrationPane : UserControl
 
         string skillsPath = Path.Combine(AppContext.BaseDirectory, ".agents", "skills");
         SkillsDirBox.Text = skillsPath;
+        RenderSkillBundleVersion();
+    }
+
+    private void RenderSkillBundleVersion()
+    {
+        var status = AiOfficialSkillBundleUpdater.Status;
+        if (string.IsNullOrWhiteSpace(status.Version))
+        {
+            SkillsBundleVersionText.Text = T("aiOfficialSkillsVersionUnknown", "官方 Skill 套件：尚未同步版本");
+            return;
+        }
+        string version = status.Version;
+        string suffix = status.Error is null
+            ? T("aiOfficialSkillsVersionVerified", "已验证")
+            : T("aiOfficialSkillsVersionStale", "更新检查失败，将继续使用已验证版本");
+        SkillsBundleVersionText.Text = F("aiOfficialSkillsVersion", "官方 Skill 套件 v{0} · {1}", version, suffix);
     }
 
     private async Task RefreshOfficialQuotaAsync()
@@ -630,7 +649,9 @@ public sealed partial class AiIntegrationPane : UserControl
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await AiOfficialSkillBundleUpdater.CheckForUpdatesAsync(timeout.Token).ConfigureAwait(true);
             _lastReloadSnapshot = await AiChatOrchestrator.ReloadLocalCapabilitiesAsync(timeout.Token).ConfigureAwait(true);
+            RenderSkillBundleVersion();
             _localReloadCompletedAt = DateTimeOffset.Now;
             RefreshLocalMcpAndSkillsPaths();
             SkillsDirBox.Text = _lastReloadSnapshot.SkillsPath;
@@ -683,6 +704,19 @@ public sealed partial class AiIntegrationPane : UserControl
         catch (Exception ex)
         {
             ShowMcpStatus(F("aiDirFailed", "打开目录失败：{0}", ex.Message));
+        }
+    }
+
+    private void OpenOfficialMemePacksButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = LauncherPaths.EnsureDir(Path.Combine(LauncherPaths.DataDir, "ai-meme-packs"));
+            LauncherPaths.RevealInExplorer(path);
+        }
+        catch (Exception)
+        {
+            ShowMcpStatus(T("aiOfficialMemePacksOpenFailed", "无法打开表情包目录。"));
         }
     }
 

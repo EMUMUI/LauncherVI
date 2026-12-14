@@ -356,6 +356,15 @@
                                     Click="OpenSkillsDirButton_Click"
                                     AutomationProperties.AutomationId="AiOpenSkillsDirButton" />
                         </Grid>
+                        <TextBlock x:Name="SkillsBundleVersionText" Style="{StaticResource PaneHintStyle}"
+                                   AutomationProperties.AutomationId="AiSkillsBundleVersion" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="OfficialMemePacksHint" Style="{StaticResource PaneHintStyle}" />
+                        <Button x:Name="OpenOfficialMemePacksButton" MinHeight="32" Padding="12,4"
+                                HorizontalAlignment="Left" Click="OpenOfficialMemePacksButton_Click"
+                                AutomationProperties.AutomationId="AiOpenOfficialMemePacksButton" />
                     </StackPanel>
 
                     <!-- Refresh local reference data only; running external stdio processes are independent. -->

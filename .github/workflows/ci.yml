@@ -60,6 +60,8 @@ jobs:
           dotnet run --project tests/mcp-server/McpServerChecks.csproj -c Debug -- $tmp $launcher
           python -X utf8 tests/ai-assistant/notice_reload_checks.py
           python -X utf8 tests/ai-assistant/whale_activity_checks.py
+          dotnet run --project tests/ai-conversations/AiConversationChecks.csproj -c Debug
+          dotnet run --project tests/ai-official-memes/AiOfficialMemesChecks.csproj -c Debug
 
       - name: Run C# contract, parameter pass-through, and engine checks
         shell: pwsh
