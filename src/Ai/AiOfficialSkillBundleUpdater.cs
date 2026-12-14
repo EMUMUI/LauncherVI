@@ -91,6 +91,21 @@ internal static class AiOfficialSkillBundleUpdater
         }
     }
 
+    private static bool HasExpectedSkillFiles(AiProtocolClient.AiSkillBundleManifest manifest)
+    {
+        try
+        {
+            string currentRoot = Path.Combine(LauncherPaths.DataDir, "ai-skill-cache", "current");
+            return manifest.Skills.All(skill =>
+            {
+                string path = Path.GetFullPath(Path.Combine(currentRoot, skill.Path.Replace('/', Path.DirectorySeparatorChar)));
+                return File.Exists(path) && new FileInfo(path).Length is > 0 and <= MaxSkillBytes;
+            });
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     private static void InstallBundle(AiProtocolClient.AiSkillBundleManifest manifest, byte[] zipBytes, CancellationToken ct)
     {
         string root = Path.Combine(LauncherPaths.DataDir, "ai-skill-cache");
