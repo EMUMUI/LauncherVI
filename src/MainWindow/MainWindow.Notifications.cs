@@ -1,6 +1,5 @@
 namespace LauncherVI;
 
-using LauncherVI.Ai;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -34,29 +33,12 @@ public sealed partial class MainWindow
 
         var theme = LauncherDialogTheme.FromPalette(_palette,
             _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
-        AiErrorContext? askAiContext = null;
-        var errorContentStack = new StackPanel { Spacing = 12 };
-        errorContentStack.Children.Add(LauncherDialog.Scroll(LauncherDialog.Text(detail, theme, monospace: true)));
-        var askAiButton = new AskAiShimmerButton { HorizontalAlignment = HorizontalAlignment.Left };
-        askAiButton.ApplyCornerStyle(theme.Rounded);
-        errorContentStack.Children.Add(askAiButton);
-
         var dialog = LauncherDialog.Create(xamlRoot, theme, title,
-            errorContentStack,
+            LauncherDialog.Scroll(LauncherDialog.Text(detail, theme, monospace: true)),
             primaryButtonText: _text.Get("errorDialogCopy"),
             secondaryButtonText: string.IsNullOrWhiteSpace(diagnosticReport) ? null : _text.Get("errorDialogCopyDiagnostics"),
             closeButtonText: _text.Get("errorDialogClose"),
             defaultButton: ContentDialogButton.Close);
-        askAiButton.Click += (_, _) =>
-        {
-            askAiContext = new AiErrorContext(
-                Title: title,
-                Summary: detail,
-                Stage: "launcher_error",
-                RepoId: SelectedRepository,
-                LogExcerpt: diagnosticReport);
-            dialog.Hide();
-        };
         // Esc / 「关闭」= 取消这次提示，发返回音效；「复制」是操作，不接。
         AttachDialogBackSound(dialog);
 
@@ -64,13 +46,10 @@ public sealed partial class MainWindow
         try
         {
             var result = await LauncherDialog.ShowSerializedAsync(dialog, "ui");
-            if (askAiContext is null)
-            {
-                if (result == ContentDialogResult.Primary)
-                    CopyToClipboard($"{title}\n{detail}");
-                else if (result == ContentDialogResult.Secondary && !string.IsNullOrWhiteSpace(diagnosticReport))
-                    CopyToClipboard(diagnosticReport!);
-            }
+            if (result == ContentDialogResult.Primary)
+                CopyToClipboard($"{title}\n{detail}");
+            else if (result == ContentDialogResult.Secondary && !string.IsNullOrWhiteSpace(diagnosticReport))
+                CopyToClipboard(diagnosticReport!);
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException
             or InvalidOperationException or UnauthorizedAccessException)
@@ -81,10 +60,7 @@ public sealed partial class MainWindow
         finally
         {
             _errorDialogOpen = false;
-            if (askAiContext is not null)
-                _ = AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion);
-            else
-                LaunchButton.Focus(FocusState.Keyboard);
+            LaunchButton.Focus(FocusState.Keyboard);
         }
     }
 
@@ -256,30 +232,12 @@ public sealed partial class MainWindow
             dialogContent = LauncherDialog.Text(body, theme);
         }
 
-        AiErrorContext? crashAskAiContext = null;
-        var crashOuterStack = new StackPanel { Spacing = 12 };
-        crashOuterStack.Children.Add(dialogContent);
-        var crashAskAiButton = new AskAiShimmerButton { HorizontalAlignment = HorizontalAlignment.Left };
-        crashAskAiButton.ApplyCornerStyle(theme.Rounded);
-        crashOuterStack.Children.Add(crashAskAiButton);
-
         var dialog = LauncherDialog.Create(xamlRoot, theme, _text.Get("gameCrashTitle"),
-            crashOuterStack,
+            dialogContent,
             primaryButtonText: _text.Get("gameCrashViewLog"),
             secondaryButtonText: _text.Get("gameCrashCopyReport"),
             closeButtonText: _text.Get("gameCrashOk"),
             defaultButton: ContentDialogButton.Close);
-        crashAskAiButton.Click += (_, _) =>
-        {
-            crashAskAiContext = new AiErrorContext(
-                Title: _text.Get("gameCrashTitle"),
-                Summary: reason,
-                ExitCode: exitCode,
-                Stage: "game_crash",
-                RepoId: SelectedRepository,
-                LogExcerpt: diagnosticReport);
-            dialog.Hide();
-        };
         AttachDialogBackSound(dialog);
 
         _errorDialogOpen = true;
@@ -300,13 +258,10 @@ public sealed partial class MainWindow
         try
         {
             var result = await LauncherDialog.ShowSerializedAsync(dialog, "ui");
-            if (crashAskAiContext is null)
-            {
-                if (result == ContentDialogResult.Primary)
-                    LauncherPaths.RevealInExplorer(LauncherPaths.LogDir);
-                else if (result == ContentDialogResult.Secondary)
-                    CopyToClipboard(diagnosticReport);
-            }
+            if (result == ContentDialogResult.Primary)
+                LauncherPaths.RevealInExplorer(LauncherPaths.LogDir);
+            else if (result == ContentDialogResult.Secondary)
+                CopyToClipboard(diagnosticReport);
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException
             or InvalidOperationException or UnauthorizedAccessException
@@ -320,10 +275,7 @@ public sealed partial class MainWindow
             // 都要把 WDA_NONE 恢复回去并收掉诱饵，否则启动器以后所有截图里都没有它。
             decoy?.Dispose();
             _errorDialogOpen = false;
-            if (crashAskAiContext is not null)
-                _ = AiChatDrawer.OpenWithErrorContextAsync(crashAskAiContext, LaunchButton, _reduceMotion);
-            else
-                LaunchButton.Focus(FocusState.Keyboard);
+            LaunchButton.Focus(FocusState.Keyboard);
         }
     }
 

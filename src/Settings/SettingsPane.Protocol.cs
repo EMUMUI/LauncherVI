@@ -10,25 +10,12 @@ public sealed partial class SettingsPane
 
     internal event Action<string?>? WorkshopRepositoryPickerRequested;
 
-    internal void SelectGeneralCategory() => OpenProtocolCategory(GeneralButton);
     internal void SelectAccountCategory() => OpenProtocolCategory(AccountButton);
-    internal void SelectPersonalizationCategory() => OpenProtocolCategory(PersonalizationButton);
-    internal void SelectWidgetsCategory() => OpenProtocolCategory(WidgetsButton);
-    internal void SelectConnectionCategory() => OpenProtocolCategory(ConnectionButton);
-    internal void SelectGameDirectoryCategory() => OpenProtocolCategory(GameDirectoryButton);
-    internal void SelectLaunchParamsCategory() => OpenProtocolCategory(LaunchParamsButton);
-    internal void SelectSavesCategory() => OpenProtocolCategory(SavesButton);
     internal void SelectRepositoryCategory() => OpenProtocolCategory(RepositoryButton);
-    internal void SelectPrecompileCategory() => OpenProtocolCategory(PrecompileButton);
-    internal void SelectModsCategory() => OpenProtocolCategory(ModsButton);
-    internal void SelectUpdatesCategory() => OpenProtocolCategory(UpdatesButton);
-    internal void SelectWorkshopCategory() => OpenProtocolCategory(WorkshopButton);
+    internal void SelectPersonalizationCategory() => OpenProtocolCategory(PersonalizationButton);
     internal void SelectPluginsCategory() => OpenProtocolCategory(PluginsButton);
-    internal void SelectAiIntegrationCategory() => OpenProtocolCategory(AiIntegrationButton);
-    internal void SelectAboutCategory() => OpenProtocolCategory(AboutButton);
-
-    internal Task RequestRepositoryUninstallAsync(string repoId) =>
-        RepositoryManageControl.RequestUninstallByRepoAsync(repoId);
+    internal void SelectModsCategory() => OpenProtocolCategory(ModsButton);
+    internal void SelectWorkshopCategory() => OpenProtocolCategory(WorkshopButton);
 
     internal void OpenWorkshopCategoryFiltered(string kind)
     {
@@ -44,7 +31,7 @@ public sealed partial class SettingsPane
 
     internal void RefreshWorkshopState() => WorkshopControl.OnOpened();
 
-    internal void NotifyAccountStateChanged() => AiIntegrationControl.NotifyAccountStateChanged();
+    internal void SelectGameDirectoryCategory() => OpenProtocolCategory(GameDirectoryButton);
 
     private void OpenProtocolCategory(Button categoryButton)
     {
