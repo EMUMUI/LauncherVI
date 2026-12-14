@@ -102,6 +102,7 @@
     </UserControl.Resources>
 
     <Grid x:Name="OverlayRoot" Background="Transparent" Opacity="0">
+        <Border x:Name="HomeBlur" IsHitTestVisible="False" />
         <Grid x:Name="Backdrop" Tapped="Backdrop_Tapped" AutomationProperties.AutomationId="ConsoleBackdrop">
             <Grid.Background><AcrylicBrush x:Name="BackdropAcrylic" TintColor="#FF0E111A" TintOpacity="0.38" TintLuminosityOpacity="0.52" FallbackColor="#CC0E111A" /></Grid.Background>
         </Grid>

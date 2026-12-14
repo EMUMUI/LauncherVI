@@ -142,6 +142,11 @@ public sealed partial class SettingsPane : UserControl
     {
         InitializeComponent();
         HomeBlur.Unloaded += (_, _) => ReleaseHomeBlur();
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility == Visibility.Collapsed)
+                ReleaseHomeBlur();
+        });
         // 「仓库」页的卸载 / 切换版本与「前往选择仓库」都从这里转给外壳：
         // 首页按钮的状态由外壳按真实登记重算，设置页不自己去改按钮。
         RepositoryManageControl.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
@@ -344,7 +349,7 @@ public sealed partial class SettingsPane : UserControl
         bool useAcrylic = !highContrast && effects == AppearanceMotionEffects.Full;
         if (!useAcrylic)
             ReleaseHomeBlur();
-        else if (_isOpen && !_isClosing && _homeBlurBrush is null)
+        else if (_isOpen && !_isClosing)
             EnsureHomeBlur();
         // 遮罩层固定实色：它是覆盖整窗的最大一层，还要做透明度动画；挂亚克力时
         // 合成层会随动画/摘挂重建，导致主界面闪一下或留下没刷新的方块。
@@ -499,8 +504,7 @@ public sealed partial class SettingsPane : UserControl
             ? palette.Background
             : LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.30 : 0.72);
         BackdropAcrylic.TintColor = backdropTint;
-        if (_homeBlurBase is not null)
-            _homeBlurBase.Color = backdropTint;
+        _homeBlur?.SetBaseColor(backdropTint);
         BackdropAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.48 : 0.50;
         BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.62 : 0.82;
         BackdropAcrylic.FallbackColor = highContrast
