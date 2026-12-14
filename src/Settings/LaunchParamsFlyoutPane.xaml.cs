@@ -54,10 +54,20 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     private Control? _returnFocus;
 
     private readonly Control[] _focusStops;
+    private readonly LauncherOverlayBlur _overlayBlur;
 
     public LaunchParamsFlyoutPane()
     {
         InitializeComponent();
+        _overlayBlur = new LauncherOverlayBlur(HomeBlur, Backdrop, "LaunchParams");
+        HomeBlur.Unloaded += (_, _) => _overlayBlur.Release();
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility == Visibility.Collapsed)
+                _overlayBlur.Release();
+            else
+                ApplySurfaceEffects();
+        });
         SizeChanged += (_, _) => UpdateAdaptivePaneWidth();
         UpdateAdaptivePaneWidth();
         PaneTranslation.X = _paneWidth;
@@ -218,6 +228,9 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         if (!ReferenceEquals(Backdrop.Background, backdropWanted))
             Backdrop.Background = backdropWanted;
 
+        _overlayBlur.Update(_motionEffects == AppearanceMotionEffects.Full && !_highContrast && Visibility == Visibility.Visible,
+            BackdropAcrylic.TintColor);
+
         if (_highContrast)
             return;
 
@@ -262,6 +275,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         Refresh();
         Visibility = Visibility.Visible;
         RestoreBackdropBrush();
+        ApplySurfaceEffects();
         OverlayRoot.Opacity = 1;
         Backdrop.Opacity = 0;
         PaneTranslation.X = _paneWidth;
