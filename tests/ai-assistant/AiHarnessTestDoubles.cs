@@ -21,20 +21,30 @@ namespace LauncherVI.Mcp
     internal sealed record McpToolResult(JsonObject Payload, bool IsError = false);
     internal static class McpToolExecutor
     {
-        internal static Task<McpToolResult> ExecuteAsync(string name, JsonObject args, McpFileSession session, CancellationToken ct) =>
+        internal static Task<McpToolResult> ExecuteAsync(string name, JsonObject args, McpFileSession session, CancellationToken ct)
+        {
+            if (session.Mode == McpFileAccessMode.ReadOnly && !McpToolDefinitions.IsReadOnlyCall(name, args))
+                return Task.FromResult(new McpToolResult(new JsonObject { ["ok"] = false, ["error"] = "read_only" }, IsError: true));
             throw new InvalidOperationException("Unexpected real MCP execution in an AI snapshot test.");
+        }
     }
 }
 namespace LauncherVI.Ai
 {
+    internal static class AiOfficialSkillBundleUpdater
+    {
+        internal static string CachedSkillsRoot => Path.Combine(AppContext.BaseDirectory, "__test_skills_cache__");
+        internal static void CheckForUpdatesNoOp() { }
+    }
+
     internal static class AiProtocolClient
     {
         internal static AiChatOrchestrator.StreamTurnDelegate? StreamHandler { get; set; }
         internal static Task StreamOfficialChatAsync(IReadOnlyList<AiChatMessage> messages, JsonArray? tools,
-            JsonObject? context, string? sessionId, Action<AiStreamEvent> callback, CancellationToken ct) =>
+            JsonObject? context, string? sessionId, Action<AiStreamEvent> callback, CancellationToken ct, string? reasoningEffort = null) =>
             (StreamHandler ?? throw new InvalidOperationException("No test stream configured"))(messages, tools, callback, ct);
         internal static Task StreamCustomChatAsync(LauncherAiSettings settings, string key, string systemPrompt,
-            IReadOnlyList<AiChatMessage> messages, JsonArray? tools, Action<AiStreamEvent> callback, CancellationToken ct) =>
+            IReadOnlyList<AiChatMessage> messages, JsonArray? tools, Action<AiStreamEvent> callback, CancellationToken ct, IReadOnlyList<AiComposerAttachment>? attachments = null) =>
             (StreamHandler ?? throw new InvalidOperationException("No test stream configured"))(messages, tools, callback, ct);
         internal static Task<IReadOnlyList<AiWebsiteToolDef>> ListWebsiteMcpToolsAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<AiWebsiteToolDef>>([]);

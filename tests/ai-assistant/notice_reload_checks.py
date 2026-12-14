@@ -69,16 +69,16 @@ class AiNoticeReloadContracts(unittest.TestCase):
         self.assertIn('AiOfficialDisclosureMessage', body)
 
     def test_first_send_inserts_notice_before_user(self):
-        body = DRAWER[DRAWER.index('    private async Task SendCurrentInputAsync()'):DRAWER.index('    private void ShowErrorInfoBar')]
-        self.assertLess(body.index('SynchronizeOfficialDisclosure();'), body.index('AppendUserBubble(text);'))
+        body = DRAWER[DRAWER.index('    private async Task SendCurrentInputAsync('):DRAWER.index('    private void ShowErrorInfoBar')]
+        self.assertLess(body.index('SynchronizeOfficialDisclosure();'), body.index('AppendUserBubble(transcriptText);'))
         self.assertIn('turnGeneration != _conversationGeneration', body)
 
     def test_new_conversation_and_diagnosis_use_the_same_reset(self):
         self.assertIn('await ResetConversationAsync()', DRAWER[DRAWER.index('private async void NewChatButton_Click'):DRAWER.index('private async Task ResetConversationAsync')])
         error_entry = DRAWER[DRAWER.index('internal async Task OpenWithErrorContextAsync'):DRAWER.index('private void UpdatePendingErrorBanner')]
-        self.assertLess(error_entry.index('await ResetConversationAsync()'), error_entry.index('await SendCurrentInputAsync()'))
+        self.assertLess(error_entry.index('await ResetConversationAsync()'), error_entry.index('await SendCurrentInputAsync('))
         reset = DRAWER[DRAWER.index('private async Task ResetConversationAsync'):DRAWER.index('private void SynchronizeOfficialDisclosure')]
-        self.assertLess(reset.index('await completion.Task'), reset.index('_orchestrator.ClearHistory()'))
+        self.assertLess(reset.index('await completion.Task'), reset.index('ActivateConversationSession(session)'))
         self.assertIn('_officialDisclosureMessage = null', reset)
         self.assertIn('SynchronizeOfficialDisclosure();', reset)
 

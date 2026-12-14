@@ -36,8 +36,7 @@ internal static class AiProtocolClient
             if (_httpClient is null || !string.Equals(_httpSignature, sig, StringComparison.Ordinal))
             {
                 var handler = LauncherConnectionHttp.CreateHandler(conn, LauncherNetworkScope.PublicWebsite);
-                handler.AllowAutoRedirect = true;
-                handler.MaxAutomaticRedirections = 4;
+                handler.AllowAutoRedirect = false;
                 handler.ConnectTimeout = TimeSpan.FromSeconds(15);
                 var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
                 client.DefaultRequestHeaders.UserAgent.ParseAdd(LauncherNet.UserAgent);
@@ -50,19 +49,117 @@ internal static class AiProtocolClient
 
     private static IReadOnlyList<Uri> ResolveOfficialOrigins()
     {
-        var list = new List<Uri>(2);
         string? explicitAi = Environment.GetEnvironmentVariable("LAUNCHER_AI_ORIGIN");
-        if (!string.IsNullOrWhiteSpace(explicitAi) && Uri.TryCreate(explicitAi.Trim(), UriKind.Absolute, out var aiUri))
-        {
-            list.Add(aiUri);
-            return list;
-        }
+        if (!string.IsNullOrWhiteSpace(explicitAi) && Uri.TryCreate(explicitAi.Trim(), UriKind.Absolute, out var aiUri) && AiOfficialOriginPolicy.IsAllowed(aiUri))
+            return [aiUri];
 
-        Uri primary = LauncherData.ServiceOrigin("LAUNCHER_SITE_ORIGIN", PrimarySiteOrigin);
-        list.Add(primary);
+        Uri configuredPrimary = LauncherData.ServiceOrigin("LAUNCHER_SITE_ORIGIN", PrimarySiteOrigin);
+        Uri primary = AiOfficialOriginPolicy.IsAllowed(configuredPrimary) ? configuredPrimary : new Uri(PrimarySiteOrigin);
+        var list = new List<Uri>(2) { primary };
         if (string.Equals(primary.Host, "vi.ramirinko.top", StringComparison.OrdinalIgnoreCase))
             list.Add(new Uri(MirrorSiteOrigin));
         return list;
+    }
+
+
+    internal sealed record AiSkillBundleManifest(
+        int SchemaVersion,
+        string BundleId,
+        string Version,
+        string Sha256,
+        long Size,
+        string DownloadPath,
+        IReadOnlyList<AiSkillBundleManifestEntry> Skills);
+
+    internal sealed record AiSkillBundleManifestEntry(string Id, string Path);
+
+    internal static async Task<(AiSkillBundleManifest? Manifest, string? ETag)> GetOfficialSkillManifestAsync(string? etag, CancellationToken ct)
+    {
+        Exception? lastError = null;
+        foreach (Uri origin in ResolveOfficialOrigins())
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/qa/skills/manifest.json"));
+                if (!string.IsNullOrWhiteSpace(etag))
+                    request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+                using HttpResponseMessage response = await GetHttpClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.NotModified)
+                    return (null, etag);
+                if (!response.IsSuccessStatusCode)
+                {
+                    lastError = new HttpRequestException($"Skill manifest returned {(int)response.StatusCode}.");
+                    continue;
+                }
+                byte[] manifestBytes = await ReadBoundedContentAsync(response.Content, 64 * 1024, ct).ConfigureAwait(false);
+                JsonObject body = JsonNode.Parse(manifestBytes) as JsonObject
+                    ?? throw new InvalidDataException("Skill manifest was not an object.");
+                JsonObject bundle = body["bundle"] as JsonObject ?? throw new InvalidDataException("Skill manifest has no bundle.");
+                string downloadPath = bundle["downloadPath"]?.GetValue<string>() ?? throw new InvalidDataException("Skill manifest has no download path.");
+                if (!string.Equals(downloadPath, "/api/qa/skills/launcher-vi-skills.zip", StringComparison.Ordinal))
+                    throw new InvalidDataException("Skill manifest download path is invalid.");
+                var skills = new List<AiSkillBundleManifestEntry>();
+                if (body["skills"] is JsonArray skillArray)
+                    foreach (JsonNode? item in skillArray)
+                        if (item is JsonObject obj && obj["id"]?.GetValue<string>() is string id && obj["path"]?.GetValue<string>() is string path)
+                            skills.Add(new AiSkillBundleManifestEntry(id, path));
+                return (new AiSkillBundleManifest(
+                    body["schemaVersion"]?.GetValue<int>() ?? 0,
+                    bundle["id"]?.GetValue<string>() ?? string.Empty,
+                    bundle["version"]?.GetValue<string>() ?? string.Empty,
+                    bundle["sha256"]?.GetValue<string>() ?? string.Empty,
+                    bundle["size"]?.GetValue<long>() ?? 0,
+                    downloadPath,
+                    skills), response.Headers.ETag?.Tag);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or InvalidOperationException or FormatException or ArgumentException)
+            {
+                lastError = ex;
+            }
+        }
+        throw lastError ?? new HttpRequestException("Unable to fetch the official Skill manifest.");
+    }
+
+    internal static async Task<byte[]> DownloadOfficialSkillBundleAsync(AiSkillBundleManifest manifest, CancellationToken ct)
+    {
+        Exception? lastError = null;
+        foreach (Uri origin in ResolveOfficialOrigins())
+        {
+            try
+            {
+                using var response = await GetHttpClient().GetAsync(new Uri(origin, manifest.DownloadPath), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                if (manifest.Size is <= 0 or > 1_048_576) throw new InvalidDataException("Skill bundle is too large.");
+                byte[] bytes = await ReadBoundedContentAsync(response.Content, (int)manifest.Size, ct).ConfigureAwait(false);
+                if (bytes.LongLength != manifest.Size) throw new InvalidDataException("Skill bundle size does not match its manifest.");
+                return bytes;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+            {
+                lastError = ex;
+            }
+        }
+        throw lastError ?? new HttpRequestException("Unable to download the official Skill bundle.");
+    }
+
+    private static async Task<byte[]> ReadBoundedContentAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is long declared && declared > maxBytes)
+            throw new InvalidDataException("Remote response exceeds its permitted size.");
+        await using Stream input = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream(Math.Min(maxBytes, 16 * 1024));
+        byte[] chunk = new byte[16 * 1024];
+        while (true)
+        {
+            int read = await input.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0) break;
+            if (buffer.Length + read > maxBytes)
+                throw new InvalidDataException("Remote response exceeds its permitted size.");
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
     }
 
     // ── Official AI (哦鲸鲸) ───────────────────────────────────────────────
@@ -140,7 +237,8 @@ internal static class AiProtocolClient
         JsonObject? launcherContext,
         string? sessionId,
         Action<AiStreamEvent> onEvent,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reasoningEffort = null)
     {
         string? token = LauncherAuth.AccessToken;
         if (string.IsNullOrWhiteSpace(token))
@@ -151,6 +249,8 @@ internal static class AiProtocolClient
             ["messages"] = BuildOpenAiMessages(systemPrompt: null, messages),
             ["stream"] = true
         };
+        if (reasoningEffort is "none" or "low" or "high" or "max")
+            payload["reasoningEffort"] = reasoningEffort;
         if (!string.IsNullOrWhiteSpace(sessionId))
             payload["sessionId"] = sessionId;
         if (openAiTools is { Count: > 0 })
@@ -238,6 +338,8 @@ internal static class AiProtocolClient
             return;
         if (obj["content"] is JsonValue cv && cv.TryGetValue(out string? content) && !string.IsNullOrEmpty(content))
             onEvent(new AiStreamEvent(AiStreamEventKind.Delta, DeltaText: content));
+        if (obj["usage"] is JsonObject usage)
+            onEvent(new AiStreamEvent(AiStreamEventKind.Usage, PromptTokens: usage["prompt_tokens"]?.GetValue<long>(), CompletionTokens: usage["completion_tokens"]?.GetValue<long>()));
         if (obj["tool_calls"] is JsonArray)
         {
             var tcEvt = AiProtocolParsers.ParseOfficialSseEvent("tool_calls", rawJson);
@@ -246,7 +348,7 @@ internal static class AiProtocolClient
         }
         if (obj["quota"] is JsonObject qObj)
             onEvent(new AiStreamEvent(AiStreamEventKind.Quota, Quota: AiProtocolParsers.ParseQuotaObject(qObj, 200)));
-        onEvent(new AiStreamEvent(AiStreamEventKind.Done, FinishReason: "stop"));
+        onEvent(AiProtocolParsers.ParseOfficialSseEvent("done", rawJson) ?? new AiStreamEvent(AiStreamEventKind.Done, FinishReason: "stop"));
     }
 
     // ── BYOK Custom API (OpenAI / Anthropic / Gemini) ─────────────────────
@@ -258,43 +360,43 @@ internal static class AiProtocolClient
         IReadOnlyList<AiChatMessage> messages,
         JsonArray? mcpTools,
         Action<AiStreamEvent> onEvent,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<AiComposerAttachment>? attachments = null)
     {
         string baseUrl = ValidateCustomBaseUrl(settings.CustomBaseUrl);
         string model = settings.CustomModel.Trim();
         if (string.IsNullOrWhiteSpace(model))
             throw new AiApiException(400, "missing_model", "请先填写或拉取模型名称。");
+        if (attachments is { Count: > 0 })
+            AiComposerAttachments.ValidateBatch(attachments, supportsImages: true);
 
         switch (settings.CustomProtocol)
         {
             case AiCustomProtocol.Anthropic:
-                await StreamAnthropicAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct).ConfigureAwait(false);
+                await StreamAnthropicAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct, attachments).ConfigureAwait(false);
                 break;
             case AiCustomProtocol.Gemini:
-                await StreamGeminiAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct).ConfigureAwait(false);
+                await StreamGeminiAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct, attachments).ConfigureAwait(false);
                 break;
             default:
-                await StreamOpenAiAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct).ConfigureAwait(false);
+                await StreamOpenAiAsync(baseUrl, apiKey, model, systemPrompt, messages, mcpTools, onEvent, ct, attachments).ConfigureAwait(false);
                 break;
         }
     }
 
     private static async Task StreamOpenAiAsync(
-        string baseUrl,
-        string apiKey,
-        string model,
-        string systemPrompt,
-        IReadOnlyList<AiChatMessage> messages,
-        JsonArray? mcpTools,
-        Action<AiStreamEvent> onEvent,
-        CancellationToken ct)
+        string baseUrl, string apiKey, string model, string systemPrompt,
+        IReadOnlyList<AiChatMessage> messages, JsonArray? mcpTools,
+        Action<AiStreamEvent> onEvent, CancellationToken ct,
+        IReadOnlyList<AiComposerAttachment>? attachments)
     {
         string url = BuildOpenAiEndpoint(baseUrl, "chat/completions");
         var payload = new JsonObject
         {
             ["model"] = model,
-            ["messages"] = BuildOpenAiMessages(systemPrompt, messages),
-            ["stream"] = true
+            ["messages"] = BuildOpenAiMessages(systemPrompt, messages, attachments),
+            ["stream"] = true,
+            ["stream_options"] = new JsonObject { ["include_usage"] = true }
         };
         if (mcpTools is { Count: > 0 })
             payload["tools"] = AiProtocolParsers.ConvertMcpToolsToOpenAi(mcpTools);
@@ -316,22 +418,19 @@ internal static class AiProtocolClient
         }
 
         var accumulators = new Dictionary<int, AiToolCallAccumulator>();
+        var reasoning = new StringBuilder();
         await ReadSseStreamAsync(resp, (_, data) =>
         {
-            foreach (var ev in AiProtocolParsers.ParseOpenAiSseData(data, accumulators))
+            foreach (var ev in AiProtocolParsers.ParseOpenAiSseData(data, accumulators, reasoning))
                 onEvent(ev);
         }, ct).ConfigureAwait(false);
     }
 
     private static async Task StreamAnthropicAsync(
-        string baseUrl,
-        string apiKey,
-        string model,
-        string systemPrompt,
-        IReadOnlyList<AiChatMessage> messages,
-        JsonArray? mcpTools,
-        Action<AiStreamEvent> onEvent,
-        CancellationToken ct)
+        string baseUrl, string apiKey, string model, string systemPrompt,
+        IReadOnlyList<AiChatMessage> messages, JsonArray? mcpTools,
+        Action<AiStreamEvent> onEvent, CancellationToken ct,
+        IReadOnlyList<AiComposerAttachment>? attachments)
     {
         string url = BuildAnthropicEndpoint(baseUrl, "messages");
         var payload = new JsonObject
@@ -339,7 +438,7 @@ internal static class AiProtocolClient
             ["model"] = model,
             ["max_tokens"] = 2048,
             ["system"] = systemPrompt,
-            ["messages"] = AiProtocolParsers.BuildAnthropicMessages(messages),
+            ["messages"] = BuildAnthropicMessages(messages, attachments),
             ["stream"] = true
         };
         if (mcpTools is { Count: > 0 })
@@ -371,14 +470,10 @@ internal static class AiProtocolClient
     }
 
     private static async Task StreamGeminiAsync(
-        string baseUrl,
-        string apiKey,
-        string model,
-        string systemPrompt,
-        IReadOnlyList<AiChatMessage> messages,
-        JsonArray? mcpTools,
-        Action<AiStreamEvent> onEvent,
-        CancellationToken ct)
+        string baseUrl, string apiKey, string model, string systemPrompt,
+        IReadOnlyList<AiChatMessage> messages, JsonArray? mcpTools,
+        Action<AiStreamEvent> onEvent, CancellationToken ct,
+        IReadOnlyList<AiComposerAttachment>? attachments)
     {
         string cleanModel = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
             ? model["models/".Length..]
@@ -391,7 +486,7 @@ internal static class AiProtocolClient
             {
                 ["parts"] = new JsonArray { new JsonObject { ["text"] = systemPrompt } }
             },
-            ["contents"] = BuildGeminiContents(messages)
+            ["contents"] = BuildGeminiContents(messages, attachments)
         };
         if (mcpTools is { Count: > 0 })
             payload["tools"] = AiProtocolParsers.ConvertMcpToolsToGemini(mcpTools);
@@ -402,7 +497,6 @@ internal static class AiProtocolClient
         };
         if (!string.IsNullOrWhiteSpace(apiKey))
             req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
-
         var client = GetHttpClient();
         using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
@@ -658,116 +752,162 @@ internal static class AiProtocolClient
         return $"{clean}/v1/{suffix}";
     }
 
-    private static JsonArray BuildOpenAiMessages(string? systemPrompt, IReadOnlyList<AiChatMessage> messages)
+    private static JsonArray BuildOpenAiMessages(string? systemPrompt, IReadOnlyList<AiChatMessage> messages,
+        IReadOnlyList<AiComposerAttachment>? attachments = null)
     {
         var arr = new JsonArray();
         if (!string.IsNullOrWhiteSpace(systemPrompt))
-        {
-            arr.Add(new JsonObject
-            {
-                ["role"] = "system",
-                ["content"] = systemPrompt
-            });
-        }
+            arr.Add(new JsonObject { ["role"] = "system", ["content"] = systemPrompt });
 
-        foreach (var msg in messages)
+        int attachmentIndex = LastUserMessageIndex(messages);
+        for (int i = 0; i < messages.Count; i++)
         {
+            var msg = messages[i];
             if (msg.Role == "tool")
             {
-                arr.Add(new JsonObject
-                {
-                    ["role"] = "tool",
-                    ["tool_call_id"] = msg.ToolCallId ?? "call_0",
-                    ["content"] = msg.Content
-                });
+                arr.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = msg.ToolCallId ?? "call_0", ["content"] = msg.Content });
                 continue;
             }
 
-            var obj = new JsonObject
-            {
-                ["role"] = msg.Role,
-                ["content"] = msg.Content
-            };
+            IReadOnlyList<AiComposerAttachment>? messageAttachments = msg.Attachments ?? (i == attachmentIndex ? attachments : null);
+            JsonNode content = messageAttachments is { Count: > 0 }
+                ? BuildOpenAiUserContent(msg.Content, messageAttachments)
+                : JsonValue.Create(msg.Content)!;
+            var obj = new JsonObject { ["role"] = msg.Role, ["content"] = content };
             if (msg.Role == "assistant" && msg.ToolCalls is { Count: > 0 })
             {
-                var tcArr = new JsonArray();
+                if (!string.IsNullOrWhiteSpace(msg.ReasoningContent)) obj["reasoning_content"] = msg.ReasoningContent;
+                var calls = new JsonArray();
                 foreach (var tc in msg.ToolCalls)
-                {
-                    tcArr.Add(new JsonObject
-                    {
-                        ["id"] = tc.Id,
-                        ["type"] = "function",
-                        ["function"] = new JsonObject
-                        {
-                            ["name"] = tc.Name,
-                            ["arguments"] = tc.ArgumentsJson
-                        }
-                    });
-                }
-                obj["tool_calls"] = tcArr;
+                    calls.Add(new JsonObject { ["id"] = tc.Id, ["type"] = "function", ["function"] = new JsonObject { ["name"] = tc.Name, ["arguments"] = tc.ArgumentsJson } });
+                obj["tool_calls"] = calls;
             }
             arr.Add(obj);
         }
         return arr;
     }
 
-    private static JsonArray BuildGeminiContents(IReadOnlyList<AiChatMessage> messages)
+    private static JsonNode BuildOpenAiUserContent(string text, IReadOnlyList<AiComposerAttachment> attachments)
+    {
+        // Keep text-only turns as a plain string for OpenAI-compatible services that do not
+        // implement the newer content-block form; switch to standard multimodal blocks for images.
+        if (!attachments.Any(item => item.IsImage))
+            return JsonValue.Create(text + string.Concat(attachments.Select(AiComposerAttachments.FormatTextForPrompt)))!;
+
+        var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text } };
+        foreach (var attachment in attachments)
+        {
+            if (attachment.IsImage)
+                content.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{attachment.MediaType};base64,{attachment.Base64}" } });
+            else
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = AiComposerAttachments.FormatTextForPrompt(attachment) });
+        }
+        return content;
+    }
+
+    private static JsonArray BuildAnthropicMessages(IReadOnlyList<AiChatMessage> messages,
+        IReadOnlyList<AiComposerAttachment>? attachments = null)
     {
         var arr = new JsonArray();
-        foreach (var msg in messages)
+        int attachmentIndex = LastUserMessageIndex(messages);
+        for (int i = 0; i < messages.Count; i++)
         {
+            var msg = messages[i];
+            if (msg.Role == "assistant" && msg.ToolCalls is { Count: > 0 })
+            {
+                var blocks = new JsonArray();
+                if (!string.IsNullOrEmpty(msg.Content)) blocks.Add(new JsonObject { ["type"] = "text", ["text"] = msg.Content });
+                foreach (var tc in msg.ToolCalls)
+                {
+                    JsonNode input;
+                    try { input = JsonNode.Parse(tc.ArgumentsJson) ?? new JsonObject(); }
+                    catch { input = new JsonObject(); }
+                    blocks.Add(new JsonObject { ["type"] = "tool_use", ["id"] = tc.Id, ["name"] = tc.Name, ["input"] = input });
+                }
+                arr.Add(new JsonObject { ["role"] = "assistant", ["content"] = blocks });
+            }
+            else if (msg.Role == "tool")
+            {
+                arr.Add(new JsonObject { ["role"] = "user", ["content"] = new JsonArray { new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = msg.ToolCallId ?? "toolu_0", ["content"] = msg.Content } } });
+            }
+            else
+            {
+                IReadOnlyList<AiComposerAttachment>? messageAttachments = msg.Attachments ?? (i == attachmentIndex ? attachments : null);
+                JsonNode content = messageAttachments is { Count: > 0 }
+                    ? BuildAnthropicUserContent(msg.Content, messageAttachments)
+                    : JsonValue.Create(msg.Content)!;
+                arr.Add(new JsonObject { ["role"] = msg.Role == "assistant" ? "assistant" : "user", ["content"] = content });
+            }
+        }
+        return arr;
+    }
+
+    private static JsonArray BuildAnthropicUserContent(string text, IReadOnlyList<AiComposerAttachment> attachments)
+    {
+        var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text } };
+        foreach (var attachment in attachments)
+        {
+            if (attachment.IsImage)
+                content.Add(new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = attachment.MediaType, ["data"] = attachment.Base64 } });
+            else
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = AiComposerAttachments.FormatTextForPrompt(attachment) });
+        }
+        return content;
+    }
+
+    private static JsonArray BuildGeminiContents(IReadOnlyList<AiChatMessage> messages,
+        IReadOnlyList<AiComposerAttachment>? attachments = null)
+    {
+        var arr = new JsonArray();
+        int attachmentIndex = LastUserMessageIndex(messages);
+        for (int i = 0; i < messages.Count; i++)
+        {
+            var msg = messages[i];
             if (msg.Role == "assistant")
             {
                 var parts = new JsonArray();
-                if (!string.IsNullOrEmpty(msg.Content))
-                    parts.Add(new JsonObject { ["text"] = msg.Content });
+                if (!string.IsNullOrEmpty(msg.Content)) parts.Add(new JsonObject { ["text"] = msg.Content });
                 if (msg.ToolCalls is { Count: > 0 })
                 {
                     foreach (var tc in msg.ToolCalls)
                     {
-                        JsonNode argsNode;
-                        try { argsNode = JsonNode.Parse(tc.ArgumentsJson) ?? new JsonObject(); }
-                        catch { argsNode = new JsonObject(); }
-                        parts.Add(new JsonObject
-                        {
-                            ["functionCall"] = new JsonObject
-                            {
-                                ["name"] = tc.Name,
-                                ["args"] = argsNode
-                            }
-                        });
+                        JsonNode args;
+                        try { args = JsonNode.Parse(tc.ArgumentsJson) ?? new JsonObject(); }
+                        catch { args = new JsonObject(); }
+                        parts.Add(new JsonObject { ["functionCall"] = new JsonObject { ["name"] = tc.Name, ["args"] = args } });
                     }
                 }
                 arr.Add(new JsonObject { ["role"] = "model", ["parts"] = parts });
             }
             else if (msg.Role == "tool")
             {
-                arr.Add(new JsonObject
-                {
-                    ["role"] = "user",
-                    ["parts"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["functionResponse"] = new JsonObject
-                            {
-                                ["name"] = msg.ToolName ?? "tool",
-                                ["response"] = new JsonObject { ["result"] = msg.Content }
-                            }
-                        }
-                    }
-                });
+                arr.Add(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray { new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = msg.ToolName ?? "tool", ["response"] = new JsonObject { ["result"] = msg.Content } } } } });
             }
             else
             {
-                arr.Add(new JsonObject
+                var parts = new JsonArray { new JsonObject { ["text"] = msg.Content } };
+                IReadOnlyList<AiComposerAttachment>? messageAttachments = msg.Attachments ?? (i == attachmentIndex ? attachments : null);
+                if (messageAttachments is { Count: > 0 })
                 {
-                    ["role"] = "user",
-                    ["parts"] = new JsonArray { new JsonObject { ["text"] = msg.Content } }
-                });
+                    foreach (var attachment in messageAttachments)
+                    {
+                        if (attachment.IsImage)
+                            parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = attachment.MediaType, ["data"] = attachment.Base64 } });
+                        else
+                            parts.Add(new JsonObject { ["text"] = AiComposerAttachments.FormatTextForPrompt(attachment) });
+                    }
+                }
+                arr.Add(new JsonObject { ["role"] = "user", ["parts"] = parts });
             }
         }
         return arr;
+    }
+
+    private static int LastUserMessageIndex(IReadOnlyList<AiChatMessage> messages)
+    {
+        for (int i = messages.Count - 1; i >= 0; i--)
+            if (messages[i].Role == "user") return i;
+        return -1;
     }
 
     private static async Task ReadSseStreamAsync(

@@ -17,11 +17,11 @@ internal static class AiLocalCapabilitiesChecks
             if (history.Last().Role == "user")
             {
                 var catalog = tools!.Select(t => t!["function"]!).ToDictionary(f => f["name"]!.GetValue<string>());
-                check(writes.All(name => !catalog.ContainsKey(name)), "Read-only chat omits mutating tools from discovery");
+                check(writes.All(name => catalog.ContainsKey(name)), "Read-only chat retains tool discovery and relies on execution-time permission checks");
                 check(catalog.ContainsKey("file_read") && catalog.ContainsKey("get_diagnostics") && catalog.ContainsKey("read_local_skill")
-                    && catalog["manage_shader_cache"]["parameters"]!["properties"]!["dryRun"] is null,
-                    "Read-only chat keeps diagnostics, Skills and cache previews");
-                // Request stale definitions anyway. The executor double throws if any call gets through.
+                    && catalog["manage_shader_cache"]["parameters"]!["properties"]!["dryRun"] is not null,
+                    "Read-only chat keeps diagnostics, Skills and preview parameters");
+                // Request mutating definitions; the executor double enforces the read-only boundary.
                 var calls = writes.Select(name => new AiToolCall(name, name, """{"repoId":"test/repo"}""")).ToList();
                 calls.Add(new AiToolCall("clear", "manage_shader_cache", """{"action":"clear_all","dryRun":false}"""));
                 onEvent(new AiStreamEvent(AiStreamEventKind.ToolCalls) { ToolCalls = calls });
@@ -41,7 +41,7 @@ internal static class AiLocalCapabilitiesChecks
             !McpToolDefinitions.IsReadOnlyCall("manage_shader_cache", new() { ["action"] = "prune_old", ["dryRun"] = false }),
             "Cache inspection and default or explicit previews remain available without deletion");
         check(AiLocalCapabilities.Current.BuildToolsArray().Any(t => t?["name"]?.GetValue<string>() == "file_write"),
-            "Filtering one session leaves the shared catalog unchanged");
+            "A read-only session does not mutate the shared catalog");
     }
 
     private static async Task CheckInterruptedToolsAsync(Action<bool, string> check, bool cancel)

@@ -10,6 +10,10 @@ internal sealed record AiQuotaStatus
     public string Model { get; init; } = string.Empty;
     public string Day { get; init; } = string.Empty;
     public string Timezone { get; init; } = "Asia/Shanghai";
+    public long? WeeklyUsedTokens { get; init; }
+    public long? ContextWindow { get; init; }
+    public string ModelLabel { get; init; } = string.Empty;
+    public bool SupportsReasoningEffort { get; init; }
     public long UsedTokens { get; init; }
     public long DailyTokenLimit { get; init; }
     public long RemainingTokens { get; init; }
@@ -48,6 +52,15 @@ internal sealed record AiModerationEvent(
     string? Reason,
     string Message);
 
+
+internal static class AiOfficialOriginPolicy
+{
+    internal static bool IsAllowed(Uri origin) =>
+        origin.IsAbsoluteUri &&
+        (string.Equals(origin.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+         (string.Equals(origin.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && origin.IsLoopback));
+}
+
 internal static class AiOfficialAccessPolicy
 {
     internal static bool IsOfficialModelLocked(bool isSignedIn) => !isSignedIn;
@@ -66,6 +79,8 @@ internal sealed record AiChatMessage
     public string? ToolCallId { get; init; }
     public bool ToolFailed { get; init; }
     public string? ToolName { get; init; }
+    public string? ReasoningContent { get; init; }
+    public IReadOnlyList<AiComposerAttachment>? Attachments { get; init; }
 }
 
 internal enum AiStreamEventKind
@@ -74,6 +89,7 @@ internal enum AiStreamEventKind
     ToolCalls,
     Quota,
     Moderation,
+    Usage,
     Done,
     Error
 }
@@ -86,7 +102,10 @@ internal sealed record AiStreamEvent(
     string? FinishReason = null,
     string? ErrorCode = null,
     string? ErrorMessage = null,
-    AiModerationEvent? Moderation = null);
+    AiModerationEvent? Moderation = null,
+    long? PromptTokens = null,
+    long? CompletionTokens = null,
+    string? ReasoningContent = null);
 
 internal sealed class AiApiException : Exception
 {
