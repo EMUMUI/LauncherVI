@@ -142,7 +142,29 @@
 }
 ```
 
-客户端在启动前检查 `target/marker` 是否存在；不存在且 `settingKey` 的取值不在 `skipWhen` 里，就弹窗询问，用户同意后跑 `command`（端口自己的子命令）。用户选「跳过」会被记住，不再追问。
+客户端在启动前检查 `target/marker` 是否存在；不存在且 `settingKey` 的取值不在 `skipWhen` 里，就弹窗询问，用户同意后跑 `command`（端口自己的子命令）。取消勾选或点「暂时跳过」只作用于这一次启动，下次启动仍会检查并重新询问。
+
+### 分类：`kind`（可选）
+
+弹窗把 extras 分成「可选组件」和「Mod」两栏，各自独立列表、独立滚动、独立全选：
+
+| `kind` | 语义 | 默认勾选 |
+|---|---|---|
+| 缺省 / `component` / `runtime` / `graphics` | 运行库、DLSS / FSR、着色器等（缺了端口可能起不来） | 勾选 |
+| `mod` / `trainer` / `cheat` | 修改器、内容解锁等会改变游戏行为的 Mod | **不勾选** |
+
+```json
+{
+  "id": "worldsmith",
+  "kind": "mod",
+  "title": { "zh-CN": "WorldSmith 修改器（F8）", "…": "…" },
+  "target": "{installDir}",
+  "marker": "mods/worldsmith.dll",
+  "source": { "kind": "zip", "url": "https://…/worldsmith.zip" }
+}
+```
+
+`kind` 可以不写：客户端会看 `target` / `marker` 里有没有 `mods` 这一层目录，有就按 Mod 处理（WorldSmith 这类老契约靠这条兜底）；显式写了 `kind` 则以它为准，写 `component` 能把放在 `mods/` 下的组件拉回组件栏。老客户端读到不认识的字段会忽略，不影响整条 extras 的解析。
 
 ## 进度契约（可选，按需补）
 
