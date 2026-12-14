@@ -1,14 +1,14 @@
 {
-  "updatedAt": "2026-12-13T16:42:23.627Z",
+  "updatedAt": "2026-12-14T04:59:05.03Z",
   "repo": "YunxiRamito/LauncherVI",
-  "creatorsSource": "owner-fallback",
+  "creatorsSource": "collaborators",
   "contributors": [
     {
       "login": "YunxiRamito",
-      "name": "",
+      "name": "KitamaruRamito",
       "avatarUrl": "https://avatars.githubusercontent.com/u/259783901?v=4",
       "htmlUrl": "https://github.com/YunxiRamito",
-      "contributions": 305,
+      "contributions": 310,
       "role": "creator"
     },
     {
@@ -17,39 +17,47 @@
       "avatarUrl": "https://avatars.githubusercontent.com/u/306689721?v=4",
       "htmlUrl": "https://github.com/naixue2233",
       "contributions": 47,
-      "role": "contributor"
+      "role": "creator"
     },
     {
       "login": "Taffy-yffaT",
-      "name": "",
+      "name": "Taffy~",
       "avatarUrl": "https://avatars.githubusercontent.com/u/63328145?v=4",
       "htmlUrl": "https://github.com/Taffy-yffaT",
       "contributions": 28,
-      "role": "contributor"
+      "role": "creator"
     },
     {
       "login": "shenfanfan212",
-      "name": "",
+      "name": "shenfanfan",
       "avatarUrl": "https://avatars.githubusercontent.com/u/343202403?v=4",
       "htmlUrl": "https://github.com/shenfanfan212",
       "contributions": 13,
-      "role": "contributor"
+      "role": "creator"
     },
     {
       "login": "EMUMUI",
-      "name": "",
+      "name": "天下第一怂霸天",
       "avatarUrl": "https://avatars.githubusercontent.com/u/146546131?v=4",
       "htmlUrl": "https://github.com/EMUMUI",
       "contributions": 8,
-      "role": "contributor"
+      "role": "creator"
     },
     {
       "login": "fruvianmakesbetter",
-      "name": "",
+      "name": "FRUVIAN",
       "avatarUrl": "https://avatars.githubusercontent.com/u/309990166?v=4",
       "htmlUrl": "https://github.com/fruvianmakesbetter",
-      "contributions": 5,
-      "role": "contributor"
+      "contributions": 6,
+      "role": "creator"
+    },
+    {
+      "login": "HaoHaolovestolearn",
+      "name": "ithaolab",
+      "avatarUrl": "https://avatars.githubusercontent.com/u/126687181?v=4",
+      "htmlUrl": "https://github.com/HaoHaolovestolearn",
+      "contributions": 1,
+      "role": "creator"
     },
     {
       "login": "xuanyang-rng",
@@ -76,14 +84,6 @@
       "role": "contributor"
     },
     {
-      "login": "HaoHaolovestolearn",
-      "name": "",
-      "avatarUrl": "https://avatars.githubusercontent.com/u/126687181?v=4",
-      "htmlUrl": "https://github.com/HaoHaolovestolearn",
-      "contributions": 1,
-      "role": "contributor"
-    },
-    {
       "login": "queseter",
       "name": "",
       "avatarUrl": "https://avatars.githubusercontent.com/u/361347248?v=4",
@@ -93,7 +93,7 @@
     },
     {
       "login": "SuperCasperLin",
-      "name": "",
+      "name": "林子汐",
       "avatarUrl": "https://avatars.githubusercontent.com/u/112012156?v=4",
       "htmlUrl": "https://github.com/SuperCasperLin",
       "contributions": 1,
