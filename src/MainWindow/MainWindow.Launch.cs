@@ -1804,6 +1804,24 @@ public sealed partial class MainWindow
             ? state ?? string.Empty
             : string.Empty;
 
+    /// <summary>配置档里的任意键（记住勾选这类非单项状态用它读写）。</summary>
+    private static string ProfileValue(LauncherSettings settings, string repo, string key) =>
+        settings.LaunchProfileFor(repo).TryGetValue(key, out string? value) ? value ?? string.Empty : string.Empty;
+
+    /// <summary>把「记住我的选择」连同这次的勾选一起写进仓库配置档。</summary>
+    private static void RememberExtraChoice(LauncherSettings settings, string repo,
+        IReadOnlyList<PendingRepositoryExtra> selected, IReadOnlyList<PendingRepositoryExtra> unselected)
+    {
+        var values = new Dictionary<string, string>(settings.LaunchProfileFor(repo), StringComparer.OrdinalIgnoreCase)
+        {
+            [RepositoryExtras.RememberKey] = "1",
+            [RepositoryExtras.ChosenKey] = string.Join(",", selected.Select(item => item.Extra.Id)),
+            [RepositoryExtras.UnchosenKey] = string.Join(",", unselected.Select(item => item.Extra.Id)),
+        };
+        settings.SaveLaunchProfile(repo, values);
+        LauncherRuntime.Save();
+    }
+
     private static void MarkExtraState(LauncherSettings settings, string repo, string id, string state) =>
         MarkExtraStates(settings, repo, [(id, state)]);
 
@@ -1988,7 +2006,28 @@ public sealed partial class MainWindow
             return false;
 
         IReadOnlyList<PendingRepositoryExtra> toInstall = pending;
-        if (Root.XamlRoot is { } xamlRoot)
+        bool rememberChoice = string.Equals(ProfileValue(settings, repo, RepositoryExtras.RememberKey), "1",
+            StringComparison.OrdinalIgnoreCase);
+        if (rememberChoice)
+        {
+            // 记住过就直接沿用上次的勾选，不再弹清单：明确勾过的装，明确取消的跳过，
+            // 契约后来新增的条目按类别默认（组件装、Mod 不装）。
+            HashSet<string> chosen = RepositoryExtras.ParseIdList(ProfileValue(settings, repo, RepositoryExtras.ChosenKey));
+            HashSet<string> unchosen = RepositoryExtras.ParseIdList(ProfileValue(settings, repo, RepositoryExtras.UnchosenKey));
+            var remembered = new List<PendingRepositoryExtra>(pending.Count);
+            foreach (PendingRepositoryExtra item in pending)
+            {
+                bool install = chosen.Contains(item.Extra.Id)
+                               || (!unchosen.Contains(item.Extra.Id) && !item.Extra.IsMod);
+                if (install)
+                    remembered.Add(item);
+                else
+                    _extrasTempSkippedInLaunch.Add(TempExtraSkipKey(repo, item.Extra.Id));
+            }
+            toInstall = remembered;
+            job.Log($"可选组件：沿用记住的勾选（装 {remembered.Count} / 跳过 {pending.Count - remembered.Count}），不再弹窗", "info");
+        }
+        else if (Root.XamlRoot is { } xamlRoot)
         {
             // 保持游戏载入动画与内联加载态在后台持续运行，不收起也不重建 ThemePlayback：
             // WinUI 3 WebView2 走 DirectComposition 合成，PopupRoot 里的 ContentDialog 自然浮在加载层上方。
@@ -2042,6 +2081,12 @@ public sealed partial class MainWindow
             }
 
             toInstall = selection.Selected;
+
+            if (selection.RememberChoice)
+            {
+                RememberExtraChoice(settings, repo, selection.Selected, selection.Unselected);
+                job.Log("可选组件：已记住这次勾选，下次启动不再询问", "info");
+            }
         }
 
         if (toInstall.Count == 0)

@@ -29,7 +29,8 @@ internal enum RepositoryExtrasDialogAction
 internal sealed record RepositoryExtrasSelection(
     RepositoryExtrasDialogAction Action,
     IReadOnlyList<PendingRepositoryExtra> Selected,
-    IReadOnlyList<PendingRepositoryExtra> Unselected);
+    IReadOnlyList<PendingRepositoryExtra> Unselected,
+    bool RememberChoice = false);
 
 /// <summary>
 /// 部署 / 启动前的可选组件批量勾选弹窗：把同一仓库缺失的 extras 汇总成一张清单。
@@ -317,6 +318,81 @@ internal static class RepositoryExtrasDialog
         };
         rootPanel.Children.Add(frame);
 
+        // "Remember" only shows on the last step: tick it and the launcher stops asking for
+        // this repo. The hint points at where the choice can be undone.
+        var rememberBox = new CheckBox
+        {
+            Content = new TextBlock
+            {
+                Text = text.Get("extraRememberLabel"),
+                FontSize = 13,
+                Foreground = titleBrush,
+                TextWrapping = TextWrapping.Wrap,
+            },
+            IsChecked = false,
+            MinWidth = 0,
+            MinHeight = 0,
+            Margin = new Thickness(2, 2, 0, 0),
+        };
+        AutomationProperties.SetAutomationId(rememberBox, "ExtrasRememberChoice");
+        var rememberHint = new TextBlock
+        {
+            Text = text.Get("extraRememberHint"),
+            FontSize = 11.5,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 16,
+            Margin = new Thickness(30, 0, 0, 0),
+        };
+        AutomationProperties.SetAutomationId(rememberHint, "ExtrasRememberHint");
+        rootPanel.Children.Add(rememberBox);
+        rootPanel.Children.Add(rememberHint);
+
+        // Custom footer: this dialog wants the step nav on the left and the action on the right,
+        // which ContentDialog's fixed Primary→Secondary layout cannot express.
+        var navButton = new Button
+        {
+            Content = text.Get("extraPageReturn"),
+            MinWidth = 0,
+            MinHeight = 32,
+            Padding = new Thickness(12, 5, 12, 5),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Foreground = titleBrush,
+            Background = new SolidColorBrush(theme.IsDark
+                ? Color.FromArgb(16, 255, 255, 255)
+                : Color.FromArgb(8, 0, 0, 0)),
+            BorderBrush = itemBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = corner,
+            FontSize = 13.5,
+        };
+        AutomationProperties.SetAutomationId(navButton, "ExtrasNavButton");
+        var actionButton = new Button
+        {
+            Content = text.Get("extraPageNext"),
+            MinWidth = 0,
+            MinHeight = 32,
+            Padding = new Thickness(12, 5, 12, 5),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Foreground = onAccentBrush,
+            Background = accentBrush,
+            BorderBrush = accentBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = corner,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 13.5,
+        };
+        AutomationProperties.SetAutomationId(actionButton, "ExtrasActionButton");
+
+        var footer = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 2, 0, 0) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(navButton, 0);
+        Grid.SetColumn(actionButton, 1);
+        footer.Children.Add(navButton);
+        footer.Children.Add(actionButton);
+        rootPanel.Children.Add(footer);
+
         // Step name and step counter share the dialog title row; Back/Next live in the button bar.
         var titleText = new TextBlock
         {
@@ -348,16 +424,13 @@ internal static class RepositoryExtrasDialog
             root,
             theme,
             titleText.Text,
-            rootPanel,
-            primaryButtonText: splitPages ? text.Get("extraPageNext") : FormatDownloadButton(text, items.Count),
-            secondaryButtonText: text.Get("extraPageReturn"),
-            defaultButton: ContentDialogButton.Primary);
+            rootPanel);
         dialog.Title = titleRow;
         dialog.Resources["ContentDialogMaxWidth"] = 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
-        // 没有「暂时跳过」了：主按钮永远可点，一件不勾也是「完成=本次不装」。
-        dialog.IsPrimaryButtonEnabled = true;
+        dialog.Opened += (_, _) => actionButton.Focus(FocusState.Programmatic);
 
+        bool accepted = false;
         bool syncing = false;
         void UpdatePage()
         {
@@ -375,17 +448,19 @@ internal static class RepositoryExtrasDialog
                     text.Get("extraPageNumberFormat"), currentPage + 1, sections.Count);
                 pageIndicator.Visibility = Visibility.Visible;
                 // First step: 返回 / 下一步. Second step: 上一步 / 完成.
-                dialog.SecondaryButtonText = currentPage > 0 ? text.Get("extraPageBack") : text.Get("extraPageReturn");
-                dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : text.Get("extraPageDone");
-                dialog.IsPrimaryButtonEnabled = true;
+                navButton.Content = currentPage > 0 ? text.Get("extraPageBack") : text.Get("extraPageReturn");
+                actionButton.Content = currentPage == 0 ? text.Get("extraPageNext") : text.Get("extraPageDone");
             }
             else
             {
                 pageIndicator.Visibility = Visibility.Collapsed;
-                dialog.SecondaryButtonText = text.Get("extraPageReturn");
-                dialog.PrimaryButtonText = FormatDownloadButton(text, CountSelected());
-                dialog.IsPrimaryButtonEnabled = true;
+                navButton.Content = text.Get("extraPageReturn");
+                actionButton.Content = FormatDownloadButton(text, CountSelected());
             }
+
+            bool onLastPage = currentPage == sections.Count - 1;
+            rememberBox.Visibility = onLastPage ? Visibility.Visible : Visibility.Collapsed;
+            rememberHint.Visibility = onLastPage ? Visibility.Visible : Visibility.Collapsed;
         }
 
         int CountSelected() => sections.Sum(section => section.Boxes.Count(entry => entry.Box.IsChecked == true));
@@ -437,25 +512,38 @@ internal static class RepositoryExtrasDialog
             UpdatePage();
         }
 
-        // Second step's 上一步 only flips back; first step's 返回 closes the dialog, which the
-        // caller reads as "skip everything this launch".
-        dialog.SecondaryButtonClick += (_, args) =>
+        // Left button: on the second step it flips back; on the first step 返回 closes the
+        // dialog, which the caller reads as "skip everything this launch".
+        navButton.Click += (_, _) =>
         {
-            if (!splitPages || currentPage <= 0)
+            if (splitPages && currentPage > 0)
+            {
+                currentPage--;
+                UpdatePage();
                 return;
-            args.Cancel = true;
-            currentPage--;
-            UpdatePage();
+            }
+            accepted = false;
+            dialog.Hide();
         };
-        // The dialog's primary button advances to the next step instead of closing;
-        // only the last page lets the ContentDialog finish with a Primary result.
-        dialog.PrimaryButtonClick += (_, args) =>
+        // Right button: advances one step; on the last step it accepts the current selection.
+        actionButton.Click += (_, _) =>
         {
-            if (!splitPages || currentPage >= sections.Count - 1)
+            if (splitPages && currentPage < sections.Count - 1)
+            {
+                currentPage++;
+                UpdatePage();
                 return;
-            args.Cancel = true;
-            currentPage++;
-            UpdatePage();
+            }
+            accepted = true;
+            dialog.Hide();
+        };
+        rootPanel.KeyDown += (_, args) =>
+        {
+            if (args.Key != Windows.System.VirtualKey.Escape)
+                return;
+            args.Handled = true;
+            accepted = false;
+            dialog.Hide();
         };
 
         foreach (Section section in sections)
@@ -510,10 +598,9 @@ internal static class RepositoryExtrasDialog
             else
                 dispatcher.TryEnqueue(HideIfOpen);
         });
-        ContentDialogResult choice;
         try
         {
-            choice = await LauncherDialog.ShowSerializedAsync(dialog, "launch");
+            await LauncherDialog.ShowSerializedAsync(dialog, "launch");
         }
         finally
         {
@@ -521,7 +608,8 @@ internal static class RepositoryExtrasDialog
         }
         token.ThrowIfCancellationRequested();
 
-        if (choice != ContentDialogResult.Primary)
+        // The custom footer owns the outcome: only 完成/下载 sets accepted.
+        if (!accepted)
             return new(RepositoryExtrasDialogAction.SkipAllTemporary, [], items);
 
         var selected = new List<PendingRepositoryExtra>(items.Count);
@@ -537,7 +625,8 @@ internal static class RepositoryExtrasDialog
             }
         }
 
-        return new(RepositoryExtrasDialogAction.DownloadSelected, selected, unselected);
+        return new(RepositoryExtrasDialogAction.DownloadSelected, selected, unselected,
+            rememberBox.Visibility == Visibility.Visible && rememberBox.IsChecked == true);
     }
 
     private static void ApplyCheckBoxThemeResources(ResourceDictionary resources, SolidColorBrush accent,
