@@ -36,6 +36,15 @@ internal sealed record RepositoryExtrasSelection(
 /// </summary>
 internal static class RepositoryExtrasDialog
 {
+    private sealed class Section
+    {
+        internal required StackPanel Panel { get; init; }
+        internal required List<(PendingRepositoryExtra Item, CheckBox Box)> Boxes { get; init; }
+        internal CheckBox? SelectAll { get; init; }
+        internal TextBlock? SelectAllLabel { get; init; }
+        internal TextBlock? SizeText { get; init; }
+    }
+
     internal static async Task<RepositoryExtrasSelection> ShowAsync(
         XamlRoot root,
         IReadOnlyList<PendingRepositoryExtra> items,
@@ -75,130 +84,215 @@ internal static class RepositoryExtrasDialog
             LineHeight = 18,
         });
 
-        CheckBox? selectAllBox = null;
-        TextBlock? selectAllLabel = null;
-        TextBlock? totalSizeText = null;
+        var mods = items.Where(item => item.Extra.IsMod).ToList();
+        var components = items.Where(item => !item.Extra.IsMod).ToList();
+        bool splitColumns = mods.Count > 0 && components.Count > 0;
+        if (splitColumns)
+            rootPanel.MinWidth = 760;
 
-        if (items.Count > 1)
+        var sections = new List<Section>();
+
+        Section BuildSection(IReadOnlyList<PendingRepositoryExtra> sectionItems, string title,
+            bool defaultChecked, string selectAllAutomationId, bool showTitle)
         {
-            selectAllLabel = new TextBlock
+            var panel = new StackPanel { Spacing = 6 };
+            var boxes = new List<(PendingRepositoryExtra Item, CheckBox Box)>(sectionItems.Count);
+            CheckBox? sectionSelectAll = null;
+            TextBlock? sectionSelectAllLabel = null;
+            TextBlock? sectionSizeText = null;
+
+            if (showTitle || sectionItems.Count > 1)
             {
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = titleBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            selectAllBox = new CheckBox
-            {
-                Content = selectAllLabel,
-                IsChecked = true,
-                IsThreeState = false,
-                MinWidth = 0,
-                MinHeight = 0,
-                Padding = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAutomationId(selectAllBox, "ExtrasSelectAll");
-            AutomationProperties.SetName(selectAllBox, text.Get("extraBatchSelectAllName"));
+                var header = new Grid { ColumnSpacing = 12 };
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            totalSizeText = new TextBlock
-            {
-                FontSize = 12,
-                Foreground = mutedBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-
-            var headerGrid = new Grid { ColumnSpacing = 12 };
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(selectAllBox, 0);
-            Grid.SetColumn(totalSizeText, 1);
-            headerGrid.Children.Add(selectAllBox);
-            headerGrid.Children.Add(totalSizeText);
-            rootPanel.Children.Add(headerGrid);
-        }
-
-        var listPanel = new StackPanel { Spacing = 6 };
-        AutomationProperties.SetAutomationId(listPanel, "ExtrasList");
-        var checkBoxes = new List<(PendingRepositoryExtra Item, CheckBox Box)>(items.Count);
-
-        foreach (PendingRepositoryExtra item in items)
-        {
-            bool hasDescription = !string.IsNullOrWhiteSpace(item.Description);
-            var titleRow = new Grid { ColumnSpacing = 10 };
-            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var titleBlock = new TextBlock
-            {
-                Text = item.Title,
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = titleBrush,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            Grid.SetColumn(titleBlock, 0);
-            titleRow.Children.Add(titleBlock);
-
-            if (item.SizeBytes > 0)
-            {
-                var sizeBlock = new TextBlock
+                if (showTitle)
                 {
-                    Text = LauncherPaths.FormatBytes(item.SizeBytes),
+                    var titleBlock = new TextBlock
+                    {
+                        Text = title,
+                        FontSize = 14,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = titleBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextWrapping = TextWrapping.Wrap,
+                    };
+                    Grid.SetColumn(titleBlock, 0);
+                    header.Children.Add(titleBlock);
+                }
+
+                var headerActions = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                sectionSizeText = new TextBlock
+                {
                     FontSize = 12,
                     Foreground = mutedBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
-                Grid.SetColumn(sizeBlock, 1);
-                titleRow.Children.Add(sizeBlock);
-            }
+                headerActions.Children.Add(sectionSizeText);
 
-            var itemContent = new StackPanel { Spacing = 3 };
-            itemContent.Children.Add(titleRow);
-            if (hasDescription)
-            {
-                itemContent.Children.Add(new TextBlock
+                if (sectionItems.Count > 1)
                 {
-                    Text = item.Description,
-                    FontSize = 12,
-                    Foreground = mutedBrush,
-                    TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 17,
-                });
+                    sectionSelectAllLabel = new TextBlock
+                    {
+                        FontSize = 13,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = titleBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    sectionSelectAll = new CheckBox
+                    {
+                        Content = sectionSelectAllLabel,
+                        IsChecked = defaultChecked,
+                        IsThreeState = true,
+                        MinWidth = 0,
+                        MinHeight = 0,
+                        Padding = new Thickness(8, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        VerticalContentAlignment = VerticalAlignment.Center,
+                    };
+                    AutomationProperties.SetAutomationId(sectionSelectAll, selectAllAutomationId);
+                    AutomationProperties.SetName(sectionSelectAll, text.Get("extraBatchSelectAllName"));
+                    headerActions.Children.Add(sectionSelectAll);
+                }
+
+                if (showTitle)
+                {
+                    Grid.SetColumn(headerActions, 1);
+                    header.Children.Add(headerActions);
+                }
+                else
+                {
+                    // Single group keeps the compact legacy header: Select All on the left, size on the right.
+                    if (sectionSelectAll is not null)
+                    {
+                        Grid.SetColumn(sectionSelectAll, 0);
+                        header.Children.Add(sectionSelectAll);
+                    }
+                    Grid.SetColumn(sectionSizeText, 1);
+                    header.Children.Add(sectionSizeText);
+                }
+                panel.Children.Add(header);
             }
 
-            var box = new CheckBox
+            var itemsPanel = new StackPanel { Spacing = 6 };
+            foreach (PendingRepositoryExtra item in sectionItems)
             {
-                Content = itemContent,
-                IsChecked = true,
-                MinWidth = 0,
-                MinHeight = 0,
-                Padding = hasDescription ? new Thickness(8, 5, 0, 2) : new Thickness(8, 0, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = hasDescription ? VerticalAlignment.Top : VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAutomationId(box, "ExtraItem_" + item.Extra.Id);
-            AutomationProperties.SetName(box, item.Title);
+                bool hasDescription = !string.IsNullOrWhiteSpace(item.Description);
+                var titleRow = new Grid { ColumnSpacing = 10 };
+                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var card = new Border
+                var itemTitle = new TextBlock
+                {
+                    Text = item.Title,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = titleBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                Grid.SetColumn(itemTitle, 0);
+                titleRow.Children.Add(itemTitle);
+
+                if (item.SizeBytes > 0)
+                {
+                    var sizeBlock = new TextBlock
+                    {
+                        Text = LauncherPaths.FormatBytes(item.SizeBytes),
+                        FontSize = 12,
+                        Foreground = mutedBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    Grid.SetColumn(sizeBlock, 1);
+                    titleRow.Children.Add(sizeBlock);
+                }
+
+                var itemContent = new StackPanel { Spacing = 3 };
+                itemContent.Children.Add(titleRow);
+                if (hasDescription)
+                {
+                    itemContent.Children.Add(new TextBlock
+                    {
+                        Text = item.Description,
+                        FontSize = 12,
+                        Foreground = mutedBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 17,
+                    });
+                }
+
+                var box = new CheckBox
+                {
+                    Content = itemContent,
+                    IsChecked = defaultChecked,
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    Padding = hasDescription ? new Thickness(8, 5, 0, 2) : new Thickness(8, 0, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = hasDescription ? VerticalAlignment.Top : VerticalAlignment.Center,
+                };
+                AutomationProperties.SetAutomationId(box, "ExtraItem_" + item.Extra.Id);
+                AutomationProperties.SetName(box, item.Title);
+
+                itemsPanel.Children.Add(new Border
+                {
+                    Background = itemBackground,
+                    BorderBrush = itemBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = corner,
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Child = box,
+                });
+                boxes.Add((item, box));
+            }
+            panel.Children.Add(itemsPanel);
+            return new Section
             {
-                Background = itemBackground,
-                BorderBrush = itemBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = corner,
-                Padding = new Thickness(10, 8, 10, 8),
-                Child = box,
+                Panel = panel,
+                Boxes = boxes,
+                SelectAll = sectionSelectAll,
+                SelectAllLabel = sectionSelectAllLabel,
+                SizeText = sectionSizeText,
             };
-
-            listPanel.Children.Add(card);
-            checkBoxes.Add((item, box));
         }
 
-        var scroll = LauncherDialog.Scroll(listPanel, maxHeight: 300);
-        scroll.Padding = new Thickness(0, 0, 12, 0);
-        rootPanel.Children.Add(scroll);
+        if (components.Count > 0)
+            sections.Add(BuildSection(components, text.Get("extraSectionComponentsTitle"),
+                defaultChecked: true, "ExtrasSelectAllComponents", showTitle: splitColumns));
+        if (mods.Count > 0)
+            sections.Add(BuildSection(mods, text.Get("extraSectionModsTitle"),
+                defaultChecked: false, "ExtrasSelectAllMods", showTitle: splitColumns));
+
+        var listArea = new Grid { ColumnSpacing = 16 };
+        AutomationProperties.SetAutomationId(listArea, "ExtrasList");
+        if (splitColumns)
+        {
+            listArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            listArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int i = 0; i < sections.Count; i++)
+            {
+                // Each category has its own scroll viewport and select-all controls.
+                var sectionScroll = LauncherDialog.Scroll(sections[i].Panel, maxHeight: 320);
+                sectionScroll.Padding = new Thickness(0, 0, 8, 0);
+                Grid.SetColumn(sectionScroll, i);
+                listArea.Children.Add(sectionScroll);
+            }
+            rootPanel.Children.Add(listArea);
+        }
+        else
+        {
+            Section section = sections[0];
+            var sectionScroll = LauncherDialog.Scroll(section.Panel, maxHeight: 320);
+            sectionScroll.Padding = new Thickness(0, 0, 12, 0);
+            AutomationProperties.SetAutomationId(sectionScroll, "ExtrasList");
+            rootPanel.Children.Add(sectionScroll);
+        }
 
         LauncherCornerStyle.Sweep(rootPanel, theme.Rounded);
 
@@ -210,101 +304,85 @@ internal static class RepositoryExtrasDialog
             primaryButtonText: FormatDownloadButton(text, items.Count),
             closeButtonText: text.Get("extraDownloadSkip"),
             defaultButton: ContentDialogButton.Primary);
-        dialog.Resources["ContentDialogMaxWidth"] = 620d;
+        dialog.Resources["ContentDialogMaxWidth"] = splitColumns ? 900d : 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
 
         bool syncing = false;
         void UpdateSummary()
         {
             int selectedCount = 0;
-            long selectedBytes = 0;
-            foreach (var (item, box) in checkBoxes)
+            foreach (Section section in sections)
             {
-                if (box.IsChecked == true)
+                int sectionSelected = 0;
+                long sectionBytes = 0;
+                foreach (var (item, box) in section.Boxes)
                 {
-                    selectedCount++;
-                    if (item.SizeBytes > 0)
-                        selectedBytes += item.SizeBytes;
+                    if (box.IsChecked == true)
+                    {
+                        sectionSelected++;
+                        if (item.SizeBytes > 0)
+                            sectionBytes += item.SizeBytes;
+                    }
+                }
+                selectedCount += sectionSelected;
+
+                if (section.SelectAll is not null && section.SelectAllLabel is not null)
+                {
+                    syncing = true;
+                    try
+                    {
+                        section.SelectAll.IsChecked = sectionSelected == 0
+                            ? false
+                            : sectionSelected == section.Boxes.Count
+                                ? true
+                                : null;
+                        section.SelectAllLabel.Text = string.Format(CultureInfo.CurrentCulture,
+                            text.Get("extraBatchSelectAllFormat"), sectionSelected, section.Boxes.Count);
+                    }
+                    finally { syncing = false; }
+                }
+
+                if (section.SizeText is not null)
+                {
+                    if (sectionBytes > 0)
+                    {
+                        section.SizeText.Text = string.Format(CultureInfo.CurrentCulture,
+                            text.Get("extraBatchTotalSizeFormat"), LauncherPaths.FormatBytes(sectionBytes));
+                        section.SizeText.Visibility = Visibility.Visible;
+                    }
+                    else
+                        section.SizeText.Visibility = Visibility.Collapsed;
                 }
             }
 
-            int totalCount = checkBoxes.Count;
             dialog.PrimaryButtonText = FormatDownloadButton(text, selectedCount);
             dialog.IsPrimaryButtonEnabled = selectedCount > 0;
-
-            if (selectAllBox is not null && selectAllLabel is not null)
-            {
-                syncing = true;
-                try
-                {
-                    selectAllBox.IsChecked = selectedCount == 0
-                        ? false
-                        : selectedCount == totalCount
-                            ? true
-                            : null;
-                    selectAllLabel.Text = string.Format(
-                        CultureInfo.CurrentCulture,
-                        text.Get("extraBatchSelectAllFormat"),
-                        selectedCount,
-                        totalCount);
-                }
-                finally
-                {
-                    syncing = false;
-                }
-            }
-
-            if (totalSizeText is not null)
-            {
-                if (selectedBytes > 0)
-                {
-                    totalSizeText.Text = string.Format(
-                        CultureInfo.CurrentCulture,
-                        text.Get("extraBatchTotalSizeFormat"),
-                        LauncherPaths.FormatBytes(selectedBytes));
-                    totalSizeText.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    totalSizeText.Visibility = Visibility.Collapsed;
-                }
-            }
         }
 
-        if (selectAllBox is not null)
+        foreach (Section section in sections)
         {
-            selectAllBox.Click += (_, _) =>
+            if (section.SelectAll is { } sectionSelectAll)
             {
-                if (syncing)
-                    return;
-                bool allCurrentlyChecked = checkBoxes.All(entry => entry.Box.IsChecked == true);
-                bool nextState = !allCurrentlyChecked;
-                syncing = true;
-                try
+                sectionSelectAll.Click += (_, _) =>
                 {
-                    foreach (var (_, box) in checkBoxes)
-                        box.IsChecked = nextState;
-                }
-                finally
-                {
-                    syncing = false;
-                }
-                UpdateSummary();
-            };
-        }
-
-        foreach (var (_, box) in checkBoxes)
-        {
-            box.Checked += (_, _) =>
-            {
-                if (!syncing)
+                    if (syncing)
+                        return;
+                    bool nextState = !section.Boxes.All(entry => entry.Box.IsChecked == true);
+                    syncing = true;
+                    try
+                    {
+                        foreach (var (_, box) in section.Boxes)
+                            box.IsChecked = nextState;
+                    }
+                    finally { syncing = false; }
                     UpdateSummary();
-            };
-            box.Unchecked += (_, _) =>
+                };
+            }
+            foreach (var (_, box) in section.Boxes)
             {
-                if (!syncing)
-                    UpdateSummary();
-            };
+                box.Checked += (_, _) => { if (!syncing) UpdateSummary(); };
+                box.Unchecked += (_, _) => { if (!syncing) UpdateSummary(); };
+            }
         }
 
         UpdateSummary();
@@ -349,12 +427,15 @@ internal static class RepositoryExtrasDialog
 
         var selected = new List<PendingRepositoryExtra>(items.Count);
         var unselected = new List<PendingRepositoryExtra>();
-        foreach (var (item, box) in checkBoxes)
+        foreach (Section section in sections)
         {
-            if (box.IsChecked == true)
-                selected.Add(item);
-            else
-                unselected.Add(item);
+            foreach (var (item, box) in section.Boxes)
+            {
+                if (box.IsChecked == true)
+                    selected.Add(item);
+                else
+                    unselected.Add(item);
+            }
         }
 
         return new(RepositoryExtrasDialogAction.DownloadSelected, selected, unselected);
