@@ -43,9 +43,6 @@ internal static class RepositoryExtrasDialog
     /// <summary>两页共用的列表视口高度上限：切页不改变弹窗高度，内容少的页把余量摊到上下留白。</summary>
     private const double PageViewportHeight = 320;
 
-    /// <summary>列表框里给底部「上一步 / 页码」那一行预留的高度。</summary>
-    private const double NavRowAllowance = 54;
-
     private sealed class Section
     {
         internal required StackPanel Panel { get; init; }
@@ -254,7 +251,7 @@ internal static class RepositoryExtrasDialog
             section.Panel.Measure(new Size(MeasureWidth, double.PositiveInfinity));
             tallestContent = Math.Max(tallestContent, section.Panel.DesiredSize.Height);
         }
-        double pageHeight = Math.Clamp(tallestContent + NavRowAllowance, 148, PageViewportHeight);
+        double pageHeight = Math.Clamp(tallestContent + 24, 120, PageViewportHeight);
 
         for (int index = 0; index < sections.Count; index++)
         {
@@ -305,41 +302,7 @@ internal static class RepositoryExtrasDialog
         }
 
         // One framed list area holds every page: the frame height comes from the tallest page
-        // (capped), so switching steps never resizes the dialog, and the page nav lives inside
-        // the frame at the bottom instead of taking an extra row outside it.
-        var frameContent = new Grid();
-        frameContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        frameContent.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(pageHost, 0);
-        frameContent.Children.Add(pageHost);
-
-        var backButton = new Button
-        {
-            Content = text.Get("extraPageBack"),
-            MinWidth = 0,
-            Padding = new Thickness(12, 4, 12, 4),
-            Visibility = Visibility.Collapsed,
-        };
-        AutomationProperties.SetAutomationId(backButton, "ExtrasBackButton");
-        var pageIndicator = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = mutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        AutomationProperties.SetAutomationId(pageIndicator, "ExtrasPageIndicator");
-
-        var navRow = new Grid { Margin = new Thickness(0, 10, 12, 0) };
-        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(backButton, 0);
-        Grid.SetColumn(pageIndicator, 1);
-        navRow.Children.Add(backButton);
-        navRow.Children.Add(pageIndicator);
-        Grid.SetRow(navRow, 1);
-        frameContent.Children.Add(navRow);
-
+        // (capped), so switching steps never resizes the dialog. Only cards live inside it.
         var frame = new Border
         {
             Height = pageHeight,
@@ -350,18 +313,34 @@ internal static class RepositoryExtrasDialog
             BorderThickness = new Thickness(1),
             CornerRadius = corner,
             Padding = new Thickness(12, 10, 0, 10),
-            Child = frameContent,
+            Child = pageHost,
         };
         rootPanel.Children.Add(frame);
 
-        // Page identity lives in the dialog title; the step number stays inside the frame.
+        // Step name and step counter share the dialog title row; Back/Next live in the button bar.
         var titleText = new TextBlock
         {
             FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = titleBrush,
             TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        var pageIndicator = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        AutomationProperties.SetAutomationId(pageIndicator, "ExtrasPageIndicator");
+        var titleRow = new Grid { ColumnSpacing = 12 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(titleText, 0);
+        Grid.SetColumn(pageIndicator, 1);
+        titleRow.Children.Add(titleText);
+        titleRow.Children.Add(pageIndicator);
 
         LauncherCornerStyle.Sweep(rootPanel, theme.Rounded);
 
@@ -371,9 +350,10 @@ internal static class RepositoryExtrasDialog
             titleText.Text,
             rootPanel,
             primaryButtonText: splitPages ? text.Get("extraPageNext") : FormatDownloadButton(text, items.Count),
+            secondaryButtonText: splitPages ? text.Get("extraPageBack") : null,
             closeButtonText: text.Get("extraDownloadSkip"),
             defaultButton: ContentDialogButton.Primary);
-        dialog.Title = titleText;
+        dialog.Title = titleRow;
         dialog.Resources["ContentDialogMaxWidth"] = 620d;
         AutomationProperties.SetAutomationId(dialog, "RepositoryExtrasDialog");
         dialog.IsPrimaryButtonEnabled = !splitPages && items.Count > 0;
@@ -391,16 +371,16 @@ internal static class RepositoryExtrasDialog
 
             if (splitPages)
             {
-                backButton.Visibility = currentPage == 0 ? Visibility.Collapsed : Visibility.Visible;
                 pageIndicator.Text = string.Format(CultureInfo.CurrentCulture,
                     text.Get("extraPageNumberFormat"), currentPage + 1, sections.Count);
                 pageIndicator.Visibility = Visibility.Visible;
+                // Back only exists from the second step; the button bar keeps its height either way.
+                dialog.SecondaryButtonText = currentPage > 0 ? text.Get("extraPageBack") : null!;
                 dialog.PrimaryButtonText = currentPage == 0 ? text.Get("extraPageNext") : FormatDownloadButton(text, CountSelected());
                 dialog.IsPrimaryButtonEnabled = currentPage == 0 || CountSelected() > 0;
             }
             else
             {
-                backButton.Visibility = Visibility.Collapsed;
                 pageIndicator.Visibility = Visibility.Collapsed;
                 dialog.PrimaryButtonText = FormatDownloadButton(text, CountSelected());
                 dialog.IsPrimaryButtonEnabled = CountSelected() > 0;
@@ -456,10 +436,12 @@ internal static class RepositoryExtrasDialog
             UpdatePage();
         }
 
-        backButton.Click += (_, _) =>
+        // "Back" is the dialog's secondary button: cancel the close and flip the page instead.
+        dialog.SecondaryButtonClick += (_, args) =>
         {
             if (!splitPages || currentPage <= 0)
                 return;
+            args.Cancel = true;
             currentPage--;
             UpdatePage();
         };
