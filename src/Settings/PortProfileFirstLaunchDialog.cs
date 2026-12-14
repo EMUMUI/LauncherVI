@@ -353,6 +353,59 @@ internal static class PortProfileFirstLaunchDialog
             control = toggle;
             cardChild = CreateTwoColumnRow(labelStack, toggle);
         }
+        else if (kind == "checkbox")
+        {
+            var checkBox = new CheckBox
+            {
+                IsChecked = LauncherPortProfiles.IsTruthy(currentValue),
+                MinWidth = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            checkBox.Click += (_, _) => onChanged(SerializeToggleValue(option, checkBox.IsChecked == true));
+            control = checkBox;
+            cardChild = CreateTwoColumnRow(labelStack, checkBox);
+        }
+        else if (kind == "radio" && option.Choices.Count > 0)
+        {
+            bool horizontal = string.Equals(option.Layout, "horizontal", StringComparison.OrdinalIgnoreCase)
+                || (option.Layout.Length == 0 && option.Choices.Count <= 3
+                    && option.Choices.All(c => c.Label(locale).Length <= 18));
+            var radios = new RadioButtons
+            {
+                MaxColumns = horizontal ? Math.Max(1, option.Choices.Count) : 1,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            int selectedIndex = -1;
+            for (int i = 0; i < option.Choices.Count; i++)
+            {
+                PortProfileChoice choice = option.Choices[i];
+                radios.Items.Add(new RadioButton
+                {
+                    Content = choice.Label(locale),
+                    Tag = choice.Value,
+                    Foreground = titleBrush,
+                    FontSize = 12.5,
+                    MinWidth = 0,
+                });
+                if (selectedIndex < 0 && string.Equals(choice.Value, currentValue, StringComparison.OrdinalIgnoreCase))
+                    selectedIndex = i;
+            }
+            if (selectedIndex < 0 && radios.Items.Count > 0)
+                selectedIndex = 0;
+            radios.SelectedIndex = selectedIndex;
+            radios.SelectionChanged += (_, _) =>
+            {
+                if (radios.SelectedItem is RadioButton { Tag: string tag })
+                    onChanged(tag);
+            };
+            control = radios;
+
+            var stacked = new StackPanel { Spacing = 6 };
+            stacked.Children.Add(labelStack);
+            stacked.Children.Add(radios);
+            cardChild = stacked;
+        }
         else if (kind == "number")
         {
             var numberBox = new NumberBox
@@ -565,7 +618,7 @@ internal static class PortProfileFirstLaunchDialog
         string def = option.DefaultValue.Trim();
         if (string.Equals(trimmed, def, StringComparison.OrdinalIgnoreCase))
             return true;
-        if (string.Equals(option.Kind, "toggle", StringComparison.OrdinalIgnoreCase))
+        if (LauncherPortProfiles.IsBooleanKind(option.Kind))
             return LauncherPortProfiles.IsTruthy(trimmed) == LauncherPortProfiles.IsTruthy(def);
         if (string.Equals(option.Kind, "number", StringComparison.OrdinalIgnoreCase)
             && double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double actualNum)
@@ -666,6 +719,18 @@ internal static class PortProfileFirstLaunchDialog
         resources["ToggleSwitchKnobFillOn"] = onAccent;
         resources["ToggleSwitchKnobFillOnPointerOver"] = onAccent;
         resources["ToggleSwitchKnobFillOnPressed"] = onAccent;
+        resources["CheckBoxCheckBackgroundFillChecked"] = accent;
+        resources["CheckBoxCheckBackgroundFillCheckedPointerOver"] = accent;
+        resources["CheckBoxCheckBackgroundFillCheckedPressed"] = accent;
+        resources["CheckBoxCheckBackgroundStrokeChecked"] = accent;
+        resources["CheckBoxCheckGlyphForegroundChecked"] = onAccent;
+        resources["RadioButtonOuterEllipseCheckedStroke"] = accent;
+        resources["RadioButtonOuterEllipseCheckedStrokePointerOver"] = accent;
+        resources["RadioButtonOuterEllipseCheckedStrokePressed"] = accent;
+        resources["RadioButtonOuterEllipseCheckedFill"] = accent;
+        resources["RadioButtonOuterEllipseCheckedFillPointerOver"] = accent;
+        resources["RadioButtonOuterEllipseCheckedFillPressed"] = accent;
+        resources["RadioButtonCheckGlyphFill"] = onAccent;
     }
 
     private static string TextOrFallback(LauncherText text, string key, string fallback)

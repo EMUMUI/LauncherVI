@@ -2,10 +2,24 @@
 
 ## 未发布 · 2026-12-14
 
-- 日志、仓库选择与画面参数弹层接入设置页同款 42px 高斯模糊，统一使用 `LauncherOverlayBlur`，保持原有遮罩、布局和开合动画。
-- 模糊仅在完整动态效果且非高对比度时启用，极速 / 高对比度沿用实色降级；折叠或卸载后释放合成资源，重开时重建，缺少 Win2D 原生组件时保留遮罩并记录降级日志。
-- 无新增界面词条，四语共用同一效果；AI 弹层由独立功能会话继续接入。本批未部署、未发版。
-- 验证：SDK 8.0.425 Debug x64 构建 0 警告、0 错误；本地独立数据实例检查三个弹层与设置页、重复开关、关闭后主页恢复及浅色截图，另检查深色参数 / 仓库截图。未运行全量回归。
+- **AI 助手 Harness 与本地能力安全**（PR #117）：补齐可恢复的本地加密会话、附件、官方表情包、思考与额度状态；官方 Skill 支持版本检查、SHA-256 校验和会话前热更新。
+- AI 抽屉复用 `LauncherOverlayBlur`，加入主页背景 42px 高斯模糊，并在高速动态、高对比度和卸载路径安全降级 / 释放。
+- 官方 AI 强制 HTTPS 且拒绝自动重定向；网站 MCP 权限关闭即时取消当前回合；补齐只读执行保护、工具续轮和用户权限变更处理。
+- 验证：SDK 8.0.425 Debug 构建 0 警告 / 0 错误；AI 108/108、MCP 232/232、表情包 78/78、会话记录通过；网站 Skill manifest 4/4。未部署、未发版。
+
+## 0.3.4.3 · 2026-12-14
+
+- 版本：`0.3.4.3`，文件版本：`0.3.4.3`（正式 Release）。
+- **端口专项配置改为云端热同步 + 全 JSON 驱动**（PR #116）：
+  - `launch-profiles.json` 支持从 `https://api.ramirinko.top/launch-profiles.json` 条件同步（`If-None-Match` 304、SHA-256 内容去重、4s 超时与 404 / 断网 / 畸形 JSON 优雅回退），缓存落盘 `<DataDir>\launch-profiles-cache.json` 与 `.meta.json`，并以 `bundledHash` 基线保证新版内置清单不被旧缓存遮蔽；
+  - 三处触发：启动前与仓库目录并发比对、打开「启动参数」或右栏参数浮层时后台静默比对（30s 节流）、点击「刷新配置」主动条件同步，有更新即热刷新界面；
+  - 引擎与三套界面（`LaunchParamsPane` / `LaunchParamsFlyoutPane` / `PortProfileFirstLaunchDialog`）补齐 `checkbox` / `radio`（可选水平 / 垂直）与右栏 `number` 渲染，页面数量、标题、描述、图标全部由 JSON 驱动；`extends` 补丁新增 `addOptions`、`removePages`，并修复 `MergeOverride` 透传 `sidecarRule`；
+  - 按二进制实测补齐专项配置：`larp-upstream` 新增 `console`（`--console`，XSX / XSS）与 `amdGlassPrepass`（`LARP_AMD_GLASS_PREPASS`）；`revictory` 移除不存在的 `--series-s`（原参数会以 clap 退出码 2 崩溃）改为 `console`；`mandy` 新增 `console`；`larp-d` 新增 `cardBudget`（`--card-budget`）与 `gameLanguage`（`LARP_GAME_LANGUAGE`）；`vodka` 新增 `amdGlassPrepass`；
+  - 重压 `launch-profiles.json.gz` / `launcher-strings.json.gz`，同步 `agent.md` §6 与 `docs/distribution/catalog-schema.md`，并新增云端同步、控件类型、补丁扩展与五个仓库修复的 `RepositoryBuildChecks` 回归用例。
+- **日志、仓库选择与画面参数弹层统一高斯模糊背景**（PR #119）：
+  - 把设置页的模糊实现提取为共享 `LauncherOverlayBlur`，三个弹层复用同一套 42px 模糊与随遮罩变化的淡入淡出，保留原有布局、遮罩、开合动画与设置页左侧裁剪；
+  - 仅完整动态效果且非高对比度时创建模糊，极速 / 高对比度沿用实色降级；折叠或卸载后释放合成资源、重开时重建，缺少 Win2D 原生组件时降级为原遮罩；未新增或修改界面词条，AI 弹层由独立会话继续接入。
+- 验证：锁定 SDK `8.0.425`，`dotnet build LauncherVI.csproj -c Debug -p:Platform=x64 --no-restore` 0 警告 0 错误；`RepositoryBuildChecks`（Release）595/595 通过；出包运行时指纹与 0.3.4.2 线上基准一致。
 
 ## 0.3.4.2 · 2026-12-14
 
