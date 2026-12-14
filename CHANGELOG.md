@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- **星探输入闸门：线程没退干净时不再释放 CTS**。`PlayerActivityGate.Dispose` 的顺序是 `Cancel()` → `Join(300)` → **无条件 `_cts.Dispose()`**。而工作线程在 `WaitOne` 之后还会访问 `_cts.Token.WaitHandle`；如果那 300 ms 内线程正卡在 `XInputGetState` / `GetForegroundWindow` 之类的调用上，`Join` 超时后 CTS 被释放，线程恢复时就会抛 `ObjectDisposedException` —— 后台线程上的未捕获异常会终止整个进程。现在只在 `Join` 确实成功（返回 true）时才释放 CTS，没退干净的交给 GC（每次启动只建一个，代价可忽略）。
+
+## 未发布
+
 - **更新看门狗：`pending-update.json` 被改坏时不再让启动器永久崩溃**。`ReadPendingUpdateFile` 以前只校验 `BootAttempts < 0`，没有上限；`TryRecordStartupAttempt` 用的是 `checked(BootAttempts + 1)`。如果文件被手改或写坏成 `int.MaxValue`，下一次启动就会抛 `OverflowException`——它不在调用方的异常过滤器里，于是**每次启动都崩，而且因为文件还在，永远自愈不了**。现在读取时把超过 1000 次（默认 `MaxCrashBoots = 2`，1000 已远超真实场景）的记录按无效处理，计数改成饱和加法。临时程序实测：`attempts=1001` 与 `attempts=2147483647` 均被拒绝，修复前两者都会通过。
 
 ## 未发布
