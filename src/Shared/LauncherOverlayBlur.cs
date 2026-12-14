@@ -1,0 +1,120 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using LauncherVI.Engine;
+using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
+using Windows.UI;
+
+namespace LauncherVI;
+
+/// <summary>
+/// Shared live blur behind an overlay's tint and content. Animate the tint's opacity,
+/// not the effect strength, so text never passes through a nearly sharp blur.
+/// </summary>
+internal sealed class LauncherOverlayBlur(
+    FrameworkElement host, UIElement tint, string diagnosticName, FrameworkElement? leftOccluder = null)
+{
+    private const float BlurAmount = 42f;
+    private CompositionEffectBrush? _brush;
+    private CompositionColorBrush? _base;
+    private CompositionBackdropBrush? _backdrop;
+    private SpriteVisual? _visual;
+    private InsetClip? _clip;
+    private bool _unavailable;
+
+    internal void Update(bool enabled, Color baseColor)
+    {
+        if (!enabled)
+        {
+            Release();
+            return;
+        }
+
+        SetBaseColor(baseColor);
+        if (_brush is not null || _unavailable)
+            return;
+        try
+        {
+            // Isolate Win2D type resolution so missing native interop also falls
+            // back to the overlay's existing tint instead of crashing during JIT.
+            CreateCore(baseColor);
+        }
+        catch (Exception error)
+        {
+            _unavailable = true;
+            Release();
+            LauncherLog.Write("backdrop", $"{diagnosticName} blur unavailable: {error.GetType().Name}: {error.Message}");
+        }
+    }
+
+    internal void SetBaseColor(Color color)
+    {
+        if (_base is not null)
+            _base.Color = color;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CreateCore(Color baseColor)
+    {
+        var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+        var blur = new GaussianBlurEffect
+        {
+            BlurAmount = BlurAmount,
+            BorderMode = EffectBorderMode.Hard,
+            Source = new CompositionEffectSourceParameter("Backdrop"),
+        };
+        // Mica may leave transparent pixels. Fill them before compositing over
+        // the live view so the original sharp text cannot show through twice.
+        var result = new CompositeEffect
+        {
+            Sources = { new CompositionEffectSourceParameter("Base"), blur },
+        };
+        using var factory = compositor.CreateEffectFactory(result);
+        _brush = factory.CreateBrush();
+        _base = compositor.CreateColorBrush(baseColor);
+        _backdrop = compositor.CreateBackdropBrush();
+        _brush.SetSourceParameter("Base", _base);
+        _brush.SetSourceParameter("Backdrop", _backdrop);
+        _visual = compositor.CreateSpriteVisual();
+        _visual.RelativeSizeAdjustment = Vector2.One;
+        _visual.Brush = _brush;
+
+        var tintVisual = ElementCompositionPreview.GetElementVisual(tint);
+        using var strength = compositor.CreateExpressionAnimation("Clamp(tint.Opacity * 6.0, 0.0, 1.0)");
+        strength.SetReferenceParameter("tint", tintVisual);
+        _visual.StartAnimation("Opacity", strength);
+
+        // Settings keeps its existing left drawer reveal. Other overlays blur
+        // the full background, including the area beneath their moving sheet.
+        if (leftOccluder is not null)
+        {
+            _clip = compositor.CreateInsetClip();
+            using var edge = compositor.CreateExpressionAnimation("nav.Size.X * tint.Opacity");
+            edge.SetReferenceParameter("nav", ElementCompositionPreview.GetElementVisual(leftOccluder));
+            edge.SetReferenceParameter("tint", tintVisual);
+            _clip.StartAnimation("LeftInset", edge);
+            _visual.Clip = _clip;
+        }
+        ElementCompositionPreview.SetElementChildVisual(host, _visual);
+    }
+
+    internal void Release()
+    {
+        if (_visual is not null)
+        {
+            ElementCompositionPreview.SetElementChildVisual(host, null);
+            _visual.Dispose();
+            _visual = null;
+        }
+        _clip?.Dispose();
+        _clip = null;
+        _brush?.Dispose();
+        _brush = null;
+        _backdrop?.Dispose();
+        _backdrop = null;
+        _base?.Dispose();
+        _base = null;
+    }
+}
