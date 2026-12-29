@@ -4,7 +4,7 @@
 
 **面向 Windows 的桌面启动器，集中管理兼容的社区构建、部署、主题与更新。**
 
-[![版本](https://img.shields.io/github/v/release/YunxiRamito/LauncherVI?include_prereleases&sort=date&label=版本)](https://github.com/YunxiRamito/LauncherVI/releases)
+[![版本](https://img.shields.io/github/v/release/YunxiRamito/LauncherVI?sort=date&label=版本)](https://github.com/YunxiRamito/LauncherVI/releases/latest)
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI%203-0f6cbd)](https://learn.microsoft.com/windows/apps/winui/)
 [![Windows 10](https://img.shields.io/badge/Windows-10-0078d4)](https://www.microsoft.com/windows/windows-10-specifications)
 [![Windows 11](https://img.shields.io/badge/Windows-11-5b5fc7)](https://www.microsoft.com/windows/windows-11)
@@ -20,7 +20,7 @@
 
 [开发总规范](docs/development/README.md) · [贡献指南](CONTRIBUTING.md) · [使用与开发文档](docs/README.md) · [版本记录](CHANGELOG.md) · [历史归档](docs/archive/README.md)
 
-> `main` 已转入 2.0 开发，1.x 在 [1.2.1](https://github.com/YunxiRamito/LauncherVI/releases/tag/v1.2.1) 后停止维护。当前 [2.0 预览版](https://github.com/YunxiRamito/LauncherVI/releases/tag/v2.0.0-alpha.2) 需手动安装，使用独立目录和设置。
+> [2.0 正式版](https://github.com/YunxiRamito/LauncherVI/releases/latest) 支持从 1.2.1 在启动器内更新。更早的版本请先更新到 1.2.1，再检查一次更新。独立安装的 Preview 使用单独的目录和设置，请下载正式版安装器。详见[完整更新日志](CHANGELOG.md)。
 
 ## 项目介绍
 

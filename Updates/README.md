@@ -1,12 +1,16 @@
 # Launcher VI 更新客户端
 
-## 2.0 预览版
+## 2.0 正式版
+
+正式版沿用 1.2.1 的正式更新通道，构建时显式指定 `-Channel alpha -TrustFile Updates\trust.alpha.json`。1.2.1 从 `manifest-v2.json` 获取 2.0 的签名清单。旧入口 `manifest.json` 和对应的镜像清单继续提供 1.2.1 及其原版更新包，供更早的客户端分两步升级。正式发布前用原版 1.2.1 核对签名、下载、应用和重启。
+
+## 历史预览版
 
 当前预览版仅允许手动下载安装器。构建时使用 `-Channel preview -TrustFile Updates\trust.preview.json`，发布标签为 `v2.0.0-alpha.2`，内部数字版本为 `1.9.1.0`。预览配置不包含公钥或更新源，无法接收历史 `alpha` 正式通道的包。请从 [GitHub Releases](https://github.com/YunxiRamito/LauncherVI/releases) 选择预览版安装器。退出预览时卸载独立的 Preview，保留正式版与其数据。不要向正式版更新源推送预览包。
 
 使用锁定 SDK 和专用空目录运行 `dotnet run --project Updates/test/UpdateChecks.csproj -c Release -p:ManualPreviewChecks=true -- <目录> --preview-only`，核对自动、手动、公告触发的检查以及两个通道的缓存隔离。
 
-## 手动覆盖 0.x 或 1.x
+## 使用历史预览版手动覆盖 0.x 或 1.x
 
 使用带有 `Upgrade` 的安装器可以直接把已安装的旧版替换为 2.0 预览版。此操作需要用户确认，与自动更新分开。先退出启动器并备份存档、Mod 和配置。使用原账户和安装权限，安装器会复核原有的卸载登记、程序目录和本机版本，仅支持盘符路径下的完整 Inno 安装。未登记的绿色版、独立 Preview 及正式 2.x 不适用。
 
