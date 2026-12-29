@@ -156,13 +156,10 @@ public sealed partial class MainWindow
 
         // A plugin can be enabled, disabled, installed or removed from settings; any of
         // those can change which surface is on screen.
-        PreferencesPane.PluginsChanged += (_, _) =>
-        {
-            ApplyPluginSurface();
-            ApplySurfaceShell();
-            ApplyPluginOverlays();
-            QueueModBridgeChanged();
-        };
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.home-surface", _ => ApplyPluginSurface());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Mod, "plugins.mod-bridge", _ => QueueModBridgeChanged());
         PreferencesPane.RepositoryStateChanged += (_, _) => QueueModBridgeChanged();
         PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Mod, "workshop.inventory", activity =>
         {

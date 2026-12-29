@@ -6,8 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace LauncherVI;
 
-internal sealed record WorkshopPluginUpdate(WorkshopItem Item, string InstalledVersion);
-
 public sealed partial class WorkshopPane
 {
     private static bool IsWorkshopPlugin(WorkshopInstalledRecord record) =>

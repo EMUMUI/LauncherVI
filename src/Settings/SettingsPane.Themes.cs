@@ -39,7 +39,7 @@ public sealed partial class SettingsPane
     internal Func<string[], Task>? RemoveThemesAsync { set => WorkshopControl.RemoveThemesAsync = value; }
 
     /// <summary>在线主题包安装完成，主窗口据此重新读取已安装目录。</summary>
-    internal event EventHandler? ThemePackStoreInstalled;
+    internal IModuleNotifications<EventArgs> ThemePackStoreInstalled => WorkshopControl.ThemePackInstalled;
 
     private static bool CanApplyTheme(LauncherThemePack pack) =>
         pack.Skin is not null || LauncherThemeSupport.IsSupported;

@@ -45,6 +45,12 @@
     <Compile Include="ModPublicationChecks.cs" />
     <Compile Include="../../src/Workshop/LauncherWorkshopStore.Publication.cs" Link="LauncherWorkshopStore.Publication.cs" />
     <Compile Include="../../src/Workshop/LauncherWorkshopStore.Updates.cs" Link="LauncherWorkshopStore.Updates.cs" />
+    <Compile Include="../../src/Core/*.cs" />
+    <Compile Include="../../src/Workshop/WorkshopUpdateNotifications.cs" Link="WorkshopUpdateNotifications.cs" />
+    <Compile Include="WorkshopUpdateNotificationChecks.cs" />
+    <Compile Include="../../src/Workshop/WorkshopInstallNotifications.cs" Link="WorkshopInstallNotifications.cs" />
+    <Compile Include="../../src/Settings/SettingsPane.WorkshopBindings.cs" Link="SettingsPane.WorkshopBindings.cs" />
+    <Compile Include="WorkshopInstallNotificationChecks.cs" />
     <Compile Include="WorkshopModConflictChecks.cs" />
     <Compile Include="../../src/Settings/WorkshopModConflicts.cs" Link="WorkshopModConflicts.cs" />
     <Compile Include="WorkshopTestShims.cs" />

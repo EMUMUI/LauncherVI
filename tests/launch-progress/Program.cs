@@ -123,13 +123,16 @@ string workshopUpdates = File.ReadAllText(Path.Combine(repoRoot, "src", "Setting
 string workshop = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.xaml.cs"));
 string homeCanvas = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.HomeCanvas.cs"));
 string settingsPane = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "SettingsPane.xaml.cs"));
+string workshopBindings = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "SettingsPane.WorkshopBindings.cs"));
 Assert(workshopTransfers.Contains("_transferChanged.Publish(current)") &&
-    settingsPane.Contains("WorkshopControl.TransferChanged.Subscribe(mod,") &&
-    settingsPane.Contains("WorkshopControl.TransferResult.Subscribe(mod,") &&
+    settingsPane.Contains("BindWorkshopNotifications(receivers)") &&
+    workshopBindings.Contains("WorkshopControl.TransferChanged.Subscribe(receivers.Mod,") &&
+    workshopBindings.Contains("WorkshopControl.TransferResult.Subscribe(receivers.Mod,") &&
     settingsPane.Contains("WorkshopTransferChanged => WorkshopControl.TransferChanged") &&
     progressCs.Contains("WorkshopTransferChanged.Subscribe(_modules.Workshop,") &&
-    homeCanvas.Contains("WorkshopTransferChanged.Subscribe(_modules.Mod,") &&
-    progressCs.Contains("LaunchProgressCard.UnregisterPropertyChangedCallback") &&
+    homeCanvas.Contains("WorkshopTransferChanged.Subscribe(_modules.Mod,"),
+    "Settings and home must subscribe to workshop transfer updates under the owning module lifetimes");
+Assert(progressCs.Contains("LaunchProgressCard.UnregisterPropertyChangedCallback") &&
     progressCs.Contains("card.UnregisterPropertyChangedCallback") &&
     progressCs.Contains("LaunchProgressCard.Visibility != Visibility.Visible") &&
     progressCs.Contains("available ? _workshopTransfer : null") &&

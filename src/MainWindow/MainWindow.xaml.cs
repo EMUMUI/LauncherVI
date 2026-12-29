@@ -114,7 +114,7 @@ public sealed partial class MainWindow : Window
             AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
                 () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForAiAsync);
             PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
-                _renewal.ForAiAsync, _modules.Mod);
+                _renewal.ForAiAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets));
             ParamsFlyout.AttachServices(repositories, settings);
             _infoWindowClient.Attach(DispatcherQueue, _text, NoticeStyle, () => _account?.Uid ?? 0);
             Root.GotFocus += (_, e) => LauncherCrashContext.Record(LauncherCrashContext.Action.Focus, e.OriginalSource?.GetType().Name);

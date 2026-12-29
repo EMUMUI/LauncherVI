@@ -1,6 +1,7 @@
 # Run only via the managed workspace runner. Never instrument the shipping executable.
-param([switch]$IssueOnly, [switch]$EvidenceOnly)
+param([switch]$IssueOnly, [switch]$EvidenceOnly, [switch]$PluginsOnly)
 $ErrorActionPreference = 'Stop'
+if ($PluginsOnly -and ($IssueOnly -or $EvidenceOnly)) { throw 'Choose either the plugin or the AI probe.' }
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 if (!$env:GTAVI_TMP -or !$env:GTAVI_ROOT) { throw 'Use the workspace runner.' }
 $tmp = (Resolve-Path -LiteralPath $env:GTAVI_TMP).Path
@@ -33,6 +34,7 @@ foreach ($item in $xml.SelectNodes('//Target|//ProjectReference[@ReferenceOutput
 }
 $xml.Save($csproj)
 Copy-Item -LiteralPath "$PSScriptRoot/NativeChecks.cs" -Destination "$test/src/App/App.xaml.cs"
+Copy-Item -LiteralPath "$PSScriptRoot/PluginModeChecks.cs" -Destination "$test/src/App/PluginModeChecks.cs"
 Set-Location -LiteralPath $test
 dotnet build LauncherVI.csproj -c Debug -p:Platform=x64 -p:NuGetAudit=false -p:UseSharedCompilation=false --disable-build-servers --verbosity quiet
 if ($LASTEXITCODE) { throw 'Isolated WinUI build failed.' }
@@ -42,7 +44,11 @@ if (!$exe.StartsWith($test + '\')) { throw 'Expected isolated test host.' }
 # apphost cannot reach the normal save approval flow.
 $runtime = Join-Path $env:ProgramFiles 'dotnet/dotnet.exe'
 $assembly = [IO.Path]::ChangeExtension($exe, '.dll')
-if ($IssueOnly -or $EvidenceOnly) {
+$env:LAUNCHER_VI_TEST_PLUGINS_ONLY = if ($PluginsOnly) { '1' } else { $null }
+if ($PluginsOnly) {
+    $env:LAUNCHER_VI_DECLARATIVE_ONLY = $null
+    $env:LAUNCHER_VI_PROBE = '1'
+} elseif ($IssueOnly -or $EvidenceOnly) {
     $env:LAUNCHER_VI_TEST_ISSUE_ONLY = '1'
     if ($EvidenceOnly) { $env:LAUNCHER_VI_TEST_EVIDENCE_ONLY = '1' }
 } else {

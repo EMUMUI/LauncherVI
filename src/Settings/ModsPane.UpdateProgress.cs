@@ -4,8 +4,6 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace LauncherVI;
 
-internal enum ModUpdatePhase { Idle, Queued, Active, Done, Failed }
-
 public sealed partial class ModsPane
 {
     private sealed record UpdateStatus(WorkshopModUpdate Update, ModUpdatePhase Phase, double Ratio, string Message);

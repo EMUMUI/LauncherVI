@@ -117,6 +117,7 @@ public sealed partial class PluginsPane
                 PendingPluginOperation.Update => "workshopPluginPendingUpdate",
                 PendingPluginOperation.Remove => "workshopPluginPendingRemove",
                 PendingPluginOperation.Rollback => "workshopPluginPendingRollback",
+                _ when plugin.EntryBlocked => "pluginsStateBlocked",
                 _ when failed => "pluginsFailedShort",
                 _ when plugin.Enabled => "pluginsEnabled",
                 _ when plugin.UserDisabled => "pluginsDisabled",
@@ -153,7 +154,7 @@ public sealed partial class PluginsPane
             };
             actions.Children.Add(update);
         }
-        actions.Children.Add(BuildToggle(plugin, name, editable));
+        actions.Children.Add(BuildToggle(plugin, name, editable && !plugin.EntryBlocked));
         var arrow = PluginIcon(open ? "\uE70E" : "\uE70D", 11, _mutedBrush);
         var expand = RegisterFocusStop(new Button
         {

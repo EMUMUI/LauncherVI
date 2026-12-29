@@ -142,24 +142,29 @@ public sealed partial class PluginsPane : UserControl
     internal void AttachHost(LauncherPluginHost host)
     {
         _host = host;
-        UpdatePluginMode();
         Refresh();
     }
+
+    private bool _changingMode;
 
     private void UpdatePluginMode()
     {
         if (_host is not { } host) return;
         ModeDescription.Text = _text(host.StrictForced ? "pluginsModeForced" :
+            host.PluginSettingsReadFailed ? "pluginsModeReadFailed" :
             host.StrictMode ? "pluginsModeStrict" : "pluginsModeLegacy");
-        if (!host.StrictForced && host.DllEntryBlocked && (host.CompatibilityRequested || !host.StrictMode))
+        if (!host.StrictForced && !host.PluginSettingsReadFailed && host.DllEntryBlocked &&
+            (host.CompatibilityRequested || !host.StrictMode))
             ModeDescription.Text += " " + _text(host.CompatibilityRequested ? "pluginsNextLegacy" : "pluginsNextStrict");
         ChangeMode.Content = _text(host.CompatibilityRequested ? "pluginsUseStrict" : "pluginsUseLegacy");
-        ChangeMode.IsEnabled = !host.StrictForced;
+        ChangeMode.IsEnabled = !_changingMode && !host.StrictForced &&
+            (!host.PluginSettingsReadFailed || host.CompatibilityRequested);
     }
 
     private async void ChangeMode_Click(object sender, RoutedEventArgs args)
     {
-        if (_host is not { } host || host.StrictForced || XamlRoot is not { } root) return;
+        if (_changingMode || _host is not { } host || host.StrictForced || XamlRoot is not { } root) return;
+        _changingMode = true;
         ChangeMode.IsEnabled = false;
         try
         {
@@ -173,10 +178,15 @@ public sealed partial class PluginsPane : UserControl
                 if (await LauncherDialog.ShowSerializedAsync(dialog, "plugins") != ContentDialogResult.Primary ||
                     host != _host || root != XamlRoot) return;
             }
-            if (!host.TrySetCompatibility(allow)) ShowModeFailure();
+            if (host.TrySetCompatibility(allow)) StatusText.Text = string.Empty;
+            else ShowModeFailure();
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ShowModeFailure(); }
-        finally { UpdatePluginMode(); }
+        finally
+        {
+            _changingMode = false;
+            UpdatePluginMode();
+        }
 
         void ShowModeFailure()
         {
@@ -190,7 +200,7 @@ public sealed partial class PluginsPane : UserControl
     private string ComputeRenderSignature()
     {
         var plugins = _host?.Plugins.Where(p => !p.IsDanmakuWidget)
-            .Select(p => $"{p.Manifest.Id}:{p.Manifest.Version}:{p.Enabled}:{p.UserDisabled}:{p.Error}")
+            .Select(p => $"{p.Manifest.Id}:{p.Manifest.Version}:{p.Enabled}:{p.UserDisabled}:{p.EntryBlocked}:{p.Error}")
             ?? [];
         return string.Join("|", plugins) + "||"
                + string.Join(",", _updateIds.OrderBy(id => id, StringComparer.OrdinalIgnoreCase)) + "||"
@@ -204,7 +214,10 @@ public sealed partial class PluginsPane : UserControl
         if (PluginList is null)
             return;
         if (PluginList.Children.Count > 0 && _lastRenderedSignature == ComputeRenderSignature())
+        {
+            UpdatePluginMode();
             return;
+        }
         Refresh();
     }
 
@@ -213,6 +226,7 @@ public sealed partial class PluginsPane : UserControl
     {
         if (PluginList is null)
             return;
+        UpdatePluginMode();
         _lastRenderedSignature = ComputeRenderSignature();
 
         string? restore = XamlRoot is { } root && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is Control focused &&
@@ -863,6 +877,8 @@ public sealed partial class PluginsPane : UserControl
         string state;
         if (plugin.UserDisabled)
             state = _text("pluginsStateDisabled");
+        else if (plugin.EntryBlocked)
+            state = _text("pluginsStateBlocked");
         else if (!plugin.Enabled)
             state = plugin.Error.Length > 0
                 ? string.Format(CultureInfo.CurrentCulture, _text("pluginsStateFailed"), plugin.Error)

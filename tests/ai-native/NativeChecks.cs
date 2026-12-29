@@ -130,7 +130,7 @@ public partial class App : Application
         InitializeComponent();
     }
 
-    private static AiChatDrawerPane CreateDrawer(ModuleLifetime mod)
+    private static AiChatDrawerPane CreateDrawer(WorkshopReceivers receivers)
     {
         var runtime = Program.Runtime;
         var settings = new WindowSettings(() => runtime.Settings, runtime.Save, LauncherSettingsStore.Reload,
@@ -147,7 +147,7 @@ public partial class App : Application
         pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
             repositories, game, static () => null, offline);
         pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
-            runtime.UpdateCoordinator, runtime.Jobs, offline, mod);
+            runtime.UpdateCoordinator, runtime.Jobs, offline, receivers);
         return pane;
     }
 
@@ -156,13 +156,22 @@ public partial class App : Application
         try {
             Program.Record(LauncherIntegrity.Describe());
             if (LauncherPaths.DataDir != Path.Combine(Program.Root, "fixture")) throw new Exception("Isolation check");
+            if (Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
+            {
+                _host = new Window();
+                await PluginsPane.CheckPluginModesAsync(_host);
+                Program.Record("PASS native UI");
+                _host.Close();
+                Exit();
+                return;
+            }
             LauncherAiSettingsStore.Save(LauncherAiSettings.Defaults with {
                 Mode = AiServiceMode.Custom, CustomBaseUrl = "http://127.0.0.1:1",
                 CustomModel = "offline", AllowWebsiteMcp = false, AllowLauncherTools = true
             });
             _host = new Window();
             using var modules = new ModuleManager(fault => Program.Fail(new InvalidOperationException(fault.ToString())));
-            var pane = CreateDrawer(modules.Mod);
+            var pane = CreateDrawer(new(modules.Mod, modules.Plugin, modules.Update, modules.Workshop, modules.Widgets));
             var entry = new Button();
             var root = new Grid { Children = { entry, pane } };
             var state = new HostWindowState();
@@ -218,7 +227,7 @@ public sealed partial class AiChatDrawerPane
         await Until(() => events.Count == 9 && !events[^1], "motion subscription released");
     }
 
-    private static void Press(Button button)
+    internal static void Press(Button button)
     {
         var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button) ?? new ButtonAutomationPeer(button);
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
@@ -493,7 +502,7 @@ public sealed partial class AiChatDrawerPane
         }
     }
 
-    private static async Task ClickDialogAsync(ContentDialog dialog, bool allow)
+    internal static async Task ClickDialogAsync(ContentDialog dialog, bool allow)
     {
         string name = allow ? "PrimaryButton" : "CloseButton";
         await Until(() => FindButton(dialog, name) is { IsEnabled: true }, name + " available");

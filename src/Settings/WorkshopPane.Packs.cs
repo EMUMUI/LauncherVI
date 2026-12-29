@@ -198,7 +198,7 @@ public sealed partial class WorkshopPane
                 if (applied || checkedLicense)
                 {
                     ReloadLocalState();
-                    ModsChanged?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ModsChanged();
                     if (applied) await RecountModUpdatesAsync();
                 }
                 RenderList();

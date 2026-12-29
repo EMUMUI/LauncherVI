@@ -75,6 +75,7 @@ internal sealed class LauncherPluginHost
     internal bool StrictMode => _entryPolicy.StrictMode;
     internal bool StrictForced => _entryPolicy.StrictForced;
     internal bool DllEntryBlocked => _entryPolicy.DllEntryBlocked;
+    internal bool PluginSettingsReadFailed => _pluginSettingsReadFailed;
 
     internal LauncherPluginHost(LauncherPluginServices services)
     {
@@ -832,9 +833,8 @@ internal sealed class LauncherPluginHost
             if (_entryPolicy.AllowsEntry(manifest)) return false;
             loaded.EntryBlocked = true;
             loaded.Enabled = false;
-            loaded.Error = "严格模式下不加载 DLL 插件。可在插件设置中查看兼容选项。";
             _plugins.Add(loaded);
-            LauncherLog.Write("plugins", $"{name}：{loaded.Error}");
+            LauncherLog.Write("plugins", $"{name}：当前策略不允许加载 DLL 入口");
             return true;
         }
         if (EntryBlocked()) return;

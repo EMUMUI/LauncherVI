@@ -26,7 +26,7 @@ public sealed partial class SettingsPane : UserControl
     private Engine.LauncherPresets _presetService = null!;
     internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
         Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
-        Ai.AiProtocolClient.RenewSession renew, ModuleLifetime mod)
+        Ai.AiProtocolClient.RenewSession renew, WorkshopReceivers receivers)
     {
         AiIntegrationControl.Renew = renew;
         _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
@@ -37,8 +37,7 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.AttachServices(updates, ports, settings);
         PluginsControl.AttachServices(jobs, ports);
         WorkshopControl.AttachServices(ports, updates, repositories, settings);
-        WorkshopControl.TransferChanged.Subscribe(mod, "workshop.mod-progress", ModsControl.ShowTransfer);
-        WorkshopControl.TransferResult.Subscribe(mod, "workshop.mod-result", ModsControl.ShowTransferResult);
+        BindWorkshopNotifications(receivers);
         PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);
         _bindManage = pane => pane.AttachServices(ports, updates, repositories, settings);
         AttachServices(updates, settings);
@@ -53,23 +52,6 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.CompanionWorkshop = WorkshopControl;
         ModsControl.PluginHost = host;
         RebuildPluginWidgetsList();
-    }
-
-    /// <summary>把「插件」页的状态变化冒泡给主窗口。</summary>
-    internal event EventHandler? PluginsChanged
-    {
-        add
-        {
-            PluginsControl.PluginsChanged += value;
-            WorkshopControl.PluginsChanged += value;
-            DanmakuWidgetChanged += value;
-        }
-        remove
-        {
-            PluginsControl.PluginsChanged -= value;
-            WorkshopControl.PluginsChanged -= value;
-            DanmakuWidgetChanged -= value;
-        }
     }
 
     /// <summary>各设置子页的音效请求，由主窗口统一播。</summary>
@@ -282,20 +264,12 @@ public sealed partial class SettingsPane : UserControl
         };
         InitializeUpdateCenter();
         PluginsControl.BrowsePluginsRequested += () => OpenWorkshopCategoryFiltered("plugin");
-        PluginsControl.PluginsChanged += (_, _) => WorkshopControl.RefreshLocalStateIfLoaded();
-        WorkshopControl.PluginsChanged += (_, _) => PluginsControl.Refresh();
-        PluginsControl.PluginsChanged += (_, _) => RebuildPluginWidgetsList();
-        WorkshopControl.PluginsChanged += (_, _) => RebuildPluginWidgetsList();
-        PluginsControl.PluginsChanged += (_, _) => ModsControl.RefreshCompanions();
-        WorkshopControl.PluginsChanged += (_, _) => ModsControl.RefreshCompanions();
-        WorkshopControl.ThemePackInstalled += (_, _) => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
         WorkshopControl.ThemeSetActiveRequested += ThemeStoreSetActiveRequested;
         WorkshopControl.ThemeRemoveRequested += RequestThemeRemoval;
         WorkshopControl.BrowseThemesRequested += () => OpenWorkshopCategoryFiltered("theme");
         WorkshopControl.ImportThemeRequested += () => ThemePackInstallRequested?.Invoke(this, EventArgs.Empty);
         WorkshopControl.OpenPluginsRequested += (_, _) => SelectPluginsCategory();
         WorkshopControl.OpenRepositoryPickerRequested += repo => WorkshopRepositoryPickerRequested?.Invoke(repo);
-        WorkshopControl.ModsChanged += (_, _) => ModsControl.Refresh();
         LaunchParamsControl.IsPageActive = () => IsOpenAndActive && LaunchParamsControl.Visibility == Visibility.Visible;
         WorkshopControl.PresetApplied += (_, _) => LaunchParamsControl.Refresh();
         LaunchParamsControl.SharePresetRequested += async (_, _) =>
@@ -309,8 +283,6 @@ public sealed partial class SettingsPane : UserControl
         WorkshopControl.CardMotionAllowed = () => !SuppressSettingsMotion;
         ModsControl.CanShowSync = () => IsOpenAndActive && ModsControl.Visibility == Visibility.Visible;
         ModsControl.StartTransfer = WorkshopControl.StartTransfer;
-        WorkshopControl.CatalogChecked += ModsControl.SetCatalog;
-        WorkshopControl.ModUpdateProgressChanged += ModsControl.ShowUpdateProgress;
         ModsControl.RefreshUpdatesAsync = WorkshopControl.RefreshUpdatesAsync;
         Func<bool> CaptureModsPage()
         {
@@ -329,7 +301,6 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.OpenWorkshopRequested += (_, _) => OpenWorkshopCategoryFiltered("mod");
         ModsControl.OpenCompanionAsync = id => FocusWorkshopItemAsync("plugin", id);
         ModsControl.OpenRepositoryPickerRequested += repo => WorkshopRepositoryPickerRequested?.Invoke(repo);
-        ModsControl.ModsChanged += (_, _) => WorkshopControl.RefreshLocalStateIfLoaded();
         AiIntegrationControl.AccountLoginRequested += (_, _) => SelectAccountCategory();
         // Keep stable identifiers for protocols and deep links. Keyboard order
         // follows the visible navigation groups, not this compatibility table.

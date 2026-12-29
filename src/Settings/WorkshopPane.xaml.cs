@@ -149,9 +149,10 @@ public sealed partial class WorkshopPane : UserControl
         return dialog;
     }
 
-    internal event EventHandler? PluginsChanged;
-    internal event EventHandler? ModsChanged;
-    internal event EventHandler? ThemePackInstalled;
+    private readonly WorkshopInstallNotifications _installNotifications = new();
+    internal IModuleNotifications<EventArgs> PluginsChanged => _installNotifications.Plugins;
+    internal IModuleNotifications<EventArgs> ModsChanged => _installNotifications.Mods;
+    internal IModuleNotifications<EventArgs> ThemePackInstalled => _installNotifications.Themes;
     internal event Action<string>? ThemeSetActiveRequested;
     internal event EventHandler? OpenPluginsRequested;
     internal event EventHandler? OpenAccountSettingsRequested;
@@ -291,7 +292,7 @@ public sealed partial class WorkshopPane : UserControl
         {
             ReloadLocalState();
             if (_loadedOnce) RenderList();
-            ModsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.ModsChanged();
         }
         return res;
     }
@@ -1041,7 +1042,7 @@ public sealed partial class WorkshopPane : UserControl
                     else if (host.IsDisabled(pluginItem.Id))
                         result = result with { Message = $"{result.Message} · {T("pluginsDisabled", "已停用")}" };
                 }
-                PluginsChanged?.Invoke(this, EventArgs.Empty);
+                _installNotifications.PluginsChanged();
             }
             if (result.Ok)
                 _ = LauncherWorkshopClient.ReportDownloadAsync(pluginItem.Id, "plugin", CancellationToken.None);
@@ -1106,7 +1107,7 @@ public sealed partial class WorkshopPane : UserControl
 
         if (removedNames.Count > 0 || notices.Count > 0)
         {
-            PluginsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.PluginsChanged();
             RefreshLocalStateIfLoaded();
             if (removedNames.Count > 0)
                 notices.Insert(0, string.Format(CultureInfo.CurrentCulture,
@@ -2170,7 +2171,7 @@ public sealed partial class WorkshopPane : UserControl
                     }
                     _ = LauncherWorkshopClient.ReportDownloadAsync(dep.Id, "theme", CancellationToken.None);
                     ReloadLocalState();
-                    ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ThemesChanged();
                     continue;
                 }
 
@@ -2202,7 +2203,7 @@ public sealed partial class WorkshopPane : UserControl
                     state.IsError = true;
                     state.Message = string.Format(CultureInfo.CurrentCulture,
                         T("workshopDepFailed", "前置依赖「{0}」安装失败：{1}"), dep.LocalizedTitle(_language), depResult.Summary);
-                    ModsChanged?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ModsChanged();
                     return;
                 }
             }
@@ -2323,7 +2324,7 @@ public sealed partial class WorkshopPane : UserControl
                     if (!companionsToInstall.Any(p => p.Id.Equals(hint.PluginId, StringComparison.OrdinalIgnoreCase)))
                         state.Message += "\n" + hint.Message;
             }
-            ModsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.ModsChanged();
         }
         catch (OperationCanceledException)
         {
@@ -2523,7 +2524,7 @@ public sealed partial class WorkshopPane : UserControl
                 state.Progress = 1.0;
                 state.Message = T("workshopInstalledOk", "安装完成！");
                 ReloadLocalState();
-                ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                _installNotifications.ThemesChanged();
                 return (true, state.Message);
             }
 
@@ -2665,7 +2666,7 @@ public sealed partial class WorkshopPane : UserControl
                     state.Message = removed
                         ? T("workshopUninstalledOk", "已卸载。")
                         : T("themePackInvalidInstalled", "已安装主题包无法读取，请重新安装或移除损坏的主题包。");
-                    ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ThemesChanged();
                 }
             }
             else
@@ -2694,7 +2695,7 @@ public sealed partial class WorkshopPane : UserControl
                         : RemoveWorkshopPlugin(item.Id, _language);
                     state.IsError = !ok;
                     state.Message = msg;
-                    PluginsChanged?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.PluginsChanged();
                     await RecountModUpdatesAsync();
                 }
                 else

@@ -71,10 +71,11 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePreviewRequested += ThemePreviewRequested;
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
         PreferencesPane.RemoveThemesAsync = RemoveThemesAsync;
-        PreferencesPane.ThemePackStoreInstalled += ThemePackStoreInstalled;
+        PreferencesPane.ThemePackStoreInstalled.Subscribe(_modules.Theme, "workshop.theme-inventory",
+            args => ThemePackStoreInstalled(PreferencesPane, args));
         PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Token);
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
-        // 它在 InitializeAppearance 里先订阅过一次 ApplyAppearance，所以到这里 _activeThemePack 已经是新的。
+        // 设置页在窗口完成提交和 ApplyAppearance 后才发布通知。
         PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
         PreferencesPane.Dismissed += (_, _) =>
         {

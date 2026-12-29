@@ -93,16 +93,12 @@ public sealed partial class MainWindow
         {
             if (args.Visible) QueueTitleRefresh();
         };
-        PreferencesPane.PluginUpdateCountChanged += count =>
+        PreferencesPane.WorkshopUpdateCounts.Subscribe(_modules.Update, "workshop.title-counts", counts =>
         {
-            _pendingPlugins = count;
+            _pendingPlugins = counts.PluginCount;
+            _pendingMods = counts.ModCount;
             RefreshTitleUpdates();
-        };
-        PreferencesPane.ModUpdateCountChanged += count =>
-        {
-            _pendingMods = count;
-            RefreshTitleUpdates();
-        };
+        });
     }
 
     private void TaskSurfaceChanged(object? sender, bool suspended)

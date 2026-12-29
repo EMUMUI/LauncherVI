@@ -458,7 +458,7 @@ public sealed partial class WorkshopPane
                         _batchSelectMode = false;
                         ReloadLocalState();
                         RenderList();
-                        ModsChanged?.Invoke(this, EventArgs.Empty);
+                        _installNotifications.ModsChanged();
                     }
                 }
             }

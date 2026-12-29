@@ -1220,6 +1220,18 @@ try
         Check("PandaMart same-version layout snapshot and restore", () => ModPublicationChecks.Layout(testRoot));
         if (args.Length != 0) return failed == 0 ? 0 : 1;
     }
+    if (args.Length == 0 || args is ["--mod-updates"] or ["--install-notifications"])
+    {
+        Check("Workshop installation preserves completion, separate receivers and native event cleanup",
+            SettingsPane.CheckWorkshopInstallNotifications);
+        if (args is ["--install-notifications"]) return failed == 0 ? 0 : 1;
+    }
+    if (args.Length == 0 || args is ["--mod-updates"] or ["--update-notifications"])
+    {
+        Check("Workshop check keeps observer failures out of results and closes subscriptions",
+            () => WorkshopUpdateNotificationChecks.RunAsync().GetAwaiter().GetResult());
+        if (args is ["--update-notifications"]) return failed == 0 ? 0 : 1;
+    }
     if (args.Length == 0 || args is ["--mod-updates"])
     {
         Check("Mod rollback ownership, integrity and recovery", () => ModRollbackChecks.Run(testRoot));
