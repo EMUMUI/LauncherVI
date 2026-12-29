@@ -4,20 +4,6 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private static async Task<string?> RuntimeEvidenceAsync(RepositoryVersion version, string portDir,
-        CancellationToken token)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromMilliseconds(600));
-        var checkToken = limit.Token;
-        try
-        {
-            return await Task.Run(() => RepositoryLaunchCheck.OptionalRuntimeKeyAsync(version, portDir, checkToken),
-                checkToken).WaitAsync(checkToken).ConfigureAwait(false);
-        }
-        catch (Exception) { return null; } // Optional diagnostics cannot suppress the original crash dialog.
-    }
-
     /// <summary>
     /// 为启动前存档同步失败补充简洁、安全、可操作的本地化恢复建议：
     /// 始终保留原本展示给用户的具体失败原因，且不额外向错误弹窗、AI 或日志拼接本地路径。

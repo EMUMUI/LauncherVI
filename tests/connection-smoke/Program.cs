@@ -280,6 +280,7 @@ retryClock.Advance(40);
 retry.Report(OnlineFeature.Presence, true);
 retryClock.Advance(20);
 Check(retry.TryBeginReconnect(), "Feature-only limited mode retries independently of other faults");
+await NetworkIsolationChecks.RunAsync(Check);
 var status = new OnlineStatusTracker(statusClock);
 int changes = 0;
 status.Changed += () => changes++;

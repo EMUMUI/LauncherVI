@@ -109,6 +109,8 @@ internal sealed class SaveOperationResult
 /// This module only reads that layout and copies whole directories around; it
 /// never parses or edits the save payload itself.
 /// </summary>
+internal sealed record SaveAccess(LauncherPortOperation Operations, Func<LauncherSettings> ReadSettings);
+
 internal static partial class LauncherSaves
 {
     // Presentation only. Paths, activation IDs and import mappings stay zero-based.
@@ -288,18 +290,18 @@ internal static partial class LauncherSaves
     }
 
     // Only the interactive listing repairs missing slots. Scans and MCP previews stay read-only.
-    internal static void EnsureReplacementsRecovered(string savesDir)
+    internal static void EnsureReplacementsRecovered(SaveAccess access, string savesDir)
     {
         if (!TryLocalSavePath(savesDir, out string root) || InsideSaveContainer(root)) return;
         // A named mutex is reentrant on one thread. Do not recover a pending delete
         // during a settings notification, or race another launcher operation.
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = access.Operations.TryEnter();
         if (lease is null) return;
         try
         {
             using var mutex = new Mutex(false, SaveMutationMutex);
             if (!TryAcquireSaveMutex(mutex)) return;
-            try { RecoverSaveSlots(root); }
+            try { RecoverSaveSlots(access, root); }
             finally { mutex.ReleaseMutex(); }
         }
         catch (Exception error) when (SaveIoError(error) || error is InvalidDataException)
@@ -308,13 +310,13 @@ internal static partial class LauncherSaves
         }
     }
 
-    internal static List<SaveSlot> ListSlots(string savesDir, bool recover = false)
+    internal static List<SaveSlot> ListSlots(string savesDir, SaveAccess? recovery = null)
     {
         var slots = new List<SaveSlot>();
         if (string.IsNullOrWhiteSpace(savesDir) || !Directory.Exists(savesDir))
             return slots;
 
-        if (recover) EnsureReplacementsRecovered(savesDir);
+        if (recovery != null) EnsureReplacementsRecovered(recovery, savesDir);
 
         foreach (string providerDir in SafeDirectories(savesDir))
         {
@@ -476,7 +478,7 @@ internal static partial class LauncherSaves
     }
 
     internal static SlotList ReadSlotChoices(LauncherSettings settings, string repo, string currentLabel,
-        string activeId, string pendingSource, bool recover = false, Func<List<SaveRoot>>? discover = null)
+        string activeId, string pendingSource, SaveAccess? recovery = null, Func<List<SaveRoot>>? discover = null)
     {
         string current = ResolveSavesDirFor(settings, repo);
         string primary = CanonicalPath(current);
@@ -487,7 +489,7 @@ internal static partial class LauncherSaves
         {
             string root = CanonicalPath(directory);
             if (root.Length == 0 || !seen.Add(root)) return;
-            var slots = ListSlots(directory, recover);
+            var slots = ListSlots(directory, recovery);
             // The on-disk activation format stores root + ID. Never guess between
             // players sharing an ID in one root. Both remain available for export.
             var collisions = slots.GroupBy(s => s.Id, SavePathComparer)
@@ -539,11 +541,11 @@ internal static partial class LauncherSaves
         return id;
     }
 
-    internal static SaveOperationResult RemoveProfile(LauncherSettings settings, string parent, Func<bool> persist)
+    internal static SaveOperationResult RemoveProfile(SaveAccess access, LauncherSettings settings, string parent, Func<bool> persist)
     {
         int id = settings.Saves.Profile;
         if (id <= 0) return SaveOperationResult.Fail("无法删除原始存档");
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = access.Operations.TryEnter();
         if (lease is null || Mcp.McpToolHelpers.DetectRunningGameProcesses(settings).Running) return FolderBusy();
         try
         {
@@ -825,9 +827,9 @@ internal static partial class LauncherSaves
 
     // Hold the launch/restore lease before scheduling work, even while the pool is busy.
     // A Windows mutex must be acquired and released on the same worker. Never await inside it.
-    internal static async Task<SaveOperationResult> RunArchiveAsync(Func<SaveOperationResult> write)
+    internal static async Task<SaveOperationResult> RunArchiveAsync(SaveAccess access, Func<SaveOperationResult> write)
     {
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = access.Operations.TryEnter();
         if (lease is null) return FolderBusy();
         return await Task.Run(() =>
         {
@@ -1265,13 +1267,13 @@ internal static partial class LauncherSaves
         QueueSlotSource(settings, repo, source);
     });
 
-    internal static SaveOperationResult DeleteSelectedSlot(LauncherSettings settings, string repo, string currentRoot,
+    internal static SaveOperationResult DeleteSelectedSlot(SaveAccess access, LauncherSettings settings, string repo, string currentRoot,
         string source, string slot, Func<bool> persist)
     {
         if (!IsSafeSlotId(slot) || slot.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
             !Path.IsPathFullyQualified(source))
             return SaveOperationResult.Fail("没有指定存档", "SaveInvalid");
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = access.Operations.TryEnter();
         if (lease is null || Mcp.McpToolHelpers.DetectRunningGameProcesses(settings).Running) return FolderBusy();
         try
         {
@@ -1868,11 +1870,11 @@ internal static partial class LauncherSaves
     }
 
     /// <summary>Restore a backup zip over the current saves, backing the current ones up first.</summary>
-    internal static async Task<SaveOperationResult> RestoreBackupAsync(LauncherSettings settings, string archive,
+    internal static async Task<SaveOperationResult> RestoreBackupAsync(SaveAccess access, LauncherSettings settings, string archive,
         string? savesDir, Action<string>? onProgress, CancellationToken cancellation, Func<bool>? stillCurrent = null,
         Func<bool>? persistSelection = null, BackupInfo? confirmed = null)
     {
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = access.Operations.TryEnter();
         if (lease is null || Mcp.McpToolHelpers.DetectRunningGameProcesses(settings).Running) return FolderBusy();
         if (!archive.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !File.Exists(archive))
             return SaveOperationResult.Fail("请选择有效的 ZIP 备份文件。");

@@ -18,6 +18,18 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class LaunchParamsPane : UserControl
 {
+    private GameDirectoryAccess _directoryAccess = null!;
+    private RepositoryAccess _repos = null!;
+    private GameSettingControls _gameControls = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(GameDirectoryAccess directoryAccess, RepositoryAccess repos, WindowSettings access)
+    {
+        _directoryAccess = directoryAccess;
+        _repos = repos;
+        _access = access;
+        _gameControls = new(access);
+    }
+
     internal LauncherDialogTheme DialogTheme { get; set; }
     private Storyboard? _entranceStoryboard;
 
@@ -41,8 +53,8 @@ public sealed partial class LaunchParamsPane : UserControl
     /// <summary>界面音效请求，由设置面板统一转交主窗口播放。</summary>
     internal event EventHandler<string>? SoundRequested;
 
-    private static LaunchParamsSettings CurrentParams =>
-        LauncherRuntime.Settings.EffectiveParamsFor(LauncherRuntime.Settings.Ui.SelectedRepo);
+    private LaunchParamsSettings CurrentParams =>
+        _access.Current.EffectiveParamsFor(_access.Current.Ui.SelectedRepo);
 
     private string CurrentLocale => _text?.Language ?? "zh-CN";
 
@@ -290,7 +302,7 @@ public sealed partial class LaunchParamsPane : UserControl
         if (Visibility != Visibility.Visible || IsPageActive?.Invoke() == false) return;
         FlushPendingTextEdits();
         UpdateRepositoryOptionsState();
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         _parameterTarget = LaunchParameterTarget.Selected(settings);
         var parameters = CurrentParams;
@@ -452,7 +464,7 @@ public sealed partial class LaunchParamsPane : UserControl
             return;
         bool enabled = PerRepoToggle.IsOn;
         FlushPendingTextEdits();
-        bool saved = LauncherSettingsChanges.SetOverride(_parameterTarget.Repo, enabled);
+        bool saved = _access.Profiles.SetOverride(_parameterTarget.Repo, enabled);
         Refresh();
         if (!saved) ShowParameterSaveError();
     }
@@ -462,14 +474,14 @@ public sealed partial class LaunchParamsPane : UserControl
         string? dlss = (DlssSelector.SelectedItem as ComboBoxItem)?.Tag as string;
         string? dlssKey = LauncherGpuInventory.DlssAdvisoryKey(dlss);
         bool dlssEnabled = !string.IsNullOrEmpty(dlss) && !string.Equals(dlss, "off", StringComparison.OrdinalIgnoreCase);
-        string dlssText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(dlssKey, "dlss", dlssEnabled, _loc);
+        string dlssText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(_access.Current, _repos.Current, dlssKey, "dlss", dlssEnabled, _loc);
         DlssHint.Text = dlssText;
         DlssHint.Visibility = dlssText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         string? fgType = (FramegenSelector.SelectedItem as ComboBoxItem)?.Tag as string;
         string? fgKey = LauncherGpuInventory.FgTypeAdvisoryKey(fgType);
         string? fgExtraId = LauncherLaunch.ExtraIdForFramegenType(fgType);
-        string fgText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(fgKey, fgExtraId ?? string.Empty, fgExtraId is not null, _loc);
+        string fgText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(_access.Current, _repos.Current, fgKey, fgExtraId ?? string.Empty, fgExtraId is not null, _loc);
         FgTypeHint.Text = fgText;
         FgTypeHint.Visibility = fgText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -637,7 +649,7 @@ public sealed partial class LaunchParamsPane : UserControl
 
     private bool EditParams(Func<LaunchParamsSettings, bool> edit)
     {
-        if (!LauncherSettingsChanges.EditParameters(_parameterTarget, edit))
+        if (!_access.Profiles.EditParameters(_parameterTarget, edit))
         {
             Refresh();
             ShowParameterSaveError();
@@ -695,7 +707,7 @@ public sealed partial class LaunchParamsPane : UserControl
 
     private async Task EnsurePreviewCatalogAsync()
     {
-        _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
+        _optionCatalog = _repos.Current ?? _optionCatalog;
         if (_fetchingPreviewCatalog || _optionCatalog is not null)
             return;
         _fetchingPreviewCatalog = true;
@@ -703,7 +715,7 @@ public sealed partial class LaunchParamsPane : UserControl
         {
             _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
                 .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
-            LauncherRuntime.RepositoryCatalog = _optionCatalog;
+            _repos.Current = _optionCatalog;
             Refresh();
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
@@ -720,13 +732,13 @@ public sealed partial class LaunchParamsPane : UserControl
     internal void UpdatePreview()
     {
         if (IsPageActive?.Invoke() == false) return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         if (repo == LauncherLocalRepository.Id)
         {
             string path = settings.Ui.CustomRepositoryExecutable;
-            string gameDir = LauncherRuntime.Settings.GameDir;
-            string gameExe = LauncherRuntime.GameExePath();
+            string gameDir = _access.Current.GameDir;
+            string gameExe = _directoryAccess.GameExePath();
             string gamePath = gameDir.Length > 0 ? gameDir : _loc("customRepositoryGamePathUnset");
             var passThrough = settings.Ui.CustomRepositoryPassLaunchParams
                 ? LauncherLaunch.BuildLocalPassThrough(settings.Params)
@@ -743,9 +755,9 @@ public sealed partial class LaunchParamsPane : UserControl
             return;
         }
 
-        var adapter = LauncherRuntime.AdapterFor(repo);
-        var installed = LauncherRuntime.InstalledFor(repo);
-        _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
+        var adapter = _repos.AdapterFor(repo);
+        var installed = _access.Current.FindInstalled(repo);
+        _optionCatalog = _repos.Current ?? _optionCatalog;
         var record = _optionCatalog?.Find(repo);
         var contractVersion = installed is null ? null : record?.Versions.FirstOrDefault(item =>
             string.Equals(item.Name, installed.Version, StringComparison.OrdinalIgnoreCase));
@@ -767,14 +779,8 @@ public sealed partial class LaunchParamsPane : UserControl
 
         try
         {
-            string cacheDir = LauncherPrecompile.PortCacheDir(settings, repo);
-            LaunchPlan? plan = null;
-            if (contractVersion is not null)
-                plan = LauncherLaunch.BuildContractLaunchPlan(contractVersion, settings, installed, adapter, out _, applySidecars: false);
-            plan ??= adapter is not null && contractVersion?.Requirement.AllowsLegacyFallback != false &&
-                !LauncherPortRegistry.IsNerrNative(repo, installed.Version)
-                ? LauncherLaunch.BuildLaunch(adapter, settings, installed, LauncherRuntime.GameExePath(), cacheDir, applySidecars: false)
-                : null;
+            var plan = LauncherLaunch.PlanFor(contractVersion, settings, installed, adapter,
+                _repos.Current, applySidecars: false, out _);
             if (plan is null)
             {
                 PreviewValue.Text = _loc("launchParamsPreviewNoRepo");
@@ -860,7 +866,7 @@ public sealed partial class LaunchParamsPane : UserControl
     /// <summary>没选仓库时整块禁用；选了就显示仓库与版本，编辑入口打开同一个配置弹窗。</summary>
     internal void UpdateRepositoryOptionsState()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         bool hasRepo = repo.Length > 0;
         bool local = repo == LauncherLocalRepository.Id;
@@ -874,7 +880,7 @@ public sealed partial class LaunchParamsPane : UserControl
 
     private async void RepositoryOptions_Click(object sender, RoutedEventArgs args)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         if (repo.Length == 0 || _text is null || XamlRoot is not { } root)
             return;
@@ -899,7 +905,7 @@ public sealed partial class LaunchParamsPane : UserControl
             {
                 var values = LauncherLocalRepository.ParseArguments(arguments.Text);
                 bool pass = passLaunchParams.IsChecked == true;
-                bool saved = LauncherSettingsStore.TryCommit(draft =>
+                bool saved = _access.TryCommit(draft =>
                 {
                     if (string.IsNullOrWhiteSpace(executable) ||
                         !string.Equals(draft.Ui.CustomRepositoryExecutable, executable, StringComparison.OrdinalIgnoreCase))
@@ -920,10 +926,10 @@ public sealed partial class LaunchParamsPane : UserControl
 
         try
         {
-            _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
+            _optionCatalog = _repos.Current ?? _optionCatalog;
             _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
                 .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
-            LauncherRuntime.RepositoryCatalog = _optionCatalog;
+            _repos.Current = _optionCatalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -935,7 +941,7 @@ public sealed partial class LaunchParamsPane : UserControl
         var record = _optionCatalog.Find(repo);
         string versionName = settings.Ui.SelectedVersion;
         if (versionName.Length == 0)
-            versionName = LauncherRuntime.InstalledFor(repo)?.Version ?? string.Empty;
+            versionName = _access.Current.FindInstalled(repo)?.Version ?? string.Empty;
         var version = versionName.Length > 0
             ? record?.Versions.FirstOrDefault(item => string.Equals(item.Name, versionName, StringComparison.OrdinalIgnoreCase))
             : record?.LatestCompatible;
@@ -945,7 +951,7 @@ public sealed partial class LaunchParamsPane : UserControl
             return;
         }
 
-        if (await RepositoryOptionDialog.ShowAsync(root, repo, version, _text, optionsTheme).ConfigureAwait(true))
+        if (await RepositoryOptionDialog.ShowAsync(_access, root, repo, version, _text, optionsTheme).ConfigureAwait(true))
             Refresh();
     }
 }

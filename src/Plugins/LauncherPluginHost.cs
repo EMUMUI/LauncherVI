@@ -70,6 +70,11 @@ internal sealed class LauncherPluginHost
     /// <summary>The in-process plugin message bus; one instance per window.</summary>
     internal PluginBus Bus { get; } = new();
 
+    internal bool CompatibilityRequested { get; private set; }
+    internal bool StrictMode { get; }
+    internal bool StrictForced { get; } =
+        Environment.GetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY") == "1";
+
     internal LauncherPluginHost(LauncherPluginServices services)
     {
         _services = services;
@@ -79,6 +84,8 @@ internal sealed class LauncherPluginHost
         _account = new PluginAccountService();
         LoadDisabledList();
         LoadPreferences();
+        CompatibilityRequested = PluginStartupPolicy.HasConsent(LauncherPaths.DataDir);
+        StrictMode = PluginStartupPolicy.Strict(StrictForced, CompatibilityRequested, _pluginSettingsReadFailed);
         _capabilityPolicy = new PluginCapabilityPolicyStore(
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.json"),
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.fail-closed"));
@@ -122,6 +129,12 @@ internal sealed class LauncherPluginHost
 
     /// <summary>Raised when a plugin calls <see cref="IPluginHost.RequestRefresh"/>.</summary>
     internal event EventHandler<string>? WidgetRefreshRequested;
+
+    private static void ReportCallbackFailure(Exception error) =>
+        LauncherLog.Write("plugins", $"刷新回调失败 —— {error.Message}");
+
+    private void RefreshWidget(string id) =>
+        PluginCallbacks.Publish(WidgetRefreshRequested, handler => handler(this, id), ReportCallbackFailure);
 
     /// <summary>Executes a declared command on the specified plugin, logging any failure.</summary>
     internal void ExecuteCommand(string pluginId, string commandId) =>
@@ -250,6 +263,14 @@ internal sealed class LauncherPluginHost
         }
     }
 
+    internal bool TrySetCompatibility(bool allowed)
+    {
+        if (StrictForced || (allowed && _pluginSettingsReadFailed) ||
+            !PluginStartupPolicy.TrySetConsent(LauncherPaths.DataDir, allowed)) return false;
+        CompatibilityRequested = allowed;
+        return true;
+    }
+
     private void SavePreferences()
     {
         try
@@ -340,6 +361,7 @@ internal sealed class LauncherPluginHost
 
         if (enabled)
         {
+            if (!PluginStartupPolicy.AllowsEntry(plugin.Manifest, StrictMode)) return false;
             SetPreference(EnabledPreferenceKey(pluginId), true);
             if (_disabled.Remove(pluginId))
                 SaveDisabledList();
@@ -474,7 +496,7 @@ internal sealed class LauncherPluginHost
 
             _replacing.Remove(pluginId);
             _settings.Remove(pluginId);
-            WidgetRefreshRequested?.Invoke(this, pluginId);
+            RefreshWidget(pluginId);
             return (true, result.Message);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -632,7 +654,7 @@ internal sealed class LauncherPluginHost
         if (!_disabledListExisted && discovered.Count > 0)
             SaveDisabledList();
         // A health probe can start before the updater writes its pending marker.
-        if (!MainWindow.IsUpdateHealthProbeActive()) CleanupLegacyDanmaku();
+        if (!UpdateHealth.IsUpdateHealthProbeActive()) CleanupLegacyDanmaku();
     }
 
     internal void CleanupLegacyDanmaku()
@@ -815,6 +837,16 @@ internal sealed class LauncherPluginHost
             return;
         }
 
+        // Apply the same policy on first scan, rescan and hot replacement, before loading any DLL.
+        if (!PluginStartupPolicy.AllowsEntry(manifest, StrictMode))
+        {
+            loaded.Enabled = false;
+            loaded.Error = "严格模式下不加载 DLL 插件。可在插件设置中查看兼容选项。";
+            _plugins.Add(loaded);
+            LauncherLog.Write("plugins", $"{name}：{loaded.Error}");
+            return;
+        }
+
         // 清除旧版自动禁用记录，不把默认开启伪装成玩家手动选择。
         if (_disabled.Remove(manifest.Id))
             SaveDisabledList();
@@ -918,7 +950,7 @@ internal sealed class LauncherPluginHost
                     LauncherLog.Write("plugins", $"{manifest.Id}：{callback} 失败 —— {error.Message}"));
 
             var facade = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
-            facade.RefreshRequested += (_, id) => WidgetRefreshRequested?.Invoke(this, id);
+            facade.RefreshRequested += (_, id) => RefreshWidget(id);
             loaded.Theme = facade.ThemeService;
 
             _capabilitySessions.Activate(loaded, loaded.Identity);
@@ -945,6 +977,7 @@ internal sealed class LauncherPluginHost
         catch (Exception error)
         {
             loaded.Enabled = false;
+            loaded.Events?.Dispose();
             loaded.DanmakuHttp?.Dispose();
             loaded.Error = error.Message;
             _capabilitySessions.Deactivate(loaded);
@@ -1116,7 +1149,7 @@ internal sealed class LauncherPluginHost
             }
         }
 
-        WidgetRefreshRequested?.Invoke(this, pluginId);
+        RefreshWidget(pluginId);
     }
 
     private LoadedPlugin? FindPlugin(string pluginId) =>
@@ -1491,7 +1524,7 @@ internal sealed class LauncherPluginHost
             _pendingRepaint = true;
             return;
         }
-        ThemeOverridesChanged?.Invoke();
+        PluginCallbacks.Publish(ThemeOverridesChanged, handler => handler(), ReportCallbackFailure);
     }
 
     /// <summary>Reads the overrides a theme plugin stored last time, without waking the plugin.</summary>
@@ -1546,7 +1579,7 @@ internal sealed class LauncherPluginHost
         if (!_pendingRepaint)
             return;
         _pendingRepaint = false;
-        ThemeOverridesChanged?.Invoke();
+        PluginCallbacks.Publish(ThemeOverridesChanged, handler => handler(), ReportCallbackFailure);
     }
 
     // ---- mods -------------------------------------------------------------------
@@ -1711,51 +1744,14 @@ internal sealed class LauncherPluginHost
             if (plugin.Enabled) plugin.LaunchNotifications?.Notify(change);
     }
 
-    internal void NotifyLaunching(LaunchSessionInfo session)
-    {
-        foreach (var plugin in _plugins.Where(candidate => candidate.Enabled && candidate.LaunchObserver is not null))
-        {
-            try
-            {
-                plugin.LaunchObserver!.OnGameLaunching(session);
-            }
-            catch (Exception error)
-            {
-                LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：OnGameLaunching 失败 —— {error.Message}");
-            }
-        }
-        NotifyModBridgeChanged();
-    }
+    internal void NotifyLaunching(LaunchSessionInfo session) => PublishLegacy(n => n.Launching(session));
+    internal void NotifyStarted(LaunchSessionInfo session) => PublishLegacy(n => n.Started(session));
+    internal void NotifyExited(GameExitInfo exit) => PublishLegacy(n => n.Exited(exit));
 
-    internal void NotifyStarted(LaunchSessionInfo session)
+    private void PublishLegacy(Action<PluginLaunchNotifications> notify)
     {
-        foreach (var plugin in _plugins.Where(candidate => candidate.Enabled && candidate.LaunchObserver is not null))
-        {
-            try
-            {
-                plugin.LaunchObserver!.OnGameStarted(session);
-            }
-            catch (Exception error)
-            {
-                LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：OnGameStarted 失败 —— {error.Message}");
-            }
-        }
-        NotifyModBridgeChanged();
-    }
-
-    internal void NotifyExited(GameExitInfo exit)
-    {
-        foreach (var plugin in _plugins.Where(candidate => candidate.Enabled && candidate.LaunchObserver is not null))
-        {
-            try
-            {
-                plugin.LaunchObserver!.OnGameExited(exit);
-            }
-            catch (Exception error)
-            {
-                LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：OnGameExited 失败 —— {error.Message}");
-            }
-        }
+        foreach (var plugin in _plugins.ToArray())
+            if (plugin.Enabled && plugin.LaunchNotifications is { } notifications) notify(notifications);
         NotifyModBridgeChanged();
     }
 
@@ -1779,20 +1775,8 @@ internal sealed class LauncherPluginHost
 
     internal void Shutdown()
     {
-        foreach (var plugin in _plugins)
-        {
-            if (plugin.Instance is null)
-                continue;
-            plugin.DanmakuHttp?.Dispose();
-            try
-            {
-                plugin.Instance.Shutdown();
-            }
-            catch (Exception error)
-            {
-                LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：Shutdown 抛错 —— {error.Message}");
-            }
-        }
+        foreach (var plugin in _plugins.ToArray())
+            plugin.Stop();
     }
 }
 
@@ -1813,6 +1797,7 @@ internal sealed class LoadedPlugin
     internal bool IsDanmakuWidget =>
         PluginStartupPolicy.IsBundledDanmaku(Manifest, Path.GetFileName(Folder), IsBuiltIn);
     internal bool Enabled { get; set; }
+    internal PluginEventBus? Events { get; set; }
     internal DanmakuHttpAccess? DanmakuHttp { get; set; }
 
     /// <summary>True when the player switched it off in settings (not a load failure).</summary>
@@ -1833,7 +1818,6 @@ internal sealed class LoadedPlugin
     internal IModProvider? ModProvider { get; set; }
 
     internal PluginLaunchNotifications? LaunchNotifications { get; set; }
-    internal ILaunchObserver? LaunchObserver => LaunchNotifications?.Legacy;
 
     /// <summary>Set when the plugin handles v10 parameterized commands.</summary>
     internal ICommandProviderV10? CommandProviderV10 { get; set; }
@@ -1845,18 +1829,21 @@ internal sealed class LoadedPlugin
     /// Drop every reference into the plugin's load context so it can actually be
     /// unloaded: the instance, its contract objects and the delegates the canvas holds.
     /// </summary>
+    private bool _stopped;
+
+    internal void Stop()
+    {
+        if (_stopped) return;
+        _stopped = true;
+        Events?.Dispose();
+        void Report(Exception error) => LauncherLog.Write("plugins", $"{Manifest.Id}：关闭失败 —— {error.Message}");
+        if (DanmakuHttp is { } http) PluginCallbacks.Run(http.Dispose, Report);
+        if (Instance is { } instance) PluginCallbacks.Run(instance.Shutdown, Report);
+    }
+
     internal void ReleaseReferences()
     {
-        DanmakuHttp?.Dispose();
-        try
-        {
-            Instance?.Shutdown();
-        }
-        catch (Exception)
-        {
-            // A failing Shutdown must not block unloading.
-        }
-
+        Stop();
         PluginNotifications.Unregister(Manifest.Id);
         Instance = null;
         SurfaceProvider = null;

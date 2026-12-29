@@ -4,7 +4,7 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-public sealed partial class MainWindow
+internal static class OperationReports
 {
     // Use a separate, bounded queue so a broken download cannot evict a process crash.
     private static readonly SemaphoreSlim FailureFlush = new(1, 1);
@@ -17,9 +17,9 @@ public sealed partial class MainWindow
     {
         try
         {
-            var known = LauncherRuntime.RepositoryCatalog?.Repositories.FirstOrDefault(
+            var known = LauncherRuntime.Repositories.Current?.Repositories.FirstOrDefault(
                 r => string.Equals(r.Repo, repo, StringComparison.OrdinalIgnoreCase));
-            string? installed = known is null ? null : runVersion ?? LauncherRuntime.InstalledFor(known.Repo)?.Version;
+            string? installed = known is null ? null : runVersion ?? LauncherRuntime.Settings.FindInstalled(known.Repo)?.Version;
             string locale = LauncherRuntime.Settings.Ui.Language ?? "";
             var context = download is null || known is null ? null : new CrashOperation(
                 TargetVersion: download.TargetVersion, TargetBuild: download.TargetBuild, AssetId: download.AssetId,
@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Operation context: " + ex.GetType().Name); }
     }
 
-    private static async Task FlushOperationReportsAsync(CancellationToken cancellation)
+    internal static async Task FlushOperationReportsAsync(CancellationToken cancellation)
     {
         if (!Directory.Exists(FailureQueue) || !await FailureFlush.WaitAsync(0, cancellation).ConfigureAwait(false)) return;
         try

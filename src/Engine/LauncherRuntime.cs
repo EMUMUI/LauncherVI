@@ -15,7 +15,7 @@ internal static class LauncherRuntime
     private static readonly object Gate = new();
 
     internal static LauncherPortOperation PortOperation { get; } = new();
-    internal static LauncherUpdateCoordinator UpdateCoordinator { get; } = new();
+    internal static LauncherUpdateCoordinator UpdateCoordinator { get; } = new(() => Settings.Updates.MaxConcurrency);
 
     // Keep the launch settings in sync with the build registered in launcher-builds.json.
     internal static InstalledPort RegisterInstalledPort(LauncherSettings settings, string repo,
@@ -47,7 +47,7 @@ internal static class LauncherRuntime
     private static bool _started;
 
     /// <summary>最近一次拉取的在线仓库目录，供启动、预编译与启动参数预览共享。</summary>
-    internal static RepositoryCatalog? RepositoryCatalog { get; set; }
+    internal static PublishedSnapshot<RepositoryCatalog> Repositories { get; } = new();
 
     internal static LauncherSettings Settings => LauncherSettingsStore.Current;
 
@@ -71,7 +71,7 @@ internal static class LauncherRuntime
         {
             lock (Gate)
             {
-                _catalog ??= new LauncherCatalog(Adapters);
+                _catalog ??= new LauncherCatalog(Adapters, () => Settings);
                 return _catalog;
             }
         }
@@ -110,10 +110,6 @@ internal static class LauncherRuntime
                 return;
             _started = true;
         }
-        LauncherWorkshopStore.AcquireRepoWriteLock = UpdateCoordinator.AcquireRepoWriteLockAsync;
-        LauncherWorkshopStore.IsModVersionSkipped = (id, version) => Settings.Updates.IsModVersionSkipped(id, version);
-        LauncherWorkshopStore.CaptureRollbackSnapshot = LauncherModRollback.CaptureBeforeUpdate;
-
         try
         {
             LauncherPaths.EnsureDir(LauncherPaths.DataDir);
@@ -152,20 +148,7 @@ internal static class LauncherRuntime
     internal static InstalledPort? InstalledFor(string? repo) => Settings.FindInstalled(repo);
 
     /// <summary>Absolute path of the game executable, or empty when unset.</summary>
-    internal static string GameExePath()
-    {
-        var settings = Settings;
-        if (settings.GameDir.Length == 0)
-            return string.Empty;
-        if (settings.GameExe.Length > 0)
-        {
-            string explicitPath = Path.Combine(settings.GameDir, settings.GameExe.Replace('/', '\\'));
-            if (File.Exists(explicitPath))
-                return explicitPath;
-        }
-        string conventional = Path.Combine(settings.GameDir, LauncherScan.GameExeName);
-        return File.Exists(conventional) ? conventional : string.Empty;
-    }
+    internal static string GameExePath() => LauncherLaunch.GameExePath(Settings);
 
     /// <summary>True when a game directory is set and still contains the title.</summary>
     internal static bool GameReady() => GameExePath().Length > 0;

@@ -126,22 +126,22 @@ public sealed partial class MainWindow
         if (attempt is null) return;
         attempt.AbortPreparation();
         if (!attempt.Watching && attempt.Process is not null)
-            _ = WatchGameExitAsync(attempt, null, attempt.Settings.Repo);
+            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, null, attempt.Settings.Repo));
     }
 
     private void ReleaseGameProcess(LaunchSessions.Attempt attempt, int? code, double? seconds = null)
     {
         if (attempt.Finish(code, seconds) && !_closed)
         {
-            ScheduleAutoPruneShaders("game-exit");
-            ScheduleAutoCleanCrashDumps("game-exit");
+            _modules.TryRun("game.shaders", () => ScheduleAutoPruneShaders("game-exit"));
+            _modules.TryRun("game.dumps", () => ScheduleAutoCleanCrashDumps("game-exit"));
         }
         if (!_closed && _deferredExit.TryComplete())
             ExitFromTray();
         if (!_closed && !_exitRequested)
         {
-            UpdateLaunchAvailability();
-            UpdateForceStopButton();
+            _modules.TryRun("game.availability", UpdateLaunchAvailability);
+            _modules.TryRun("game.stop-button", UpdateForceStopButton);
         }
     }
 }

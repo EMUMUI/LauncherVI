@@ -16,6 +16,32 @@ namespace LauncherVI;
 
 public sealed partial class SettingsPane : UserControl
 {
+    private Engine.LauncherUpdateCoordinator _transfers = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(Engine.LauncherUpdateCoordinator transfers, WindowSettings access)
+    {
+        _transfers = transfers;
+        _access = access;
+    }
+    private Engine.LauncherPresets _presetService = null!;
+    internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
+        Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
+        Ai.AiProtocolClient.RenewSession renew)
+    {
+        AiIntegrationControl.Renew = renew;
+        _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
+        ConnectionSettingsControl.AttachServices(settings);
+        _bindSaves = pane => pane.AttachServices(settings, repositories, jobs, updates, ports);
+        GameDirectoryControl.AttachServices(ports, paths, settings);
+        LaunchParamsControl.AttachServices(paths, repositories, settings);
+        ModsControl.AttachServices(updates, ports, settings);
+        PluginsControl.AttachServices(jobs, ports);
+        WorkshopControl.AttachServices(ports, updates, repositories, settings);
+        PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);
+        _bindManage = pane => pane.AttachServices(ports, updates, repositories, settings);
+        AttachServices(updates, settings);
+    }
+
     /// <summary>转交插件宿主给「插件」页与「小组件」页。</summary>
     internal void AttachPluginHost(LauncherPluginHost host)
     {
@@ -143,6 +169,8 @@ public sealed partial class SettingsPane : UserControl
     // 两页只在各自首次使用时挂载，切换页面后保留选择、进度和取消逻辑。
     // 游戏运行检查由外壳提供，卸载仓库时无须先创建存档页。
     private Func<bool>? _portInUse;
+    private Action<LauncherRepositoryPane> _bindSaves = null!;
+    private Action<RepositoryManagePane> _bindManage = null!;
     private LauncherRepositoryPane? _savesPane;
     private RepositoryManagePane? _repositoryManagePane;
 
@@ -155,6 +183,7 @@ public sealed partial class SettingsPane : UserControl
             Visibility = Visibility.Collapsed,
             PortInUse = _portInUse
         };
+        _bindSaves(pane);
         pane.ShareSaveRequested += (root, directory) =>
         {
             OpenWorkshopCategoryFiltered("save");
@@ -178,6 +207,7 @@ public sealed partial class SettingsPane : UserControl
         pane.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         pane.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
         pane.GameDirectorySettingsRequested += (_, _) => SelectGameDirectoryCategory();
+        _bindManage(pane);
         pane.LauncherUpdateRequested += (_, _) => SelectUpdatesCategory();
         pane.BackRequested += (_, _) => BackNavigationRequested?.Invoke(this, EventArgs.Empty);
         pane.ForwardRequested += (_, _) => EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
@@ -1259,19 +1289,19 @@ public sealed partial class SettingsPane : UserControl
 
     private void MemoryCleanupToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (!_appearanceReady || MemoryCleanupToggle.IsOn == LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame)
+        if (!_appearanceReady || MemoryCleanupToggle.IsOn == _access.Current.Launch.CleanMemoryBeforeGame)
             return;
-        LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame = MemoryCleanupToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Current.Launch.CleanMemoryBeforeGame = MemoryCleanupToggle.IsOn;
+        _access.Save();
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
     private void OneClickLaunchToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (!_appearanceReady || OneClickLaunchToggle.IsOn == LauncherRuntime.Settings.Launch.OneClickLaunch)
+        if (!_appearanceReady || OneClickLaunchToggle.IsOn == _access.Current.Launch.OneClickLaunch)
             return;
-        LauncherRuntime.Settings.Launch.OneClickLaunch = OneClickLaunchToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Current.Launch.OneClickLaunch = OneClickLaunchToggle.IsOn;
+        _access.Save();
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
@@ -1330,8 +1360,8 @@ public sealed partial class SettingsPane : UserControl
             _ => 0,
         };
         RememberWindowBoundsToggle.IsOn = _appearance.RememberWindowBounds;
-        MemoryCleanupToggle.IsOn = LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame;
-        OneClickLaunchToggle.IsOn = LauncherRuntime.Settings.Launch.OneClickLaunch;
+        MemoryCleanupToggle.IsOn = _access.Current.Launch.CleanMemoryBeforeGame;
+        OneClickLaunchToggle.IsOn = _access.Current.Launch.OneClickLaunch;
         SyncTrayCloseToggle();
         UiScaleModeComboBox.SelectedIndex = _appearance.ScaleMode switch
         {
@@ -2003,8 +2033,8 @@ public sealed partial class SettingsPane : UserControl
         _selectedIndex = _lastCategoryIndex = index;
         SyncNavigationSection();
         if (_categories[index] == PersonalizationButton &&
-            LauncherRuntime.Settings.WelcomeSeen.Add("theme"))
-            LauncherRuntime.Save();
+            _access.Current.WelcomeSeen.Add("theme"))
+            _access.Save();
         if (focusDetail)
             EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         CategoryHeading.Text = NavigationLabel(index);

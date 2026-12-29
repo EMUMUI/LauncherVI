@@ -65,12 +65,12 @@ public sealed partial class AiChatDrawerPane
                 (persisted.Mode != AiServiceMode.Official || _officialConversationUid is > 0 && LauncherAuth.IsSignedIn);
         }
         bool Running() => _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning == true ||
-            McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running;
+            McpToolHelpers.DetectRunningGameProcesses(_windowSettings.Current).Running;
         if (!Active() || XamlRoot is not { } root || DeepSettingsPane?.AiLaunchParams is not { } pane)
             return new("cancelled");
         if (request.Value != null && Running()) return new("game_running");
         if (pane.IsCapturingKeybind) return new("busy");
-        var settings = LauncherRuntime.Settings;
+        var settings = _windowSettings.Current;
         string repo = settings.Ui.SelectedRepo, selected = settings.Ui.SelectedVersion;
         if (!LauncherProtocol.IsSafeRepoId(repo) || settings.FindInstalled(repo) is not { } installed ||
             !McpLocalPath.SafeName(installed.Version) || !Directory.Exists(installed.PortDir) ||
@@ -80,7 +80,7 @@ public sealed partial class AiChatDrawerPane
         bool bindings = request.Kind == "keybind";
         (AiDeepSettings.Result Result, AiProfileFile? File) Prepare(PortLaunchProfile profile)
         {
-            var values = LauncherRuntime.Settings.PortProfileValuesFor(repo);
+            var values = _windowSettings.Current.PortProfileValuesFor(repo);
             AiProfileFile ReadFile() => ReadOptionFile(profile, bindings, installDir);
             if (bindings)
             {
@@ -124,10 +124,10 @@ public sealed partial class AiChatDrawerPane
         using (ct.Register(() => DispatcherQueue.TryEnqueue(() => dialog.Hide())))
             if (!Active() || await ShowAiDialogAsync(dialog) != ContentDialogResult.Primary || !Active()) return new("cancelled");
 
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
+        using var lease = _deployment.TryEnter();
         if (lease == null || pane.IsCapturingKeybind) return new("busy");
         if (Running()) return new("game_running");
-        var current = LauncherRuntime.Settings;
+        var current = _windowSettings.Current;
         if (current.Ui.SelectedRepo != repo || current.Ui.SelectedVersion != selected ||
             current.FindInstalled(repo) is not { } active || active.Version != build || active.PortDir != installDir ||
             !Directory.Exists(installDir) || pane.AiSelectedProfile() is not { } fresh || fresh.Id != profile.Id)
@@ -136,17 +136,17 @@ public sealed partial class AiChatDrawerPane
         if (rechecked.Result.Pending != change || rechecked.File != preview.File || !Active()) return new("target_changed");
         bool SaveProfile()
         {
-            var live = LauncherSettingsStore.Load(persistMigration: false);
+            var live = _managed.Read();
             var json = WebMaxDepth32Json;
             var disk = ReadManagedJson(LauncherPaths.SettingsFile, true);
             if (!JsonNode.DeepEquals(disk, JsonSerializer.SerializeToNode(live, json)) ||
                 !JsonNode.DeepEquals(disk, JsonSerializer.SerializeToNode(current, json)) || !Active()) return false;
             live.SetPortProfileValue(repo, change.Key, change.Remove ? null : change.After);
-            return McpToolHelpers.SaveSettingsWithBackup(live);
+            return _managed.Save(live);
         }
         SettingReceipts(_activeConversationScope).Invalidate();
         bool saved = preview.File != null ? preview.File.Apply(change, Active)
-            : LauncherSettingsStore.TryReplaceSettings(SaveProfile);
+            : _managed.Replace(SaveProfile);
         if (!saved || !Active()) return new("save_not_verified");
         string? readBack;
         try

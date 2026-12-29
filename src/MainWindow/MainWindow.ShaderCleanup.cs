@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private int _autoPruningShaders;
 
     private bool ShaderCacheInUse() => _launchInFlight || _inlineLaunchLoading ||
-        LauncherProcess.IsRunningNoPump(_gameProcess) || LauncherRuntime.Jobs.Active().Count != 0;
+        LauncherProcess.IsRunningNoPump(_gameProcess) || _jobs.Active().Count != 0;
 
     /// <summary>
     /// 后台检查着色器缓存是否超过用户设定的 GB 上限；开启时按最久未修改优先自动清理旧着色器。
@@ -17,9 +17,9 @@ public sealed partial class MainWindow
     /// </summary>
     private void ScheduleAutoPruneShaders(string trigger)
     {
-        if (_closed || _clearingShaders || LauncherRuntime.PortOperation.IsBusy || ShaderCacheInUse())
+        if (_closed || _clearingShaders || _portOperation.IsBusy || ShaderCacheInUse())
             return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         if (!settings.Precompile.AutoPruneCache)
             return;
         if (Interlocked.Exchange(ref _autoPruningShaders, 1) != 0)
@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                if (_closed || _clearingShaders || LauncherRuntime.PortOperation.IsBusy || ShaderCacheInUse())
+                if (_closed || _clearingShaders || _portOperation.IsBusy || ShaderCacheInUse())
                     return;
                 // 清理途中每十几个文件复查一次运行状态：玩家可能在这期间点了启动。
                 var result = LauncherPrecompile.PruneOldShadersIfOverLimit(settings,
@@ -82,10 +82,10 @@ public sealed partial class MainWindow
             return _text.Get("aiActionFailed");
         }
 
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _portOperation.TryEnter();
         if (operation is null || _closed || _clearingShaders || Volatile.Read(ref _autoPruningShaders) != 0 || ShaderCacheInUse())
             return _text.Get("shaderCleanupBusy");
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         string repo = settings.Ui.SelectedRepo;
         if (expectedRepo is not null && !string.Equals(expectedRepo, repo, StringComparison.OrdinalIgnoreCase))
             return TargetChanged();
@@ -101,7 +101,7 @@ public sealed partial class MainWindow
             PreferencesPane.SetShaderCleanupBusy(true);
             var plan = await ShaderCleanupPlan.CreateAsync(settings);
             if (_closed || (allowed is not null && !allowed())) return string.Empty;
-            if (settings != LauncherRuntime.Settings || plan.Active.Repo != repo)
+            if (settings != _settingsSession.Current || plan.Active.Repo != repo)
                 return TargetChanged();
             string scope = string.Join("\n", plan.Affected.Select(target =>
                 target.Version.Length == 0 ? target.Repo : $"{target.Repo} · {target.Version}"));
@@ -118,9 +118,9 @@ public sealed partial class MainWindow
 
             bool CanDelete() => !_closed && (allowed is null || allowed()) &&
                 !ShaderCacheInUse() && Volatile.Read(ref _autoPruningShaders) == 0;
-            if (await plan.ClearIfCurrentAsync(settings, CanDelete) is not { } result)
+            if (await plan.ClearIfCurrentAsync(settings, _settingsSession.Read, CanDelete) is not { } result)
                 return TargetChanged();
-            bool saved = plan.InvalidateMarks();
+            bool saved = plan.InvalidateMarks(_settingsSession.TryCommit);
             LauncherLog.Write("precompile", $"{repo}: shader cleanup files={result.Files} bytes={result.Bytes} failed={result.Failed}");
             List<string> messages = [];
             if (result.Files != 0)

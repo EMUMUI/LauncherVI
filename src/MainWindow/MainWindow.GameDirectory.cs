@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     /// <summary>
     /// 还没选游戏目录时，主界面那个按钮就是「选择游戏目录」：挑一个目录、先检查
     /// 「目录结构 + 主程序」，通过之后才落盘，并把「仓库位置 / 着色器位置」里还没设过的
-    /// 两项定位到游戏目录下的默认位置（全部收在 <see cref="LauncherRuntime.SelectGameDirectory"/> 里）。
+    /// 两项定位到游戏目录下的默认位置（全部收在 <see cref="GameDirectoryAccess.SelectGameDirectory"/> 里）。
     /// <para>
     /// 目录里没有 <c>game_scarlett_master.exe</c> 时**不落盘**：弹一窗把要找的文件名和选中的目录
     /// 都写清楚，按钮继续停在「选择游戏目录」—— 用户报「选了目录却启动不了」时，大多是选到了
@@ -62,14 +62,14 @@ public sealed partial class MainWindow
             case GameDirectoryState.Nested:
                 LauncherLog.Write("settings",
                     $"主界面：游戏目录检查：{picked} 里没有 {exe}，已切到子目录 {probe.NestedDirectory}");
-                LauncherRuntime.SelectGameDirectory(probe.NestedDirectory);
+                _gamePaths.SelectGameDirectory(probe.NestedDirectory);
                 UpdateLaunchAvailability();
                 SetLaunchHint(string.Format(CultureInfo.CurrentCulture, _text.Get("gameDirCheckNested"),
                     Path.GetFileName(probe.Executable), probe.NestedDirectory));
                 return;
 
             case GameDirectoryState.Ready:
-                LauncherRuntime.SelectGameDirectory(picked);
+                _gamePaths.SelectGameDirectory(picked);
                 UpdateLaunchHint();
                 UpdateLaunchAvailability();
                 if (probe.HasStructureWarning)

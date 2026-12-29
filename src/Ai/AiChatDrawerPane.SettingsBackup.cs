@@ -49,7 +49,7 @@ public sealed partial class AiChatDrawerPane
             or InvalidDataException or ArgumentException or InvalidOperationException) { return null; }
     }
 
-    private static bool RestoreManagedBackup(AiSettingsBackup plan)
+    private bool RestoreManagedBackup(AiSettingsBackup plan)
     {
         // Reject any live file that the normal loader would migrate, replace with defaults, or
         // silently discard fields from. The backup is never deserialized into a settings object.
@@ -57,7 +57,7 @@ public sealed partial class AiChatDrawerPane
         var patch = plan.Changes;
         if (plan.Scope == "settings")
         {
-            var live = LauncherSettingsStore.Load(persistMigration: false);
+            var live = _managed.Read();
             if (!JsonNode.DeepEquals(ReadManagedJson(LauncherPaths.SettingsFile, true), JsonSerializer.SerializeToNode(live, options))) return false;
             var p = live.Params;
             p.Res = patch["res"]?.GetValue<string>() ?? p.Res;
@@ -66,7 +66,7 @@ public sealed partial class AiChatDrawerPane
             p.RayTracing = patch["rayTracing"]?.GetValue<string>() ?? p.RayTracing;
             p.TextureQuality = patch["textureQuality"]?.GetValue<string>() ?? p.TextureQuality;
             p.VSync = patch["vSync"]?.GetValue<string>() ?? p.VSync;
-            return McpToolHelpers.SaveSettingsWithBackup(live);
+            return _managed.Save(live);
         }
         if (plan.Scope != "appearance") return false;
         options.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false, namingPolicy: null));

@@ -54,7 +54,7 @@ string untouched = Write(Path.Combine(LauncherPrecompile.PortCacheDir(settings, 
 async Task Reject(Action change, Action restore, string name)
 {
     change();
-    Check(await shared.ClearIfCurrentAsync(settings, () => true) is null && File.Exists(compiled) && File.Exists(untouched), name);
+    Check(await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is null && File.Exists(compiled) && File.Exists(untouched), name);
     restore();
 }
 
@@ -72,7 +72,7 @@ await Reject(() => settings.Precompile.Compiled[repo] = "v2|new", () => settings
 await Reject(() => Register("v4"), () => LauncherInstalledBuilds.ForgetVersion(repo, "v4"), "new registered user");
 try
 {
-    await shared.ClearIfCurrentAsync(settings, () => false);
+    await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => false);
     throw new Exception("revoked authorization accepted");
 }
 catch (OperationCanceledException) { Check(File.Exists(compiled), "revoked before deletion"); }
@@ -81,26 +81,26 @@ string registry = File.ReadAllText(LauncherInstalledBuilds.StoreFile);
 File.WriteAllText(LauncherInstalledBuilds.StoreFile, "[{}]");
 try
 {
-    await shared.ClearIfCurrentAsync(settings, () => true);
+    await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true);
     throw new Exception("partial inventory accepted");
 }
 catch (IOException) { Check(File.Exists(compiled), "incomplete registry"); }
 finally { File.WriteAllText(LauncherInstalledBuilds.StoreFile, registry); }
 
 settings.Saves.Dir = Path.Combine(shared.Directory, "saves");
-try { await shared.ClearIfCurrentAsync(settings, () => true); throw new Exception("new protected folder ignored"); }
+try { await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true); throw new Exception("new protected folder ignored"); }
 catch (InvalidOperationException) { Check(File.Exists(compiled), "protected folder before deletion"); }
 settings.Saves.Dir = "";
 settings.MarkShaderCompiled(alias, "v2");
 SaveFixture();
 shared = await ShaderCleanupPlan.CreateAsync(settings);
 Check(shared.Affected.Contains(new(alias, "v2")), "normalized path collision");
-Check(await shared.ClearIfCurrentAsync(settings, () => true) is { Files: 1, Failed: 0 } && !File.Exists(compiled) &&
+Check(await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is { Files: 1, Failed: 0 } && !File.Exists(compiled) &&
     File.Exists(untouched) && File.Exists(userFile), "delete only compiled files under confirmed root");
-Check(shared.InvalidateMarks() && settings.Precompile.Compiled.Keys.SequenceEqual([other]) &&
+Check(shared.InvalidateMarks(LauncherSettingsStore.TryCommit) && settings.Precompile.Compiled.Keys.SequenceEqual([other]) &&
     settings.Precompile.PipelineWarm.Count == 0 && settings.Precompile.Unsupported.ContainsKey(repo), "selective invalidation");
 Check(LauncherSettingsStore.Load(false).Precompile.Compiled.Keys.SequenceEqual([other]), "persisted invalidation");
-Check(await shared.ClearIfCurrentAsync(settings, () => true) is null, "stale mark set");
+Check(await shared.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is null, "stale mark set");
 
 settings.Precompile.CacheMode = "perPort";
 settings.MarkShaderCompiled(repo, "v2");
@@ -108,14 +108,14 @@ settings.Precompile.PipelineWarm[repo] = "v1|1|2025-01-01T00:00:00Z";
 SaveFixture();
 var isolated = await ShaderCleanupPlan.CreateAsync(settings);
 Check(isolated.Affected.SequenceEqual([new(repo, "v2")]), "isolated excludes other versions");
-Check(await isolated.ClearIfCurrentAsync(settings, () => true) is { Files: 0, Failed: 0 }, "missing folder");
-Check(isolated.InvalidateMarks() && settings.Precompile.PipelineWarm.ContainsKey(repo), "preserve other version's mark");
+Check(await isolated.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is { Files: 0, Failed: 0 }, "missing folder");
+Check(isolated.InvalidateMarks(LauncherSettingsStore.TryCommit) && settings.Precompile.PipelineWarm.ContainsKey(repo), "preserve other version's mark");
 settings.MarkShaderCompiled(repo, "v2");
 SaveFixture();
 var newer = await ShaderCleanupPlan.CreateAsync(settings);
-Check(await newer.ClearIfCurrentAsync(settings, () => true) is { Files: 0 }, "empty repeat");
+Check(await newer.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is { Files: 0 }, "empty repeat");
 settings.Precompile.Compiled[repo] = "v2|after-cleanup";
-Check(newer.InvalidateMarks() && settings.Precompile.Compiled[repo] == "v2|after-cleanup", "preserve post-cleanup mark");
+Check(newer.InvalidateMarks(LauncherSettingsStore.TryCommit) && settings.Precompile.Compiled[repo] == "v2|after-cleanup", "preserve post-cleanup mark");
 
 settings.ShaderRoot = "";
 settings.MarkShaderCompiled(repo, "v2");
@@ -125,15 +125,15 @@ Check(standard.Directory == LauncherPrecompile.VersionScopedCacheDir(repo, "v2")
 string locked = Write(Path.Combine(standard.Directory, "shaders"), "locked.dxil");
 Write(Path.Combine(standard.Directory, "shaders"), "ok.dxil");
 using (File.Open(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-    Check(await standard.ClearIfCurrentAsync(settings, () => true) is { Files: 1, Failed: > 0 }, "partial cleanup");
+    Check(await standard.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is { Files: 1, Failed: > 0 }, "partial cleanup");
 string previous = File.ReadAllText(LauncherPaths.SettingsFile);
 File.AppendAllText(LauncherPaths.SettingsFile, " ");
-Check(!standard.InvalidateMarks() && settings.Precompile.Compiled.ContainsKey(repo), "save conflict preserves retry");
+Check(!standard.InvalidateMarks(LauncherSettingsStore.TryCommit) && settings.Precompile.Compiled.ContainsKey(repo), "save conflict preserves retry");
 File.WriteAllText(LauncherPaths.SettingsFile, previous);
-Check(standard.InvalidateMarks() && !settings.Precompile.Compiled.ContainsKey(repo), "retry mark commit");
+Check(standard.InvalidateMarks(LauncherSettingsStore.TryCommit) && !settings.Precompile.Compiled.ContainsKey(repo), "retry mark commit");
 var beforeReload = await ShaderCleanupPlan.CreateAsync(settings);
 LauncherSettingsStore.Reload();
-Check(await beforeReload.ClearIfCurrentAsync(settings, () => true) is null && File.Exists(locked), "replaced settings");
+Check(await beforeReload.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is null && File.Exists(locked), "replaced settings");
 
 settings = LauncherSettingsStore.Current;
 settings.Ui.SelectedRepo = "test/larp";
@@ -141,6 +141,6 @@ settings.Installed["test/larp"] = new() { Version = "v1", PortDir = Path.Combine
 var larp = await ShaderCleanupPlan.CreateAsync(settings);
 string blob = Write(Path.Combine(larp.Directory, "blobs"), "cache.blob");
 string index = Write(Path.Combine(larp.Directory, "pipelines"), "known-pipelines.bin");
-Check(await larp.ClearIfCurrentAsync(settings, () => true) is { Files: 1, Failed: 0 } &&
+Check(await larp.ClearIfCurrentAsync(settings, () => LauncherSettingsStore.Current, () => true) is { Files: 1, Failed: 0 } &&
     !File.Exists(blob) && File.Exists(index), "LARP blob cleanup retains pipeline index");
 Console.WriteLine($"Shader cleanup checks passed: {checks}");

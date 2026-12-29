@@ -155,7 +155,7 @@ async Task<DeployOutcome> Deploy(string tag, string file, string hint, string[]?
         },
     };
     var job = new LauncherJob("deploy", tag, target);
-    var outcome = await LauncherDeploy.DeployAsync(job, adapter, new LauncherCatalog(), false, CancellationToken.None);
+    var outcome = await LauncherDeploy.DeployAsync(LauncherSettingsStore.Current, LauncherSettingsStore.SaveInstallation, job, adapter, new LauncherCatalog(), false, CancellationToken.None);
     Check(outcome.Ok == (job.Snapshot().Progress.Percent == 100), "Only committed deployments reach 100%");
     Check(!Directory.EnumerateDirectories(ports).Any(path => path != port), "No stray port, staging or rollback tree");
     return outcome;
@@ -272,7 +272,7 @@ try
         using var held = OperatingSystem.IsWindows() ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
         var failed = await Deploy("locked", "wrapper/bin/game.exe", "bin/game.exe");
         Check(!failed.Ok && failed.Error?.Contains("安装登记") == true, "Failed settings write reported as success");
-        Check(!LauncherDeploy.Adopt(repo, port).Ok, "Adopt ignored a failed settings write");
+        Check(!LauncherDeploy.Adopt(LauncherSettingsStore.Current, LauncherSettingsStore.SaveInstallation, repo, port).Ok, "Adopt ignored a failed settings write");
         const string fresh = "owner/other";
         Check(!(await Deploy("new", "port.exe", "", target: fresh)).Ok && settings.FindInstalled(fresh) is null,
             "Failed first install left a registration");

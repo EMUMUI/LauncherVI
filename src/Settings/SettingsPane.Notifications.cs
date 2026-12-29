@@ -115,11 +115,11 @@ public sealed partial class SettingsPane
         _noticeTargets.Clear();
         var revealGroup = new Dictionary<Panel, Action>();
         NotificationsContent.Children.Clear();
-        var preferences = LauncherRuntime.Settings.Notifications;
+        var preferences = _access.Current.Notifications;
         var client = LauncherInfoWindowClient.Current;
         void Save()
         {
-            LauncherRuntime.Save();
+            _access.Save();
             foreach (var update in _noticeAvailability) update();
             client?.Pump();
         }
@@ -338,8 +338,8 @@ public sealed partial class SettingsPane
         var saveVolume = DispatcherQueue.CreateTimer();
         saveVolume.Interval = TimeSpan.FromMilliseconds(240);
         saveVolume.IsRepeating = false;
-        saveVolume.Tick += (_, _) => LauncherRuntime.Save();
-        slider.Unloaded += (_, _) => { if (saveVolume.IsRunning) { saveVolume.Stop(); LauncherRuntime.Save(); } };
+        saveVolume.Tick += (_, _) => _access.Save();
+        slider.Unloaded += (_, _) => { if (saveVolume.IsRunning) { saveVolume.Stop(); _access.Save(); } };
         slider.ValueChanged += (_, e) =>
         {
             if (!Current() || !slider.IsLoaded) return;

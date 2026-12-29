@@ -9,6 +9,8 @@ if (args is ["--mirror-probe", string signal] && OperatingSystem.IsWindows())
     return;
 }
 
+if (args is ["--exit-observation"]) { Environment.ExitCode = 23; return; }
+
 int checks = 0;
 void Check(bool ok, string reason)
 {
@@ -39,6 +41,17 @@ Check(WindowEcoQoS.CanChange(true, 0, 0) && WindowEcoQoS.CanChange(false, 1, 1),
 Check(!WindowEcoQoS.CanChange(true, 1, 0) && !WindowEcoQoS.CanChange(true, 1, 1) &&
     !WindowEcoQoS.CanChange(false, 1, 0) && !WindowEcoQoS.CanChange(false, 3, 1), "respect outside policies");
 
+var early = new GameExitObservation(23, DateTime.UtcNow, null, 2, null, null);
+Check(early.IsStartupFailure(false) && !(early with { Seconds = 2.1 }).IsStartupFailure(false), "early exit threshold");
+Check(!(early with { Code = unchecked((int)0xC000013A) }).IsStartupFailure(true), "console close excluded");
+foreach (var exe in new string?[] { null, Path.Combine("folder", "game.exe") })
+{
+    using var probe = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--exit-observation")
+        { UseShellExecute = false, CreateNoWindow = true })!;
+    var exit = await GameExitObservation.ReadAsync(probe, exe, default).WaitAsync(TimeSpan.FromSeconds(10));
+    Check(exit is { Code: 23, Seconds: >= 0 } && (exe is null
+        ? exit.Value is { PublicProcessId: null, Executable: null } : exit.Value.Executable == "game.exe"), "process evidence privacy");
+}
 const string banner = "SAFE MODE: crash-recovery overrides for this run only";
 const string strict = "SAFE MODE (strict): crash-recovery overrides for this run only";
 foreach (var line in new[] { banner, strict })
@@ -153,10 +166,14 @@ second.StartInfo.Environment["LARP_FRAME_GENERATION"] = "off";
 var initial = new GameSettingsSession.Run("test");
 var retry = new GameSettingsSession.Run("retry", recovery: true);
 int events = 0;
+void BrokenObserver() => throw new InvalidOperationException();
+GameSettingsSession.Changed += BrokenObserver;
 GameSettingsSession.Changed += () => events++;
 var exitRequest = new GameSettingsSession.DeferredExit();
 Check(!exitRequest.Request(), "immediate launcher exit without a game");
 initial.Started(first);
+GameSettingsSession.Changed -= BrokenObserver;
+Check(events == 1, "healthy game settings listener survives failing predecessor");
 Check(exitRequest.Request() && !exitRequest.TryComplete(), "hold launcher exit while a game is tracked");
 Check(stops.ActionFor(first, 9999) == GameSettingsSession.StopAction.Close, "launcher exit did not request a stop");
 exitRequest.Cancel();

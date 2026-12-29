@@ -85,18 +85,19 @@ internal sealed class ShaderCleanupPlan
 
     // Caller holds the exclusive port lease from before CreateAsync through mark invalidation.
     // A refreshed plan can veto deletion but must never supply a replacement target.
-    internal async Task<LauncherShaderCleanup.Result?> ClearIfCurrentAsync(LauncherSettings original, Func<bool> canDelete)
+    internal async Task<LauncherShaderCleanup.Result?> ClearIfCurrentAsync(LauncherSettings original,
+        Func<LauncherSettings> read, Func<bool> canDelete)
     {
         var builds = await Task.Run(LauncherInstalledBuilds.ReadForRemoval);
         if (!canDelete()) throw new OperationCanceledException();
-        if (original != LauncherSettingsStore.Current || original.Ui.SelectedRepo != Active.Repo)
+        if (original != read() || original.Ui.SelectedRepo != Active.Repo)
             return null;
         var current = new ShaderCleanupPlan(original, builds);
         if (Active != current.Active || _selectedVersion != current._selectedVersion ||
             _isolated != current._isolated || _larp != current._larp ||
             !Directory.Equals(current.Directory, StringComparison.OrdinalIgnoreCase) ||
             !Affected.SequenceEqual(current.Affected) || !_marks.SequenceEqual(current._marks) ||
-            original != LauncherSettingsStore.Current)
+            original != read())
             return null;
 
         return await Task.Run(() => LauncherShaderCleanup.Clear(Directory, _larp,
@@ -105,10 +106,11 @@ internal sealed class ShaderCleanupPlan
 
     // Even partial deletion invalidates earlier successes. Never persist the pre-await
     // settings snapshot or erase a newer compilation that replaced one of these marks.
-    internal bool InvalidateMarks()
+    internal bool InvalidateMarks(
+        Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> commit)
     {
         if (_marks.Length == 0) return true;
-        return LauncherSettingsStore.TryCommit(draft =>
+        return commit(draft =>
         {
             RemoveConfirmed(draft);
             return true;

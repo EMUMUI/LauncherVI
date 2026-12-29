@@ -24,7 +24,7 @@ internal static class VodkaAspectEditor
 
     internal static string Label(string locale) => LauncherPortProfiles.Localize(Labels, locale);
 
-    internal static ComboBox Attach(ComboBox resolution, string repo, string locale)
+    internal static ComboBox Attach(Func<LauncherSettings> readSettings, ComboBox resolution, string repo, string locale)
     {
         var aspect = new LauncherComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(aspect, "PortOption_aspectRatio");
@@ -65,7 +65,7 @@ internal static class VodkaAspectEditor
             string current = Current();
             if (group == VodkaAspectRatio.Group(current)) return;
             var display = DisplayArea.Primary.OuterBounds;
-            var settings = LauncherRuntime.Settings;
+            var settings = readSettings();
             string size = VodkaAspectRatio.Select(group, current, sizes, display.Width, display.Height,
                 settings.GetPortProfileValue(repo, "console") == "series-x",
                 LauncherPortProfiles.IsTruthy(settings.GetPortProfileValue(repo, "ultrawide") ?? "false"));

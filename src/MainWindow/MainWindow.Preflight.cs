@@ -21,7 +21,7 @@ public sealed partial class MainWindow
         token.ThrowIfCancellationRequested();
         var contract = VersionFor(repo, installed.Version)?.ShaderCache;
         IEnumerable<string> cacheKeys = contract is null
-            ? LauncherRuntime.AdapterFor(repo)?.Launch?.CacheEnvKeys ?? []
+            ? _repositories.AdapterFor(repo)?.Launch?.CacheEnvKeys ?? []
             : contract.Supported ? [contract.EnvironmentVariable] : [];
         string cache = LaunchPreflight.CacheDirectory(plan, cacheKeys);
         var build = new ModTargetBuild(repo, installed.Version, "", installed.PortDir);
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
         job.Log(_text.Get("smartPreflightApplied"));
         return fallback;
 
-        bool Current() => !_closed && !token.IsCancellationRequested && ReferenceEquals(_launchJob, job);
+        bool Current() => !_closed && !token.IsCancellationRequested && ReferenceEquals(_preparation.Job, job);
     }
 
     private async Task<string?> ProbeLaunchModsAsync(

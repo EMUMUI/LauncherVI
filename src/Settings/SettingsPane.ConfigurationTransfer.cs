@@ -173,16 +173,16 @@ public sealed partial class SettingsPane
         return await Task.Run(() => PortableConfiguration.Decode(PortableConfiguration.ReadFile(path)));
     }
 
-    private static PortableConfiguration? CaptureTransfer(string scope)
+    private PortableConfiguration? CaptureTransfer(string scope)
     {
-        if (scope != PortableConfiguration.Game) return PortableConfiguration.Capture(LauncherRuntime.Settings, scope);
-        var game = LauncherPresets.CapturePortablePreset();
+        if (scope != PortableConfiguration.Game) return PortableConfiguration.Capture(_access.Current, scope);
+        var game = _presetService.CapturePortablePreset();
         return game is null ? null : new(scope, game.Settings, game.RepositoryId, game.GameVersion, game.EndpointId);
     }
 
-    private static Task<bool> SourceStillCurrentAsync(PortableConfiguration before) => Task.Run(() =>
+    private Task<bool> SourceStillCurrentAsync(PortableConfiguration before) => Task.Run(() =>
     {
-        if (!PortableConfiguration.IsLocalRevisionCurrent()) return false;
+        if (!PortableConfiguration.IsLocalRevisionCurrent(_access.ReadDiskRevision(), _access.Current)) return false;
         var latest = CaptureTransfer(before.Scope);
         return latest is not null && latest.Repository == before.Repository && latest.Build == before.Build
             && latest.Profile == before.Profile && latest.Values.Count == before.Values.Count
@@ -211,7 +211,7 @@ public sealed partial class SettingsPane
         if (scope == PortableConfiguration.Game)
         {
             string language = _launcherText?.Language ?? "zh-CN";
-            preview = await Task.Run(() => LauncherPresets.Preview(incoming.Preset(), language));
+            preview = await Task.Run(() => _presetService.Preview(incoming.Preset(), language));
             if (!active()) return;
             if (preview.Compatibility == "incompatible")
             {
@@ -272,12 +272,12 @@ public sealed partial class SettingsPane
         }
         if (preview is not null)
         {
-            LauncherPresets.Apply(preview, keys);
+            _presetService.Apply(preview, keys);
             // The parameters page reloads on entry. Do not initialize a hidden editor here.
         }
         else
         {
-            if (!incoming.TryApply(local)) throw new IOException();
+            if (!incoming.TryApply(local, _access.Read, _access.TryCommit)) throw new IOException();
             if (scope == PortableConfiguration.Preferences)
             {
                 RefreshNotifications();

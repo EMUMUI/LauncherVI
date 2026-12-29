@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         }
         AppWindow.Closing += Window_Closing;
         Activated += Window_TrayActivated;
-        Closed += Window_TrayClosed;
+        _modules.OnClose("Tray", Window_TrayClosed);
     }
 
     private void Window_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -208,11 +208,10 @@ public sealed partial class MainWindow
         if (!_hiddenInTray && !IsWindowMinimized()) _deferredExit.Cancel();
     }
 
-    private void Window_TrayClosed(object sender, WindowEventArgs args)
+    private void Window_TrayClosed()
     {
         AppWindow.Closing -= Window_Closing;
         Activated -= Window_TrayActivated;
-        Closed -= Window_TrayClosed;
         StopTrayMemoryTimer();
         _trayMenu?.Dispose();
         _trayMenu = null;
@@ -296,7 +295,7 @@ public sealed partial class MainWindow
     private string ExitAfterGameLabel => GameText("游戏结束后退出启动器", "遊戲結束後退出啟動器",
         "Exit launcher after game", "ゲーム終了後にランチャーを終了");
 
-    private static bool HasPendingTasks => Engine.LauncherRuntime.UpdateCoordinator.GetSummary().ActiveCount > 0;
+    private bool HasPendingTasks => _updateCoordinator.GetSummary().ActiveCount > 0;
     private bool _taskExitPromptOpen;
 
     internal void ExitFromTray() => RequestExit(warnedAboutTasks: false);
@@ -369,7 +368,7 @@ public sealed partial class MainWindow
         _tray?.Dispose();
         _tray = null;
 
-        try { _lifetime.Cancel(); } catch { }
+        _modules.RequestStop();
 
         // Defer Close/Exit onto the next dispatcher turn so an active ContentDialog
         // ("点 X -> 关闭程序") finishes closing cleanly instead of swallowing Close().
@@ -583,7 +582,7 @@ public sealed partial class MainWindow
         BackdropLayer.Visibility = Visibility.Visible;
 
         // 背景图已经放掉了，走一遍正常的配置刷新把它取回来。
-        _ = RefreshConfigurationAsync(_lifetime.Token);
+        _ = RefreshConfigurationAsync(_modules.Token);
         Engine.LauncherLog.Write("tray", "从托盘恢复窗口，重新加载界面资源");
     }
 

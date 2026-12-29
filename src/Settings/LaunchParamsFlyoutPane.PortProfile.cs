@@ -43,7 +43,7 @@ public sealed partial class LaunchParamsFlyoutPane
         var theme = LauncherDialogTheme.FromBrushes((Brush)Resources["FpSurfaceBrush"], (Brush)Resources["FpLineBrush"],
             (Brush)Resources["FpTitleBrush"], (Brush)Resources["FpTextBrush"], (Brush)Resources["FpMutedBrush"],
             (Brush)Resources["FpAccentStrongBrush"], LauncherDialogTheme.RoundedFromResources());
-        var result = await GameSettingControls.ManageAsync(XamlRoot, theme, _activeFlyoutRepo, profile,
+        var result = await _gameControls.ManageAsync(XamlRoot, theme, _activeFlyoutRepo, profile,
             FlyoutLocale(), Text, () => IsCurrentFlyoutProfile(profile));
         if (result is bool saved) PinsChanged(saved);
     }
@@ -70,9 +70,9 @@ public sealed partial class LaunchParamsFlyoutPane
         if (string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id)
             return null;
 
-        var settings = LauncherRuntime.Settings;
-        var installed = LauncherRuntime.InstalledFor(repo);
-        var record = LauncherRuntime.RepositoryCatalog?.Find(repo);
+        var settings = _access.Current;
+        var installed = _access.Current.FindInstalled(repo);
+        var record = _repos.Current?.Find(repo);
         string versionName = settings.Ui.SelectedVersion;
         if (versionName.Length == 0)
             versionName = installed?.Version ?? string.Empty;
@@ -83,7 +83,7 @@ public sealed partial class LaunchParamsFlyoutPane
         return LauncherPortProfiles.ResolveForRepo(repo, version, record, installed?.PortDir);
     }
 
-    private string? FlyoutInstallDir(string repo) => LauncherRuntime.InstalledFor(repo)?.PortDir;
+    private string? FlyoutInstallDir(string repo) => _access.Current.FindInstalled(repo)?.PortDir;
 
     private bool RefreshPortProfileMode(string repo, string? initialPage)
     {
@@ -106,7 +106,7 @@ public sealed partial class LaunchParamsFlyoutPane
 
         bool changed = !string.Equals(_activeFlyoutProfile?.Id, profile?.Id, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(_activeFlyoutRepo, repo, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(_activeFlyoutVersion, LauncherRuntime.Settings.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase);
+            || !string.Equals(_activeFlyoutVersion, _access.Current.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase);
         _flyoutProfileLoading = true;
         try
         {
@@ -114,7 +114,7 @@ public sealed partial class LaunchParamsFlyoutPane
             _flyoutEditor = null;
             _activeFlyoutProfile = profile;
             _activeFlyoutRepo = repo;
-            _activeFlyoutVersion = LauncherRuntime.Settings.Ui.SelectedVersion;
+            _activeFlyoutVersion = _access.Current.Ui.SelectedVersion;
             _activeFlyoutInstallDir = FlyoutInstallDir(repo);
             _flyoutBindings.Clear();
             FlyoutCategory.Items.Clear();
@@ -144,7 +144,7 @@ public sealed partial class LaunchParamsFlyoutPane
             AutomationProperties.SetName(PaneHeading, string.Format(CultureInfo.CurrentCulture, Text("paramsFlyoutQuickFormat"), name));
             ToolTipService.SetToolTip(PaneHeading, profile.Title(locale) + "\n" + profile.Description(locale));
             string version = _activeFlyoutVersion.Length > 0 ? _activeFlyoutVersion
-                : LauncherRuntime.InstalledFor(repo)?.Version ?? "";
+                : _access.Current.FindInstalled(repo)?.Version ?? "";
             FlyoutMeta.Text = version.Length > 0 ? $"{repo} · {version}" : repo;
 
             int selected = 0;
@@ -326,7 +326,7 @@ public sealed partial class LaunchParamsFlyoutPane
         bool animate = FlyoutMotion;
         FlyoutRows.ChildrenTransitions = animate
             ? new TransitionCollection { new RepositionThemeTransition(), new AddDeleteThemeTransition() } : null;
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeFlyoutRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeFlyoutRepo);
         foreach (var option in options.Where(o => o.Kind != "keybinds").DistinctBy(o => o.Key, StringComparer.OrdinalIgnoreCase))
         {
             string value = LauncherPortProfiles.ResolveEffectiveValue(profile, option, stored, _flyoutSettingsIni, _flyoutControlsIni);
@@ -356,7 +356,7 @@ public sealed partial class LaunchParamsFlyoutPane
         string query = FlyoutSearch.Text.Trim();
         string[] tokens = query.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
         bool only = FlyoutModifiedOnly.IsChecked == true;
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeFlyoutRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeFlyoutRepo);
         int visible = 0, modified = _flyoutEditor?.ModifiedCount ?? 0;
         foreach (var entry in _flyoutBindings)
         {
@@ -518,7 +518,7 @@ public sealed partial class LaunchParamsFlyoutPane
                     string.Equals(choice.Value, currentValue, StringComparison.OrdinalIgnoreCase))?.Value ?? currentValue);
                 if (VodkaAspectEditor.Supports(profile, option))
                 {
-                    aspect = VodkaAspectEditor.Attach(combo, _activeFlyoutRepo, locale);
+                    aspect = VodkaAspectEditor.Attach(_access.Read, combo, _activeFlyoutRepo, locale);
                     aspect.Style = comboStyle;
                     aspect.Padding = combo.Padding;
                     aspect.MinWidth = 0;
@@ -559,9 +559,9 @@ public sealed partial class LaunchParamsFlyoutPane
         if (GameSettingPins.CanPin(profile, option))
         {
             string repo = _activeFlyoutRepo;
-            heading = GameSettingControls.Attach(labels, repo, profile, option, label, Text,
+            heading = _gameControls.Attach(labels, repo, profile, option, label, Text,
                 () => LauncherPortProfiles.ResolveEffectiveValue(profile, option,
-                    LauncherRuntime.Settings.PortProfileValuesFor(repo), _flyoutSettingsIni, _flyoutControlsIni),
+                    _access.Current.PortProfileValuesFor(repo), _flyoutSettingsIni, _flyoutControlsIni),
                 (Style)Resources["FpActionStyle"], (Brush)Resources["FpAccentStrongBrush"],
                 (Brush)Resources["FpMutedBrush"], animate, () => IsCurrentFlyoutProfile(profile) && repo == _activeFlyoutRepo,
                 PinsChanged, out var pin, locale, () => FlyoutPins_Click(FlyoutPins, new RoutedEventArgs()));
@@ -607,8 +607,8 @@ public sealed partial class LaunchParamsFlyoutPane
     }
 
     private bool MatchesFlyoutSelection() =>
-        string.Equals(_activeFlyoutRepo, LauncherRuntime.Settings.Ui.SelectedRepo, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(_activeFlyoutVersion, LauncherRuntime.Settings.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase);
+        string.Equals(_activeFlyoutRepo, _access.Current.Ui.SelectedRepo, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(_activeFlyoutVersion, _access.Current.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase);
 
     private bool IsCurrentFlyoutProfile(PortLaunchProfile profile) =>
         _isOpen && !_isClosing && !_flyoutProfileLoading && ReferenceEquals(profile, _activeFlyoutProfile)
@@ -622,7 +622,7 @@ public sealed partial class LaunchParamsFlyoutPane
             return;
         PortProfileOption option = entry.Option;
         string target = option.Target.ToLowerInvariant();
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         bool vodkaConsole = VodkaConsolePreset.Supports(_activeFlyoutRepo, profile, option);
         string Effective()
         {
@@ -632,7 +632,7 @@ public sealed partial class LaunchParamsFlyoutPane
         }
         if (GameSettingControls.ReadOnly(option) || (GameSettingsSession.IsRunning && vodkaConsole)
             || string.Equals(newValue, Effective(), StringComparison.Ordinal)) return;
-        if (GameSettingControls.EditPin(_activeFlyoutRepo, profile, option, newValue) is bool pinned)
+        if (_gameControls.EditPin(_activeFlyoutRepo, profile, option, newValue) is bool pinned)
         {
             PinsChanged(pinned);
             return;
@@ -642,7 +642,7 @@ public sealed partial class LaunchParamsFlyoutPane
         bool saved;
         if (vodkaConsole)
         {
-            saved = VodkaConsoleEditor.TrySave(_activeFlyoutRepo, profile, option, newValue,
+            saved = VodkaConsoleEditor.TrySave(_access, _activeFlyoutRepo, profile, option, newValue,
                 _activeFlyoutInstallDir, ref _flyoutSettingsIni, out error);
         }
         else if (target is "ini" or "controls-ini")
@@ -656,12 +656,12 @@ public sealed partial class LaunchParamsFlyoutPane
                 ? IsFlyoutTruthy(newValue) == IsFlyoutTruthy(option.DefaultValue)
                 : string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
                   || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
-            saved = LauncherSettingsChanges.SetProfileValue(_activeFlyoutRepo, option.Key, isDefault ? null : newValue);
+            saved = _access.Profiles.SetProfileValue(_activeFlyoutRepo, option.Key, isDefault ? null : newValue);
             error = System.IO.Path.GetFileName(LauncherPaths.SettingsFile);
 
             if (saved && target == "sidecar-ini")
             {
-                var installed = LauncherRuntime.InstalledFor(_activeFlyoutRepo);
+                var installed = _access.Current.FindInstalled(_activeFlyoutRepo);
                 if (installed is not null)
                 {
                     LauncherPortProfiles.SyncSidecars(profile, settings.PortProfileValuesFor(_activeFlyoutRepo),
@@ -692,7 +692,7 @@ public sealed partial class LaunchParamsFlyoutPane
 
     private void RefreshFlyoutDependsOn(PortLaunchProfile profile)
     {
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeFlyoutRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeFlyoutRepo);
         string Lookup(string key)
         {
             PortProfileOption? opt = profile.FindOption(key);
@@ -704,7 +704,7 @@ public sealed partial class LaunchParamsFlyoutPane
         string? iniName = profile.Storage.SettingsIni is not null
             ? System.IO.Path.GetFileName(LauncherPortIniStore.ResolveSettingsIniPath(profile, installDir: _activeFlyoutInstallDir))
             : null;
-        GameSettingControls.Summary(FlyoutPinNote, FlyoutPins, FlyoutPinCount, _activeFlyoutRepo, profile, FlyoutLocale(), Text, iniName);
+        _gameControls.Summary(FlyoutPinNote, FlyoutPins, FlyoutPinCount, _activeFlyoutRepo, profile, FlyoutLocale(), Text, iniName);
         foreach (FlyoutOptionEntry entry in _flyoutBindings)
         {
             bool readOnly = GameSettingControls.ReadOnly(entry.Option) || (GameSettingsSession.IsRunning

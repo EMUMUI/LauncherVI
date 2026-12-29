@@ -87,7 +87,7 @@ public sealed partial class WorkshopPane
         var f = CurrentPresetFilter;
         var all = T("workshopFilterAll", "");
         var installed = LauncherWorkshopStore.LoadDeployedBuilds();
-        var catalog = LauncherRuntime.RepositoryCatalog?.Repositories ?? [];
+        var catalog = _repos.Current?.Repositories ?? [];
         var sources = _presets.Select(row => row.Data).Concat(_localPresets.Select(row => row.Data)).ToList();
         if (_presetTarget != null) sources.Add(_presetTarget);
         ComboBox Options(string key, IEnumerable<string> known, string current)
@@ -323,7 +323,7 @@ public sealed partial class WorkshopPane
             if (item.Description.Length > 0) Line(item.Description);
         }
         Line(PF("Source", PresetEnvironment(data)));
-        var target = LauncherPresets.Capture();
+        var target = _presetService.Capture();
         if (target is null)
         {
             Line(P("NoProfile"));
@@ -332,7 +332,7 @@ public sealed partial class WorkshopPane
             return;
         }
         Line(PF("Target", PresetEnvironment(target)));
-        var preview = LauncherPresets.Preview(data, _language);
+        var preview = _presetService.Preview(data, _language);
         var skipped = preview.Changes.Where(c => !c.Supported).Select(c => c.Label).ToArray();
         var summary = LauncherDialog.Text("", DialogTheme);
         int Summary(bool pin)
@@ -429,9 +429,9 @@ public sealed partial class WorkshopPane
             _presetNotice = P("GameRunning");
             return;
         }
-        LauncherPresets.Apply(preview, selected, pinSupported);
+        _presetService.Apply(preview, selected, pinSupported);
         PresetApplied?.Invoke(this, EventArgs.Empty);
-        _presetTarget = LauncherPresets.Capture();
+        _presetTarget = _presetService.Capture();
         if (LocalScope) _localPresets = LauncherPresets.ListLocal();
         _presetNotice = PF("Applied", selected.Count);
     }
@@ -439,14 +439,14 @@ public sealed partial class WorkshopPane
     private async Task EditPresetAsync(WorkshopPreset? update = null, PresetData? local = null,
         string? localName = null, bool saveOnly = false)
     {
-        var data = local ?? LauncherPresets.Capture();
+        var data = local ?? _presetService.Capture();
         if (data is null) { _presetNotice = P("NoProfile"); return; }
         if (update is not null && !string.Equals(update.Data.RepositoryId, data.RepositoryId, StringComparison.OrdinalIgnoreCase))
         {
             _presetNotice = P("WrongRepo");
             return;
         }
-        var preview = LauncherPresets.Preview(data, _language);
+        var preview = _presetService.Preview(data, _language);
         if (preview.Changes.All(c => !c.Supported)) { _presetNotice = P("CannotApply"); return; }
 
         var title = new TextBox { Header = P("Title"), MaxLength = 60, Text = update?.Title ?? localName ?? "" };
@@ -493,7 +493,7 @@ public sealed partial class WorkshopPane
         };
         if (saveOnly)
         {
-            LauncherPresets.SaveLocal(title.Text.Trim(), filtered);
+            _presetService.SaveLocal(title.Text.Trim(), filtered);
             await SwitchPresetScopeAsync("local", P("Saved"));
             return;
         }

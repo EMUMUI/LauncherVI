@@ -172,7 +172,7 @@ public sealed partial class ModsPane
         if (await LauncherDialog.ShowSerializedAsync(dialog, "mods") != ContentDialogResult.Primary)
             return;
 
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null)
         {
             StatusText.Text = T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
@@ -181,10 +181,11 @@ public sealed partial class ModsPane
         var result = await LauncherModRollback.RollbackAsync(mod);
         if (result.Ok)
         {
-            StatusText.Text = string.Format(
-                T("modsRollbackSuccess", "已回滚到 {0}，并跳过版本 {1}。"),
-                result.RestoredVersion ?? snapshot.PreviousVersion,
-                result.SkippedVersion ?? skipped);
+            StatusText.Text = result.SkippedVersion is null
+                ? string.Format(T("modsRollbackSkipFailed", "已回滚到 {0}，但未能保存跳过更新的设置。"),
+                    result.RestoredVersion ?? snapshot.PreviousVersion)
+                : string.Format(T("modsRollbackSuccess", "已回滚到 {0}，并跳过版本 {1}。"),
+                    result.RestoredVersion ?? snapshot.PreviousVersion, result.SkippedVersion);
             Refresh();
             ModsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -196,7 +197,7 @@ public sealed partial class ModsPane
 
     private async Task RedeployModAsync(WorkshopInstalledRecord mod)
     {
-        using var op = LauncherRuntime.PortOperation.TryEnter();
+        using var op = _deployment.TryEnter();
         if (op is null)
         {
             StatusText.Text = T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");

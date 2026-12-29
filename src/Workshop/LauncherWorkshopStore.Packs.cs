@@ -179,7 +179,7 @@ internal static partial class LauncherWorkshopStore
         try { plan = WorkshopPackPlanner.PlanInstalled(expected, selected, pinned, language); }
         catch (InvalidOperationException error) { return new(false, error.Message); }
 
-        using var operation = LauncherRuntime.PortOperation.TryEnterUpdate();
+        using var operation = TryBeginModUpdate();
         if (operation == null) return new(false, OperationBusy(language));
         // Match ChangeMods: a synchronous caller cannot wait for a contended repo lease.
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

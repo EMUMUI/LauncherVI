@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         LauncherAnnouncementDetails.Click += (_, _) =>
         {
             if (_barNotice is { } notice && _announcementDialog is null && !RequiredUpdateBlocking)
-                _ = StartupStepAsync("notice-details", ShowAnnouncementAsync(notice));
+                _ = _modules.RunAsync("notice-details", () => ShowAnnouncementAsync(notice));
         };
         // Keep local expiry active on the slower game timer. ProcessNotices gates network work separately.
         _onlineStatusTimer.Tick += (_, _) => ProcessNotices();
@@ -87,7 +87,7 @@ public sealed partial class MainWindow
             return;
 
         _noticeTickBusy = true;
-        _ = StartupStepAsync("launcher-notices", AdvanceNoticesAsync(refresh));
+        _ = _modules.RunAsync("launcher-notices", () => AdvanceNoticesAsync(refresh));
     }
 
     // A launch from the tray can beat the first visible page. Share the in-flight check with the
@@ -105,14 +105,14 @@ public sealed partial class MainWindow
 
         // A startup check or a prior silent download might already own the update coordinator.
         // Let the normal check settle before deciding if a filtered pass is still needed.
-        if (_backgroundDownloadActive && !RequiredUpdateBlocking) CancelBackgroundDownload();
-        for (var i = 0; i < 40 && (_loadingStagedUpdate || _automaticCheck is not null || _backgroundDownloadActive); i++)
+        if (_backgroundDownload.Busy && !RequiredUpdateBlocking) CancelBackgroundDownload();
+        for (var i = 0; i < 40 && (_startupUpdate.Restoring || _updateOperation.Automatic || _backgroundDownload.Busy); i++)
         {
             if (_closed || _exitRequested || RequiredUpdateBlocking || RequiredReleaseFilter is null) return;
             await Task.Delay(50);
         }
-        if (_closed || _exitRequested || _loadingStagedUpdate || _updateAction is not null ||
-            _backgroundDownloadActive || _updateDialogOpen || RequiredUpdateBlocking || RequiredReleaseFilter is null) return;
+        if (_closed || _exitRequested || _startupUpdate.Restoring || _updateOperation.Busy ||
+            _backgroundDownload.Busy || _updateDialogOpen || RequiredUpdateBlocking || RequiredReleaseFilter is null) return;
         _noticeVerifyAt = DateTimeOffset.UtcNow.AddMinutes(2);
         await CheckForUpdatesAsync(interactive: false, verifyRequiredUpdate: true);
     }
@@ -130,10 +130,10 @@ public sealed partial class MainWindow
         {
             var check = CheckNoticePolicyAsync(refresh);
             // Do not turn a slow or offline website into an indefinite game-launch gate.
-            await check.WaitAsync(TimeSpan.FromSeconds(3), _lifetime.Token);
+            await check.WaitAsync(TimeSpan.FromSeconds(3), _modules.Token);
         }
         catch (TimeoutException) { /* The shared task still owns the eventual result. */ }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return false; }
+        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { return false; }
         finally { _waitingForNoticePolicy = false; }
         if (RequiredUpdateBlocking) ProcessNotices();
         return !RequiredUpdateBlocking;
@@ -153,8 +153,8 @@ public sealed partial class MainWindow
                 {
                     SetAnnouncementBar(null);
                     if (_announcementDialog?.IsLoaded == true) _announcementDialog.Hide();
-                    if (_updateAction is null && !_updateDialogOpen && CanPresentNotice())
-                        _ = StartupStepAsync("required-update", ShowRequiredUpdateAsync(required));
+                    if (!_updateOperation.Busy && !_updateDialogOpen && CanPresentNotice())
+                        _ = _modules.RunAsync("required-update", () => ShowRequiredUpdateAsync(required));
                     return;
                 }
             }
@@ -164,7 +164,7 @@ public sealed partial class MainWindow
                 SetAnnouncementBar(announcement);
             else if (_visiblePage == ShellPage.Home && !MainInteractionBlocked && _announcementDialog is null
                 && !_updateDialogOpen && CanPresentNotice())
-                _ = StartupStepAsync("announcement", ShowAnnouncementAsync(announcement));
+                _ = _modules.RunAsync("announcement", () => ShowAnnouncementAsync(announcement));
         }
         finally { _noticeTickBusy = false; }
     }
@@ -185,7 +185,7 @@ public sealed partial class MainWindow
         {
             // This public GET carries no identity. The shared handler opts out of cookies and redirects.
             var handler = LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
-            var feed = await LauncherNotices.FetchAsync(OnlineOperation.Guard(handler), _lifetime.Token);
+            var feed = await LauncherNotices.FetchAsync(OnlineOperation.Guard(handler), _modules.Token);
             if (_closed || _exitRequested || LauncherOnlineStatus.ManualOffline) return false;
 
             bool previouslyBlocking = RequiredUpdateBlocking;

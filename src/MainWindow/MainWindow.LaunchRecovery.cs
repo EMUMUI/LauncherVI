@@ -7,73 +7,13 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private static async Task<KnownGoodRun?> CaptureRecoveryAsync(LauncherSettings settings, InstalledPort installed,
-        PortLaunchProfile? profile)
-    {
-        try
-        {
-            // Copy the fields owned by the UI before starting any background work.
-            var started = DateTimeOffset.UtcNow;
-            var build = new ModTargetBuild(installed.Repo, installed.Version, "", installed.PortDir);
-            var classic = LaunchTrial.ReadClassic(settings.EffectiveParamsFor(build.Repo));
-            var choices = new Dictionary<string, string>(settings.PortProfileValuesFor(build.Repo),
-                StringComparer.OrdinalIgnoreCase);
-            return await Task.Run(() =>
-            {
-                var graphics = profile is null ? classic : LaunchTrial.ReadPicture(profile, choices, build.Directory);
-                return new KnownGoodRun(build.Repo, build.Version, profile?.Id ?? LaunchTrial.Classic,
-                    graphics, ReadRunMods(build), started, 0);
-            }).ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            // Recovery is advisory. Failure must not interfere with starting the game.
-            LauncherLog.Write("launch", $"Recovery capture skipped ({e.GetType().Name})");
-            return null;
-        }
-    }
-
-    private static KnownGoodRun.Mod[]? ReadRunMods(ModTargetBuild build)
-    {
-        try
-        {
-            List<WorkshopInstalledRecord> records;
-            lock (LauncherWorkshopRegistry.MutationGate)
-                records = LauncherWorkshopRegistry.Default().ReadInventory();
-            var mods = records.Where(m => LauncherWorkshopStore.MatchesTargetBuild(m, build))
-                .Select(m => new KnownGoodRun.Mod(m.Id, m.DisplayName, m.Version, m.Enabled)).Take(513).ToArray();
-            return mods.Length > 512 ? null : mods;
-        }
-        catch (Exception e)
-        {
-            LauncherLog.Write("launch", $"Recovery Mod list unavailable ({e.GetType().Name})");
-            return null;
-        }
-    }
-
-    private static async Task CompleteRecoveryAsync(Task<KnownGoodRun?>? capture, int code, double? seconds,
-        bool forced, bool safe)
-    {
-        if (!KnownGoodRun.Qualifies(capture != null, code, seconds, forced, safe)) return;
-        try
-        {
-            if (await capture!.ConfigureAwait(false) is { } candidate)
-                await Task.Run(() => (candidate with { Seconds = (int)seconds!.Value }).Save(LauncherPaths.DataDir))
-                    .ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            LauncherLog.Write("launch", $"Recovery write skipped ({e.GetType().Name})");
-        }
-    }
-
     private PortLaunchProfile? RecoveryProfile(InstalledPort installed) =>
         LauncherPortProfiles.ResolveForRepo(installed.Repo, VersionFor(installed.Repo, installed.Version),
             ActiveRepositoryCatalog?.Find(installed.Repo), installed.PortDir);
 
     private Task RunWithTrialSettingsAsync(string repo, string version, IReadOnlyDictionary<string, string> values)
     {
-        var installed = LauncherRuntime.InstalledFor(repo);
+        var installed = _settingsSession.Current.FindInstalled(repo);
         if (installed is null || RecoveryProfile(installed) is not { } profile)
         {
             SetLaunchHintSticky(_text.Get("recoverySelectionChanged"));
@@ -89,7 +29,7 @@ public sealed partial class MainWindow
         await NavigateToAsync(ShellPage.Home);
         if (_closed || _launchInFlight || _visiblePage != ShellPage.Home || GameSettingsSession.IsRunning ||
             !string.Equals(SelectedRepository, trial.Repo, StringComparison.OrdinalIgnoreCase) ||
-            !trial.Matches(LauncherRuntime.InstalledFor(trial.Repo)))
+            !trial.Matches(_settingsSession.Current.FindInstalled(trial.Repo)))
         {
             if (!_closed) SetLaunchHintSticky(_text.Get("recoverySelectionChanged"));
             return;
@@ -111,14 +51,14 @@ public sealed partial class MainWindow
             LaunchTrial? trial = null;
             bool versionChanged = false;
             if (string.IsNullOrEmpty(repo) || repo == CustomRepositoryId ||
-                LauncherRuntime.InstalledFor(repo) is not { } installed)
+                _settingsSession.Current.FindInstalled(repo) is not { } installed)
                 Line(_text.Get("recoveryNoInstall"));
             else if (await Task.Run(() => KnownGoodRun.Read(LauncherPaths.DataDir, repo)) is not { } prior)
                 Line(_text.Get("recoveryNoRun"));
             else
             {
                 var profile = RecoveryProfile(installed);
-                var now = await CaptureRecoveryAsync(LauncherRuntime.Settings, installed, profile);
+                var now = await _recovery.CaptureAsync(_settingsSession.Current, installed, profile);
                 if (_closed) return;
                 if (now is null) throw new InvalidOperationException();
                 Line(string.Format(_text.Get("recoverySummary"), repo, prior.Version,

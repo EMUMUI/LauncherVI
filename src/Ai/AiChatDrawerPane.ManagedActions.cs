@@ -60,7 +60,7 @@ public sealed partial class AiChatDrawerPane
                 _turnCts?.Token == cancellation && _isOpen && !_isClosing && !ConversationScopeChanged(_settings) &&
                 AiManagedAction.Allowed(_settings) && AiManagedAction.Allowed(LauncherAiSettingsStore.Load()) &&
                 _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning != true &&
-                McpSaveTools.ActiveRoot(LauncherRuntime.Settings) == (request.IsDirectoryChange ? request.SourceRoot : request.TargetRoot);
+                McpSaveTools.ActiveRoot(_windowSettings.Current) == (request.IsDirectoryChange ? request.SourceRoot : request.TargetRoot);
             try
             {
                 _managedActionBusy = true;
@@ -123,14 +123,14 @@ public sealed partial class AiChatDrawerPane
         bool Running(LauncherSettings settings) => _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning == true ||
             McpToolHelpers.DetectRunningGameProcesses(settings).Running;
         if (!CanProceed() || XamlRoot is not { } root) return "cancelled";
-        var settings = LauncherRuntime.Settings;
+        var settings = _windowSettings.Current;
         if (Running(settings)) return "game_running";
         if (request.IsExtraInstall)
         {
             if (ConfirmExtraInstall is not { } install || request.Repo is not { } target ||
                 request.Version is not { } build) return "gui_unavailable";
             bool CanInstall() => !cancellation.IsCancellationRequested && generation == _conversationGeneration &&
-                _turnCts?.Token == cancellation && CanInstallExtra() && !Running(LauncherRuntime.Settings);
+                _turnCts?.Token == cancellation && CanInstallExtra() && !Running(_windowSettings.Current);
             if (!CanInstall()) return "cancelled";
             string result = "operation_failed";
             using var installCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -154,7 +154,7 @@ public sealed partial class AiChatDrawerPane
         if (request.IsShaderCleanup)
         {
             if (ConfirmShaderCleanup is not { } confirm || request.Repo is not { } repo) return "gui_unavailable";
-            string outcome = await confirm(repo, () => CanProceed() && !Running(LauncherRuntime.Settings));
+            string outcome = await confirm(repo, () => CanProceed() && !Running(_windowSettings.Current));
             LauncherLog.Write("precompile", $"AI shader cleanup confirmation: {outcome}");
             return outcome;
         }
@@ -214,7 +214,7 @@ public sealed partial class AiChatDrawerPane
         {
             if (!CanProceed() || await ShowAiDialogAsync(dialog) != ContentDialogResult.Primary || !CanProceed()) return "cancelled";
         }
-        settings = LauncherRuntime.Settings;
+        settings = _windowSettings.Current;
         if (Running(settings)) return "game_running";
         if (previous is not null)
         {
@@ -228,7 +228,7 @@ public sealed partial class AiChatDrawerPane
             if (chosen != ResolveManagedBackup(settings, request.Id) ||
                 saves != LauncherSaves.ResolveSavesDir(settings) || !SafeRestoreTarget(saves!)) return "target_changed";
             cancellation.ThrowIfCancellationRequested();
-            var restored = await LauncherSaves.RestoreBackupAsync(settings, chosen.File, saves, null, cancellation);
+            var restored = await LauncherSaves.RestoreBackupAsync(new SaveAccess(_deployment, _windowSettings.Read), settings, chosen.File, saves, null, cancellation);
             return restored.Ok ? "completed" : "restore_failed";
         }
         var current = ResolveManagedMod(request);

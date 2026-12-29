@@ -2,6 +2,7 @@ using System.Text.Json;
 using LauncherVI;
 using LauncherVI.Engine;
 
+RenewalChecks.RunAsync().GetAwaiter().GetResult();
 int passed = 0;
 int failed = 0;
 

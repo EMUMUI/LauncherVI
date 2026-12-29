@@ -120,15 +120,12 @@ internal static class LauncherDashboardCardsPreferences
 /// </summary>
 internal static class LauncherDashboardFreshness
 {
-    internal static TimeSpan Ttl => TimeSpan.FromMinutes(
-        Math.Max(5, LauncherSettingsStore.Current.Cloud.ManifestTtlMinutes));
-
-    internal static bool IsStale(string? generatedAt)
+    internal static bool IsStale(string? generatedAt, int ttlMinutes)
     {
         if (string.IsNullOrWhiteSpace(generatedAt) ||
             !DateTime.TryParse(generatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var generated))
             return true;
-        return DateTime.UtcNow - generated.ToUniversalTime() >= Ttl;
+        return DateTime.UtcNow - generated.ToUniversalTime() >= TimeSpan.FromMinutes(Math.Max(5, ttlMinutes));
     }
 }
 
@@ -140,7 +137,7 @@ internal static class LauncherDashboardCardsClient
     // than the old 8s budget instead of being replaced by the offline archive.
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
-    internal static async Task<LauncherDashboardCardsSnapshot> FetchAsync(string language, CancellationToken cancellation)
+    internal static async Task<LauncherDashboardCardsSnapshot> FetchAsync(string language, int ttlMinutes, CancellationToken cancellation)
     {
         using var online = new OnlineOperation(OnlineFeature.Website, cancellation);
         var primary = LauncherData.ServiceOrigin("LAUNCHER_SITE_ORIGIN", "https://vi.ramirinko.top");
@@ -158,7 +155,7 @@ internal static class LauncherDashboardCardsClient
                 var data = await LauncherData.RequestAsync(request, MaximumPayloadBytes, attempt.Token).ConfigureAwait(false);
                 online.Complete(false);
                 using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 32 });
-                var snapshot = Parse(document.RootElement, language);
+                var snapshot = Parse(document.RootElement, language, ttlMinutes);
                 online.Complete(true);
                 return snapshot;
             }
@@ -174,7 +171,7 @@ internal static class LauncherDashboardCardsClient
         throw lastError ?? new HttpRequestException("Dashboard origin unavailable.");
     }
 
-    internal static LauncherDashboardCardsSnapshot Parse(JsonElement root, string language)
+    internal static LauncherDashboardCardsSnapshot Parse(JsonElement root, string language, int ttlMinutes)
     {
         if (root.ValueKind != JsonValueKind.Object)
             return Empty;
@@ -198,7 +195,7 @@ internal static class LauncherDashboardCardsClient
         int? activeThisWeek = TryInt(stats, "activeWeek", out var parsedActive) && parsedActive <= 100_000 &&
             (projectCount is null || parsedActive <= projectCount.Value) ? parsedActive : null;
 
-        bool isStale = LauncherDashboardFreshness.IsStale(ReadString(root, "generatedAt", language));
+        bool isStale = LauncherDashboardFreshness.IsStale(ReadString(root, "generatedAt", language), ttlMinutes);
         var timeline = ReadTimeline(root, language);
         var projectsList = ReadProjects(root, language);
         return new LauncherDashboardCardsSnapshot(isStale, score, EmptyToNull(stage), rankedCount,

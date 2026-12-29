@@ -108,7 +108,9 @@ live.Ui.SelectedRepo = repo;
 live.SaveLaunchProfile(repo, new Dictionary<string, string> { ["fps"] = "60", ["extra.keep"] = "1" });
 Check(Store.Save(live), "initial save");
 var oldCheck = RepositoryDownloader.Fetch;
-var first = LauncherUpdates.CheckAsync(default);
+var registration = new LauncherRepositoryRegistration(LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync,
+    () => Store.Current, Store.InstalledVersionsForUpdate, Store.TryCommit, LauncherRuntime.AdapterFor, LauncherRuntime.RegisterInstalledPort);
+var first = LauncherUpdates.CheckAsync(registration, default);
 live = Store.Reload();
 live.Notifications.Volume = 80;
 Check(Store.Save(live), "volume saved during fetch");
@@ -118,8 +120,54 @@ var result = await first;
 Check(ReferenceEquals(live, Store.Current) && Store.Load(false).Notifications.Volume == 80 &&
     Store.Load(false).Updates.LastCheckAt == result.CheckedAt, "check merges into reloaded settings");
 Check(ReferenceEquals(live, Store.Current), "read-only queries leave cache intact");
+await PreflightChecks.RunAsync(Check);
 live.Notifications.Volume = 77;
-Check(Changes.SetProfileValue(repo, "sample", "yes") && live.Notifications.Volume == 77 &&
+var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
+    () => throw new Exception("unexpected full save"), Store.Reload, Store.TryCommit, Changes.PersistSaveSelection, () => Store.Load(false).DiskRevision);
+live.WelcomeSeen.Add("directory");
+Check(windowSettings.SaveWelcome() && Store.Load(false).WelcomeSeen.Contains("directory") &&
+    Store.Load(false).Notifications.Volume == 80, "welcome persists independently");
+Check(windowSettings.Edit(value => value.Updates.IntervalMinutes = 37) &&
+    Store.Load(false).Updates.IntervalMinutes == 37 && live.Updates.IntervalMinutes == 37 &&
+    Store.Load(false).Notifications.Volume == 80, "window edit commits only changed field");
+Check(Changes.MarkPipelineWarmed(live, repo, "test-version", Path.GetTempPath()) &&
+    Store.Load(false).Precompile.PipelineWarm[repo] == live.Precompile.PipelineWarm[repo] &&
+    Store.Load(false).Notifications.Volume == 80 && live.Notifications.Volume == 77,
+    "pipeline record does not persist drafts");
+Check(!Changes.MarkPipelineWarmed(new LauncherSettings(), repo, "old", Path.GetTempPath()), "reject stale warmup record");
+live.MarkPrecompileUnsupported(repo, "v1");
+live.MarkShaderCompiled(repo, "v2");
+live.Stats.LastPrecompileAt = "2026-01-02T00:00:00Z";
+Check(Changes.PersistPrecompile(live, repo, false) && Store.Load(false).IsPrecompileUnsupported(repo, "v1")
+    && !Store.Load(false).IsShaderCompiled(repo, "v2"), "support marker excludes pending completion");
+live.Precompile.Unsupported.Remove(repo);
+Check(Changes.PersistPrecompile(live, repo, false) && Changes.PersistPrecompile(live, repo, true)
+    && Store.Load(false).IsShaderCompiled(repo, "v2") && !Store.Load(false).IsPrecompileUnsupported(repo, "v1")
+    && Store.Load(false).Notifications.Volume == 80 && !Changes.PersistPrecompile(new LauncherSettings(), repo, false),
+    "persist only target precompile records and reject stale settings");
+int originalProfile = live.Saves.Profile;
+live.Saves.Profile = 2;
+live.Saves.Dir = "pending";
+Check(Changes.PersistSaveSelection(live, false) && Store.Load(false).Saves.Profile == 2 &&
+    Store.Load(false).Saves.Dir != "pending" && Store.Load(false).Notifications.Volume == 80,
+    "profile selection excludes draft directory and notifications");
+Check(!Changes.PersistSaveSelection(new LauncherSettings(), true) &&
+    Store.Load(false).Saves.Profile == 2, "stale save view rejected");
+live.Saves.Dir = Store.Load(false).Saves.Dir;
+live.Saves.Profile = originalProfile;
+Check(Changes.PersistSaveSelection(live, false), "original profile restored");
+Check(Changes.SetUpdateMode("manual") && Changes.SetUpdateSource(false, " cc ") &&
+    live.Updates.PreferredSource == "VI-CC" && Store.Load(false).Updates.PreferredSource == "VI-CC" &&
+    Changes.SkipLauncherVersion("1.0.0") && Store.Load(false).Updates.Mode == "manual" &&
+    !Store.Load(false).Updates.AutoProbeSource && Store.Load(false).Updates.SkippedTag == "1.0.0" &&
+    live.Updates.SkippedTag == "1.0.0" && Store.Load(false).Notifications.Volume == 80 &&
+    live.Notifications.Volume == 77, "update preferences preserve pending notification changes");
+Check(Changes.SkipModVersion("rollback-test", "2") &&
+    Store.Load(false).Updates.IsModVersionSkipped("rollback-test", "2") &&
+    live.Updates.IsModVersionSkipped("rollback-test", "2") &&
+    Store.Load(false).Notifications.Volume == 80 && live.Notifications.Volume == 77,
+    "rollback skip preserves pending notification edits");
+Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Notifications.Volume == 77 &&
     Store.Load(false).Notifications.Volume == 80, "commit does not flush an unrelated pending UI edit");
 
 Check(Changes.SetSlotNote(live, "slot", null, "note") && Changes.SetReservedSlots(live, "scope", 0, 5)
@@ -145,12 +193,12 @@ Check(Changes.SetSlotNote(live, "slot", "note", "") && Changes.SetReservedSlots(
     "clearing a note or the last reservation removes its key and preserves pending edits");
 
 RepositoryDownloader.Fetch = new();
-var slow = LauncherUpdates.CheckAsync(default);
+var slow = LauncherUpdates.CheckAsync(registration, default);
 var blocked = RepositoryDownloader.Fetch;
 await Task.Delay(15);
 RepositoryDownloader.Fetch = new();
 RepositoryDownloader.Fetch.SetResult(catalog);
-var fast = await LauncherUpdates.CheckAsync(default);
+var fast = await LauncherUpdates.CheckAsync(registration, default);
 blocked.SetResult(catalog);
 Check((await slow).CheckedAt == fast.CheckedAt && Store.Load(false).Updates.LastCheckAt == fast.CheckedAt,
     "late response cannot replace newer result");
@@ -158,7 +206,7 @@ var timestampOnly = DateTime.UtcNow.AddMinutes(1).ToString("o");
 live.Updates.LastCheckAt = timestampOnly;
 live.Updates.LastResult = null;
 Check(Store.Save(live), "seed timestamp-only legacy settings");
-await LauncherUpdates.CheckAsync(default);
+await LauncherUpdates.CheckAsync(registration, default);
 Check(Store.Load(false).Updates.LastCheckAt == timestampOnly && live.Updates.LastResult is null,
     "late response preserves newer timestamp even without a cached result");
 live.Updates.LastCheckAt = fast.CheckedAt;
@@ -166,7 +214,7 @@ live.Updates.LastResult = fast;
 Check(Store.Save(live), "restore cached result");
 
 using var cancel = new CancellationTokenSource();
-var apply = LauncherUpdates.ApplyAsync(new(), repo, "v2", cancel.Token);
+var apply = LauncherUpdates.ApplyAsync(registration, new(), repo, "v2", cancel.Token);
 live = Store.Reload();
 live.Notifications.Volume = 90;
 live.MarkShaderCompiled(repo, "v1");
@@ -184,33 +232,49 @@ Check(live.FindInstalled(repo)?.Version == "v2" && !live.IsShaderCompiled(repo, 
 
 Check(Store.TryRecordLaunch() && Store.Load(false).Stats.Launches == 1 && live.Stats.LastLaunchAt.Length != 0 &&
     live.Notifications.Volume == 90, "record launch against the latest settings");
-Check(Changes.SetOverride(repo, true), "enable independent params");
+var projection = live.WithIsolatedParameters(repo);
+projection.EffectiveParamsFor(repo).Fps = 777;
+Check(live.EffectiveParamsFor(repo).Fps != 777, "launch projection isolates shared parameters");
+Check(windowSettings.Profiles.SetOverride(repo, true), "enable independent params");
+projection = live.WithIsolatedParameters(repo);
+projection.EffectiveParamsFor(repo).Fps = 778;
+Check(live.EffectiveParamsFor(repo).Fps != 778, "launch projection isolates repository parameters");
 var target = LaunchParameterTarget.Selected(live);
 live.Ui.SelectedRepo = "other";
-Check(Changes.EditParameters(target, p => { p.Fps = 95; return true; })
+Check(windowSettings.Profiles.EditParameters(target, p => { p.Fps = 95; return true; })
     && Store.Load(false).LaunchProfileFor(repo)["fps"] == "95" && live.Params.Fps != 95,
     "queued edit targets original profile");
-Check(Changes.SetOverride(repo, false) && !Changes.EditParameters(target, p => { p.Fps = 88; return true; })
+Check(windowSettings.Profiles.SetOverride(repo, false) && !windowSettings.Profiles.EditParameters(target, p => { p.Fps = 88; return true; })
     && live.Params.Fps != 88, "removed override cannot redirect to global");
-Check(Changes.SaveLaunchProfile(repo, new Dictionary<string, string> { ["fps"] = "100" }) &&
+Check(windowSettings.Profiles.SaveLaunchProfile(repo, new Dictionary<string, string> { ["fps"] = "100" }) &&
     live.LaunchProfileFor(repo)["extra.keep"] == "1", "profile preserves extra state");
 var stale = Store.Load(false);
-Check(Changes.SetProfileValue(repo, "quality", "high") && !Store.Save(stale),
+Check(windowSettings.Profiles.SetProfileValue(repo, "quality", "high") && !Store.Save(stale),
     "detached stale write rejected");
 LauncherPaths.Denied = true;
 string before = File.ReadAllText(LauncherPaths.SettingsFile);
+int oldInterval = live.Updates.IntervalMinutes;
+Check(!windowSettings.Edit(value => value.Updates.IntervalMinutes = 50) &&
+    live.Updates.IntervalMinutes == oldInterval, "window edit does not publish after denial");
+var oldMode = live.Updates.Mode;
+var oldSkip = live.Updates.SkippedTag;
+var oldSource = live.Updates.PreferredSource;
+Check(!Changes.SetUpdateMode("silent") && !Changes.SetUpdateSource(true, "IP") &&
+    !Changes.SkipLauncherVersion("rejected") && live.Updates.Mode == oldMode &&
+    live.Updates.SkippedTag == oldSkip && live.Updates.PreferredSource == oldSource,
+    "denied update preference writes keep prior values");
 Check(!Store.TryRecordLaunch() && live.Stats.Launches == 1, "failed statistics write leaves live count unchanged");
 Store.RecordLaunchedDirectory(repo, LauncherPaths.DataDir);
 Check(string.IsNullOrEmpty(live.Stats.LastLaunchedDirectory(repo)), "failed launch directory write leaves live record unchanged");
-Check(!Changes.SetProfileValue(repo, "quality", "bad") && live.GetPortProfileValue(repo, "quality") == "high",
+Check(!windowSettings.Profiles.SetProfileValue(repo, "quality", "bad") && live.GetPortProfileValue(repo, "quality") == "high",
     "failed profile edit not published");
 Check(!Store.TrySetScoutConsent(true, false, 42) && live.Telemetry.ConsentState != "accepted",
     "failed opt-in stays off");
 LauncherRepositoryInstall.Install = new();
 LauncherRepositoryInstall.Install.SetResult(new(new() { Repo = repo, Version = "v3" }));
-var failed = await LauncherUpdates.ApplyAsync(new(), repo, "v3", default);
+var failed = await LauncherUpdates.ApplyAsync(registration, new(), repo, "v3", default);
 Check(failed.Error is { Length: > 0 } && live.FindInstalled(repo)?.Version == "v2", "failed registration not published");
-try { await LauncherUpdates.CheckAsync(default); throw new Exception("unchecked save"); }
+try { await LauncherUpdates.CheckAsync(registration, default); throw new Exception("unchecked save"); }
 catch (IOException) { }
 Check(File.ReadAllText(LauncherPaths.SettingsFile) == before && live.Updates.LastCheckAt == fast.CheckedAt,
     "denied updates preserve live and disk state");
@@ -230,12 +294,12 @@ Check(Store.Reload().Telemetry.ConsentState == "declined" &&
 Check(Store.TrySetScoutConsent(false, false, 42) && Store.Reload().Telemetry.StarScoutChoicePending,
     "withdrawal can be retried");
 Check(!File.Exists(LauncherPaths.SettingsFile + ".scout-withdrawal"), "retry retires withdrawal marker");
-Check(Changes.EditProfile(repo, draft => draft.SetPortProfileValue(repo, "sample", null), markPrompted: true)
+Check(windowSettings.Profiles.EditProfile(repo, draft => draft.SetPortProfileValue(repo, "sample", null), markPrompted: true)
     && Store.Load(false).Ui.PortProfilePromptedRepos.Contains(repo) && Store.Current.GetPortProfileValue(repo, "sample") == null,
     "profile values and first-launch acknowledgement committed together");
 string saved = File.ReadAllText(LauncherPaths.SettingsFile);
 File.WriteAllText(LauncherPaths.SettingsFile, saved + " ");
-Check(!Changes.SetProfileValue(repo, "quality", "bad") && File.ReadAllText(LauncherPaths.SettingsFile) == saved + " ",
+Check(!windowSettings.Profiles.SetProfileValue(repo, "quality", "bad") && File.ReadAllText(LauncherPaths.SettingsFile) == saved + " ",
     "external change detected");
 var overviewLive = Store.Current;
 var pendingSelection = overviewLive.Ui.SelectedRepo;
@@ -253,10 +317,10 @@ var originalPort = Store.Current.FindInstalled(repo)!;
 Store.Current.MarkShaderCompiled(repo, "v2");
 Store.Current.MarkPrecompileUnsupported(repo, "v1");
 Check(Store.Save(Store.Current), "seed shader marks before local verification");
-Check(await LauncherRepositoryRegistration.VerifyCurrentAsync(catalog, originalPort, repo, "v2", default) is null
+Check(await registration.VerifyCurrentAsync(catalog, originalPort, repo, "v2", default) is null
     && !LauncherRepositoryInstall.HoldingLease, "unverified local build cannot register");
 LauncherRepositoryInstall.Verified = new() { Repo = repo, Version = "v2", Source = "adopt" };
-var imported = await LauncherRepositoryRegistration.VerifyCurrentAsync(catalog, originalPort, repo, "v2", default);
+var imported = await registration.VerifyCurrentAsync(catalog, originalPort, repo, "v2", default);
 Check(imported is { IsAdopted: true } && Store.Load(false).FindInstalled(repo)?.IsAdopted == true &&
     !LauncherRepositoryInstall.HoldingLease, "source-only switch commits under lease");
 bool MarksPreserved(LauncherSettings settings) =>
@@ -267,7 +331,7 @@ LauncherRepositoryInstall.Verified = new() { Repo = repo, Version = "v2" };
 LauncherPaths.Denied = true;
 try
 {
-    await LauncherRepositoryRegistration.VerifyCurrentAsync(catalog, imported!, repo, "v2", default);
+    await registration.VerifyCurrentAsync(catalog, imported!, repo, "v2", default);
     throw new Exception("failed registration continued");
 }
 catch (IOException) { }
@@ -285,15 +349,15 @@ const string manualRepo = "test/manual";
 using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualRepo, default))
 {
     var manualBuild = new InstalledBuild { Repo = manualRepo, Version = "v3" };
-    LauncherRepositoryRegistration.Commit(manualBuild, select: true, selectionCancellation: cancel.Token);
+    registration.Commit(manualBuild, select: true, selectionCancellation: cancel.Token);
     bool RegisteredOnly(LauncherSettings settings) => settings.FindInstalled(manualRepo)?.Version == "v3"
         && settings.Ui.SelectedRepo == repo && settings.Ui.SelectedVersion == "v2";
     Check(RegisteredOnly(Store.Current) && RegisteredOnly(Store.Load(false)),
         "late cancellation registers published files without changing selection");
-    LauncherRepositoryRegistration.Commit(manualBuild with { Version = "v4" }, select: false);
+    registration.Commit(manualBuild with { Version = "v4" }, select: false);
     Check(Store.Current.FindInstalled(manualRepo)?.Version == "v4" && Store.Load(false).Ui.SelectedRepo == repo,
         "superseded job updates registration only");
-    LauncherRepositoryRegistration.Commit(manualBuild with { Version = "v4" }, select: true);
+    registration.Commit(manualBuild with { Version = "v4" }, select: true);
     Check(Store.Current.Ui.SelectedRepo == manualRepo && Store.Load(false).Ui.SelectedVersion == "v4",
         "current manual install still selects its build");
 }

@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     private async Task ShowRequiredUpdateAsync(LauncherNotice notice)
     {
         if (Root.XamlRoot is not { } root || !RequiredUpdateBlocking || _availableUpdate is not { } initial
-            || _updateDialogOpen || _updateAction is not null) return;
+            || _updateDialogOpen || _updateOperation.Busy) return;
 
         var theme = LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         // A queued or withdrawn advisory must not discard an unsaved layout. The modal owns input.
@@ -53,8 +53,8 @@ public sealed partial class MainWindow
 
         async Task InstallAsync()
         {
-            if (!Active() || installing is not null || _updateAction is not null) return;
-            using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            if (!Active() || installing is not null || _updateOperation.Busy) return;
+            using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
             installing = action;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.SecondaryButtonText = _text.Get("updateDialogCancel");
@@ -70,13 +70,13 @@ public sealed partial class MainWindow
                 if (retry && !LauncherOnlineStatus.ManualOffline)
                     await CheckForUpdatesAsync(interactive: false, verifyRequiredUpdate: true, cancellation: action.Token);
                 if (!Active() || action.IsCancellationRequested || _availableUpdate is not { } release) return;
-                if (_updateAction is not null || GameOrLaunchActive || LauncherRuntime.PortOperation.IsBusy)
+                if (_updateOperation.Busy || GameOrLaunchActive || _portOperation.IsBusy)
                 {
                     status.Text = _text.Get("shaderCleanupBusy");
                     return;
                 }
 
-                _updateAction = action;
+                if (!_updateOperation.TryBegin(action)) return;
                 versions.Text = Versions(release.Version);
                 int last = -1;
                 bool launched = await DownloadAndStartUpdateAsync(release, action.Token, (received, total) =>
@@ -104,7 +104,7 @@ public sealed partial class MainWindow
                     if (Active()) status.Text = _text.Get("updateFailed");
                     return;
                 }
-                _updateAction = null;
+                _updateOperation.End(action);
                 dialog.Hide();
                 CloseForUpdate();
             }
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
             }
             finally
             {
-                if (ReferenceEquals(_updateAction, action)) _updateAction = null;
+                _updateOperation.End(action);
                 installing = null;
                 if (!Active())
                     Withdraw();
@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
-            _ = StartupStepAsync("required-update-install", InstallAsync());
+            _ = _modules.RunAsync("required-update-install", () => InstallAsync());
         };
         dialog.SecondaryButtonClick += (_, args) =>
         {
@@ -172,7 +172,7 @@ public sealed partial class MainWindow
             CancelBackgroundDownload();
             InvalidatePreparedUpdate();
             var result = await LauncherDialog.TryShowSerializedAsync(dialog, "required-update",
-                () => Active() && CanPresentNotice() && _updateAction is null);
+                () => Active() && CanPresentNotice() && !_updateOperation.Busy);
             if (result == ContentDialogResult.Secondary && Active()) RequestExit(warnedAboutTasks: false);
         }
         finally

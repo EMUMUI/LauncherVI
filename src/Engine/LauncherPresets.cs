@@ -16,7 +16,9 @@ internal sealed record PresetPreview(PresetData Source, IReadOnlyList<PresetChan
 
 internal sealed record LocalPreset(string Id, string Name, PresetData Data, bool IsBackup, DateTimeOffset CreatedAt);
 
-internal static partial class LauncherPresets
+internal sealed partial class LauncherPresets(Func<LauncherSettings> readSettings,
+    Func<RepositoryCatalog?> readCatalog, LauncherPortOperation operations,
+    Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> commitSettings)
 {
     private sealed record Field(string Key, PortProfilePage Page, PortProfileOption? Option, PortKeybindAction? Action,
         int BindingLimit = 4)
@@ -150,13 +152,13 @@ internal static partial class LauncherPresets
         && data.Settings.All(pair => pair.Key.Length is > 0 and <= 96 && pair.Value is { Length: <= 96 }
             && !pair.Key.Any(char.IsControl) && !pair.Value.Any(char.IsControl));
 
-    private static bool SameFamily(PresetData source, PresetData target)
+    private bool SameFamily(PresetData source, PresetData target)
     {
         if (!Same(source.RepositoryId, target.RepositoryId)) return false;
         if (source.EndpointId == target.EndpointId) return true;
         // A repository can explicitly assign different profiles to two builds. Never infer
         // a relationship merely from similar option names or the same upstream port family.
-        var record = LauncherRuntime.RepositoryCatalog?.Find(source.RepositoryId);
+        var record = readCatalog()?.Find(source.RepositoryId);
         var version = record?.Versions.FirstOrDefault(v => Same(v.Name, source.GameVersion));
         if (version is not null)
             return LauncherPortProfiles.ResolveForRepo(source.RepositoryId, version, record)?.Id == source.EndpointId;
@@ -178,7 +180,7 @@ internal static partial class LauncherPresets
         supported == 0 ? "incompatible" : supported < source.Settings.Count ? "partial"
         : source.EndpointId == target.EndpointId && Same(source.GameVersion, target.GameVersion) ? "exact" : "compatible";
 
-    internal static string Compatibility(PresetData source, PresetData target)
+    internal string Compatibility(PresetData source, PresetData target)
     {
         if (!Valid(source) || !SameFamily(source, target)
             || LauncherPortProfiles.FindById(source.EndpointId) is not { } from
@@ -187,9 +189,9 @@ internal static partial class LauncherPresets
             && CanUse(from, to, entry.Key, entry.Value)));
     }
 
-    internal static PresetData? Capture() => ReadState()?.Data;
+    internal PresetData? Capture() => ReadState()?.Data;
 
-    internal static PresetPreview Preview(PresetData source, string locale)
+    internal PresetPreview Preview(PresetData source, string locale)
     {
         if (!Valid(source)) throw new InvalidDataException();
         State state = ReadState() ?? throw new InvalidOperationException();

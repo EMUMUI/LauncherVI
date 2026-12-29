@@ -145,7 +145,7 @@ public sealed partial class WorkshopPane
             UpdateControls();
             try
             {
-                using var operation = LauncherRuntime.PortOperation.TryEnter();
+                using var operation = _deployment.TryEnter();
                 if (operation is null)
                 {
                     Notify(T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"), InfoBarSeverity.Warning);

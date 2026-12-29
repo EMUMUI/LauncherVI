@@ -112,9 +112,9 @@ public sealed partial class MainWindow
 
     private async Task RevealPaletteGameDirectoryAsync()
     {
-        string path = LauncherRuntime.Settings.GameDir;
+        string path = _settingsSession.Current.GameDir;
         bool present = await Task.Run(() => System.IO.Directory.Exists(path));
-        if (_closed || !string.Equals(path, LauncherRuntime.Settings.GameDir, StringComparison.Ordinal)) return;
+        if (_closed || !string.Equals(path, _settingsSession.Current.GameDir, StringComparison.Ordinal)) return;
         if (present) LauncherPaths.RevealInExplorer(path);
         else await NavigatePaletteAsync(ShellPage.Settings, PreferencesPane.SelectGameDirectoryCategory);
     }

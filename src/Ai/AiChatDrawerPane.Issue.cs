@@ -188,10 +188,10 @@ public sealed partial class AiChatDrawerPane
                         !ConversationScopeChanged(settings) && _conversationMode == settings.Mode)
                     {
                         var dispatcher = DispatcherQueue;
-                        string evidence = withEvidence ? await AiIssueEvidence.CollectAsync(settings, timeout.Token, incident) : "";
+                        string evidence = withEvidence ? await AiIssueEvidence.CollectAsync(_tools, settings, timeout.Token, incident) : "";
                         if (!Current() || withEvidence && (!includeEvidence.IsChecked.GetValueOrDefault() ||
                             !AiIssueEvidence.Allowed(settings))) throw new OperationCanceledException();
-                        reports = await AiIssueDraftRequest.GenerateAsync(settings, userText, cleaned, version, _activityLanguage,
+                        reports = await AiIssueDraftRequest.GenerateAsync(_orchestrator.Renew, settings, userText, cleaned, version, _activityLanguage,
                             quota => dispatcher.TryEnqueue(() =>
                             {
                                 if (!Current()) return;
@@ -262,7 +262,7 @@ public sealed partial class AiChatDrawerPane
                     if (file is null || !Current() || !AiIssueEvidence.Allowed(exportSettings)) return;
                     var token = cancellation.Token;
                     string report = await Task.Run(() =>
-                        AiIssueEvidence.CollectAsync(exportSettings, token, localExport: true), token);
+                        AiIssueEvidence.CollectAsync(_tools, exportSettings, token, localExport: true), token);
                     if (!Current() || !AiIssueEvidence.Allowed(exportSettings)) return;
                     await Windows.Storage.FileIO.WriteTextAsync(file, report);
                     status.Text = T("aiSummarySaved", "已保存到本地。分享前请再检查内容。");

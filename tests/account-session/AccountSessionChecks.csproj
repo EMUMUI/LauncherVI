@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="../../src/Account/AccountRenewal.cs" />
+    <Compile Include="RenewalChecks.cs" />
     <Compile Include="AccountSessionTestShims.cs" />
     <Compile Include="SignInCallbackChecks.cs" />
     <Compile Include="..\..\src\Shared\LauncherSignInCallback.cs" Link="LauncherSignInCallback.cs" />

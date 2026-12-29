@@ -13,7 +13,7 @@ internal static class McpEnvironmentDiagnostics
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { MaxDepth = 32 };
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    internal static JsonObject Inspect(string name, JsonObject args, CancellationToken cancellation)
+    internal static JsonObject Inspect(string name, JsonObject args, CancellationToken cancellation, RepositoryCatalog? catalog = null)
     {
         cancellation.ThrowIfCancellationRequested();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -66,7 +66,7 @@ internal static class McpEnvironmentDiagnostics
                  "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"],
                 CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var installed) && installed > ended)
                 return Result("not_checked", "reinstalled_after_run");
-            var contract = LauncherRuntime.RepositoryCatalog?.Find(target.Repo)?.Versions.FirstOrDefault(v => Same(v.Name, version));
+            var contract = catalog?.Find(target.Repo)?.Versions.FirstOrDefault(v => Same(v.Name, version));
             // A fresh stdio host and an offline GUI may have no in-memory catalog.
             // Never fetch a catalog, update the installation ledger or guess a path here.
             bool fromSnapshot = contract is null;

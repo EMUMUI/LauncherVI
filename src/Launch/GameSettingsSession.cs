@@ -105,7 +105,11 @@ internal static class GameSettingsSession
     private static void Notify()
     {
         // A closing settings pane must not interrupt process tracking or exit cleanup.
-        try { Changed?.Invoke(); }
-        catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+        if (Changed is not { } handlers) return;
+        foreach (Action handler in handlers.GetInvocationList())
+        {
+            try { handler(); }
+            catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+        }
     }
 }

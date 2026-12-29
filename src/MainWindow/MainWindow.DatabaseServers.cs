@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         _serverPoll = null;
         _serversLoading = false;
         if (!show) return;
-        _serverPoll = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _serverPoll = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
         _ = PollServersAsync(_serverPoll, force);
     }
 

@@ -20,6 +20,14 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class PluginsPane : UserControl
 {
+    private Engine.LauncherJobManager _jobManager = null!;
+    private Engine.LauncherPortOperation _deployment = null!;
+    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment)
+    {
+        _jobManager = jobManager;
+        _deployment = deployment;
+    }
+
     internal LauncherDialogTheme DialogTheme { get; set; }
     internal event Action? BrowsePluginsRequested;
     internal Button BrowsePluginsControl => BrowsePluginsButton;
@@ -68,6 +76,7 @@ public sealed partial class PluginsPane : UserControl
         _textSource = text;
         _text = text.Get;
         HeadingText.Text = _text("pluginsHeading");
+        UpdatePluginMode();
         InstallLabel.Text = _text("pluginsInstall");
         OpenFolderLabel.Text = _text("pluginsOpenFolder");
         AutomationProperties.SetName(InstallButton, InstallLabel.Text);
@@ -133,7 +142,47 @@ public sealed partial class PluginsPane : UserControl
     internal void AttachHost(LauncherPluginHost host)
     {
         _host = host;
+        UpdatePluginMode();
         Refresh();
+    }
+
+    private void UpdatePluginMode()
+    {
+        if (_host is not { } host) return;
+        ModeDescription.Text = _text(host.StrictForced ? "pluginsModeForced" :
+            host.StrictMode ? "pluginsModeStrict" : "pluginsModeLegacy");
+        if (!host.StrictForced && host.CompatibilityRequested == host.StrictMode)
+            ModeDescription.Text += " " + _text(host.CompatibilityRequested ? "pluginsNextLegacy" : "pluginsNextStrict");
+        ChangeMode.Content = _text(host.CompatibilityRequested ? "pluginsUseStrict" : "pluginsUseLegacy");
+        ChangeMode.IsEnabled = !host.StrictForced;
+    }
+
+    private async void ChangeMode_Click(object sender, RoutedEventArgs args)
+    {
+        if (_host is not { } host || host.StrictForced || XamlRoot is not { } root) return;
+        ChangeMode.IsEnabled = false;
+        try
+        {
+            bool allow = !host.CompatibilityRequested;
+            if (allow)
+            {
+                var dialog = LauncherDialog.Create(root, DialogTheme, _text("pluginsUseLegacy"),
+                    LauncherDialog.Text(_text("pluginsModeRisk"), DialogTheme),
+                    primaryButtonText: _text("pluginsConfirmLegacy"), closeButtonText: _text("cancel"),
+                    defaultButton: ContentDialogButton.Close);
+                if (await LauncherDialog.ShowSerializedAsync(dialog, "plugins") != ContentDialogResult.Primary ||
+                    host != _host || root != XamlRoot) return;
+            }
+            if (!host.TrySetCompatibility(allow)) ShowModeFailure();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { ShowModeFailure(); }
+        finally { UpdatePluginMode(); }
+
+        void ShowModeFailure()
+        {
+            StatusText.Text = _text("pluginsModeFailure");
+            StatusText.Visibility = Visibility.Visible;
+        }
     }
 
     private string? _lastRenderedSignature;
@@ -329,7 +378,7 @@ public sealed partial class PluginsPane : UserControl
                     !await ConfirmRemoveAsync(_host, displayName, XamlRoot, DialogTheme, _text,
                         () => SoundRequested?.Invoke(this, "back")))
                     return;
-                using var operation = LauncherRuntime.PortOperation.TryEnter();
+                using var operation = _deployment.TryEnter();
                 if (operation is null || !_host.Plugins.Contains(plugin))
                 {
                     StatusText.Text = _text(operation is null ? "repoAdoptBusy" : "workshopModUpdateChanged");
@@ -529,7 +578,7 @@ public sealed partial class PluginsPane : UserControl
     {
         if (_restartingLauncher || XamlRoot is not { } root)
             return;
-        if (LauncherRuntime.PortOperation.IsBusy || GameSettingsSession.IsRunning || LauncherRuntime.Jobs.Active().Count > 0)
+        if (_deployment.IsBusy || GameSettingsSession.IsRunning || _jobManager.Active().Count > 0)
         {
             StatusText.Text = _text("shaderCleanupBusy");
             return;
@@ -560,7 +609,7 @@ public sealed partial class PluginsPane : UserControl
                 SoundRequested?.Invoke(this, "back");
                 return;
             }
-            if (LauncherRuntime.PortOperation.IsBusy || GameSettingsSession.IsRunning || LauncherRuntime.Jobs.Active().Count > 0)
+            if (_deployment.IsBusy || GameSettingsSession.IsRunning || _jobManager.Active().Count > 0)
             {
                 StatusText.Text = _text("shaderCleanupBusy");
                 return;

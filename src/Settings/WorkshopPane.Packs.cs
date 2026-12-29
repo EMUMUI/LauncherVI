@@ -324,7 +324,7 @@ public sealed partial class WorkshopPane
     {
         string name = item.LocalizedTitle(_language);
         using var transfer = StartTransfer();
-        using var task = LauncherRuntime.UpdateCoordinator.Track("mod", name, build.Repo, build.Repo,
+        using var task = _updateTracker.Track("mod", name, build.Repo, build.Repo,
             isUpdate: previous is not null);
         using var gate = LauncherDownloadGate.Bind(task.Id);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, task.Token);

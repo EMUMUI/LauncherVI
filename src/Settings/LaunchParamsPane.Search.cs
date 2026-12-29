@@ -49,7 +49,7 @@ public sealed partial class LaunchParamsPane
         if (profile is null) return;
 
         string locale = CurrentLocale;
-        string repo = LauncherRuntime.Settings.Ui.SelectedRepo;
+        string repo = _access.Current.Ui.SelectedRepo;
         foreach (var page in profile.Pages)
         {
             string title = page.Title(locale);

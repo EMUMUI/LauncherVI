@@ -100,7 +100,7 @@ internal static class WorkshopSavesClient
     private static string PublicIdentifier(string? name) =>
         name is { Length: <= 96 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_') ? name : "";
 
-    internal static async Task SubmitAsync(WorkshopSaveShare? slot, string title, string description, string category,
+    internal static async Task SubmitAsync(SaveAccess access, WorkshopSaveShare? slot, string title, string description, string category,
         string[] tags, string? id = null, CancellationToken ct = default)
     {
         if (id is not null)
@@ -111,10 +111,10 @@ internal static class WorkshopSavesClient
         }
         ArgumentNullException.ThrowIfNull(slot);
         using var request = Request(HttpMethod.Post, "", true);
-        var settings = LauncherRuntime.Settings;
+        var settings = access.ReadSettings();
         string repo = settings.Ui.SelectedRepo;
         byte[] package = await Task.Run(() => slot.Confirm(settings, ct), ct).ConfigureAwait(false);
-        if (!ReferenceEquals(settings, LauncherRuntime.Settings) || repo != settings.Ui.SelectedRepo)
+        if (!ReferenceEquals(settings, access.ReadSettings()) || repo != settings.Ui.SelectedRepo)
             throw new WorkshopSaveChangedException();
         if (request.Headers.Authorization?.Parameter != LauncherAccountClient.CurrentAccessToken)
             throw new HttpRequestException("Account changed.", null, HttpStatusCode.Unauthorized);
@@ -133,7 +133,7 @@ internal static class WorkshopSavesClient
     internal static Task ReportAsync(string id, string reason, CancellationToken ct = default) =>
         PostAsync(ItemPath(id, "report"), new { reason }, ct);
 
-    internal static async Task<WorkshopSaveImport> PrepareAsync(WorkshopSave item, LauncherSettings settings,
+    internal static async Task<WorkshopSaveImport> PrepareAsync(SaveAccess access, WorkshopSave item, LauncherSettings settings,
         CancellationToken ct = default)
     {
         if (item.Size is <= 0 or > LauncherSaves.WorkshopPackageLimit || item.Sha256 is not { Length: 64 })
@@ -142,7 +142,7 @@ internal static class WorkshopSavesClient
         using var request = Request(HttpMethod.Get, ItemPath(item.Id, "download"), false);
         byte[] bytes = await SendAsync(request, LauncherSaves.WorkshopPackageLimit, ct).ConfigureAwait(false);
         if (item.Size != bytes.Length) throw new InvalidDataException("Invalid save size.");
-        return await Task.Run(() => LauncherSaves.StageWorkshopSaveAsync(bytes, item.Sha256, settings, ct, scope), ct)
+        return await Task.Run(() => LauncherSaves.StageWorkshopSaveAsync(access, bytes, item.Sha256, settings, ct, scope), ct)
             .ConfigureAwait(false);
     }
 }

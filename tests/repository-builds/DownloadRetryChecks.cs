@@ -46,7 +46,8 @@ internal static class DownloadRetryChecks
             using var client = new HttpClient(new FixtureHttpHandler((_, _) =>
                 Task.FromResult(new HttpResponseMessage(httpStatus) { RequestMessage = finalRequest })));
             var trace = new RepositoryDownloadTrace(wanted);
-            var result = await LauncherRepositoryInstall.InstallAsync(catalog,
+            var result = await LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, catalog,
                 new LauncherSettings(), new RepositoryDownloader(client),
                 repo, wanted, null, null, CancellationToken.None, trace);
             check(result.Failure == RepositoryInstallFailure.Network &&

@@ -115,7 +115,7 @@ public sealed partial class WorkshopPane
         WorkshopSaveShare? source = null;
         if (item is null)
         {
-            var settings = LauncherRuntime.Settings;
+            var settings = _access.Current;
             var scope = WorkshopSaveScope.Capture(settings);
             if (root is not null && !StringComparer.OrdinalIgnoreCase.Equals(
                 LauncherSaves.CanonicalPath(root), LauncherSaves.CanonicalPath(scope.Root)))
@@ -136,9 +136,9 @@ public sealed partial class WorkshopPane
                 if (await ShowSaveDialogAsync(choose) != ContentDialogResult.Primary || pick.SelectedIndex < 0) return;
                 selected = slots[pick.SelectedIndex];
             }
-            source = await Task.Run(() => new WorkshopSaveShare(scope, selected, settings, _lifetime), _lifetime);
+            source = await Task.Run(() => new WorkshopSaveShare(new Engine.SaveAccess(_deployment, _access.Read), scope, selected, settings, _lifetime), _lifetime);
             if (_kindFilter != "save" || !IsLoaded || account != _saveAccount ||
-                !ReferenceEquals(settings, LauncherRuntime.Settings) || !scope.Matches(settings)) return;
+                !ReferenceEquals(settings, _access.Current) || !scope.Matches(settings)) return;
             body.Children.Add(LauncherDialog.Text(SlotLabel(selected), DialogTheme));
         }
         else if (item.Reason.Length > 0)
@@ -170,7 +170,7 @@ public sealed partial class WorkshopPane
         if (await ShowSaveDialogAsync(dialog) != ContentDialogResult.Primary) return;
         if (!CanManageSaves || account != _saveAccount) { _saveNotice = S("Login"); return; }
         StatusText.Text = S("Uploading");
-        await WorkshopSavesClient.SubmitAsync(source, title.Text.Trim(), description.Text.Trim(),
+        await WorkshopSavesClient.SubmitAsync(new SaveAccess(_deployment, _access.Read), source, title.Text.Trim(), description.Text.Trim(),
             SaveCategories[category.SelectedIndex], SaveTags.Where(t => tags[t].IsChecked == true).ToArray(), item?.Id, _lifetime);
         if (account != _saveAccount || _kindFilter != "save") return;
         SetSaveScope(true);
@@ -203,10 +203,10 @@ public sealed partial class WorkshopPane
 
     private async Task ImportSaveAsync(WorkshopSave item)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         StatusText.Text = S("Downloading");
-        using var import = await WorkshopSavesClient.PrepareAsync(item, settings, _lifetime);
+        using var import = await WorkshopSavesClient.PrepareAsync(new SaveAccess(_deployment, _access.Read), item, settings, _lifetime);
         if (_kindFilter != "save" || !IsLoaded || Visibility != Visibility.Visible || CanShowSummary?.Invoke() == false) return;
         int reserved = settings.Saves.ReservedManualSlots.GetValueOrDefault(import.ReservationKey);
         var choices = import.Targets(reserved);
@@ -238,7 +238,7 @@ public sealed partial class WorkshopPane
                 T("savesSlotBackupReplace", ""))) != ContentDialogResult.Primary) return;
             confirmedReplace = true;
         }
-        if (repo != settings.Ui.SelectedRepo || !ReferenceEquals(settings, LauncherRuntime.Settings))
+        if (repo != settings.Ui.SelectedRepo || !ReferenceEquals(settings, _access.Current))
         {
             _saveNotice = T("savesFolderChanged", "");
             return;

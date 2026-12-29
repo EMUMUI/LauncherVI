@@ -3,13 +3,28 @@ using System.IO;
 namespace LauncherVI.Engine;
 
 /// <summary>Commit the active port and its dependent flags without replacing unrelated settings.</summary>
-internal static class LauncherRepositoryRegistration
+internal sealed class LauncherRepositoryRegistration(
+    Func<string, CancellationToken, Task<IDisposable>> acquireWriteLock,
+    Func<LauncherSettings> readSettings,
+    Func<(string Repo, string Version)[]> installedVersions,
+    Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> tryCommit,
+    Func<string, LauncherAdapter?> adapterFor,
+    Func<LauncherSettings, string, InstalledBuild, LauncherAdapter?, InstalledPort> register)
 {
-    internal static async Task<InstalledPort?> VerifyCurrentAsync(RepositoryCatalog? catalog,
+    internal (string Repo, string Version)[] InstalledVersions() => installedVersions();
+    internal bool CommitUpdateCheck(Func<LauncherSettings, bool> edit, Action<LauncherSettings, LauncherSettings> publish) =>
+        tryCommit(edit, publish);
+
+    internal LauncherSettings ReadSettings() => readSettings();
+
+    internal Task<IDisposable> AcquireWriteLock(string repo, CancellationToken token) =>
+        acquireWriteLock(repo, token);
+
+    internal async Task<InstalledPort?> VerifyCurrentAsync(RepositoryCatalog? catalog,
         InstalledPort current, string repo, string version, CancellationToken cancellation)
     {
-        using var write = await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(repo, cancellation);
-        var verified = await LauncherRepositoryInstall.FindVerifiedLocalAsync(catalog, LauncherRuntime.Settings,
+        using var write = await acquireWriteLock(repo, cancellation);
+        var verified = await LauncherRepositoryInstall.FindVerifiedLocalAsync(catalog, readSettings(),
             repo, version, cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         if (verified is null) return null;
@@ -20,10 +35,10 @@ internal static class LauncherRepositoryRegistration
             ? current : Commit(verified, resetShaders: false);
     }
 
-    internal static bool TryMarkCache(InstalledPort port, LauncherSettings settings, bool unsupported)
+    internal bool TryMarkCache(InstalledPort port, LauncherSettings settings, bool unsupported)
     {
         string repo = port.Repo;
-        return LauncherSettingsStore.TryCommit(draft =>
+        return tryCommit(draft =>
         {
             if (draft.FindInstalled(repo) is not { } current || current.Version != port.Version ||
                 current.PortDir != port.PortDir || draft.EffectiveShaderDir != settings.EffectiveShaderDir ||
@@ -40,20 +55,20 @@ internal static class LauncherRepositoryRegistration
 
     // Callers hold the repository write lease. Adopted executables were verified
     // in place by FindVerifiedLocalAsync and need never move into the deployment root.
-    internal static InstalledPort Commit(InstalledBuild build, bool select = false, bool resetExtras = false,
+    internal InstalledPort Commit(InstalledBuild build, bool select = false, bool resetExtras = false,
         bool resetShaders = true, CancellationToken selectionCancellation = default)
     {
         if (string.IsNullOrWhiteSpace(build.Repo) || string.IsNullOrWhiteSpace(build.Version) ||
             !Path.IsPathFullyQualified(build.Directory))
             throw new IOException("仓库、版本或安装目录无效，无法完成登记");
-        var adapter = LauncherRuntime.AdapterFor(build.Repo);
+        var adapter = adapterFor(build.Repo);
         InstalledPort? port = null;
-        if (!LauncherSettingsStore.TryCommit(draft =>
+        if (!tryCommit(draft =>
         {
             if (!LauncherRepositoryInstall.Same(build.Source, "adopt") &&
                 !LauncherRepositoryInstall.Same(draft.RepoDirFor(build.Repo, build.Version, build.BuildId),
                     build.Directory)) return false;
-            port = LauncherRuntime.RegisterInstalledPort(draft, build.Repo, build, adapter);
+            port = register(draft, build.Repo, build, adapter);
             if (resetShaders) draft.ForgetShaderCompiled(build.Repo);
             if (resetExtras)
             {

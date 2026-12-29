@@ -180,7 +180,7 @@ public sealed partial class WorkshopPane
                 await Notice(T("workshopModUpdateChanged", "安装状态已改变，请重新检查更新。"));
                 return;
             }
-            using var updateLease = LauncherRuntime.PortOperation.TryEnterUpdate();
+            using var updateLease = _deployment.TryEnterUpdate();
             if (updateLease is null)
             {
                 await Notice(T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"));
@@ -189,7 +189,7 @@ public sealed partial class WorkshopPane
             // Run mod updates without blocking or being blocked by repository updates.
             // Shared concurrency slots and per-repo write locks prevent conflicts.
             using var cacheBatch = DownloadPackageCache.BeginBatch();
-            var coordinator = LauncherRuntime.UpdateCoordinator;
+            var coordinator = _updateTracker;
             string summary;
             bool complete;
             var withoutRollback = new HashSet<WorkshopModUpdate>();

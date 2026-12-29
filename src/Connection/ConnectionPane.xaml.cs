@@ -32,6 +32,14 @@ public sealed partial class ConnectionPane : UserControl
 
     internal event EventHandler? OpenUpdateSourcesRequested;
 
+    private WindowSettings? _windowSettings;
+
+    internal void AttachServices(WindowSettings settings)
+    {
+        _windowSettings = settings;
+        RefreshUpdateSourceSummary();
+    }
+
     public ConnectionPane()
     {
         InitializeComponent();
@@ -737,7 +745,8 @@ public sealed partial class ConnectionPane : UserControl
         OpenUpdateSourcesButton.Content = buttonLabel;
         AutomationProperties.SetName(OpenUpdateSourcesButton, buttonLabel);
 
-        var updates = Engine.LauncherRuntime.Settings.Updates;
+        if (_windowSettings is null) return;
+        var updates = _windowSettings.Current.Updates;
         if (updates.AutoProbeSource)
         {
             UpdateSourceSummary.Text = UiTextOr("connectionUpdateSourceAutoSummary",

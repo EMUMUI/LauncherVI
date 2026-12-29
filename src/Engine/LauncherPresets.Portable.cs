@@ -1,6 +1,6 @@
 namespace LauncherVI.Engine;
 
-internal static partial class LauncherPresets
+internal sealed partial class LauncherPresets
 {
     // Also validate the source catalogue before rendering or forwarding a file from another device.
     // Inputs cannot supply a path, an executable, an arbitrary environment name or command-line arguments.
@@ -9,7 +9,7 @@ internal static partial class LauncherPresets
         data.Settings.All(pair => Schema(profile).TryGetValue(pair.Key, out var field) &&
             field.Target != "cli" && field.Accepts(pair.Value));
 
-    internal static PresetData? CapturePortablePreset()
+    internal PresetData? CapturePortablePreset()
     {
         if (Capture() is not { } data || LauncherPortProfiles.FindById(data.EndpointId) is not { } profile)
             return null;

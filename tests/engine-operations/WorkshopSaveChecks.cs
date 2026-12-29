@@ -35,7 +35,7 @@ internal static class WorkshopSaveChecks
         Make(source, "private-user", 15, 1);
         string current = Make(source, "private-user", 15, 3);
         var slot = LauncherSaves.ListSlotsReadOnly(source).Single();
-        byte[] bytes = LauncherSaves.PackWorkshopSave(slot, default);
+        byte[] bytes = LauncherSaves.PackWorkshopSave(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), slot, default);
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
         using (var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
         {
@@ -43,7 +43,7 @@ internal static class WorkshopSaveChecks
                 zip.Entries.All(e => e.Length == e.CompressedLength) &&
                 !Encoding.UTF8.GetString(bytes).Contains("private-user"), "flat workshop ZIP contains no profile or unrelated files");
         }
-        check(LauncherSaves.PackWorkshopSave(slot, default).SequenceEqual(bytes), "repeat exports are byte-identical");
+        check(LauncherSaves.PackWorkshopSave(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), slot, default).SequenceEqual(bytes), "repeat exports are byte-identical");
         var owner = new LauncherSettings();
         owner.Saves.Dir = source;
         owner.Ui.SelectedRepo = "first-port";
@@ -54,7 +54,7 @@ internal static class WorkshopSaveChecks
         var shareable = scope.ShareableSlots();
         check(shareable.Select(s => s.SlotNumber).SequenceEqual([14, 15]),
             "only real manual and automatic slots with save manifests are offered for sharing");
-        var share = new WorkshopSaveShare(scope, shareable[0], owner, default);
+        var share = new WorkshopSaveShare(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), scope, shareable[0], owner, default);
         byte[] manualPackage = share.Confirm(owner, default);
         using (var zip = new ZipArchive(new MemoryStream(manualPackage), ZipArchiveMode.Read))
         using (var input = new StreamReader(zip.GetEntry("0")!.Open()))
@@ -72,15 +72,15 @@ internal static class WorkshopSaveChecks
         catch (WorkshopSaveChangedException) { check(true, "reject a changed share even if title, time and size match"); }
         Make(source, "second-user", 14, 1);
         check(scope.ShareableSlots().Single().IsAutosave, "ambiguous slot numbers excluded from sharing");
-        try { _ = new WorkshopSaveShare(WorkshopSaveScope.Capture(settings), slot, settings, default);
+        try { _ = new WorkshopSaveShare(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), WorkshopSaveScope.Capture(settings), slot, settings, default);
             throw new Exception("accepted a slot outside the selected root"); }
         catch (WorkshopSaveChangedException) { check(true, "reject sharing from another save location"); }
         File.WriteAllText(Path.Combine(current, "notes.txt"), "do not share");
-        try { LauncherSaves.PackWorkshopSave(slot, default); throw new Exception("unrelated file accepted"); }
+        try { LauncherSaves.PackWorkshopSave(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), slot, default); throw new Exception("unrelated file accepted"); }
         catch (InvalidDataException) { check(true, "reject extra files instead of uploading them"); }
 
         Task<WorkshopSaveImport> Stage(byte[] input, string expected) =>
-            LauncherSaves.StageWorkshopSaveAsync(input, expected, settings, default);
+            LauncherSaves.StageWorkshopSaveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), input, expected, settings, default);
         try { using var result = await Stage(bytes, hash); throw new Exception("no profile accepted"); }
         catch (WorkshopSaveProfileException) { check(true, "never guess a missing recipient profile"); }
         string local = Make(target, "recipient", 0, 2);
@@ -153,7 +153,7 @@ internal static class WorkshopSaveChecks
         string original = LauncherSaves.SaveFolderSlotFingerprint(starter, default);
         foreach (int number in new[] { 2, 3 })
         {
-            using var preview = await LauncherSaves.StagePrologueAsync(settings, default);
+            using var preview = await LauncherSaves.StagePrologueAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, default);
             check(preview.IsPrologue, "load the embedded starter without files or saved preferences");
             check((await preview.ImportAsync(0)).FailureOperation == "SaveConflict" &&
                 !(await preview.ImportAsync(15)).Ok, "starter cannot replace manual or automatic progress");

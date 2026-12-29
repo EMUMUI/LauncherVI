@@ -219,16 +219,36 @@ public partial class App : Application
         // 启动观察期检查：跳过自更新首次 --launchervi-health-v1 探测本身，
         // 仅在后续正常启动发现前几次未达稳定观察期便退出/崩溃超限时立即触发自动回退。
         Updates.PendingUpdateRecord? attempt = null;
-        if (!MainWindow.IsUpdateHealthProbeActive() && TryHandlePendingBootCrashLimit(out attempt))
+        if (!UpdateHealth.IsUpdateHealthProbeActive() && TryHandlePendingBootCrashLimit(out attempt))
         {
             Exit();
             return;
         }
 
         LauncherProtocol.EnsureCurrentUserRegistration();
-        if (!MainWindow.IsUpdateHealthProbeActive())
+        if (!UpdateHealth.IsUpdateHealthProbeActive())
             App.RecoverWorkshop();
-        var window = new MainWindow();
+        var window = new MainWindow(
+            new(() => Engine.LauncherRuntime.Settings, Engine.LauncherRuntime.Save, Engine.LauncherSettingsStore.Reload,
+                Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
+                () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
+            ManagedSettings.Create(), new LaunchRecovery(WorkshopRunInventory.Read),
+            new(Engine.LauncherSettingsChanges.MarkPipelineWarmed, Engine.LauncherSettingsChanges.PersistPrecompile,
+                Engine.LauncherSettingsStore.TryRecordLaunch,
+                Engine.LauncherSettingsStore.RecordLaunchedDirectory, Engine.LauncherSettingsChanges.SaveCustomRepository,
+                Engine.LauncherSettingsChanges.EditExtras),
+            new(Engine.LauncherSettingsChanges.SetUpdateMode, Engine.LauncherSettingsChanges.SetUpdateSource,
+                Engine.LauncherSettingsChanges.SkipLauncherVersion),
+            new(Engine.LauncherSettingsStore.RetryScoutWithdrawal, Engine.LauncherSettingsStore.CommitScoutChoice,
+                Engine.LauncherSettingsChanges.EditScoutSync),
+            new(Engine.LauncherRuntime.GameExePath, Engine.LauncherRuntime.SelectGameDirectory),
+            new(Engine.LauncherRuntime.Repositories,
+                () => Engine.LauncherRuntime.Catalog, Engine.LauncherRuntime.AdapterFor, Engine.LauncherRuntime.RegisterInstalledPort,
+                port => Engine.LauncherSettingsStore.SaveInstallation(port),
+                new(Engine.LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, () => Engine.LauncherRuntime.Settings,
+                    Engine.LauncherSettingsStore.InstalledVersionsForUpdate, Engine.LauncherSettingsStore.TryCommit,
+                    Engine.LauncherRuntime.AdapterFor, Engine.LauncherRuntime.RegisterInstalledPort)),
+            Engine.LauncherRuntime.PortOperation, Engine.LauncherRuntime.UpdateCoordinator, Engine.LauncherRuntime.Jobs);
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

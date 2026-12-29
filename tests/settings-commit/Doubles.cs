@@ -94,6 +94,11 @@ internal static class LauncherVersionOrder
 internal sealed class LauncherJob { internal void Log(string message, string level = "") { } }
 internal sealed class RepositoryDownloadTrace;
 internal sealed class ModMigrationSummary;
+internal static class RepositoryMigration
+{
+    internal static ModMigrationSummary MigrateDefaultMods(InstalledBuild build, string? lastUsed,
+        IReadOnlySet<string>? excluded, IReadOnlySet<string>? chosen) => new();
+}
 internal enum RepositoryInstallFailure { None, MirrorQuota }
 internal sealed record Installation(InstalledBuild Build, bool Ok = true, string Message = "",
     RepositoryInstallFailure Failure = RepositoryInstallFailure.None, ModMigrationSummary? Migration = null);
@@ -125,10 +130,12 @@ internal static class LauncherRepositoryInstall
     internal static (RepositoryBuild?, string) PickBuild(RepositoryVersion version) => (version.Builds.FirstOrDefault(), "");
     internal static bool HoldingLease;
     internal static int Registrations;
-    internal static async Task<Installation> InstallAsync(RepositoryCatalog catalog, LauncherSettings settings,
+    internal static async Task<Installation> InstallAsync(Func<LauncherSettings> readSettings,
+        Func<string, CancellationToken, Task<IDisposable>> acquireRepoLock, RepositoryCatalog catalog, LauncherSettings settings,
         RepositoryDownloader downloader, string repo, string versionName, string? accessToken,
         IProgress<(long, long)>? progress, CancellationToken cancellation, RepositoryDownloadTrace? trace,
-        bool deferMods, Func<Task<IDisposable>>? acquireWriteLock, Action<InstalledBuild> commitSettings)
+        bool deferMods, Func<Task<IDisposable>>? acquireWriteLock, Action<InstalledBuild> commitSettings,
+        Func<InstalledBuild, string?, IReadOnlySet<string>?, IReadOnlySet<string>?, ModMigrationSummary> migrate)
     {
         var result = await Install.Task;
         HoldingLease = true;

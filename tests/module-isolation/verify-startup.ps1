@@ -1,0 +1,46 @@
+# Build Debug win-x64 with -p:LauncherModuleFaultTests=true before running.
+param([switch]$AccountsOnly, [string]$Bin = "$PSScriptRoot/../../bin/Debug/net8.0-windows10.0.22621.0/win-x64")
+$ErrorActionPreference = 'Stop'
+$exe = (Resolve-Path "$Bin/LauncherVI.exe").Path
+$root = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
+$source = (Get-Content "$PSScriptRoot/../../src/MainWindow/MainWindow.*.cs" -Raw) -join "`n"
+$starts = [regex]::Matches($source, '_modules\.Start\("([^"]+)"')
+if (!$starts.Count) { throw 'No startup hooks found' }
+Write-Output $root.FullName
+$failed = @()
+$modules = @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences')
+if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[1].Value } }
+foreach ($module in $modules) {
+    $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $info.UseShellExecute = $false
+    $info.WindowStyle = 'Hidden'
+    $info.WorkingDirectory = Split-Path $exe
+    $info.EnvironmentVariables['LAUNCHER_VI_DATA'] = $data.FullName
+    $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
+    $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        Start-Sleep -Seconds 5
+        $proc.Refresh()
+        $alive = !$proc.HasExited -and $proc.MainWindowHandle -ne 0 -and $proc.Responding
+        $closed = $alive -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
+        $errors = @(Select-String -Path "$($data.FullName)/logs/launcher.log" -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
+        $delivered = $true
+        if ($module.StartsWith("account.") -and $errors.Count -eq 1) {
+            $receipt = Select-String -Path "$($data.FullName)/logs/launcher.log" -SimpleMatch "account.ai received" | Select-Object -First 1
+            $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
+        }
+        if ($delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
+            $errors[0].Line.Contains("[modules] $module failed")) {
+            Write-Output "PASS $module"
+        } else {
+            $failed += $module
+            Write-Warning "FAIL $module"
+        }
+    } finally {
+        if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+        $proc.Dispose()
+    }
+}
+if ($failed.Count) { throw "Failed modules $failed" }

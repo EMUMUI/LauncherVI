@@ -153,8 +153,8 @@ public sealed partial class RepositoryManagePane
         if (ReferenceEquals(FocusedElement(), runButton) && cancelButton.Visibility == Visibility.Visible && cancelButton.IsEnabled)
             cancelButton.Focus(FocusState.Keyboard);
 
-        var settings = LauncherRuntime.Settings;
-        var catalog = LauncherRuntime.RepositoryCatalog ?? _catalog;
+        var settings = _access.Current;
+        var catalog = _repos.Current ?? _catalog;
 
         try
         {
@@ -614,7 +614,7 @@ public sealed partial class RepositoryManagePane
                 GameDirectorySettingsRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case HealthCheckActionKind.OpenGameDirFolder:
-                string gameDir = LauncherRuntime.Settings.GameDir;
+                string gameDir = _access.Current.GameDir;
                 if (!string.IsNullOrWhiteSpace(gameDir) && Directory.Exists(gameDir))
                     LauncherPaths.RevealInExplorer(gameDir);
                 else

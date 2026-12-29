@@ -11,7 +11,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private LauncherTitleUpdates _titleUpdates = null!;
+    private LauncherTitleUpdates? _titleUpdates;
     private int _pendingPorts, _pendingMods, _pendingPlugins;
     private readonly HashSet<TitleUpdateKind> _activeTitleDialogs = [];
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _activityTimer;
@@ -46,12 +46,12 @@ public sealed partial class MainWindow
         };
         _titleUpdates.ClearCompletedRequested += () =>
         {
-            LauncherRuntime.UpdateCoordinator.ClearCompleted();
+            _updateCoordinator.ClearCompleted();
             RefreshUpdateActivity();
         };
         _titleUpdates.CancelTaskRequested += taskId =>
         {
-            LauncherRuntime.UpdateCoordinator.Cancel(taskId);
+            _updateCoordinator.Cancel(taskId);
             RefreshUpdateActivity();
         };
         _activityTimer = DispatcherQueue.CreateTimer();
@@ -64,15 +64,15 @@ public sealed partial class MainWindow
             RefreshUpdateActivity();
         };
         _hostWindowState.MinimizedChanged += TaskSurfaceChanged;
-        LauncherRuntime.UpdateCoordinator.Changed += OnUpdateCoordinatorChanged;
+        _updateCoordinator.Changed += OnUpdateCoordinatorChanged;
         LauncherDownloadGate.ActivityChanged += OnUpdateCoordinatorChanged;
-        Closed += (_, _) =>
+        _modules.OnClose("TitleUpdates", () =>
         {
             _hostWindowState.MinimizedChanged -= TaskSurfaceChanged;
-            LauncherRuntime.UpdateCoordinator.Changed -= OnUpdateCoordinatorChanged;
+            _updateCoordinator.Changed -= OnUpdateCoordinatorChanged;
             LauncherDownloadGate.ActivityChanged -= OnUpdateCoordinatorChanged;
             _activityTimer.Stop();
-        };
+        });
         TitleBarContent.SizeChanged += (_, _) => UpdateTitleHitRegions();
         TitleBrand.SizeChanged += (_, _) => UpdateTitleHitRegions();
         TitleBarRight.SizeChanged += (_, _) => UpdateTitleHitRegions();
@@ -131,8 +131,9 @@ public sealed partial class MainWindow
 
     private void RefreshUpdateActivity()
     {
+        if (_titleUpdates is null) return;
         if (_closed || _activitySuspended) return;
-        var tasks = LauncherRuntime.UpdateCoordinator.GetSnapshots();
+        var tasks = _updateCoordinator.GetSnapshots();
         var pausable = tasks.Where(t => t.IsActive && LauncherDownloadGate.CanPause(t.Id))
             .ToDictionary(t => t.Id, t => LauncherDownloadGate.IsPaused(t.Id), StringComparer.Ordinal);
         RefreshInstallProgress(tasks);
@@ -149,6 +150,7 @@ public sealed partial class MainWindow
 
     private void ShowTaskCenterAt(FrameworkElement anchor)
     {
+        if (_titleUpdates is null) return;
         if (TitleUpdateInteractionBlocked || _updateDialogOpen || _exitRequested || anchor.XamlRoot is null) return;
         RefreshTitleUpdates();
         RefreshUpdateActivity();
@@ -164,9 +166,9 @@ public sealed partial class MainWindow
         if (TitleUpdateInteractionBlocked || _exitRequested || !task.IsError || !task.IsUpdate) return;
         // Retrying a stale row must never silently install a different version.
         if (task.Kind == "repo" && task.RepoKey.Length > 0 &&
-            LauncherRuntime.Settings.Updates.LastResult?.Updates.FirstOrDefault(item =>
+            _settingsSession.Current.Updates.LastResult?.Updates.FirstOrDefault(item =>
                 LauncherRepositoryInstall.Same(item.Repo, task.RepoKey)) is { } target &&
-            target.LatestVersion == task.Subtitle && !LauncherRuntime.UpdateCoordinator.IsRepoUpdating(target.Repo))
+            target.LatestVersion == task.Subtitle && !_updateCoordinator.IsRepoUpdating(target.Repo))
         {
             PortUpdateApplyOne(target.Repo);
             return;
@@ -237,7 +239,7 @@ public sealed partial class MainWindow
 
     private string? PendingLauncherVersion =>
         _availableUpdate is { } release && !_updateBlockedByRollback
-        && !string.Equals(LauncherRuntime.Settings.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase)
         && ((_lastUpdateSnapshot.CanInstall && !_lastUpdateSnapshot.IsWorking)
             || (_lastUpdateSnapshot.Activity == Updates.UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload)
             || _lastUpdateSnapshot.Activity == Updates.UpdateUiActivity.ReadyToInstall)
@@ -245,6 +247,7 @@ public sealed partial class MainWindow
 
     private void RefreshTitleUpdates()
     {
+        if (_titleUpdates is null) return;
         if (_closed || _activitySuspended) return;
         bool downloading = _lastUpdateSnapshot.Activity == Updates.UpdateUiActivity.Downloading
             && _lastUpdateSnapshot.BackgroundDownload;
@@ -257,15 +260,14 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (startup) await Task.Delay(TimeSpan.FromSeconds(10), _lifetime.Token);
-            if (_closed || LauncherOnlineStatus.ManualOffline || (startup && !LauncherRuntime.Settings.Updates.AutoCheck))
+            if (_closed || LauncherOnlineStatus.ManualOffline || (startup && !_settingsSession.Current.Updates.AutoCheck))
                 return;
             if (GameOrLaunchActive)
             {
                 _gameBackground.Defer(ContentCheck.Workshop);
                 return;
             }
-            await PreferencesPane.CheckModUpdatesAsync(_lifetime.Token);
+            await PreferencesPane.CheckModUpdatesAsync(_modules.Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
@@ -285,7 +287,7 @@ public sealed partial class MainWindow
             PlayThemeSound("selected");
             switch (kind)
             {
-                case TitleUpdateKind.Launcher when PendingLauncherVersion is { } version && _updateAction is null:
+                case TitleUpdateKind.Launcher when PendingLauncherVersion is { } version && !_updateOperation.Busy:
                     if (_lastUpdateSnapshot.Activity == Updates.UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload)
                     {
                         if (!PreferencesPane.IsOpen)
@@ -293,13 +295,13 @@ public sealed partial class MainWindow
                         PreferencesPane.SelectUpdatesCategory();
                         break;
                     }
-                    using (var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
+                    using (var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token))
                     {
-                        _updateAction = action;
+                        if (!_updateOperation.TryBegin(action)) return;
                         try { await ShowUpdateDialogAsync(version, action, _availableUpdateNotes, _availableUpdateNotesFailed); }
                         finally
                         {
-                            if (ReferenceEquals(_updateAction, action)) _updateAction = null;
+                            _updateOperation.End(action);
                             if (!_closed) PublishUpdateState(_lastUpdateSnapshot);
                         }
                     }

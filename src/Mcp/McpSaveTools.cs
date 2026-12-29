@@ -142,7 +142,7 @@ internal static class McpSaveTools
         };
     }
 
-    internal static Task<McpToolResult> ImportAsync(JsonObject args, McpFileSession session, CancellationToken ct)
+    internal static Task<McpToolResult> ImportAsync(JsonObject args, McpFileSession session, SaveAccess saves, CancellationToken ct)
     {
         if (args.Any(p => p.Key is not ("sourceRoot" or "slotIds" or "conflictMode" or "targetSlot" or "targetSlots")) ||
             Text(args["sourceRoot"]) is not { Length: > 0 } source ||
@@ -266,7 +266,7 @@ internal static class McpSaveTools
             if (Guard(current, ct) is { } blocked) return blocked;
             // The engine rechecks both content hashes and conflict presence under the
             // port-operation lock, before backup/staging. Never upgrade skip to replace.
-            var result = await LauncherSaves.ImportSaveFoldersAsync(current, to.Value, selected, ct).ConfigureAwait(false);
+            var result = await LauncherSaves.ImportSaveFoldersAsync(saves, current, to.Value, selected, ct).ConfigureAwait(false);
             if (!result.Ok) return result.FailureOperation switch
             {
                 "SaveChanged" or "SaveConflict" => Changed(),
@@ -287,7 +287,8 @@ internal static class McpSaveTools
         });
     }
 
-    internal static Task<McpToolResult> ChangeDirectoryAsync(JsonObject args, McpFileSession session, CancellationToken ct)
+    internal static Task<McpToolResult> ChangeDirectoryAsync(JsonObject args, McpFileSession session,
+        Func<LauncherSettings, bool> save, CancellationToken ct)
     {
         if (args.Count != 1 || args["directories"] is not JsonObject { Count: 1 } dirs ||
             Text(dirs["savesDir"]) is not { } raw)
@@ -310,7 +311,7 @@ internal static class McpSaveTools
             if (!SameTarget(settings, current, approvedRoot) || next.Length > 0 && !ValidTarget(next, current)) return Changed();
             if (Guard(current, ct) is { } blocked) return blocked;
             current.Saves.Dir = next;
-            if (!McpToolHelpers.SaveSettingsWithBackup(current))
+            if (!save(current))
                 return McpToolResult.Fail("save_failed", "Could not save and verify settings.json.");
             return McpToolResult.Ok(new JsonObject
             {

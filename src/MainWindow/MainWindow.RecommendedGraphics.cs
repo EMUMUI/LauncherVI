@@ -56,7 +56,7 @@ public sealed partial class MainWindow
             status.Visibility = Visibility.Collapsed;
             try
             {
-                if (LauncherRuntime.PortOperation.IsBusy || ShaderCacheInUse() || GameSettingsSession.IsRunning)
+                if (_portOperation.IsBusy || ShaderCacheInUse() || GameSettingsSession.IsRunning)
                 {
                     Report("GraphicsBusy");
                     return;
@@ -85,8 +85,8 @@ public sealed partial class MainWindow
                     Report("GraphicsBusy");
                     return;
                 }
-                using var lease = trial ? null : LauncherRuntime.PortOperation.TryEnter();
-                if ((!trial && lease is null) || (trial && LauncherRuntime.PortOperation.IsBusy))
+                using var lease = trial ? null : _portOperation.TryEnter();
+                if ((!trial && lease is null) || (trial && _portOperation.IsBusy))
                 {
                     Report("GraphicsBusy");
                     return;
@@ -105,8 +105,8 @@ public sealed partial class MainWindow
                     return;
                 }
                 var plan = new GraphicsTierPlan(0, current.Changes, current.Lines, current.Changes.Count, 0, false);
-                var (saved, error) = LauncherGraphicsTier.ApplyPortProfilePlan(current.Profile, current.Repo, plan,
-                    LauncherRuntime.Settings, current.Directory);
+                var (saved, error) = LauncherGraphicsTier.ApplyPortProfilePlan(_settingsSession.Profiles, _settingsSession.Read, current.Profile, current.Repo, plan,
+                    _settingsSession.Current, current.Directory);
                 if (error is not null || saved != current.Changes.Count) { Report("GraphicsFailed"); return; }
                 UpdateLaunchHint();
                 Report("GraphicsSaved");
@@ -124,10 +124,10 @@ public sealed partial class MainWindow
 
     private InstalledPort? SelectedGraphicsPort(string repo)
     {
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _settingsSession.Current.Ui;
         if (repo == CustomRepositoryId || SelectedRepository is not { Length: > 0 } current ||
             !SameId(current, repo) || !SameId(ui.SelectedRepo, current) ||
-            LauncherRuntime.InstalledFor(current) is not { Version.Length: > 0, PortDir.Length: > 0 } installed ||
+            _settingsSession.Current.FindInstalled(current) is not { Version.Length: > 0, PortDir.Length: > 0 } installed ||
             !SameId(installed.Repo, current) || !SameId(installed.Version, RepositoryPickerPanel.SelectedVersion) ||
             (ui.SelectedVersion.Length > 0 && !SameId(installed.Version, ui.SelectedVersion))) return null;
         return installed;
@@ -147,7 +147,7 @@ public sealed partial class MainWindow
         var mapped = PortGraphicsAdvice.Map(profile, advice.AvgFps, advice.TargetFps, advice.Resolution,
             advice.ConsoleProfile, advice.RayTracing, advice.Upscaler);
         if (mapped is null) return null;
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(port.Repo);
+        var stored = _settingsSession.Current.PortProfileValuesFor(port.Repo);
         // The ordinary editor tolerates unreadable files. A confirmation must not
         // mistake an access failure for defaults and preview an incorrect change.
         PortIniDocument? ini = null;

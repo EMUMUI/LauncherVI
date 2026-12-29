@@ -21,6 +21,16 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class ModsPane : UserControl
 {
+    private Engine.LauncherPortOperation _deployment = null!;
+    private WindowSettings _access = null!;
+    private Engine.LauncherUpdateCoordinator _updateTracker = null!;
+    internal void AttachServices(Engine.LauncherUpdateCoordinator updates, Engine.LauncherPortOperation deployment, WindowSettings access)
+    {
+        _deployment = deployment;
+        _updateTracker = updates;
+        _access = access;
+    }
+
     private readonly List<Button> _dynamicButtons = [];
     private readonly List<Button> _localModButtons = [];
     private readonly List<ToggleSwitch> _localModToggles = [];
@@ -237,7 +247,7 @@ public sealed partial class ModsPane : UserControl
         if (WorkshopModsHost.Children.Count == 0) _ = ShowPendingInventoryAsync(generation);
         try
         {
-            string? gameDir = LauncherRuntime.Settings.GameDir;
+            string? gameDir = _access.Current.GameDir;
             bool needPreview = _catalog.Count == 0 && _displayCatalog is null;
             var data = await Task.Run(() =>
             {
@@ -307,7 +317,7 @@ public sealed partial class ModsPane : UserControl
     private void RenderRememberedExtras()
     {
         ExtrasHost.Children.Clear();
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
 
         var remembered = settings.Ui.LaunchProfiles
             .Where(entry => entry.Value.TryGetValue(RepositoryExtras.RememberKey, out string? flag)
@@ -362,7 +372,7 @@ public sealed partial class ModsPane : UserControl
 
     private void RestoreExtraPrompt(string repo)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         if (repo.Length == 0)
             return;
 
@@ -372,7 +382,7 @@ public sealed partial class ModsPane : UserControl
                             && !string.Equals(entry.Key, RepositoryExtras.UnchosenKey, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         settings.SaveLaunchProfile(repo, kept);
-        LauncherRuntime.Save();
+        _access.Save();
         SoundRequested?.Invoke(this, "click");
         RenderResults();
     }
@@ -413,7 +423,7 @@ public sealed partial class ModsPane : UserControl
             _folders.Add(new ModFolderOption(T("modsFallbackFolder", "通用工坊 Mod 目录"), fallbackDir));
 
         _folders.Add(new ModFolderOption(T("modsAllBuilds", "全部仓库"), ""));
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _access.Current.Ui;
         _syncingCombo = true;
         try
         {
@@ -1454,7 +1464,7 @@ public sealed partial class ModsPane : UserControl
         var theme = DialogTheme;
         string fileName = Path.GetFileName(filePath);
 
-        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(
+        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(_updateTracker,
             XamlRoot,
             theme,
             string.Format(CultureInfo.CurrentCulture, T("modsImportTargetTitle", "导入本地 Mod · {0}"), fileName),

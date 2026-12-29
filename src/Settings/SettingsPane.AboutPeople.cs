@@ -98,7 +98,7 @@ public sealed partial class SettingsPane
         string channel = AboutChannelText(version);
         string arch = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
         string os = RuntimeInformation.OSDescription.Trim();
-        string repo = LauncherRuntime.Settings.Ui.SelectedRepo;
+        string repo = _access.Current.Ui.SelectedRepo;
         string info = string.IsNullOrWhiteSpace(repo)
             ? $"Launcher VI {version} ({channel}) | Windows {arch} | {os}"
             : $"Launcher VI {version} ({channel}) | Windows {arch} | {os} | Repo: {repo}";

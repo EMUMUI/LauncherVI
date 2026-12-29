@@ -81,19 +81,80 @@ internal static class Program
 
     private static async Task HandoffChecks()
     {
-        var ready = new Observer(_ => Task.FromResult(true));
-        Check("交接成功", await PluginLaunchHandoff.ReleaseAsync([ready]));
-        Check("任一插件失败就不报告交接成功", !await PluginLaunchHandoff.ReleaseAsync(
-            [ready, new Observer(_ => Task.FromResult(false))]));
-        Check("交接异常隔离", !await PluginLaunchHandoff.ReleaseAsync(
-            [new Observer(_ => throw new InvalidOperationException())]));
-        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handoff = new PluginLaunchHandoff();
+        var code = new PluginManifest { EntryAssembly = "example.dll" };
+        var consent = Directory.CreateTempSubdirectory("plugin-consent-");
         try
         {
-            Check("忽略取消的插件不会阻塞启动", !await PluginLaunchHandoff.ReleaseAsync(
-                [new Observer(_ => blocked.Task)], 50).WaitAsync(TimeSpan.FromSeconds(5)));
+            string dir = consent.FullName;
+            Check("初始未授权", !PluginStartupPolicy.HasConsent(dir));
+            Check("兼容授权跨重启", PluginStartupPolicy.TrySetConsent(dir, true) && PluginStartupPolicy.HasConsent(dir));
+            Check("可撤销兼容授权", PluginStartupPolicy.TrySetConsent(dir, false));
+            File.WriteAllText(Path.Combine(dir, "plugins-prefs.json"), "{\"compatibility\":true}");
+            Check("普通偏好不能恢复授权", !PluginStartupPolicy.HasConsent(dir));
+            File.WriteAllBytes(Path.Combine(dir, "plugins-dll-consent.v1"), [1, 0]);
+            Check("损坏的授权无效", !PluginStartupPolicy.HasConsent(dir));
+        }
+        finally { consent.Delete(true); }
+        Check("默认不允许 DLL", PluginStartupPolicy.Strict(false, false, false));
+        Check("明确选择兼容后允许 DLL", !PluginStartupPolicy.Strict(false, true, false));
+        Check("强制严格优先于兼容", PluginStartupPolicy.Strict(true, true, false));
+        Check("读取出错时回到严格模式", PluginStartupPolicy.Strict(false, true, true));
+        Check("纯声明模式阻止代码插件", !PluginStartupPolicy.AllowsEntry(code, true));
+        Check("正常模式保留代码插件", PluginStartupPolicy.AllowsEntry(code, false));
+        Check("纯声明模式保留无代码组件", PluginStartupPolicy.AllowsEntry(new PluginManifest(), true));
+        var ready = new Observer(_ => Task.FromResult(true));
+        Check("交接成功", await handoff.ReleaseAsync([ready]));
+        Check("任一插件失败就不报告交接成功", !await handoff.ReleaseAsync(
+            [ready, new Observer(_ => Task.FromResult(false))]));
+        Check("交接异常隔离", !await handoff.ReleaseAsync(
+            [new Observer(_ => throw new InvalidOperationException())]));
+        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stuckCalls = 0, healthyCalls = 0;
+        var stuck = new Observer(_ =>
+        {
+            Interlocked.Increment(ref stuckCalls);
+            entered.TrySetResult();
+            return blocked.Task;
+        });
+        var healthy = new Observer(_ => { Interlocked.Increment(ref healthyCalls); return Task.FromResult(true); });
+        try
+        {
+            var first = handoff.ReleaseAsync([stuck, healthy], 500);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check("忽略取消的插件不会阻塞启动", !await first.WaitAsync(TimeSpan.FromSeconds(5)));
+            Check("重试跳过未结束的插件，不阻止其他插件交接",
+                !await handoff.ReleaseAsync([healthy, stuck]) && healthyCalls == 2 && stuckCalls == 1);
         }
         finally { blocked.TrySetResult(true); }
+
+        var callback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unblock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hostile = new Observer(token =>
+        {
+            token.Register(() =>
+            {
+                callback.TrySetResult();
+                unblock.Task.GetAwaiter().GetResult();
+                throw new InvalidOperationException();
+            });
+            return unblock.Task;
+        });
+        try
+        {
+            var peerCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var peer = new Observer(token =>
+            {
+                token.Register(() => peerCanceled.TrySetResult(true));
+                return peerCanceled.Task;
+            });
+            var response = handoff.ReleaseAsync([peer, hostile], 500);
+            await callback.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check("阻塞取消回调不影响其他插件收到取消", await peerCanceled.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            Check("取消回调阻塞时交接仍按时结束", !await response.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally { unblock.TrySetResult(true); }
     }
 
     private static void GoodManifestLoads()

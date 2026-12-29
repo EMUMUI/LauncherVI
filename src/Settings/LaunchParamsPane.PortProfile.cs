@@ -79,8 +79,8 @@ public sealed partial class LaunchParamsPane
     {
         if (_activeProfile is not { } profile || XamlRoot is null) return;
         string repo = _activeRepo;
-        var result = await GameSettingControls.ManageAsync(XamlRoot, DialogTheme, repo, profile, CurrentLocale, _loc,
-            () => IsLoaded && _activeProfile == profile && repo == LauncherRuntime.Settings.Ui.SelectedRepo);
+        var result = await _gameControls.ManageAsync(XamlRoot, DialogTheme, repo, profile, CurrentLocale, _loc,
+            () => IsLoaded && _activeProfile == profile && repo == _access.Current.Ui.SelectedRepo);
         if (result is bool saved) PinsChanged(saved);
     }
 
@@ -179,7 +179,7 @@ public sealed partial class LaunchParamsPane
 
     private PortLaunchProfile? ResolveCurrentProfile(bool forSearch = false)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         if (string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id)
             return null;
@@ -188,7 +188,7 @@ public sealed partial class LaunchParamsPane
             return _activeProfile;
 
         var installed = settings.FindInstalled(repo);
-        var catalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
+        var catalog = _repos.Current ?? _optionCatalog;
         if (!forSearch) _optionCatalog = catalog;
         var record = catalog?.Find(repo);
         string versionName = settings.Ui.SelectedVersion;
@@ -296,8 +296,8 @@ public sealed partial class LaunchParamsPane
         ToolTipService.SetToolTip(ProfileRepoMetaText, details.Length > 0 ? details : null);
         AutomationProperties.SetHelpText(ProfileRepoMetaText, details);
 
-        var settings = LauncherRuntime.Settings;
-        var installed = LauncherRuntime.InstalledFor(repo);
+        var settings = _access.Current;
+        var installed = _access.Current.FindInstalled(repo);
         string version = settings.Ui.SelectedVersion.Length > 0
             ? settings.Ui.SelectedVersion
             : installed?.Version ?? string.Empty;
@@ -385,7 +385,7 @@ public sealed partial class LaunchParamsPane
         if (_activeProfile is null || _subPageTabs.Count == 0)
             return;
 
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         foreach (var tab in _subPageTabs)
             tab.Update(_activeProfilePageId, CountPageModified(_activeProfile, tab.Page, stored),
                 TextOr("portProfileModifiedBadge", "已修改"));
@@ -426,7 +426,7 @@ public sealed partial class LaunchParamsPane
             string.Equals(p.Id, _activeProfilePageId, StringComparison.OrdinalIgnoreCase))
             ?? _activeProfile?.Pages.FirstOrDefault();
         if (_activeProfile is not null && page is not null && ReferenceEquals(page, _renderedPage)
-            && _renderedVersion == LauncherRuntime.Settings.Ui.SelectedVersion
+            && _renderedVersion == _access.Current.Ui.SelectedVersion
             && _renderedInstallDir == CurrentProfileInstallDir())
         {
             SyncRenderedRows(_activeProfile);
@@ -454,7 +454,7 @@ public sealed partial class LaunchParamsPane
 
         _renderedLocale = CurrentLocale;
         _renderedRounded = _rounded;
-        _renderedVersion = LauncherRuntime.Settings.Ui.SelectedVersion;
+        _renderedVersion = _access.Current.Ui.SelectedVersion;
         _renderedInstallDir = CurrentProfileInstallDir();
         _profileLoading = true;
         try
@@ -493,7 +493,7 @@ public sealed partial class LaunchParamsPane
 
     private OptionBinding BuildOptionRow(PortLaunchProfile profile, PortProfileOption option, string locale, bool showIniKey)
     {
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         string currentValue = LauncherPortProfiles.ResolveEffectiveValue(profile, option, stored, _settingsIni, _controlsIni);
         bool modified = LauncherPortProfiles.IsModified(profile, option, stored, _settingsIni, _controlsIni);
 
@@ -542,12 +542,12 @@ public sealed partial class LaunchParamsPane
         if (GameSettingPins.CanPin(profile, option))
         {
             string repo = _activeRepo;
-            headerBlock = GameSettingControls.Attach(headerBlock, repo, profile, option, label, _loc,
+            headerBlock = _gameControls.Attach(headerBlock, repo, profile, option, label, _loc,
                 () => LauncherPortProfiles.ResolveEffectiveValue(profile, option,
-                    LauncherRuntime.Settings.PortProfileValuesFor(repo), _settingsIni, _controlsIni),
+                    _access.Current.PortProfileValuesFor(repo), _settingsIni, _controlsIni),
                 (Style)Resources["PaneSecondaryButtonStyle"], (Brush)Resources["PaneAccentBrush"],
                 (Brush)Resources["PaneMutedBrush"], _profileMotion,
-                () => profile == _activeProfile && repo == LauncherRuntime.Settings.Ui.SelectedRepo,
+                () => profile == _activeProfile && repo == _access.Current.Ui.SelectedRepo,
                 PinsChanged, out var pin, CurrentLocale, () => ProfilePins_Click(ProfilePins, new RoutedEventArgs()));
             AutomationProperties.SetAutomationId(pin.Button, "PortOptionPin_" + option.Key);
             _pinButtons[option.Key] = pin;
@@ -747,7 +747,7 @@ public sealed partial class LaunchParamsPane
             ComboBox? aspect = null;
             if (VodkaAspectEditor.Supports(profile, option))
             {
-                aspect = VodkaAspectEditor.Attach(combo, _activeRepo, locale);
+                aspect = VodkaAspectEditor.Attach(_access.Read, combo, _activeRepo, locale);
                 rowStack.Spacing = 12;
                 rowStack.Children.Add(FullField(new TextBlock
                 {
@@ -1167,12 +1167,12 @@ public sealed partial class LaunchParamsPane
     private void CommitOptionValue(PortLaunchProfile profile, OptionBinding binding, string newValue)
     {
         if (_activeProfile != profile || !_activeOptionBindings.Contains(binding) || _profileLoading
-            || _activeRepo != LauncherRuntime.Settings.Ui.SelectedRepo) return;
+            || _activeRepo != _access.Current.Ui.SelectedRepo) return;
         PortProfileOption option = binding.Option;
         string target = option.Target.ToLowerInvariant();
         if (GameSettingControls.ReadOnly(option) || (GameSettingsSession.IsRunning
             && VodkaConsolePreset.Supports(_activeRepo, profile, option))) return;
-        if (GameSettingControls.EditPin(_activeRepo, profile, option, newValue) is bool pinned)
+        if (_gameControls.EditPin(_activeRepo, profile, option, newValue) is bool pinned)
         {
             PinsChanged(pinned);
             return;
@@ -1183,9 +1183,9 @@ public sealed partial class LaunchParamsPane
         string? installDir = CurrentProfileInstallDir();
         if (VodkaConsolePreset.Supports(_activeRepo, profile, option))
         {
-            saveOk = VodkaConsoleEditor.TrySave(_activeRepo, profile, option, newValue, installDir,
+            saveOk = VodkaConsoleEditor.TrySave(_access, _activeRepo, profile, option, newValue, installDir,
                 ref _settingsIni, out saveError);
-            string console = LauncherRuntime.Settings.GetPortProfileValue(_activeRepo, option.Key) ?? option.DefaultValue;
+            string console = _access.Current.GetPortProfileValue(_activeRepo, option.Key) ?? option.DefaultValue;
             _profileLoading = true;
             try { binding.SyncControl(VodkaConsolePreset.DisplayValue(console, _settingsIni)); }
             finally { _profileLoading = false; }
@@ -1201,7 +1201,7 @@ public sealed partial class LaunchParamsPane
             {
                 _profileLoading = true;
                 try { binding.SyncControl(LauncherPortProfiles.ResolveEffectiveValue(profile, option,
-                    LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo), _settingsIni, _controlsIni)); }
+                    _access.Current.PortProfileValuesFor(_activeRepo), _settingsIni, _controlsIni)); }
                 finally { _profileLoading = false; }
             }
             string fileName = target == "ini" ? ResolveSettingsIniFileName(profile, installDir)
@@ -1212,12 +1212,12 @@ public sealed partial class LaunchParamsPane
         }
         else
         {
-            var settings = LauncherRuntime.Settings;
+            var settings = _access.Current;
             bool isDefault = LauncherPortProfiles.IsBooleanKind(option.Kind)
                 ? LauncherPortProfiles.IsTruthy(newValue) == LauncherPortProfiles.IsTruthy(option.DefaultValue)
                 : string.Equals(newValue, option.DefaultValue, StringComparison.OrdinalIgnoreCase)
                   || (option.Nullable && string.IsNullOrWhiteSpace(newValue));
-            saveOk = LauncherSettingsChanges.SetProfileValue(_activeRepo, option.Key, isDefault ? null : newValue);
+            saveOk = _access.Profiles.SetProfileValue(_activeRepo, option.Key, isDefault ? null : newValue);
             if (!saveOk)
             {
                 _profileLoading = true;
@@ -1232,7 +1232,7 @@ public sealed partial class LaunchParamsPane
 
             if (saveOk && target == "sidecar-ini")
             {
-                var installed = LauncherRuntime.InstalledFor(_activeRepo);
+                var installed = _access.Current.FindInstalled(_activeRepo);
                 if (installed is not null)
                 {
                     LauncherPortProfiles.SyncSidecars(profile, settings.PortProfileValuesFor(_activeRepo),
@@ -1272,10 +1272,10 @@ public sealed partial class LaunchParamsPane
     private async void ConfirmResetSearchablePageAsync(PortLaunchProfile profile)
     {
         if (_resetPageDialogOpen || _pendingProfileRows is not null) return;
-        if (GameSettingsSession.IsRunning || profile != _activeProfile || _activeRepo != LauncherRuntime.Settings.Ui.SelectedRepo) return;
+        if (GameSettingsSession.IsRunning || profile != _activeProfile || _activeRepo != _access.Current.Ui.SelectedRepo) return;
         if (XamlRoot is not { } root) return;
 
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         int modifiedCount = _activeOptionBindings.Count(binding =>
             LauncherPortProfiles.IsModified(profile, binding.Option, stored, _settingsIni, _controlsIni));
         if (modifiedCount == 0)
@@ -1326,7 +1326,7 @@ public sealed partial class LaunchParamsPane
                 return;
             }
             if (!IsLoaded || _pendingProfileRows is not null || GameSettingsSession.IsRunning
-                || profile != _activeProfile || repo != _activeRepo || repo != LauncherRuntime.Settings.Ui.SelectedRepo)
+                || profile != _activeProfile || repo != _activeRepo || repo != _access.Current.Ui.SelectedRepo)
                 return;
             ResetSearchablePageToDefaults(profile);
         }
@@ -1339,9 +1339,9 @@ public sealed partial class LaunchParamsPane
     private void ResetSearchablePageToDefaults(PortLaunchProfile profile)
     {
         if (_pendingProfileRows is not null) return;
-        if (GameSettingsSession.IsRunning || profile != _activeProfile || _activeRepo != LauncherRuntime.Settings.Ui.SelectedRepo) return;
+        if (GameSettingsSession.IsRunning || profile != _activeProfile || _activeRepo != _access.Current.Ui.SelectedRepo) return;
         SoundRequested?.Invoke(this, "selected");
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         bool touchedIni = false;
         bool touchedControls = false;
         var resets = new List<Action<LauncherSettings>>();
@@ -1395,7 +1395,7 @@ public sealed partial class LaunchParamsPane
             ok &= LauncherPortIniStore.SaveSettings(profile, _settingsIni, out saveError, installDir: installDir);
         if (touchedControls && _controlsIni is not null)
             ok &= LauncherControlsIni.Save(profile, _controlsIni, out saveError, installDir: installDir);
-        if (resets.Count != 0 && !LauncherSettingsChanges.EditProfile(repo, draft =>
+        if (resets.Count != 0 && !_access.Profiles.EditProfile(repo, draft =>
             {
                 foreach (var reset in resets) reset(draft);
             }))
@@ -1418,7 +1418,7 @@ public sealed partial class LaunchParamsPane
 
     private void UpdateBindingModifiedVisual(PortLaunchProfile profile, OptionBinding binding)
     {
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         bool modified = LauncherPortProfiles.IsModified(profile, binding.Option, stored, _settingsIni, _controlsIni);
         if (binding.ModifiedDot is not null)
             binding.ModifiedDot.Visibility = modified && !_pinButtons.ContainsKey(binding.Option.Key) ? Visibility.Visible : Visibility.Collapsed;
@@ -1432,7 +1432,7 @@ public sealed partial class LaunchParamsPane
         string? fileName = profile.Storage.SettingsIni is not null
             ? ResolveSettingsIniFileName(profile, CurrentProfileInstallDir())
             : null;
-        GameSettingControls.Summary(ProfilePinNote, ProfilePins, ProfilePinCount, _activeRepo, profile, CurrentLocale, _loc, fileName);
+        _gameControls.Summary(ProfilePinNote, ProfilePins, ProfilePinCount, _activeRepo, profile, CurrentLocale, _loc, fileName);
     }
 
     private void RefreshDependsOnStates(int first = 0)
@@ -1441,7 +1441,7 @@ public sealed partial class LaunchParamsPane
         if (first == 0)
             UpdateProfileSummary();
 
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         string Lookup(string key)
         {
             PortProfileOption? opt = _activeProfile.FindOption(key);
@@ -1537,12 +1537,12 @@ public sealed partial class LaunchParamsPane
         try
         {
             SoundRequested?.Invoke(this, "selected");
-            var installed = LauncherRuntime.InstalledFor(repo);
-            string build = LauncherRuntime.Settings.Ui.SelectedVersion.Length > 0
-                ? LauncherRuntime.Settings.Ui.SelectedVersion
+            var installed = _access.Current.FindInstalled(repo);
+            string build = _access.Current.Ui.SelectedVersion.Length > 0
+                ? _access.Current.Ui.SelectedVersion
                 : installed?.Version ?? string.Empty;
-            var result = await PortProfileFirstLaunchDialog.ShowAsync(
-                root, repo, profile, LauncherRuntime.Settings, _text, DialogTheme,
+            var result = await PortProfileFirstLaunchDialog.ShowAsync(_access,
+                root, repo, profile, _access.Current, _text, DialogTheme,
                 DispatcherQueue, CancellationToken.None,
                 installDir: installed?.PortDir, build: build, manualTrigger: true);
             if (!IsLoaded || profile != _activeProfile || repo != _activeRepo)
@@ -1580,7 +1580,7 @@ public sealed partial class LaunchParamsPane
     }
 
     private string? CurrentProfileInstallDir() =>
-        _activeRepo.Length > 0 ? LauncherRuntime.InstalledFor(_activeRepo)?.PortDir : null;
+        _activeRepo.Length > 0 ? _access.Current.FindInstalled(_activeRepo)?.PortDir : null;
 
     private static string ResolveSettingsIniFileName(PortLaunchProfile profile, string? installDir)
     {

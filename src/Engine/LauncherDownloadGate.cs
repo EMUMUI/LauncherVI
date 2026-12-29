@@ -14,6 +14,21 @@ internal static class LauncherDownloadGate
     private static readonly object Sync = new();
     private static readonly Dictionary<string, Binding> Active = new(StringComparer.Ordinal);
     internal static event Action? ActivityChanged;
+
+    private static void NotifyActivity()
+    {
+        if (ActivityChanged is not { } listeners) return;
+        foreach (Action listener in listeners.GetInvocationList())
+        {
+            try { listener(); }
+            catch (Exception error)
+            {
+                try { Trace.TraceWarning($"Transfer listener failed ({error.GetType().Name})"); }
+                catch (Exception) { /* A diagnostic sink can also fail. */ }
+            }
+        }
+    }
+
     internal static bool IsBound => Current.Value != null;
     private static int _limit;
     private static long _next;
@@ -132,7 +147,7 @@ internal static class LauncherDownloadGate
                 _task.Streams.Add(this);
                 Active[_task.Id] = _task;
             }
-            if (first) ActivityChanged?.Invoke();
+            if (first) NotifyActivity();
         }
 
         internal void UpdateReadDeadline(bool paused)
@@ -195,7 +210,7 @@ internal static class LauncherDownloadGate
                 _task.Paused?.TrySetResult();
                 _task.Paused = null;
             }
-            ActivityChanged?.Invoke();
+            NotifyActivity();
         }
     }
 }

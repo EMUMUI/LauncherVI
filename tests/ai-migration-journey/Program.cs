@@ -58,7 +58,7 @@ Check(!empty.Blocked, "unused exact destination");
 string pending = Path.Combine(interrupted, empty.RelativePath) + ".rollback-" + Guid.NewGuid().ToString("N");
 Write(Path.Combine(pending, "v1", "0"), "unrecovered progress");
 string[] interruptedState = Snapshot(interrupted);
-var interruptedResult = await LauncherSaves.ImportSaveFoldersAsync(settings, interrupted,
+var interruptedResult = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, interrupted,
     [selection with { ConfirmedDestinationHash = "" }]);
 Check(interruptedResult.FailureOperation == "SaveConflict" &&
     interruptedState.SequenceEqual(Snapshot(interrupted)) && initial.SequenceEqual(Snapshot(home)),
@@ -72,10 +72,10 @@ string[] ids = scan.Items.Where(i => Path.GetFileName(i.File) != "skip.dll").Sel
 string Import(CancellationToken ct = default) => LocalModMigration.Import(scan, scan.Id, ids, policy, registry, ct);
 Check(initial.SequenceEqual(Snapshot(home)), "preview left destination untouched");
 Check(Import(new CancellationToken(true)) == "rolled_back" && initial.SequenceEqual(Snapshot(home)), "cancel");
-var stale = await LauncherSaves.ImportSaveFoldersAsync(settings, target, [selection with { ConfirmedDestinationHash = "stale" }]);
+var stale = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [selection with { ConfirmedDestinationHash = "stale" }]);
 Check(stale.FailureOperation == "SaveChanged" && initial.SequenceEqual(Snapshot(home)), "stale save confirmation");
 
-var result = await LauncherSaves.ImportSaveFoldersAsync(settings, target, [selection]);
+var result = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [selection]);
 Check(result is { Ok: true, Imported: 1, Replaced: 1 } && File.ReadAllText(Path.Combine(target, blob)) == "old launcher progress",
     "save replacement " + result.FailureOperation);
 Check(LauncherSaves.InspectBackup(result.File).SlotCount == 1, "backup slot count");

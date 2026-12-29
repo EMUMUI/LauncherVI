@@ -601,7 +601,7 @@ internal static class RepositoryExtras
     internal static async Task<RepositoryExtraInstallOutcome> EnsureAsync(RepositoryExtra extra, string target,
         string portExe, string portDir, IReadOnlyDictionary<string, string> contractEnvironment,
         ExtraLog log, Action<string, double?> report, CancellationToken token,
-        string repo = "", string version = "")
+        string repo = "", string version = "", bool logMode = true)
     {
         token.ThrowIfCancellationRequested();
         if (extra.Required || IsMinGwFiles(extra))
@@ -650,7 +650,7 @@ internal static class RepositoryExtras
         }
 
         TimeSpan commandTimeout = extra.Source is { IsUsable: true } ? TimeSpan.FromMinutes(2) : CommandTimeout;
-        var command = await RunCommandAsync(extra, target, portExe, portDir, contractEnvironment, log, report, commandTimeout, token)
+        var command = await RunCommandAsync(extra, target, portExe, portDir, contractEnvironment, log, report, commandTimeout, token, logMode)
             .ConfigureAwait(false);
         return !command.Ok && integrityFailure ? command with { IntegrityFailure = true } : command;
     }
@@ -1415,7 +1415,7 @@ internal static class RepositoryExtras
 
     private static async Task<RepositoryExtraInstallOutcome> RunCommandAsync(RepositoryExtra extra, string target,
         string portExe, string portDir, IReadOnlyDictionary<string, string> contractEnvironment, ExtraLog log,
-        Action<string, double?> report, TimeSpan commandTimeout, CancellationToken token)
+        Action<string, double?> report, TimeSpan commandTimeout, CancellationToken token, bool logMode)
     {
         var network = OnlineOperation.SessionToken;
         if (network.IsCancellationRequested) return new(false, "已选择保持离线，暂不运行下载命令");
@@ -1437,7 +1437,7 @@ internal static class RepositoryExtras
         {
             // 端口把每行都往日志里塞：它是自己联网的，出问题时日志里得有它的原话。
             process = LauncherExe.StartTracked(portExe, extra.Command, portDir, env,
-                line => log(line, "info"), LauncherRuntime.Settings.Ui.LogMode);
+                line => log(line, "info"), logMode);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, network);
             timeout.CancelAfter(commandTimeout);
             await (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA

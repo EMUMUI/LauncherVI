@@ -148,12 +148,12 @@ public sealed partial class MainWindow : IPluginHostBridge
         string selectedVersion;
         if (DispatcherQueue.HasThreadAccess)
         {
-            selectedRepo = (SelectedRepository ?? LauncherRuntime.Settings.Ui.SelectedRepo ?? string.Empty).Trim();
-            selectedVersion = (RepositoryPickerPanel?.SelectedVersion ?? LauncherRuntime.Settings.Ui.SelectedVersion ?? string.Empty).Trim();
+            selectedRepo = (SelectedRepository ?? _settingsSession.Current.Ui.SelectedRepo ?? string.Empty).Trim();
+            selectedVersion = (RepositoryPickerPanel?.SelectedVersion ?? _settingsSession.Current.Ui.SelectedVersion ?? string.Empty).Trim();
         }
         else
         {
-            var ui = LauncherRuntime.Settings.Ui;
+            var ui = _settingsSession.Current.Ui;
             selectedRepo = (ui.SelectedRepo ?? string.Empty).Trim();
             selectedVersion = (ui.SelectedVersion ?? string.Empty).Trim();
         }
@@ -184,7 +184,7 @@ public sealed partial class MainWindow : IPluginHostBridge
         bool ambiguous = builds.Length > 1 || matches.Length > 1 || (record is not null &&
             (record.TargetVersion != build!.Version || record.TargetBuildId != build.BuildId));
         bool running = _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump);
-        bool busy = LauncherRuntime.PortOperation.IsBusy;
+        bool busy = _portOperation.IsBusy;
         string health = ambiguous ? "conflict" : record is null ? "not-installed" :
             !record.Enabled ? "disabled" : LauncherWorkshopStore.GetModHealth(record) switch
             {

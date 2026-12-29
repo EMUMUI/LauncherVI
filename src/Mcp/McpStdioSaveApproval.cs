@@ -13,16 +13,17 @@ internal static class McpStdioSaveApproval
     private const int Allow = 1, Cancel = 2, Details = 100;
     private const uint WmInitDialog = 0x110, WmCommand = 0x111, WmClose = 0x10;
 
-    internal static ValueTask<bool> ConfirmAsync(McpSaveApprovalRequest request, CancellationToken cancellation)
+    internal static ValueTask<bool> ConfirmAsync(McpSaveApprovalRequest request, CancellationToken cancellation,
+        Func<LauncherSettings> read)
     {
         bool Permitted() => !cancellation.IsCancellationRequested &&
             LauncherAiSettingsStore.Load().FileAccessMode != McpFileAccessMode.ReadOnly &&
-            !McpToolHelpers.DetectRunningGameProcesses(LauncherSettingsStore.Load(false)).Running;
+            !McpToolHelpers.DetectRunningGameProcesses(read()).Running;
 
         if (!OperatingSystem.IsWindows() || !Environment.UserInteractive || !Permitted())
             return ValueTask.FromResult(false);
 
-        var text = new LauncherText(CultureInfo.CurrentUICulture, LauncherRuntime.Settings.Ui.Language);
+        var text = new LauncherText(CultureInfo.CurrentUICulture, read().Ui.Language);
         string T(string key, string fallback) => text.Get(key) is { Length: > 0 } value && value != key ? value : fallback;
         string title = "Launcher VI · MCP · " + request.Title(T);
         string body = request.Detail(T).ReplaceLineEndings("\r\n");

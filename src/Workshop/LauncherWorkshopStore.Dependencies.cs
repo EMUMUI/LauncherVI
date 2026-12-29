@@ -244,7 +244,7 @@ internal static partial class LauncherWorkshopStore
         IReadOnlyList<WorkshopInstalledRecord>? approvedDependents, LauncherWorkshopRegistry? registry = null,
         Func<string, string?>? runningProcessChecker = null, string language = "zh-CN")
     {
-        using var operation = LauncherRuntime.PortOperation.TryEnterUpdate();
+        using var operation = TryBeginModUpdate();
         if (operation == null) return new(false, OperationBusy(language));
         var leases = new Stack<IDisposable>();
         try

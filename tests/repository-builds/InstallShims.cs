@@ -3,7 +3,7 @@ namespace LauncherVI.Engine;
 internal static class LauncherRuntime
 {
     internal static LauncherSettings Settings { get; set; } = new();
-    internal static LauncherUpdateCoordinator UpdateCoordinator { get; } = new();
+    internal static LauncherUpdateCoordinator UpdateCoordinator { get; } = new(() => Settings.Updates.MaxConcurrency);
 }
 
 internal sealed class UpdateSettings
@@ -35,12 +35,6 @@ internal static class RepositoryExtras
 
 internal sealed record ModMigrationSummary(int MigratedCount, int SkippedCount,
     IReadOnlyList<string> MigratedModNames, IReadOnlyList<string> Warnings);
-
-internal static class LauncherWorkshopStore
-{
-    internal static ModMigrationSummary MigrateDefaultMods(InstalledBuild build, string? lastUsed,
-        IReadOnlySet<string>? excludedIds, IReadOnlySet<string>? chosen) => new(0, 0, [], []);
-}
 
 internal static class LauncherTelemetryClient
 {

@@ -16,6 +16,22 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class PrecompilePane : UserControl
 {
+    private Engine.LauncherJobManager _jobManager = null!;
+    private Engine.LauncherPortOperation _deployment = null!;
+    private Engine.LauncherUpdateCoordinator _transfers = null!;
+    private GameDirectoryAccess _directoryAccess = null!;
+    private RepositoryAccess _repos = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment, Engine.LauncherUpdateCoordinator transfers, GameDirectoryAccess directoryAccess, RepositoryAccess repos, WindowSettings access)
+    {
+        _jobManager = jobManager;
+        _deployment = deployment;
+        _transfers = transfers;
+        _directoryAccess = directoryAccess;
+        _repos = repos;
+        _access = access;
+    }
+
     private Storyboard? _entranceStoryboard;
     internal Func<Task<string>>? ClearShadersAsync { get; set; }
     internal event EventHandler? ManageStorageRequested;
@@ -180,7 +196,7 @@ public sealed partial class PrecompilePane : UserControl
 
     internal void Refresh()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         var precompile = settings.Precompile;
         _loading = true;
         OnLaunchToggle.IsOn = precompile.OnLaunch;
@@ -222,7 +238,7 @@ public sealed partial class PrecompilePane : UserControl
     {
         if (_fetchingCatalog || _catalog is not null)
             return;
-        _catalog = LauncherRuntime.RepositoryCatalog;
+        _catalog = _repos.Current;
         if (_catalog is not null)
         {
             UpdateSupport();
@@ -234,7 +250,7 @@ public sealed partial class PrecompilePane : UserControl
         {
             var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
             _catalog = await downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
-            LauncherRuntime.RepositoryCatalog = _catalog;
+            _repos.Current = _catalog;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or TaskCanceledException or UnauthorizedAccessException)
@@ -248,9 +264,9 @@ public sealed partial class PrecompilePane : UserControl
         UpdateSupport();
     }
 
-    private static InstalledPort? ResolveInstalled(LauncherSettings settings, string repo, LauncherAdapter? adapter)
+    private InstalledPort? ResolveInstalled(LauncherSettings settings, string repo, LauncherAdapter? adapter)
     {
-        var installed = LauncherRuntime.InstalledFor(repo);
+        var installed = _access.Current.FindInstalled(repo);
         if (installed is not null)
             return installed;
 
@@ -286,7 +302,7 @@ public sealed partial class PrecompilePane : UserControl
     private RepositoryVersion? ResolveContractVersion(LauncherSettings settings, string repo, InstalledPort? installed,
         out RepositoryRecord? record)
     {
-        _catalog = LauncherRuntime.RepositoryCatalog ?? _catalog;
+        _catalog = _repos.Current ?? _catalog;
         record = _catalog?.Find(repo);
         if (record is null)
             return null;
@@ -310,7 +326,7 @@ public sealed partial class PrecompilePane : UserControl
             RunButton.IsEnabled = running.IsRunning;
             return;
         }
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         if (string.IsNullOrWhiteSpace(repo))
         {
@@ -326,7 +342,7 @@ public sealed partial class PrecompilePane : UserControl
             return;
         }
 
-        var adapter = LauncherRuntime.AdapterFor(repo);
+        var adapter = _repos.AdapterFor(repo);
         var installed = ResolveInstalled(settings, repo, adapter);
         var contractVersion = ResolveContractVersion(settings, repo, installed, out var record);
         if (contractVersion is { IsLauncherCompatible: false })
@@ -387,8 +403,8 @@ public sealed partial class PrecompilePane : UserControl
     {
         if (_loading)
             return;
-        LauncherRuntime.Settings.Precompile.OnLaunch = OnLaunchToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Current.Precompile.OnLaunch = OnLaunchToggle.IsOn;
+        _access.Save();
     }
 
     private void Mode_Changed(object sender, SelectionChangedEventArgs args)
@@ -396,26 +412,26 @@ public sealed partial class PrecompilePane : UserControl
         if (_loading)
             return;
         if (ModeSelector.SelectedItem is ComboBoxItem { Tag: string tag })
-            LauncherRuntime.Settings.Precompile.Mode = tag;
-        LauncherRuntime.Save();
+            _access.Current.Precompile.Mode = tag;
+        _access.Save();
     }
 
     private void Jobs_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_loading || double.IsNaN(args.NewValue))
             return;
-        LauncherRuntime.Settings.Precompile.Jobs = (int)Math.Clamp(args.NewValue, 0, 128);
-        LauncherRuntime.Save();
+        _access.Current.Precompile.Jobs = (int)Math.Clamp(args.NewValue, 0, 128);
+        _access.Save();
     }
 
     private void Args_LostFocus(object sender, RoutedEventArgs args)
     {
         if (_loading)
             return;
-        LauncherRuntime.Settings.Precompile.ExtraArgs = (ArgsBox.Text ?? string.Empty)
+        _access.Current.Precompile.ExtraArgs = (ArgsBox.Text ?? string.Empty)
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
-        LauncherRuntime.Save();
+        _access.Save();
     }
 
     private async void Run_Click(object sender, RoutedEventArgs args)
@@ -429,21 +445,21 @@ public sealed partial class PrecompilePane : UserControl
         if (CleaningShaders)
             return;
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         if (string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id)
             return;
 
         // Manual compilation survives settings navigation. Keep the same exclusive
         // lease as a launch until the process and all cache bookkeeping have settled.
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null || GameSettingsSession.IsRunning)
         {
             RunStatus.Text = _loc("shaderCleanupBusy");
             return;
         }
 
-        var adapter = LauncherRuntime.AdapterFor(repo);
+        var adapter = _repos.AdapterFor(repo);
         var installed = ResolveInstalled(settings, repo, adapter);
         var contractVersion = ResolveContractVersion(settings, repo, installed, out _);
         if (installed is null)
@@ -454,7 +470,7 @@ public sealed partial class PrecompilePane : UserControl
         if (contractVersion is { ShaderCache: { Supported: true, Precompile: not null } })
         {
             contractPlan = LauncherLaunch.BuildContractPrecompilePlan(
-                contractVersion, settings, installed, adapter, out contractError);
+                contractVersion, settings, installed, adapter, _repos.Current, out contractError);
         }
 
         if (contractPlan is null && (contractVersion?.AllowsAdapterPrecompile == false ||
@@ -463,7 +479,7 @@ public sealed partial class PrecompilePane : UserControl
         {
             if (contractError.Length > 0)
             {
-                MainWindow.ReportLaunchFailure("precompile", contractError, repo: repo, operation: "Manual");
+                OperationReports.ReportLaunchFailure("precompile", contractError, repo: repo, operation: "Manual");
                 RunStatus.Text = contractError;
             }
             return;
@@ -472,8 +488,8 @@ public sealed partial class PrecompilePane : UserControl
         string targetCacheDir = contractPlan is { CacheDir.Length: > 0 }
             ? contractPlan.CacheDir
             : LauncherPrecompile.PortCacheDir(settings, repo);
-        var job = _job = LauncherRuntime.Jobs.Start("precompile", repo, repo);
-        using var task = LauncherRuntime.UpdateCoordinator.Track("shader", _loc("precompileRunning"),
+        var job = _job = _jobManager.Start("precompile", repo, repo);
+        using var task = _transfers.Track("shader", _loc("precompileRunning"),
             $"{repo} {installed.Version}", repo, isUpdate: false, parent: job.Token);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(job.Token, task.Token);
         var token = cancellation.Token;
@@ -524,7 +540,7 @@ public sealed partial class PrecompilePane : UserControl
                 ? await LauncherPrecompile.RunPlanAsync(job, contractPlan, token,
                     progress: null, showConsole: settings.Ui.LogMode).ConfigureAwait(true)
                 : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
-                    LauncherRuntime.GameExePath(), token,
+                    _directoryAccess.GameExePath(), token,
                     progress: null, showConsole: settings.Ui.LogMode).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             bool ok = precompileResult.Ok;
@@ -538,7 +554,7 @@ public sealed partial class PrecompilePane : UserControl
             if (!ok && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled && ReferenceEquals(_job, job))
             {
                 reported = true;
-                MainWindow.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
+                OperationReports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
                     exitCode: precompileResult.ExitCode, repo: repo,
                     operation: "Manual",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds);
@@ -553,7 +569,7 @@ public sealed partial class PrecompilePane : UserControl
                 LauncherPrecompile.RecordCompletion(settings, installed,
                     cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
                     (line, level) => job.Log(line, level), contractPlan);
-                LauncherRuntime.Save();
+                _access.Save();
                 completed = true;
             }
         }
@@ -565,7 +581,7 @@ public sealed partial class PrecompilePane : UserControl
                                           or ArgumentException or System.ComponentModel.Win32Exception or InvalidDataException)
         {
             if (!reported && !completed && ReferenceEquals(_job, job) && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled)
-                MainWindow.ReportLaunchFailure("precompile", error: error, repo: repo, operation: "Manual",
+                OperationReports.ReportLaunchFailure("precompile", error: error, repo: repo, operation: "Manual",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds);
             if (ReferenceEquals(_job, job))
                 RunStatus.Text = error.Message;
@@ -612,7 +628,7 @@ public sealed partial class PrecompilePane : UserControl
         var cts = new CancellationTokenSource();
         _nvidiaProbeCts = cts;
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         string exe = string.Empty;
         string workdir = string.Empty;
@@ -624,7 +640,7 @@ public sealed partial class PrecompilePane : UserControl
         }
         else if (!string.IsNullOrWhiteSpace(repo))
         {
-            var adapter = LauncherRuntime.AdapterFor(repo);
+            var adapter = _repos.AdapterFor(repo);
             var installed = ResolveInstalled(settings, repo, adapter);
             if (installed is not null)
             {
@@ -713,10 +729,10 @@ public sealed partial class PrecompilePane : UserControl
                 .ConfigureAwait(true);
             if (outcome.Applied)
             {
-                if (LauncherRuntime.Settings.Launch.DismissNvidiaProfilePrompt)
+                if (_access.Current.Launch.DismissNvidiaProfilePrompt)
                 {
-                    LauncherRuntime.Settings.Launch.DismissNvidiaProfilePrompt = false;
-                    LauncherRuntime.Save();
+                    _access.Current.Launch.DismissNvidiaProfilePrompt = false;
+                    _access.Save();
                 }
                 SetNvidiaStatus(_loc("nvidiaProfileAppliedNotice"), "PaneSuccessStyle");
                 _lastNvidiaProbe = _lastNvidiaProbe with { Status = Engine.NvidiaProfileStatus.Applied };

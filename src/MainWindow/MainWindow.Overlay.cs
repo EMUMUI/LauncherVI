@@ -192,7 +192,7 @@ public sealed partial class MainWindow
         var mount = new OverlayMount { Plugin = plugin };
         try
         {
-            var services = new LauncherPluginServices(() => _text.Language, PluginGreeting);
+            var services = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
             services.AttachLoadSampler(SampleMachineLoad);
 
             var context = new PluginOverlayContext(

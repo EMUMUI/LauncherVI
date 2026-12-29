@@ -18,15 +18,15 @@ public sealed partial class MainWindow
 
     private void InitializeTelemetryUi()
     {
-        Closed += (_, _) => LauncherSettingsStore.RetryScoutWithdrawal();
-        if (LauncherSettingsStore.RetryScoutWithdrawal() != ScoutChoiceSave.Saved)
+        _modules.OnClose("telemetry.withdrawal", () => _scoutWrites.RetryScoutWithdrawal());
+        if (_scoutWrites.RetryScoutWithdrawal() != ScoutChoiceSave.Saved)
             _ = RetryScoutWithdrawalAsync(Volatile.Read(ref _scoutEpoch));
-        var telemetry = LauncherRuntime.Settings.Telemetry;
+        var telemetry = _settingsSession.Current.Telemetry;
         PreferencesPane.SetStarScoutConsent(string.Equals(telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase));
         PreferencesPane.StarScoutConsentChanged += StarScoutConsentChanged;
         PreferencesPane.StarScoutAdviceRequested += (_, _) =>
         {
-            bool accepted = LauncherRuntime.Settings.Telemetry.ConsentState == "accepted";
+            bool accepted = _settingsSession.Current.Telemetry.ConsentState == "accepted";
             string? repo = accepted && SelectedRepository is { Length: > 0 } selected && selected != CustomRepositoryId
                 ? ActiveRepositoryCatalog?.Find(selected)?.Repo : null;
             string? gpu = accepted ? LauncherBenchmarkCollector.GetHardwareSpec().Gpu : null;
@@ -39,20 +39,20 @@ public sealed partial class MainWindow
         if (_closed)
             return;
 
-        _ = StartupStepAsync("scout-count", RefreshStarScoutCountAsync());
+        _ = _modules.RunAsync("scout-count", () => RefreshStarScoutCountAsync());
         if (WelcomeHost.Visibility == Visibility.Visible)
         {
             try { await ShowWelcomeAsync(); }
             finally { _welcomeScoutStats = null; }
         }
         // A theme-only upgrade must continue normal syncing without changing the existing choice.
-        if (!_closed && !WelcomeShowScout && LauncherRuntime.Settings.Telemetry.ConsentState != "unset")
-            _ = StartupStepAsync("scout-sync", SyncStarScoutAsync());
+        if (!_closed && !WelcomeShowScout && _settingsSession.Current.Telemetry.ConsentState != "unset")
+            _ = _modules.RunAsync("scout-sync", () => SyncStarScoutAsync());
     }
 
     private async Task RefreshStarScoutCountAsync()
     {
-        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(_lifetime.Token).ConfigureAwait(true);
+        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(_modules.Token).ConfigureAwait(true);
         if (_closed) return;
         _scoutTotals = totals;
         if (totals.Devices > 0)
@@ -233,9 +233,9 @@ public sealed partial class MainWindow
         while (!_closed && epoch == Volatile.Read(ref _scoutEpoch) && uid == (_account?.Uid ?? 0))
         {
             var result = retry && !accepted
-                ? LauncherSettingsStore.RetryScoutWithdrawal()
-                : LauncherSettingsStore.CommitScoutChoice(accepted, initialPrompt, uid);
-            PreferencesPane.SetStarScoutConsent(LauncherRuntime.Settings.Telemetry.ConsentState == "accepted");
+                ? _scoutWrites.RetryScoutWithdrawal()
+                : _scoutWrites.CommitScoutChoice(accepted, initialPrompt, uid);
+            PreferencesPane.SetStarScoutConsent(_settingsSession.Current.Telemetry.ConsentState == "accepted");
             if (result == ScoutChoiceSave.Saved)
             {
                 await SyncStarScoutAsync();
@@ -281,10 +281,10 @@ public sealed partial class MainWindow
         {
             for (int seconds = 5; !_closed && epoch == Volatile.Read(ref _scoutEpoch); seconds = Math.Min(60, seconds * 2))
             {
-                await Task.Delay(TimeSpan.FromSeconds(seconds), _lifetime.Token);
+                await Task.Delay(TimeSpan.FromSeconds(seconds), _modules.Token);
                 if (_closed || epoch != Volatile.Read(ref _scoutEpoch)) return;
-                if (LauncherSettingsStore.RetryScoutWithdrawal() != ScoutChoiceSave.Saved) continue;
-                if (LauncherRuntime.Settings.Telemetry.ConsentState == "declined") await SyncStarScoutAsync();
+                if (_scoutWrites.RetryScoutWithdrawal() != ScoutChoiceSave.Saved) continue;
+                if (_settingsSession.Current.Telemetry.ConsentState == "declined") await SyncStarScoutAsync();
                 return;
             }
         }
@@ -301,17 +301,17 @@ public sealed partial class MainWindow
             if (_closed) return;
             int epoch = Volatile.Read(ref _scoutEpoch);
             long uid = _account?.Uid ?? 0;
-            if (!_scoutReceipt.Retry(LauncherRuntime.Settings.Telemetry, uid))
+            if (!_scoutReceipt.Retry(_settingsSession.Current.Telemetry, uid))
             {
                 ScoutSyncSaveFailed();
                 return;
             }
-            var telemetry = LauncherRuntime.Settings.Telemetry;
+            var telemetry = _settingsSession.Current.Telemetry;
             bool accepted = telemetry.ConsentState == "accepted";
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
             if (accepted) _activeScoutGrant = request;
             bool StillCurrent() => !_closed && epoch == Volatile.Read(ref _scoutEpoch)
-                && uid == (_account?.Uid ?? 0) && ReferenceEquals(telemetry, LauncherRuntime.Settings.Telemetry);
+                && uid == (_account?.Uid ?? 0) && ReferenceEquals(telemetry, _settingsSession.Current.Telemetry);
             string? token = LauncherAccountClient.CurrentAccessToken;
             var action = ScoutConsentPlan.Resolve(accepted, telemetry.StarScoutChoicePending,
                 telemetry.StarScoutSynced, telemetry.StarScoutSyncUid, uid);
@@ -319,12 +319,12 @@ public sealed partial class MainWindow
             {
                 if (action == ScoutAccountAction.Grant && telemetry.StarScoutSyncUid == 0)
                 {
-                    if (!LauncherSettingsChanges.EditScoutSync(telemetry, t => t.StarScoutSyncUid = uid))
+                    if (!_scoutWrites.EditScoutSync(telemetry, t => t.StarScoutSyncUid = uid))
                     {
                         ScoutSyncSaveFailed();
                         return;
                     }
-                    telemetry = LauncherRuntime.Settings.Telemetry;
+                    telemetry = _settingsSession.Current.Telemetry;
                 }
                 // Existing installations only reconcile existing grants. Only a new explicit
                 // choice may grant access, so an older device cannot restore a revoked badge.
@@ -344,7 +344,7 @@ public sealed partial class MainWindow
                         ScoutSyncSaveFailed();
                         return;
                     }
-                    telemetry = LauncherRuntime.Settings.Telemetry;
+                    telemetry = _settingsSession.Current.Telemetry;
                     if (_account?.Uid == uid)
                     {
                         RefreshAccountPreferences(force: true);

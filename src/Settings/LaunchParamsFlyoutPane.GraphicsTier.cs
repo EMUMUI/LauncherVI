@@ -42,7 +42,7 @@ public sealed partial class LaunchParamsFlyoutPane
         if (GraphicsTierCard is null || !_isOpen || _isClosing)
             return;
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = _parameterTarget.Repo;
         if (string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id)
         {
@@ -75,7 +75,7 @@ public sealed partial class LaunchParamsFlyoutPane
             return;
 
         tier = Math.Clamp(tier, 0, LauncherGraphicsTier.TierCount - 1);
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = _parameterTarget.Repo;
 
         GraphicsTierPlan plan = _activeFlyoutProfile is { } profile
@@ -151,7 +151,7 @@ public sealed partial class LaunchParamsFlyoutPane
 
         // A delayed click must never apply another repository's preview or switch
         // from an independent profile to the global parameter set.
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         var target = LaunchParameterTarget.Selected(settings);
         string repo = target.Repo;
         if (target != _parameterTarget || string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id
@@ -170,7 +170,7 @@ public sealed partial class LaunchParamsFlyoutPane
                 ApplyHint.Text = Text("workshopPresetGameRunning");
                 return;
             }
-            var (savedCount, error) = LauncherGraphicsTier.ApplyPortProfilePlan(
+            var (savedCount, error) = LauncherGraphicsTier.ApplyPortProfilePlan(_access.Profiles, _access.Read,
                 profile, repo, plan, settings, _activeFlyoutInstallDir);
             if (error is not null)
             {
@@ -184,7 +184,7 @@ public sealed partial class LaunchParamsFlyoutPane
         }
         else
         {
-            if (!LauncherGraphicsTier.ApplyClassicPlan(target, plan.Tier, _tierGpu))
+            if (!LauncherGraphicsTier.ApplyClassicPlan(_access.Profiles, target, plan.Tier, _tierGpu))
             {
                 ApplyHint.Text = Text("graphicsTierSaveFailed");
                 return;

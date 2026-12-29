@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         int scanVersion = ++_continueSaveScanVersion;
         string? repo = SelectedRepository;
         var context = CanShowContinueSaveNow() && !string.IsNullOrWhiteSpace(repo)
-            ? ContinueSaveContext.Capture(LauncherRuntime.Settings, repo) : null;
+            ? ContinueSaveContext.Capture(_settingsSession.Current, repo) : null;
         if (context is null || context != _continueSaveContext)
         {
             _continueSaveOptions.Clear();
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
                 {
                     if (_closed || scanVersion != _continueSaveScanVersion ||
                         SelectedRepository != context.Repo ||
-                        ContinueSaveContext.Capture(LauncherRuntime.Settings, context.Repo) != context)
+                        ContinueSaveContext.Capture(_settingsSession.Current, context.Repo) != context)
                         return;
                     _continueSaveOptions.Clear();
                     _continueSaveOptions.AddRange(results);
@@ -82,7 +82,7 @@ public sealed partial class MainWindow
         string? repo = SelectedRepository;
         if (string.IsNullOrWhiteSpace(repo) || repo == CustomRepositoryId)
             return false;
-        var installed = LauncherRuntime.InstalledFor(repo);
+        var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;
         return BlockedLaunchVersion(repo, wanted) is null && RepositoryInstallAction(installed, wanted) is null;
     }
@@ -197,7 +197,7 @@ public sealed partial class MainWindow
         if (_closed || MainInteractionBlocked || !CanShowContinueSaveNow() || string.IsNullOrWhiteSpace(repo))
             return;
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         if (_continueSaveContext != ContinueSaveContext.Capture(settings, repo) ||
             !_continueSaveOptions.Contains(option) || !LauncherSaves.IsCurrentChoice(option))
         {
@@ -208,7 +208,7 @@ public sealed partial class MainWindow
         if (!option.IsActive)
         {
             bool marked = LauncherSaves.TryMarkActiveSlot(
-                settings, repo, option.RootDir, option.Slot.Id, () => LauncherRuntime.Save());
+                settings, repo, option.RootDir, option.Slot.Id, () => _settingsSession.PersistSaveSelection(settings, false));
             if (!marked)
             {
                 RefreshContinueSaveCard();

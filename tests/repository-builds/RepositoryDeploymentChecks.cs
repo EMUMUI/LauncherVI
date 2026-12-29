@@ -32,7 +32,8 @@ internal static class RepositoryDeploymentChecks
             """);
         Task<RepositoryInstallResult> Install(Func<Task<IDisposable>>? acquire = null,
             CancellationToken token = default, Action<InstalledBuild>? commit = null) =>
-            LauncherRepositoryInstall.InstallAsync(Catalog(), settings, downloader, repo, version, null, null,
+            LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, Catalog(), settings, downloader, repo, version, null, null,
                 token, acquireWriteLock: acquire, commitSettings: commit).WaitAsync(TimeSpan.FromSeconds(10));
         Task<IDisposable> Lock() => coordinator.AcquireRepoWriteLockAsync(repo, CancellationToken.None);
 
@@ -52,8 +53,13 @@ internal static class RepositoryDeploymentChecks
                 .WaitAsync(TimeSpan.FromSeconds(2));
             const string second = "test/second";
             var trace = new RepositoryDownloadTrace(version);
-            var parallel = await LauncherRepositoryInstall.InstallAsync(Catalog(second), settings, downloader,
-                second, version, null, null, cancel.Token, trace).WaitAsync(TimeSpan.FromSeconds(5));
+            var parallel = await LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, Catalog(second), settings, downloader,
+                second, version, null, null, cancel.Token, trace,
+                migrate: (_, _, _, _) => throw new InvalidOperationException("fixture migration failure"))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            check(parallel.Ok && parallel.Migration?.Warnings.Contains("fixture migration failure") == true,
+                "failed optional migration preserves deployment and reports the warning");
             check(parallel.Ok && trace.Source == "cache" && requests == 1 && !File.Exists(file)
                 && File.Exists(Path.Combine(parallel.Build!.Directory, "run.exe")) && Stages().Length == 1,
                 "same asset in another repository uses cache and commits while the first waits");
@@ -236,7 +242,8 @@ internal static class RepositoryDeploymentChecks
             && Directory.GetFiles(root, "*.part").Length == 0, "resume into new staging directory and publish");
 
         const string alias = "test_publish/one";
-        var collision = await LauncherRepositoryInstall.InstallAsync(Catalog(alias), settings, downloader,
+        var collision = await LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, Catalog(alias), settings, downloader,
             alias, version, null, null, CancellationToken.None);
         check(collision.Failure == RepositoryInstallFailure.Publication
             && !LauncherInstalledBuilds.IsVersionInstalled(alias, version) && segments == 2,

@@ -832,6 +832,16 @@ internal sealed class LauncherSettings
             ? custom
             : Params;
 
+    // Launch planning mutates only the effective parameter block. Never persist this view.
+    internal LauncherSettings WithIsolatedParameters(string repo)
+    {
+        var copy = (LauncherSettings)MemberwiseClone();
+        copy.Params = Params.Clone();
+        copy.RepoParams = new(RepoParams, RepoParams.Comparer);
+        if (HasRepoParamsOverride(repo)) copy.RepoParams[repo.Trim()] = EffectiveParamsFor(repo).Clone();
+        return copy;
+    }
+
     internal void SetRepoParamsOverride(string? repo, bool enabled)
     {
         if (!SupportsRepoParamsOverride(repo))

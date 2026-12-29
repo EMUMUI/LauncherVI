@@ -21,9 +21,12 @@ internal sealed class WorkshopInstallPreview
     private Action? _populate;
     internal Expander View { get; }
 
-    internal WorkshopInstallPreview(LauncherDialogTheme theme, Func<string, string, string> loc,
+    private readonly LauncherUpdateCoordinator _coordinator;
+
+    internal WorkshopInstallPreview(LauncherUpdateCoordinator coordinator, LauncherDialogTheme theme, Func<string, string, string> loc,
         string language, Action<string>? sound, Func<bool> current)
     {
+        _coordinator = coordinator;
         (_theme, _loc, _language, _sound, _current) = (theme, loc, language, sound, current);
         View = new Expander
         {
@@ -143,7 +146,7 @@ internal sealed class WorkshopInstallPreview
         string cancelled = _loc("consoleStateCancelled", "已取消");
         details.Text = checking;
         details.Visibility = Visibility.Visible;
-        using var task = LauncherRuntime.UpdateCoordinator.Track("mod", item.LocalizedTitle(_language),
+        using var task = _coordinator.Track("mod", item.LocalizedTitle(_language),
             _loc("workshopInstallPreview", "安装预览"), isUpdate: false);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Token, request.Token);
         using var scope = LauncherDownloadGate.Bind(task.Id);

@@ -27,7 +27,7 @@ internal static partial class LauncherWorkshopStore
             (previous.PackTargetPrefix ?? "") != (UrsaTargetProfile(pack, target)?.Prefix ?? "")))
             return RepairChanged(language);
 
-        using var operation = LauncherRuntime.PortOperation.TryEnterUpdate();
+        using var operation = TryBeginModUpdate();
         if (operation == null) return new(false, OperationBusy(language));
         WorkshopPackPlan plan;
         try

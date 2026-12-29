@@ -7,7 +7,47 @@ void Check(bool condition, string description)
     ++checks;
 }
 
-var tasks = new LauncherUpdateCoordinator();
+var batch = new LauncherUpdateCoordinator(() => 1);
+using var batchStop = new CancellationTokenSource();
+IEnumerable<(int, string, string)> Interrupted(bool cancel)
+{
+    yield return (1, "first", "one");
+    if (!cancel) throw new IOException("catalog unavailable");
+    batchStop.Cancel();
+    yield return (2, "second", "two");
+}
+foreach (bool cancel in new[] { false, true })
+{
+    try
+    {
+        LauncherVI.LaunchExtraQueue.Register(batch, "repo", Interrupted(cancel), "queued", batchStop.Token);
+        throw new InvalidOperationException("interrupted batch accepted");
+    }
+    catch (IOException) when (!cancel) { }
+    catch (OperationCanceledException) when (cancel) { }
+    Check(batch.GetSummary().ActiveCount == 0 && !batch.HasActiveContentTransfer,
+        "partial batch releases all handles");
+}
+var retry = LauncherVI.LaunchExtraQueue.Register(batch, "repo", new[] { (3, "next", "retry") }, "queued", default);
+Check(batch.GetSummary().ActiveCount == 1, "next batch takes ownership");
+retry.Single().Handle.Dispose();
+
+int limit = 1;
+var tasks = new LauncherUpdateCoordinator(() => limit);
+var independent = new LauncherUpdateCoordinator(() => 1);
+using (var busy = await tasks.AcquireSlotAsync(default))
+using (var other = await independent.AcquireSlotAsync(default))
+{
+    var queued = tasks.AcquireSlotAsync(default);
+    var separate = independent.AcquireSlotAsync(default);
+    Check(!queued.IsCompleted && !separate.IsCompleted, "each pool queues its second transfer");
+    limit = 2;
+    tasks.NotifyConcurrencyChanged();
+    using var granted = await queued.WaitAsync(TimeSpan.FromSeconds(2));
+    Check(!separate.IsCompleted, "raising one limit cannot wake a second pool");
+    other.Dispose();
+    using var next = await separate.WaitAsync(TimeSpan.FromSeconds(2));
+}
 int calls = 0;
 void Observe() => ++calls;
 void ClosedWindow() => throw new ObjectDisposedException("test observer");
@@ -87,16 +127,5 @@ namespace LauncherVI.Engine
     internal static class UpdateSettings
     {
         public static int NormalizeMaxConcurrency(int value) => value;
-    }
-
-    internal static class LauncherRuntime
-    {
-        public static class Settings
-        {
-            public static class Updates
-            {
-                public const int MaxConcurrency = 2;
-            }
-        }
     }
 }

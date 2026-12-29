@@ -9,55 +9,12 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private bool _manualCheckPending;
+    private readonly StartupUpdateCheck _startupUpdate = new();
+    private readonly UpdateOperation _updateNotesRequest = new();
 
-    private CancellationTokenSource? _automaticCheck;
-    private CancellationTokenSource? _updateNotesRequest;
-    private TaskCompletionSource? _startupCheckIdle;
-
-    // Restore offline first. A cached release is not a fresh feed check, but a
-    // prepared exit handoff takes priority over discovering its successor.
-    private async Task ScheduleStartupUpdateCheckAsync(TimeSpan delay)
-    {
-        var token = _lifetime.Token;
-        try
-        {
-            _loadingStagedUpdate = true;
-            bool restored;
-            try { restored = await LoadStagedUpdateOnStartupAsync(); }
-            finally { _loadingStagedUpdate = false; }
-            if (_closed || _exitRequested) return;
-            var initial = _availableUpdate;
-            if (_manualCheckPending)
-            {
-                _manualCheckPending = false;
-                await CheckForUpdatesAsync(interactive: true);
-                // An offline or failed manual check must not disarm a restored silent package.
-                if (restored && ReferenceEquals(initial, _availableUpdate)) ResumeSilentUpdate();
-                return;
-            }
-            if (EffectiveUpdateMode() == UpdateSettings.ModeManual) return;
-
-            if (restored) ResumeSilentUpdate();
-            await Task.Delay(delay, token);
-            while (!_closed && !_exitRequested && EffectiveUpdateMode() != UpdateSettings.ModeManual
-                && ReferenceEquals(initial, _availableUpdate) && _preparedUpdate is null)
-            {
-                if (!GameOrLaunchActive && _preparingUpdate is null)
-                {
-                    await CheckForUpdatesAsync(interactive: false);
-                    return;
-                }
-
-                // Use existing launch/exit and preparation notifications, never a game-time timer.
-                _startupCheckIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (GameOrLaunchActive) _resumeSilentUpdate = true;
-                await _startupCheckIdle.Task.WaitAsync(token);
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        finally { _startupCheckIdle = null; }
-    }
+    private StartupUpdateCheck.State ReadUpdateState() => new(_availableUpdate, _closed || _exitRequested,
+        EffectiveUpdateMode() == UpdateSettings.ModeManual, _preparedUpdate is not null,
+        GameOrLaunchActive, _preparingUpdate.Busy);
 
     /// <summary>
     /// 检查只刷新原位状态。用户主动查看详情时才打开说明对话框。
@@ -65,15 +22,10 @@ public sealed partial class MainWindow
     private async Task CheckForUpdatesAsync(bool interactive, bool verifyRequiredUpdate = false,
         CancellationToken cancellation = default)
     {
-        if (_loadingStagedUpdate)
-        {
-            // The startup verifier owns the staged file. Coalesce clicks until it releases it.
-            if (interactive) _manualCheckPending = true;
-            return;
-        }
-        if (_closed || _exitRequested || _backgroundDownloadActive || _updateHandoffInProgress
+        if (_startupUpdate.DeferDuringRestore(interactive)) return;
+        if (_closed || _exitRequested || _backgroundDownload.Busy || _updateHandoffInProgress
             || (!verifyRequiredUpdate && _requiredDialogId is not null)
-            || _updateAction is not null
+            || _updateOperation.Busy
             || (!interactive && !verifyRequiredUpdate && EffectiveUpdateMode() == UpdateSettings.ModeManual))
             return;
 
@@ -93,16 +45,15 @@ public sealed partial class MainWindow
             return;
         }
 
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellation);
-        _updateAction = action;
-        if (!interactive && !verifyRequiredUpdate) _automaticCheck = action;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, cancellation);
+        if (!_updateOperation.TryBegin(action, automatic: !interactive && !verifyRequiredUpdate)) return;
         // Keep a verified package and its identity intact until a signed manifest supersedes it.
         UpdateUiActivity resultActivity = _lastUpdateSnapshot.Activity;
         UpdateRelease? discovered = null;
-        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Checking, IsWorking: true, SourceConfigured: true));
         try
         {
-            var updateSettings = LauncherRuntime.Settings.Updates;
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Checking, IsWorking: true, SourceConfigured: true));
+            var updateSettings = _settingsSession.Current.Updates;
             bool autoProbe = updateSettings.AutoProbeSource;
             string preferredSource = updateSettings.PreferredSource;
             using var feed = CreateUpdateOperationClient();
@@ -139,7 +90,7 @@ public sealed partial class MainWindow
                     : feed.LastProbeResults.FirstOrDefault(r => r.Reachable)?.SourceLabel;
             if (_verifiedUpdatePackage is { } previous && (release is null || !previous.Matches(release)))
                 ClearStagedUpdate();
-            _updateNotesRequest?.Cancel();
+            _updateNotesRequest.Stop();
             _availableUpdate = release;
             _lastVerifiedManifest = null;
             _availableUpdateNotes = null;
@@ -189,11 +140,9 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (ReferenceEquals(_automaticCheck, action)) _automaticCheck = null;
-            if (ReferenceEquals(_updateAction, action))
+            if (_updateOperation.End(action))
             {
-                _updateAction = null;
-                if (!_closed && !_backgroundDownloadActive)
+                if (!_closed && !_backgroundDownload.Busy)
                     PublishUpdateState(new UpdateUiSnapshot(resultActivity,
                         _availableUpdate?.Version, CanInstall: _availableUpdate is not null,
                         SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
@@ -202,7 +151,7 @@ public sealed partial class MainWindow
                 if (!_closed && !_exitRequested && discovered is not null && !action.IsCancellationRequested)
                 {
                     ResumeSilentUpdate();
-                    _ = CompleteUpdateNotesAsync(discovered, _lifetime.Token);
+                    _ = CompleteUpdateNotesAsync(discovered, _modules.Token);
                 }
             }
         }
@@ -211,7 +160,8 @@ public sealed partial class MainWindow
     private async Task CompleteUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        _updateNotesRequest = request;
+        _updateNotesRequest.Stop();
+        if (!_updateNotesRequest.TryBegin(request)) return;
         UpdateNotesResult result;
         try
         {
@@ -226,7 +176,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (ReferenceEquals(_updateNotesRequest, request)) _updateNotesRequest = null;
+            _updateNotesRequest.End(request);
         }
         if (_closed || request.IsCancellationRequested || !ReferenceEquals(release, _availableUpdate))
             return;
@@ -240,16 +190,16 @@ public sealed partial class MainWindow
 
     private bool EligibleForSilentUpdate(UpdateRelease release) =>
         RequiredReleaseFilter is null && !RequiredUpdateBlocking && EffectiveUpdateMode() == UpdateSettings.ModeSilent && !_updateBlockedByRollback
-        && !string.Equals(LauncherRuntime.Settings.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase);
+        && !string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase);
 
     private void ResumeSilentUpdate()
     {
-        if (_startupCheckIdle is not null && !GameOrLaunchActive)
+        if (_startupUpdate.Waiting && !GameOrLaunchActive)
         {
             _resumeSilentUpdate = false;
-            _startupCheckIdle.TrySetResult();
+            _startupUpdate.Wake();
         }
-        if (_closed || _exitRequested || _updateHandoffInProgress || _updateAction is not null || _backgroundDownloadActive || _loadingStagedUpdate
+        if (_closed || _exitRequested || _updateHandoffInProgress || _updateOperation.Busy || _backgroundDownload.Busy || _startupUpdate.Restoring
             || _availableUpdate is not { } release || !EligibleForSilentUpdate(release))
             return;
 
@@ -260,7 +210,7 @@ public sealed partial class MainWindow
         }
 
         // If the previous preparation is still unwinding, its finally block will resume.
-        if (_preparingUpdate is not null) return;
+        if (_preparingUpdate.Busy) return;
         _resumeSilentUpdate = false;
         if (_verifiedUpdatePackage is { } package && package.Matches(release))
         {

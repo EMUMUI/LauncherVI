@@ -62,7 +62,7 @@ internal sealed class McpFilePolicy
     ];
     private static readonly string[] ProtectedFiles = [
         "account-session", "ai-settings", "connection.json", "settings.json", "data-root.txt", "mcp-policy", "mcp-permissions", "ai-skill-bundle.json",
-        "file-access-policy", "launcher-policy", "launcher-builds.json", "plugins-prefs.json", "profiles.json", "proxy.json",
+        "file-access-policy", "launcher-policy", "launcher-builds.json", "plugins-prefs.json", "plugins-dll-consent.v1", "profiles.json", "proxy.json",
         "NTUSER.DAT", "UsrClass.dat", "SAM", "SECURITY", "SYSTEM", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
         "bootmgr", "bootnxt", "boot.ini", "BCD", "Cookies", "Login Data", "Local State", "key4.db", "logins.json"
     ];

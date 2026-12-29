@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         var pending = _oldShaderApproval;
         _oldShaderApproval = null;
         var ct = request.Cancellation;
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         string repo = settings.Ui.SelectedRepo;
         if (!string.Equals(repo, request.Repo, StringComparison.OrdinalIgnoreCase) || repo == LauncherLocalRepository.Id)
             return Fail("select_installed_repository");
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         if (_closed || !request.Allowed()) return Fail("cancelled");
         bool larp = LauncherPipelineWarmup.IsLarpRepo(repo);
         bool Idle() => !_closed && !ShaderCacheInUse() && Volatile.Read(ref _autoPruningShaders) == 0;
-        bool SameTarget() => settings == LauncherRuntime.Settings && repo == settings.Ui.SelectedRepo &&
+        bool SameTarget() => settings == _settingsSession.Current && repo == settings.Ui.SelectedRepo &&
             settings.Precompile.CacheMode == "perPort" && !LauncherPrecompile.HasUserCacheDir(settings);
         if (request.PreviewId is null)
         {
@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         if (!request.Writable || pending is null || pending.Session != request.Session || pending.Id != request.PreviewId ||
             pending.Repo != repo || pending.Version != request.Version || DateTimeOffset.UtcNow >= pending.Expires)
             return Fail("preview_required");
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _portOperation.TryEnter();
         if (operation is null || !Idle() || _clearingShaders || McpToolHelpers.DetectRunningGameProcesses(settings).Running)
             return Fail("busy");
         _clearingShaders = true;

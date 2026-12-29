@@ -26,7 +26,7 @@ public sealed partial class ModsPane
     private string? UseInstalledConfig(InstalledConfig source, Action? apply = null)
     {
         if (!source.Current()) return ConfigChanged;
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         var gate = LauncherWorkshopRegistry.MutationGate;
         if (operation is null || !Monitor.TryEnter(gate))
             return T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
@@ -49,7 +49,7 @@ public sealed partial class ModsPane
     internal async Task<bool> TryOpenInstalledConfigAsync(WorkshopInstalledRecord requested, Func<bool> current)
     {
         if (!current()) return true;
-        if (_modActionBusy || LauncherRuntime.PortOperation.IsBusy)
+        if (_modActionBusy || _deployment.IsBusy)
         {
             InstalledConfigStatus?.Invoke(T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"));
             return true;

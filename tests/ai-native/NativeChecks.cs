@@ -85,7 +85,7 @@ public static class Program
         foreach (bool allow in new[] { false, true })
         {
             accept = allow;
-            var reply = await McpSaveTools.ImportAsync(request, session, default);
+            var reply = await McpSaveTools.ImportAsync(request, session, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), default);
             if (prompts != (allow ? 2 : 1)) throw new Exception("Missing save approval");
             if (reply.IsError == allow || (allow ? reply.Payload["replaced"]?.ToString() != "1" :
                 reply.Payload["error"]?.ToString() != "confirmation_required"))
@@ -345,7 +345,7 @@ public sealed partial class AiChatDrawerPane
             var session = new McpFileSession(McpFileAccessMode.Ask, approveSave: RequestSaveApprovalAsync);
             var blocked = await McpSaveTools.ChangeDirectoryAsync(new JsonObject {
                 ["directories"] = new JsonObject { ["savesDir"] = request.SourceRoot }
-            }, session, turn.Token);
+            }, session, _managed.Save, turn.Token);
             if (blocked.Payload["error"]?.ToString() != "low_integrity" || _visibleAiDialog != null)
                 throw new Exception("Unexpected low-integrity result");
             Program.Record("PASS low-integrity explanation without prompt");

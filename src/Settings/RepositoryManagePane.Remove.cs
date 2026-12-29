@@ -57,7 +57,7 @@ public sealed partial class RepositoryManagePane
             return;
 
         // 只接受仍为下架或不兼容的精确版本。空版本或找不到目标时绝不能降级成整仓卸载。
-        _catalog = LauncherRuntime.RepositoryCatalog;
+        _catalog = _repos.Current;
         if (string.IsNullOrWhiteSpace(repoId) || string.IsNullOrWhiteSpace(versionId) ||
             _catalog?.Find(repoId)?.Versions.Any(v => (v.Retired || !v.IsLauncherCompatible) && Same(v.Name, versionId)) != true ||
             !LauncherInstalledBuilds.IsVersionInstalled(repoId, versionId))
@@ -114,14 +114,14 @@ public sealed partial class RepositoryManagePane
         report ??= Notice;
         if (_busy || _uninstallDialogOpen || XamlRoot is null)
             return "unavailable";
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null || PortInUse?.Invoke() == true)
         {
             report(_loc("shaderCleanupBusy"));
             return "unavailable";
         }
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         bool perPort = settings.Precompile.CacheMode == "perPort";
         var snapshots = repository.Versions.Select(ToSnapshot).ToList();
 
@@ -208,7 +208,7 @@ public sealed partial class RepositoryManagePane
             return "unavailable";
         }
 
-        if (settings != LauncherRuntime.Settings)
+        if (settings != _access.Current)
         {
             report(_loc("repositoryRemoveFailed"));
             return "failed";
@@ -239,14 +239,14 @@ public sealed partial class RepositoryManagePane
     // Rebuild the plan from the live registry. Never fall back to removing a whole repository.
     internal async Task<bool> RemoveAnalyzedVersionAsync(StorageEntry entry)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         if (_busy || _uninstallDialogOpen || PortInUse?.Invoke() == true ||
             entry.Kind != StorageKind.Repository || !entry.CanClean || string.IsNullOrWhiteSpace(entry.Version) ||
             !await Task.Run(() => LauncherStorage.CanUninstall(settings, entry))) return false;
         Reload(scanDisk: false);
         var repo = _repositories.FirstOrDefault(r => Same(r.Repo, entry.Repo));
         var version = repo?.Versions.FirstOrDefault(v => Same(v.Version, entry.Version));
-        if (repo == null || version == null || version.Current || settings != LauncherRuntime.Settings ||
+        if (repo == null || version == null || version.Current || settings != _access.Current ||
             PortInUse?.Invoke() == true || LauncherStorage.IsCurrent(settings, entry.Repo, entry.Version))
             return false;
 
@@ -263,7 +263,7 @@ public sealed partial class RepositoryManagePane
     private async Task<string> ExecuteRemovalPlanAsync(LocalRepository repository, LocalVersion? targetVersion,
         VersionRemovalPlan plan, bool deleteFiles, Action<string> report)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string targetLabel = targetVersion is not null
             ? $"{repository.Title} · {targetVersion.Title}"
             : repository.Title;
@@ -335,16 +335,16 @@ public sealed partial class RepositoryManagePane
         }
     }
 
-    private static RepositoryRegistryOutcome CommitRepositoryRemoval(LocalRepository repository, VersionRemovalPlan plan)
+    private RepositoryRegistryOutcome CommitRepositoryRemoval(LocalRepository repository, VersionRemovalPlan plan)
     {
         string repo = repository.Repo;
-        var adapter = LauncherRuntime.AdapterFor(repo);
+        var adapter = _repos.AdapterFor(repo);
         RepositoryRegistryOutcome? result = null;
         bool Change(LauncherSettings draft)
         {
             result = LauncherRepositoryRemoval.CommitRemoval(plan, repository.CurrentVersion,
                 draft.Ui.SelectedRepo, draft.Ui.SelectedVersion,
-                build => LauncherRuntime.RegisterInstalledPort(draft, repo, build, adapter),
+                build => _repos.RegisterInstalledPort(draft, repo, build, adapter),
                 () => { draft.UnmarkInstalled(repo); draft.ClearLaunchProfile(repo); },
                 () => draft.ForgetShaderCompiled(repo),
                 version => draft.Ui.SelectedVersion = version);
@@ -371,7 +371,7 @@ public sealed partial class RepositoryManagePane
             // write restores the old index without publishing a draft to the UI.
             return LauncherInstalledBuilds.CommitRemoval(() =>
             {
-                if (!LauncherSettingsStore.TryCommit(Change, Publish))
+                if (!_access.TryCommit(Change, Publish))
                     throw new IOException("无法保存卸载后的设置。请检查写入权限或重新载入设置。");
                 return result!;
             });
@@ -473,14 +473,14 @@ public sealed partial class RepositoryManagePane
     /// <summary>把某个已装版本设为当前版本（不动文件，只改登记与首页选择）。</summary>
     private async void SwitchToVersion(LocalRepository repository, LocalVersion version)
     {
-        var record = (LauncherRuntime.RepositoryCatalog ?? _catalog)?.Find(repository.Repo);
+        var record = (_repos.Current ?? _catalog)?.Find(repository.Repo);
         if (RepositoryLaunchCheck.FindVersion(record, version.Version) is { IsLauncherCompatible: false } contract)
         {
             Notice(contract.LauncherRequirementLabel(_launcherText?.Language ?? "zh-CN"));
             Reload();
             return;
         }
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null || PortInUse?.Invoke() == true)
         {
             Notice(_loc("shaderCleanupBusy"));
@@ -489,12 +489,12 @@ public sealed partial class RepositoryManagePane
         InstalledBuild? build;
         try
         {
-            using var write = await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(
+            using var write = await _transfers.AcquireRepoWriteLockAsync(
                 repository.Repo, CancellationToken.None);
-            build = await LauncherRepositoryInstall.FindVerifiedLocalAsync(LauncherRuntime.RepositoryCatalog ?? _catalog,
-                LauncherRuntime.Settings, repository.Repo, version.Version, CancellationToken.None);
+            build = await LauncherRepositoryInstall.FindVerifiedLocalAsync(_repos.Current ?? _catalog,
+                _access.Current, repository.Repo, version.Version, CancellationToken.None);
             if (build is not null)
-                LauncherRepositoryRegistration.Commit(build, select: true);
+                _repos.Registration.Commit(build, select: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
                                            or InvalidOperationException or ArgumentException)

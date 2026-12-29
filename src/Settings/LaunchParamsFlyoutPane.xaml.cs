@@ -21,6 +21,16 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class LaunchParamsFlyoutPane : UserControl
 {
+    private RepositoryAccess _repos = null!;
+    private GameSettingControls _gameControls = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(RepositoryAccess repos, WindowSettings access)
+    {
+        _repos = repos;
+        _access = access;
+        _gameControls = new(access);
+    }
+
     private const double MinPaneWidth = 340;
     private const double DefaultClassicWidth = 420;
     private const double DefaultProfileWidth = 468;
@@ -518,7 +528,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
             ApplyLabels();
             _labelsPending = false;
         }
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         _parameterTarget = LaunchParameterTarget.Selected(settings);
         string repo = settings.Ui.SelectedRepo;
         if (RefreshPortProfileMode(repo, pageId))
@@ -581,14 +591,14 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         string? dlss = (DlssSelector.SelectedItem as ComboBoxItem)?.Tag as string;
         string? dlssKey = LauncherGpuInventory.DlssAdvisoryKey(dlss);
         bool dlssEnabled = !string.IsNullOrEmpty(dlss) && !string.Equals(dlss, "off", StringComparison.OrdinalIgnoreCase);
-        string dlssText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(dlssKey, "dlss", dlssEnabled, Text);
+        string dlssText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(_access.Current, _repos.Current, dlssKey, "dlss", dlssEnabled, Text);
         DlssHint.Text = dlssText;
         DlssHint.Visibility = dlssText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         string? fgType = (FgTypeSelector.SelectedItem as ComboBoxItem)?.Tag as string;
         string? fgKey = LauncherGpuInventory.FgTypeAdvisoryKey(fgType);
         string? fgExtraId = LauncherLaunch.ExtraIdForFramegenType(fgType);
-        string fgText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(fgKey, fgExtraId ?? string.Empty, fgExtraId is not null, Text);
+        string fgText = LauncherLaunch.CombineAdvisoryWithExtraReadiness(_access.Current, _repos.Current, fgKey, fgExtraId ?? string.Empty, fgExtraId is not null, Text);
         FgTypeHint.Text = fgText;
         FgTypeHint.Visibility = fgText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -650,7 +660,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         if (!CanEditClassicParams())
             return;
         SoundRequested?.Invoke(this, "toggle");
-        bool saved = LauncherSettingsChanges.SetOverride(_parameterTarget.Repo, PerRepoToggle.IsOn);
+        bool saved = _access.Profiles.SetOverride(_parameterTarget.Repo, PerRepoToggle.IsOn);
         Refresh();
         ReportParameterSave(saved);
     }
@@ -726,7 +736,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     private void CommitIfReady(Action<LaunchParamsSettings> edit)
     {
         if (!CanEditClassicParams()) return;
-        bool saved = LauncherSettingsChanges.EditParameters(_parameterTarget, p => { edit(p); return true; });
+        bool saved = _access.Profiles.EditParameters(_parameterTarget, p => { edit(p); return true; });
         if (!saved) Refresh();
         else RefreshGraphicsTierCard();
         ReportParameterSave(saved);

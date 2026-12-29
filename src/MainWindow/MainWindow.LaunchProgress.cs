@@ -39,7 +39,7 @@ public sealed partial class MainWindow
     private int _unifiedDownloadDepth;
 
     private bool IsUnifiedDownloadActive =>
-        _unifiedDownloadDepth > 0 || Engine.LauncherRuntime.UpdateCoordinator.HasActiveContentTransfer;
+        _unifiedDownloadDepth > 0 || _updateCoordinator.HasActiveContentTransfer;
 
     // The button owns the entire deployment, including preparation before the
     // coordinator creates a task. Only its own task may drive the percentage.

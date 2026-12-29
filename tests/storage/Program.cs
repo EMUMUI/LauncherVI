@@ -6,6 +6,11 @@ Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", Path.Combine(root, "data"
 if (!LauncherPaths.IsInside(root, LauncherPaths.DataDir)) throw new Exception("Test data escaped its sandbox");
 
 var settings = new LauncherSettings(root);
+bool Edit(Action<LauncherSettings> apply)
+{
+    apply(settings);
+    return LauncherSettingsStore.Save(settings);
+}
 const string repo = "test/project";
 int checks = 0;
 void Check(bool passed, string message)
@@ -68,7 +73,7 @@ try
     File.Delete(Path.Combine(other.Directory, other.FileName));
     Directory.Delete(other.Directory);
     Check(LauncherStorage.CanUninstall(settings, row), "original still valid");
-    Check(LauncherStorage.Clean(settings, [row]).Count == 0 && Directory.Exists(old.Directory), "no direct repo purge");
+    Check(LauncherStorage.Clean(settings, [row], Edit).Count == 0 && Directory.Exists(old.Directory), "no direct repo purge");
     string link = Path.Combine(old.Directory, "link");
     if (OperatingSystem.IsWindows())
     {
@@ -100,17 +105,27 @@ try
     var shaders = LauncherStorage.Scan(settings).Where(e => e.Kind == StorageKind.Shader).ToArray();
     Check(shaders.Length == 2 && shaders.Sum(e => e.Bytes) == 39, "deduplicate shared paths, preserve source");
     var sharedRow = shaders.Single(e => e.Version == "");
-    Check(LauncherStorage.Clean(settings, [sharedRow with { Path = Path.GetDirectoryName(unknown)! }]).Count == 0,
+    Check(LauncherStorage.Clean(settings, [sharedRow with { Path = Path.GetDirectoryName(unknown)! }], Edit).Count == 0,
         "unregistered cache");
     settings.Ui.CustomRepositoryExecutable = Write(shared, "custom.exe", 10);
-    Check(LauncherStorage.Clean(settings, [sharedRow]).Count == 0 && File.Exists(shader), "custom shader target");
+    Check(LauncherStorage.Clean(settings, [sharedRow], Edit).Count == 0 && File.Exists(shader), "custom shader target");
     settings.Ui.CustomRepositoryExecutable = "";
-    Check(LauncherStorage.Clean(settings, [sharedRow]) == (1, 9L, 0), "shader result");
+    Check(LauncherStorage.Clean(settings, [sharedRow], Edit) == (1, 9L, 0), "shader result");
     Check(!File.Exists(shader) && File.Exists(source) && File.Exists(cache) && File.Exists(unknown), "shader scope");
     Check(settings.Precompile.Compiled.Count == 0 && settings.Precompile.PipelineWarm.Count == 0 &&
         LauncherSettingsStore.Saved, "invalidate affected marks");
+    settings.Precompile.Compiled[repo] = true;
+    Write(Path.GetDirectoryName(shader)!, "compiled.dxil", 9);
+    Check(LauncherStorage.Clean(settings, [sharedRow], _ => false) == (0, 9L, 1) &&
+        settings.Precompile.Compiled[repo], "failed commit retains live mark and reports failure");
+    Write(Path.GetDirectoryName(shader)!, "compiled.dxil", 9);
+    Check(LauncherStorage.Clean(settings, [sharedRow], apply =>
+    {
+        settings.Precompile.Compiled[repo] = false;
+        return Edit(apply);
+    }) == (1, 9L, 0) && !settings.Precompile.Compiled[repo], "preserve replacement mark");
     Write(Path.GetDirectoryName(cache)!, "other.bin", 31);
-    Check(LauncherStorage.Clean(settings, [shaders.Single(e => e.Version == "1")]).Count == 0, "changed shader");
+    Check(LauncherStorage.Clean(settings, [shaders.Single(e => e.Version == "1")], Edit).Count == 0, "changed shader");
 
     string package = Write(DownloadPackageCache.DefaultRoot, new string('a', 64) + ".bin", 15);
     string keep = Write(DownloadPackageCache.DefaultRoot, new string('b', 64) + ".bin", 24);
@@ -125,11 +140,11 @@ try
     var legacy = downloads.Single(e => e.Path == extra);
     Check(legacy.ExpiresUtc == new DateTime(2028, 1, 31, 0, 0, 0, DateTimeKind.Utc), "legacy expiry");
     using (DownloadPackageCache.BeginBatch())
-        Check(LauncherStorage.Clean(settings, [selected]).Count == 0 && File.Exists(package), "busy");
+        Check(LauncherStorage.Clean(settings, [selected], Edit).Count == 0 && File.Exists(package), "busy");
     File.SetLastWriteTimeUtc(package, DateTime.UnixEpoch);
-    Check(LauncherStorage.Clean(settings, [selected]).Count == 0 && File.Exists(package), "lease renewed");
+    Check(LauncherStorage.Clean(settings, [selected], Edit).Count == 0 && File.Exists(package), "lease renewed");
     selected = LauncherStorage.Scan(settings).Single(e => e.Path == package);
-    Check(LauncherStorage.Clean(settings, [selected, legacy]) == (2, 17L, 0), "package selection");
+    Check(LauncherStorage.Clean(settings, [selected, legacy], Edit) == (2, 17L, 0), "package selection");
     Check(!File.Exists(package) && !File.Exists(extra) && !File.Exists(meta) && File.Exists(keep) && File.Exists(custom),
         "only selected archives");
 
@@ -219,9 +234,9 @@ try
     var targetDump = storageDumps.Single(e => e.Path == directTempOld);
     File.WriteAllBytes(directTempOld, new byte[91]);
     File.SetLastWriteTimeUtc(directTempOld, DateTime.UtcNow.AddDays(-10));
-    Check(LauncherStorage.Clean(settings, [targetDump]).Count == 0 && File.Exists(directTempOld), "dump TOCTOU size guard");
+    Check(LauncherStorage.Clean(settings, [targetDump], Edit).Count == 0 && File.Exists(directTempOld), "dump TOCTOU size guard");
     targetDump = LauncherStorage.Scan(settings).Single(e => e.Path == directTempOld);
-    var storageClean = LauncherStorage.Clean(settings, [targetDump]);
+    var storageClean = LauncherStorage.Clean(settings, [targetDump], Edit);
     Check(storageClean == (1, 91L, 0) && !File.Exists(directTempOld), "storage clean crash dump");
 
     // 7. Size budget keeps at least 1 newest surviving dump within retention window

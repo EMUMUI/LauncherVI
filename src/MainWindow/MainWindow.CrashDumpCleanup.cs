@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         if (!settings.CrashDumps.AutoClean)
             return;
         if (Interlocked.Exchange(ref _autoCleaningCrashDumps, 1) != 0)

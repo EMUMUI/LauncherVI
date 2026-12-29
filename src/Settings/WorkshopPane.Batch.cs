@@ -16,7 +16,7 @@ internal static class WorkshopBatch
         LauncherWorkshopStore.SupportsWorkshopBuild(item.Id, build) &&
         (!LauncherWorkshopStore.IsXboxTrigger(item.Id) || LauncherWorkshopStore.SupportsXboxTrigger(build));
 
-    internal static async Task<string> InstallAsync(IReadOnlyList<WorkshopItem> selection, ModTargetBuild target,
+    internal static async Task<string> InstallAsync(LauncherUpdateCoordinator coordinator, IReadOnlyList<WorkshopItem> selection, ModTargetBuild target,
         IReadOnlyList<WorkshopItem> catalog, LauncherText text, Action<string> status, CancellationToken token,
         Func<string, int, IProgress<double>>? onStep = null, Action<int, int, int>? onCompleted = null,
         IDictionary<string, LauncherUpdateCoordinator.UpdateTaskHandle>? preQueuedHandles = null)
@@ -47,7 +47,6 @@ internal static class WorkshopBatch
             .OrderByDescending(IsHighPriorityMod)
             .ToArray();
 
-        var coordinator = LauncherRuntime.UpdateCoordinator;
         // Only work required by multiple roots needs its own cancellation and pause controls.
         var sharedIds = orderedSelection.SelectMany(root =>
                 LauncherWorkshopCatalogParser.ResolveDependencies(root, catalog, new HashSet<string>(StringComparer.OrdinalIgnoreCase))
@@ -307,7 +306,7 @@ public sealed partial class WorkshopPane
                 companionSection.Root.Margin = new Thickness(0, 6, 0, 0);
                 list.Children.Add(companionSection.Root);
             }
-            var preview = new WorkshopInstallPreview(theme, T, _language, s => SoundRequested?.Invoke(this, s), Current);
+            var preview = new WorkshopInstallPreview(_updateTracker, theme, T, _language, s => SoundRequested?.Invoke(this, s), Current);
             list.Children.Add(preview.View);
             LauncherCornerStyle.Sweep(list, theme.Rounded);
             var confirm = LauncherDialog.Create(root, theme, T("modsChooseTarget", ""), LauncherDialog.Scroll(list, maxHeight: companionSection is not null ? 380 : 340),
@@ -367,7 +366,7 @@ public sealed partial class WorkshopPane
             var messages = new List<string>();
             bool needsAttention = false;
             int installed = 0;
-            using (var operation = LauncherRuntime.PortOperation.TryEnter())
+            using (var operation = _deployment.TryEnter())
             {
                 if (operation == null) { StatusText.Text = T("repoAdoptBusy", ""); return; }
                 using var cache = DownloadPackageCache.BeginBatch();
@@ -383,7 +382,7 @@ public sealed partial class WorkshopPane
                         {
                             transfer.Token.ThrowIfCancellationRequested();
                             transfer.Stage(build.Repo + " · " + build.Version, offset + 1, count);
-                            messages.Add($"{build.Repo} · {build.Version}\n" + await WorkshopBatch.InstallAsync(
+                            messages.Add($"{build.Repo} · {build.Version}\n" + await WorkshopBatch.InstallAsync(_updateTracker,
                                 compatible, build, catalog, text, note => StatusText.Text = note, transfer.Token,
                                 (caption, index) => transfer.StartStep($"{caption} · {build.Version}", offset + index, count),
                                 (done, skipped, failed) =>
@@ -425,7 +424,7 @@ public sealed partial class WorkshopPane
                                 StatusText.Text = stepLabel;
                                 offset++;
                                 var stepProgress = transfer.StartStep(stepLabel, offset, count);
-                                using var pluginTask = LauncherRuntime.UpdateCoordinator.Track("plugin", compTitle,
+                                using var pluginTask = _updateTracker.Track("plugin", compTitle,
                                     T("workshopCompanionHeading", "配套启动器插件"), isUpdate: false);
                                 using var scope = LauncherDownloadGate.Bind(pluginTask.Id);
                                 using var bytes = LauncherWorkshopStore.PushByteProgress(pluginTask.ReportBytes);

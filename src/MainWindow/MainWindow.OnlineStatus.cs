@@ -106,7 +106,7 @@ public sealed partial class MainWindow
             _shownAccountRouteVersion = status.AccountRouteVersion;
             if (status.AccountsDisabled)
             {
-                _signIn?.Cancel();
+                _ = _signIn?.CancelAsync();
                 PreferencesPane.SetAuthorizationPageReady(false);
             }
             RefreshAvatarAvailability();

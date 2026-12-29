@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
         PreferencesPane.RemoveThemesAsync = RemoveThemesAsync;
         PreferencesPane.ThemePackStoreInstalled += ThemePackStoreInstalled;
-        PreferencesPane.InitializeThemeStore(_themePackStore, _lifetime.Token);
+        PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Token);
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
         // 它在 InitializeAppearance 里先订阅过一次 ApplyAppearance，所以到这里 _activeThemePack 已经是新的。
         PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
@@ -109,13 +109,16 @@ public sealed partial class MainWindow
         Root.PreviewKeyDown += InlineLaunch_PreviewKeyDown;
         InitializeThemeSounds();
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
-        _initialThemeLoad = StartupStepAsync("initial-themes", UpdateThemeInventoryAsync(initialScan, initial: true));
+        _initialThemeLoad = _modules.RunAsync("initial-themes", () => UpdateThemeInventoryAsync(initialScan, initial: true));
         // 第一次按方向键之前就把当前档位的播放器建好，别让那次按键替我们付开文件的钱。
         // 自更新健康探针期间延后到握手完成再预热，避免旧版 UpdateHelper 读取 child.MainModule 时
         // 与 MediaPlayer 加载 Media Foundation DLL 撞车（PEB 模块链变更引发 ERROR_PARTIAL_COPY）。
-        if (!IsUpdateHealthProbeActive())
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PreloadThemeSoundPlayers);
+        if (!UpdateHealth.IsUpdateHealthProbeActive())
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, StartThemeSoundPreload);
     }
+
+    private void StartThemeSoundPreload() =>
+        _modules.Start("PreloadThemeSoundPlayers", PreloadThemeSoundPlayers);
 
     private static bool IsThemeStoreError(Exception error) => error is LauncherThemePackStoreException or IOException or
         UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
@@ -151,7 +154,7 @@ public sealed partial class MainWindow
 
             picking = false;
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
-            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _lifetime.Token);
+            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _modules.Token);
             PreferencesPane.ForgetThemeInstall(installed.Id);
             if (_closed)
                 return;
@@ -161,7 +164,7 @@ public sealed partial class MainWindow
             if (!_themeStoreUnavailable)
                 PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
         catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException or InvalidOperationException or
             System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
         {
@@ -395,7 +398,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        _ = StartupStepAsync("workshop-themes", UpdateThemeInventoryAsync(BeginThemeScan()));
+        _ = _modules.RunAsync("workshop-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
     }
 
     /// <summary>
@@ -543,7 +546,7 @@ public sealed partial class MainWindow
             return;
         }
         PlayThemeSound("back");
-        if (_themePreviewCancellation is null && _portUpdateRunning) _portUpdateAction?.Cancel();
+        if (_themePreviewCancellation is null && _portUpdates.Running) _portUpdates.CancelCurrent();
         _ = ReturnFromLaunchLoadingAsync();
     }
 

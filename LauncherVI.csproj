@@ -12,6 +12,7 @@
     <WindowsAppSdkIncludeVersionInfo>true</WindowsAppSdkIncludeVersionInfo>
     <!-- 自己写 Main：缺 Windows App Runtime 时要先弹窗引导，而不是让 XAML 初始化直接崩。 -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'">$(DefineConstants);MODULE_FAULT_TESTS</DefineConstants>
     <StartupObject>LauncherVI.Program</StartupObject>
     <SelfContained>false</SelfContained>
     <ServerGarbageCollection>false</ServerGarbageCollection>

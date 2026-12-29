@@ -17,7 +17,7 @@ public sealed partial class MainWindow
 
     private void RecordUiAction(LauncherProtocolRequest request, int generation, string outcome)
     {
-        if (generation != _protocolGeneration || _closed) return;
+        if (generation != _protocol.Generation || _closed) return;
         _lastUiAction = new JsonObject
         {
             ["action"] = request.Activation.ToString(), ["target"] = request.Target,
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
             : ParamsFlyout.IsOpen ? "launch-params"
             : PreferencesPane.IsOpenAndActive ? PreferencesPane.AiContextPage
             : "home";
-        var catalog = LauncherRuntime.RepositoryCatalog;
+        var catalog = _repositories.Current;
         var selected = SelectedRepository is { Length: > 0 } repo ? catalog?.Find(repo) : null;
         string? viewing = RepositoryPicker.IsOpen ? RepositoryPickerPanel.AiViewingRepository : null;
         string version = RepositoryPickerPanel.SelectedVersion;
@@ -45,9 +45,9 @@ public sealed partial class MainWindow
         return new AiLauncherContext(page, _text.Language, selected?.Repo,
             selected?.Versions.FirstOrDefault(v => string.Equals(v.Name, version, StringComparison.OrdinalIgnoreCase))?.Name,
             viewing is null ? null : catalog?.Find(viewing)?.Repo,
-            selected is not null && LauncherRuntime.InstalledFor(selected.Repo) is not null,
+            selected is not null && _settingsSession.Current.FindInstalled(selected.Repo) is not null,
             LauncherProcess.IsRunningNoPump(_gameProcess), catalog?.Repositories.Count,
-            LauncherRuntime.Jobs.Active().Select(job => job.Kind).ToArray());
+            _jobs.Active().Select(job => job.Kind).ToArray());
     }
 }
 

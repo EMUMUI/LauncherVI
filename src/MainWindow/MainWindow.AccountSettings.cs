@@ -136,7 +136,7 @@ public sealed partial class MainWindow
         {
             // 后台偏好同步收到 401：走统一静默续期 / 过期退登对账，避免界面长期假装在线。
             if (!_closed && session.Token is { } failedToken && ReferenceEquals(session, LauncherAccountClient.CurrentSession))
-                _ = HandlePluginAuthRejectedAsync(failedToken, _lifetime.Token);
+                _ = HandlePluginAuthRejectedAsync(failedToken, _modules.Token);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException
                                           or InvalidDataException or LauncherAuthorizationUnavailableException

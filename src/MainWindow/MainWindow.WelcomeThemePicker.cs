@@ -45,7 +45,7 @@ public sealed partial class MainWindow
         _welcomeThemeSelected.Clear();
         _welcomeApplyThemeId = null;
         _welcomeUseThemeSounds = false;
-        _welcomeThemePickerCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _welcomeThemePickerCancellation = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
         var cancellation = _welcomeThemePickerCancellation.Token;
         int generation = _welcomeThemePickerGeneration;
         bool Current() => !_closed && !cancellation.IsCancellationRequested && generation == _welcomeThemePickerGeneration;

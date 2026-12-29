@@ -204,11 +204,13 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// <summary>跟随启动器的窗口风格（Windows 11 = 圆角，其他 = 直角）。</summary>
     internal bool RoundedCorners { get; private set; } = true;
 
-    internal static LauncherRepositoryPickerPanel CreateForShell(bool healthProbe)
+    private Action<RepositoryCatalog?>? _publishCatalog;
+
+    internal static LauncherRepositoryPickerPanel CreateForShell(bool healthProbe, Action<RepositoryCatalog?> publishCatalog, RepositoryIcons icons)
     {
         try
         {
-            return new LauncherRepositoryPickerPanel();
+            return new LauncherRepositoryPickerPanel { _publishCatalog = publishCatalog, _icons = icons };
         }
         catch (Exception error) when (!healthProbe && error is Microsoft.UI.Xaml.Markup.XamlParseException
             or System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException
@@ -222,7 +224,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 throw;
             LauncherLog.Warn("repository", $"仓库面板加载失败，改用手动选择：{error.GetType().Name} (0x{error.HResult:X8})");
             // Never attach a half-initialized control. Its generated XAML loader cannot be retried.
-            return new LauncherRepositoryPickerPanel(useManualPicker: true);
+            return new LauncherRepositoryPickerPanel(useManualPicker: true) { _publishCatalog = publishCatalog, _icons = icons };
         }
     }
 
@@ -674,7 +676,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             var catalog = await downloader.FetchCatalogAsync(CancellationToken.None, allowOffline: false).ConfigureAwait(true);
             _refreshFailure = null;
             _cachedListing = _installedOnly = false;
-            LauncherRuntime.RepositoryCatalog = catalog;
+            _publishCatalog?.Invoke(catalog);
             _repositories.Clear();
             _repositories.AddRange(catalog.Repositories);
             _previews = catalog.Previews;
@@ -699,7 +701,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                     _previews = offline.Previews;
                     if (_installedOnly)
                     {
-                        LauncherRuntime.RepositoryCatalog = offline;
+                        _publishCatalog?.Invoke(offline);
                         LaunchRequirementsChanged?.Invoke(this, EventArgs.Empty);
                     }
                 }
@@ -1764,27 +1766,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private bool _iconPrefetching;
 
-    // The picker, the current selection and dashboard warm-up all use the same
-    // per-repository download file. Share only the in-flight work; LauncherIcons
-    // owns the cache, expiry and retry policy.
-    private static readonly Dictionary<string, Task<string>> IconLoads = new(StringComparer.OrdinalIgnoreCase);
-
-    internal static async Task<string> EnsureIconAsync(string repo, string logo, CancellationToken token)
-    {
-        Task<string> load;
-        lock (IconLoads)
-        {
-            if (!IconLoads.TryGetValue(repo, out load!))
-                IconLoads[repo] = load = Task.Run(() => LauncherIcons.EnsureAsync(repo, logo, token), token);
-        }
-        try { return await load.ConfigureAwait(false); }
-        finally
-        {
-            lock (IconLoads)
-                if (IconLoads.TryGetValue(repo, out var current) && ReferenceEquals(current, load))
-                    IconLoads.Remove(repo);
-        }
-    }
+    private RepositoryIcons? _icons;
 
     /// <summary>把当前仓库列表的图标补到本地缓存；拿不到就保持字形兜底，不抛给界面。</summary>
     private async Task PrefetchIconsAsync()
@@ -1802,7 +1784,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 {
                     if (path.Length == 0)
                     {
-                        path = await EnsureIconAsync(repository.Repo, repository.Icon, CancellationToken.None);
+                        if (_icons is null) continue;
+                        path = await _icons.LoadAsync(repository.Repo, repository.Icon, CancellationToken.None);
                         loaded |= path.Length > 0;
                     }
                     if (path.Length > 0 && Same(repository.Repo, SelectedRepo))

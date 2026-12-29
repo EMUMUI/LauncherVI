@@ -114,7 +114,7 @@ public sealed partial class MainWindow
     private void ApplyWelcomeDirectory()
     {
         if (_welcomeDirectory is not { } path) return;
-        LauncherRuntime.SelectGameDirectory(path);
+        _gamePaths.SelectGameDirectory(path);
         _welcomeDirectory = null;
         UpdateLaunchHint();
         UpdateLaunchAvailability();

@@ -279,7 +279,7 @@ public sealed partial class MainWindow
         UpdateDatabaseStatus();
         try
         {
-            var result = await ScoutDatabase.LoadAsync(_lifetime.Token);
+            var result = await ScoutDatabase.LoadAsync(_modules.Token);
             if (_closed) return;
             _scoutFailed = result is null;
             // A failed refresh must not replace a newer in-memory result with older disk data.
@@ -288,7 +288,7 @@ public sealed partial class MainWindow
             else if (result?.FromCache == true)
                 _scoutFailed = true;
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
         catch (Exception error)
         {
             _scoutFailed = true;

@@ -40,7 +40,7 @@ public sealed partial class MainWindow
     private void RestartLauncherForDataMigration()
     {
         if (_closed) return;
-        if (LauncherProcess.IsRunningNoPump(_gameProcess) || LauncherRuntime.Jobs.Active().Count > 0 ||
+        if (LauncherProcess.IsRunningNoPump(_gameProcess) || _jobs.Active().Count > 0 ||
             HasPendingTasks || _taskExitPromptOpen || _closePromptOpen)
         {
             ShowLauncherNotice("data.restart",

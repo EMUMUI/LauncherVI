@@ -7,16 +7,17 @@ namespace LauncherVI.Mcp;
 /// <summary>Shared by in-app AI and stdio MCP. Never substitute store adapters for the port catalog.</summary>
 internal static class McpRepositoryCatalog
 {
-    internal static async Task<CatalogRefreshResult> RefreshAsync(CancellationToken cancellation)
+    internal static async Task<CatalogRefreshResult> RefreshAsync(PublishedSnapshot<RepositoryCatalog> repositories,
+        CancellationToken cancellation)
     {
-        var current = LauncherRuntime.RepositoryCatalog;
+        var current = repositories.Current;
         var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
         var refresh = await downloader.RefreshCatalogIfChangedAsync(current, cancellation, TimeSpan.FromSeconds(8))
             .ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         // Don't replace a newer catalog the picker loaded while this request was in flight.
-        if (refresh.Updated && ReferenceEquals(current, LauncherRuntime.RepositoryCatalog))
-            LauncherRuntime.RepositoryCatalog = refresh.Catalog;
+        if (refresh.Updated)
+            repositories.TryPublish(current, refresh.Catalog);
         return refresh;
     }
 

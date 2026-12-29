@@ -314,9 +314,11 @@ internal static class LauncherModRollback
 
                     LauncherWorkshopStore.RestoreModSnapshot(current, previous, filesDir, snapshot.Hashes, cancellation);
                     TryDeleteDirectory(dir);
-                    LauncherRuntime.Settings.Updates.SkippedModVersions[current.Id] = current.Version;
-                    LauncherRuntime.Save();
-                    return new ModRollbackResult(true, string.Empty, previous.Version, current.Version);
+                    // The files are already restored. A preference failure cannot undo the rollback.
+                    bool skipped;
+                    try { skipped = LauncherWorkshopStore.SkipModVersion(current.Id, current.Version); }
+                    catch (Exception) { skipped = false; }
+                    return new ModRollbackResult(true, string.Empty, previous.Version, skipped ? current.Version : null);
                 }
             }, cancellation).ConfigureAwait(false);
         }

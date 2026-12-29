@@ -10,7 +10,7 @@ using Windows.UI;
 
 public sealed partial class MainWindow
 {
-    private readonly LauncherInfoWindowClient _infoWindowClient = new();
+    private readonly LauncherInfoWindowClient _infoWindowClient;
     private bool _errorDialogOpen;
     private bool _suppressCrashDecoyForSession;
 
@@ -167,7 +167,7 @@ public sealed partial class MainWindow
             {
                 fixButton.IsEnabled = false;
                 var outcome = await LauncherNvidiaProfile
-                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _lifetime.Token)
+                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _modules.Token)
                     .ConfigureAwait(true);
                 fixStatus.Visibility = Visibility.Visible;
                 if (outcome.Applied)
@@ -230,13 +230,15 @@ public sealed partial class MainWindow
             };
             fixButton.Click += (_, _) =>
             {
-                if (LauncherLarpLaunch.EnableUpscalerOffWorkaround(
-                        LauncherRuntime.Settings.Ui.LaunchProfiles,
-                        LauncherRuntime.Settings.Launch.Rdna4DisableUpscalerRepos,
-                        rdnaFix.Repo,
-                        rdnaFix.Profile))
+                bool Apply(LauncherSettings target) => LauncherLarpLaunch.EnableUpscalerOffWorkaround(
+                    target.Ui.LaunchProfiles, target.Launch.Rdna4DisableUpscalerRepos, rdnaFix.Repo, rdnaFix.Profile);
+                if (!_settingsSession.TryCommit(Apply, (live, saved) => Apply(live)))
                 {
-                    LauncherRuntime.Save();
+                    fixStatus.Text = _text.Get("updatePreferenceSaveFailed");
+                    fixStatus.Visibility = Visibility.Visible;
+                }
+                else
+                {
                     LauncherLog.Write("launch", $"用户已在崩溃弹窗中为 {rdnaFix.Repo} 启用 AMD RDNA 4 禁用超分规避（LARP_UPSCALER=off）");
                     fixButton.IsEnabled = false;
                     fixStatus.Text = _text.Get("rdna4UpscalerCrashAppliedNotice");

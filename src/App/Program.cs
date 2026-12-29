@@ -43,7 +43,9 @@ public static class Program
         // 纯 stdio JSON-RPC 2.0 MCP 服务分流：零端口、零 WinUI/XAML 初始化，
         // 让任何 MCP 客户端都能通过 LauncherVI.exe --mcp 直接交互。
         if (Mcp.McpServerMode.IsRequest(args))
-            return Mcp.McpServerMode.Run(args);
+            return Mcp.McpServerMode.Run(LauncherRuntime.Start, () => new(
+                new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings),
+                LauncherRuntime.Jobs, LauncherRuntime.Repositories, LauncherRuntime.GameReady, ManagedSettings.Create()));
 
         if (LauncherWindowStartup.Prepare(args, out bool healthProbe) is int exitCode)
             return exitCode;

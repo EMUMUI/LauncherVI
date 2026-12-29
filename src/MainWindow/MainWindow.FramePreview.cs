@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             return;
         }
         string name = RepositoryPickerPanel.SelectedVersion;
-        if (name.Length == 0) name = LauncherRuntime.Settings.FindInstalled(repo)?.Version ?? "";
+        if (name.Length == 0) name = _settingsSession.Current.FindInstalled(repo)?.Version ?? "";
         string gpu = string.IsNullOrWhiteSpace(_frameSettings.GpuOverride) ? _localGpu : _frameSettings.GpuOverride.Trim();
         var snapshot = _portWatchClient?.Current;
         var (version, device) = PortWatchParser.ForPreview(snapshot, repo, name, gpu);
@@ -183,7 +183,7 @@ public sealed partial class MainWindow
         {
             if (RepositoryPicker.IsOpen || _homeRepository.Length == 0 || _homeRepository == CustomRepositoryId) return null;
             string version = RepositoryPickerPanel.SelectedVersion;
-            if (version.Length == 0) version = LauncherRuntime.Settings.FindInstalled(_homeRepository)?.Version ?? "";
+            if (version.Length == 0) version = _settingsSession.Current.FindInstalled(_homeRepository)?.Version ?? "";
             return version.Length > 0 ? new(_homeRepository, version) : null;
         }
         if (anchor is Button { Tag: BuildTarget versionTarget } && OnLaunchPage && !RepositoryPicker.IsOpen)

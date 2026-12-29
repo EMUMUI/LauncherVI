@@ -222,12 +222,14 @@ internal static class LauncherConnectionRuntime
         }
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, network);
-            var results = await Task.Run(() => probe(current, linked.Token), linked.Token).ConfigureAwait(false);
+            using var linked = cancellation.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, network) : null;
+            var token = linked?.Token ?? network;
+            var results = await Task.Run(() => probe(current, token), token).ConfigureAwait(false);
             lock (SiteGate)
             {
                 // A settings change (including A → B → A) or a completed manual probe wins.
-                if (linked.IsCancellationRequested || network != LauncherOnlineStatus.NetworkToken || !ReferenceEquals(start, SiteRouting))
+                if (token.IsCancellationRequested || network != LauncherOnlineStatus.NetworkToken || !ReferenceEquals(start, SiteRouting))
                     return false;
                 return PublishSiteProbeResults(current, results);
             }

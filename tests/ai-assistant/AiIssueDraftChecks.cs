@@ -155,7 +155,7 @@ internal static class AiIssueDraftChecks
         var custom = official with { Mode = AiServiceMode.Custom, CustomProtocol = AiCustomProtocol.OpenAi };
         int quotas = 0, warnings = 0;
         IReadOnlyList<AiIssueDraft> Request(LauncherAiSettings settings, CancellationToken token = default) =>
-            AiIssueDraftRequest.GenerateAsync(settings, "Refresh fails for person@example.invalid",
+            AiIssueDraftRequest.GenerateAsync(null, settings, "Refresh fails for person@example.invalid",
                 "Try refreshing again.", "Launcher VI TEST", "en", _ => quotas++, _ => warnings++, token)
                 .GetAwaiter().GetResult();
 

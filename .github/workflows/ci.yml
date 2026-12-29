@@ -66,6 +66,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $projects = @(
+            'module-isolation/ModuleIsolationChecks.csproj'
             'settings-search/SettingsSearchChecks.csproj'
             'appearance-accent/AppearanceAccentChecks.csproj'
             'settings-upgrade/SettingsUpgradeChecks.csproj'
@@ -140,6 +141,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet run --project tests/launch-progress/LaunchProgressChecks.csproj -c Debug
           dotnet run --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug
+          dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --repository-deployment
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --game-setting-pins
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --graphics-advice
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --catalog-routes

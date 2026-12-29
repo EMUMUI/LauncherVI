@@ -134,7 +134,7 @@ internal static class WorkshopModDialogs
         return $"{version} · {conflict.RelativePath}\n{string.Format(CultureInfo.CurrentCulture, text, incoming, current)}";
     }
 
-    internal static async Task<ModRepoPickerResult> ShowRepoPickerDialogAsync(
+    internal static async Task<ModRepoPickerResult> ShowRepoPickerDialogAsync(LauncherUpdateCoordinator coordinator,
         XamlRoot root,
         LauncherDialogTheme theme,
         string title,
@@ -496,7 +496,7 @@ internal static class WorkshopModDialogs
         }
 
         WorkshopInstallPreview? preview = targetItem is null ? null :
-            new WorkshopInstallPreview(theme, loc, language, sound,
+            new WorkshopInstallPreview(coordinator, theme, loc, language, sound,
                 () => (canShow?.Invoke() ?? true) && (canPreview?.Invoke() ?? true));
         if (preview is not null) listContainer.Children.Add(preview.View);
         var scroll = LauncherDialog.Scroll(listContainer, maxHeight: companionSection is not null ? 380 : 320);

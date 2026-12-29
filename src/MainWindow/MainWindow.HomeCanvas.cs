@@ -56,7 +56,7 @@ public sealed partial class MainWindow
 
     private void InitializeHomeCanvas()
     {
-        _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting);
+        _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
         _pluginServices.AttachLoadSampler(SampleMachineLoad);
         // Plugins get the window's own view of the theme, window state and machine load.
         _pluginServices.Bridge = this;
@@ -119,7 +119,6 @@ public sealed partial class MainWindow
                 _widgetsSurface?.RefreshPortWatch();
                 RefreshVisiblePreview();
             }));
-        Ai.AiV2Actions.Attach(_portWatchClient);
         _portWatchClient.SetPollingPaused(GameSettingsSession.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
         if (!LauncherSingleInstance.NotificationProbe)
             _portWatchClient.Start();
@@ -259,7 +258,7 @@ public sealed partial class MainWindow
 
         try
         {
-            var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting);
+            var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
             services.AttachLoadSampler(SampleMachineLoad);
             services.Bridge = this;
             var context = new PluginSurfaceContext(
@@ -412,7 +411,7 @@ public sealed partial class MainWindow
 
     private LauncherWidgetsSurface CreateBuiltInWidgetsSurface()
     {
-        var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting);
+        var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
         services.AttachLoadSampler(SampleMachineLoad);
         services.Bridge = this;
 

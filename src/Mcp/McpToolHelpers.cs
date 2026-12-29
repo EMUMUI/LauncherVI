@@ -228,10 +228,10 @@ internal static class McpToolHelpers
         }
     }
 
-    internal static bool SaveSettingsWithBackup(LauncherSettings settings)
+    internal static bool SaveSettingsWithBackup(LauncherSettings settings, Func<LauncherSettings, bool> save)
     {
         LauncherSettingsPaths.RollBeforeWrite("settings.json");
-        return LauncherSettingsStore.Save(settings)
+        return save(settings)
             && MatchesSavedFile(LauncherPaths.SettingsFile, settings, SettingsJson);
     }
 

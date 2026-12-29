@@ -184,7 +184,7 @@ public sealed partial class SettingsPane
         List<Action<LauncherSettings>> engineWrites = [];
         Func<bool>? afterSave = null;
         LauncherAppearanceSettings? nextAppearance = null;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         var appearance = _appearance;
         var defaults = LauncherAppearanceSettings.Defaults;
         string Toggle(bool value) => _text(value ? "preferenceOn" : "preferenceOff");
@@ -345,7 +345,7 @@ public sealed partial class SettingsPane
             Add(_text("portAutoCheck"), u.AutoCheck, initial.AutoCheck, Toggle, (target, v) => target.Updates.AutoCheck = v);
             afterSave = () =>
             {
-                LauncherRuntime.UpdateCoordinator.NotifyConcurrencyChanged();
+                _transfers.NotifyConcurrencyChanged();
                 PortPreferencesReset?.Invoke();
                 return true;
             };
@@ -366,7 +366,7 @@ public sealed partial class SettingsPane
             {
                 foreach (var write in engineWrites) write(target);
             }
-            if (engineWrites.Count > 0 && !LauncherSettingsStore.TryCommit(
+            if (engineWrites.Count > 0 && !_access.TryCommit(
                     draft => { Apply(draft); return true; }, (live, _) => Apply(live))) return false;
             return afterSave?.Invoke() ?? true;
         });

@@ -82,26 +82,26 @@ internal static class SaveFolderChecks
         settings.Saves.BackupDir = Path.Combine(scratch, "backups");
         string target = Directory.CreateDirectory(Path.Combine(scratch, "out", "saves")).FullName;
         string custom = Directory.CreateDirectory(Path.Combine(scratch, "custom")).FullName;
-        check(LauncherSaves.IsValidSaveTarget(target) && !LauncherSaves.IsValidSaveTarget(custom) &&
-            !LauncherSaves.IsValidSaveTarget(latest) && !LauncherSaves.IsValidSaveTarget(nested),
+        check(LauncherSaves.IsValidSaveTarget(target, LauncherRuntime.Settings) && !LauncherSaves.IsValidSaveTarget(custom, LauncherRuntime.Settings) &&
+            !LauncherSaves.IsValidSaveTarget(latest, LauncherRuntime.Settings) && !LauncherSaves.IsValidSaveTarget(nested, LauncherRuntime.Settings),
             "only valid progress, empty saves or explicitly configured empty folder are targets");
         LauncherRuntime.Settings.Saves.Dir = custom;
-        check(LauncherSaves.IsValidSaveTarget(custom), "configured empty target is supported");
+        check(LauncherSaves.IsValidSaveTarget(custom, LauncherRuntime.Settings), "configured empty target is supported");
         LauncherRuntime.Settings.Saves.Dir = "";
         string fresh = Path.Combine(LauncherPaths.DataDir, "data", "7952987A", "saves");
         check(LauncherSaves.IsValidSaveTarget(fresh, settings) && !Directory.Exists(fresh) &&
             !LauncherSaves.IsValidSaveTarget(Path.Combine(scratch, "missing", "saves"), settings),
             "preview permits a missing launcher-owned title root without creating it");
-        check((await LauncherSaves.ImportSaveFoldersAsync(settings, fresh, [a])).Ok &&
+        check((await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, fresh, [a])).Ok &&
             LauncherSaves.ListSlotsReadOnly(fresh).Count == 1,
             "confirmed first import creates a launcher-owned title root");
         // The same process later tests switching to a port whose saves directory is still missing.
         Directory.Move(fresh, Path.Combine(scratch, "first-import"));
         Task<SaveOperationResult> Import(params SaveFolderSelection[] selected) =>
-            LauncherSaves.ImportSaveFoldersAsync(settings, target, selected);
+            LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, selected);
         check(!(await Import(a, duplicate)).Ok && !(await Import(a with { Root = other })).Ok &&
-            !(await LauncherSaves.ImportSaveFoldersAsync(settings, source, [a])).Ok &&
-            !(await LauncherSaves.ImportSaveFoldersAsync(settings, Directory.CreateDirectory(Path.Combine(source, "saves")).FullName, [a])).Ok,
+            !(await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, source, [a])).Ok &&
+            !(await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, Directory.CreateDirectory(Path.Combine(source, "saves")).FullName, [a])).Ok,
             "duplicate relative paths, forged roots, same-root and overlapping copies fail before writes");
         using (LauncherRuntime.PortOperation.TryEnter())
             check((await Import(a)).FailureOperation == "SaveBusy", "launch or local mutation prevents import");
@@ -133,7 +133,7 @@ internal static class SaveFolderChecks
         cancelled.Cancel();
         try { LauncherSaves.ScanSaveFolders(input, cancelled.Token); throw new Exception("scan ignored cancellation"); }
         catch (OperationCanceledException) { }
-        try { await LauncherSaves.ImportSaveFoldersAsync(settings, target, [a], cancelled.Token); throw new Exception("import ignored cancellation"); }
+        try { await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [a], cancelled.Token); throw new Exception("import ignored cancellation"); }
         catch (OperationCanceledException) { }
         File.WriteAllText(blob, "new revision");
         check((await Import(a)).FailureOperation == "SaveChanged" && !Directory.EnumerateFileSystemEntries(target).Any(),
@@ -143,7 +143,7 @@ internal static class SaveFolderChecks
         using var midFlight = new CancellationTokenSource();
         int attempts = 0;
         McpToolHelpers.OnCheck = () => { if (++attempts == 2) midFlight.Cancel(); };
-        try { await LauncherSaves.ImportSaveFoldersAsync(settings, target, [a], midFlight.Token); throw new Exception("ignored cancellation"); }
+        try { await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [a], midFlight.Token); throw new Exception("ignored cancellation"); }
         catch (OperationCanceledException) { }
         finally { McpToolHelpers.OnCheck = null; }
         check(!Directory.EnumerateFileSystemEntries(target).Any(), "cancellation after staging cleans up and does not commit");
@@ -245,7 +245,7 @@ internal static class SaveFolderChecks
         await LauncherSaves.ExtractSaveArchiveAsync(zip, preview, default);
         check(CorrectTimes(LauncherSaves.ScanSaveFolders(preview).Single().Slots),
             "save ZIP preview preserves original timestamps and order");
-        var restored = await LauncherSaves.RestoreBackupAsync(settings, zip, target, null, default);
+        var restored = await LauncherSaves.RestoreBackupAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, zip, target, null, default);
         check(restored.Ok && CorrectTimes(restored.Slots), "full restore preserves original timestamps and order");
 
         byte[] damaged = File.ReadAllBytes(zip);
@@ -315,7 +315,7 @@ internal static class SaveFolderChecks
             ConfirmedDestinationHash = mappings[n].DestinationHash,
         };
         Task<SaveOperationResult> Import(params SaveFolderSelection[] selected) =>
-            LauncherSaves.ImportSaveFoldersAsync(settings, target, selected);
+            LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, selected);
         check((await Import(Select(0))) is { Ok: true, Imported: 0 } && !(await Import(Select(1), Select(1))).Ok &&
             !(await Import(Select(1) with { TargetSlot = 15 })).Ok && !(await Import(Select(1) with { ConfirmedRelativePath = null })).Ok &&
             File.ReadAllText(Path.Combine(existing, "0")) == "existing" && !Directory.Exists(settings.Saves.BackupDir),
@@ -362,7 +362,7 @@ internal static class SaveFolderChecks
 
         string inside = Path.Combine(Directory.GetParent(existing)!.FullName, "input.zip");
         File.WriteAllText(inside, "do not remove");
-        var overlap = await LauncherSaves.ImportSaveFoldersAsync(settings, target, [Select(0, true)], preserveArchive: inside);
+        var overlap = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [Select(0, true)], preserveArchive: inside);
         check(!overlap.Ok && overlap.FailureOperation == "SaveArchiveOverlap" && File.ReadAllText(inside) == "do not remove",
             "a selected archive inside the target container cannot be lost on replacement");
         File.Delete(inside);
@@ -375,7 +375,7 @@ internal static class SaveFolderChecks
             "an ambiguous ID alone cannot export both players");
         var singleExport = LauncherSaves.Export(settings, multi, singleZip, [zero], selected);
         check(LauncherSaves.OccupiedManualSlots(multi).All(v => v) &&
-            !(await LauncherSaves.CopyToEmptySlotAsync(settings, multi, LauncherSaves.ListSlotsReadOnly(multi)[0], 1)).Ok,
+            !(await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, multi, LauncherSaves.ListSlotsReadOnly(multi)[0], 1)).Ok,
             "multiple accounts cannot be assigned a single shared set of empty slots");
         using (var zip = System.IO.Compression.ZipFile.OpenRead(singleZip))
             check(singleExport is { Ok: true, Imported: 1 } && zip.Entries.Count > 0 &&
@@ -395,24 +395,24 @@ internal static class SaveFolderChecks
             Directory.Exists(saved),
             "a read-only listing leaves an interrupted replacement alone");
         using (LauncherRuntime.PortOperation.TryEnter())
-            check(LauncherSaves.ListSlots(interrupted, recover: true).Count == 0 && Directory.Exists(saved),
+            check(LauncherSaves.ListSlots(interrupted, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings)).Count == 0 && Directory.Exists(saved),
                 "a pending mutation cannot be recovered by a reentrant listing");
-        check(LauncherSaves.ListSlots(interrupted, recover: true).Single().Id == zero && !Directory.Exists(saved) &&
+        check(LauncherSaves.ListSlots(interrupted, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings)).Single().Id == zero && !Directory.Exists(saved) &&
             File.ReadAllText(Path.Combine(live, "v1", "0")) == "recover me",
             "interactive recovery finds a displaced slot under provider/user");
         Directory.CreateDirectory(saved);
-        check(LauncherSaves.ListSlots(interrupted, recover: true).Count == 1 && Directory.Exists(saved),
+        check(LauncherSaves.ListSlots(interrupted, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings)).Count == 1 && Directory.Exists(saved),
             "recovery preserves an existing slot and any remaining copy");
         string competing = live + $".rollback-{Guid.NewGuid():N}";
         Directory.Move(live, competing);
-        check(LauncherSaves.ListSlots(interrupted, recover: true).Count == 0 && Directory.Exists(saved) && Directory.Exists(competing),
+        check(LauncherSaves.ListSlots(interrupted, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings)).Count == 0 && Directory.Exists(saved) && Directory.Exists(competing),
             "recovery does not guess when two copies exist");
         string pending = Path.Combine(target, $".vi-save-{Guid.NewGuid():N}");
         Directory.CreateDirectory(pending);
         string keep = Path.Combine(pending, "progress");
         File.WriteAllText(keep, "only copy");
         check(LauncherSaves.OccupiedManualSlots(target).All(v => v) &&
-            !(await LauncherSaves.CopyToEmptySlotAsync(settings, target, into.Single(), 1)).Ok,
+            !(await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, into.Single(), 1)).Ok,
             "unrecovered staged data blocks empty-slot allocation and copying");
         check((await Import(Select(1))).FailureOperation == "SaveRecovery" && File.ReadAllText(keep) == "only copy",
             "a nonempty abandoned stage stays intact and reports a recovery action");
@@ -424,14 +424,14 @@ internal static class SaveFolderChecks
         McpToolHelpers.OnCheck = () => { if (++steps == 2) File.WriteAllText(tombstone, "external"); };
         try
         {
-            var failed = await LauncherSaves.ImportSaveFoldersAsync(settings, target, [Select(0, true), Select(4)], preserveArchive: archive);
+            var failed = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [Select(0, true), Select(4)], preserveArchive: archive);
             check(!failed.Ok && File.Exists(archive) && File.ReadAllText(Path.Combine(existing, "0")) == "existing" &&
                 File.Exists(tombstone) && File.ReadAllText(tombstone) == "external",
                 "late collision rolls back an earlier replacement and protects the archive");
         }
         finally { McpToolHelpers.OnCheck = null; }
         Directory.CreateDirectory(pending);
-        var result = await LauncherSaves.ImportSaveFoldersAsync(settings, target, [Select(1)], preserveArchive: archive);
+        var result = await LauncherSaves.ImportSaveFoldersAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, target, [Select(1)], preserveArchive: archive);
         check(result.Ok && !Directory.Exists(pending), "an empty abandoned stage does not block the next import");
         check(result.Ok && result.Imported == 1 && result.Replaced == 0 && File.Exists(archive) && File.Exists(result.File),
             "mapped addition backs up nonempty target without pruning a selected archive");
@@ -497,9 +497,9 @@ internal static class SaveFolderChecks
             "missing saves and auto-only saves expose fifteen manual slots without writing any directories");
         string original = LauncherSaves.SaveFolderSlotFingerprint(auto);
         Task<SaveOperationResult> Copy(int targetSlot) =>
-            LauncherSaves.CopyToEmptySlotAsync(settings, root, auto, targetSlot);
+            LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, auto, targetSlot);
         check(!(await Copy(15)).Ok && !(await Copy(-1)).Ok &&
-            !(await LauncherSaves.CopyToEmptySlotAsync(settings, differentRoot, auto, 5)).Ok,
+            !(await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, differentRoot, auto, 5)).Ok,
             "copy rejects automatic, negative and cross-root destinations");
         using (LauncherRuntime.PortOperation.TryEnter())
             check((await Copy(0)).FailureOperation == "SaveBusy", "slot copies respect the launcher operation lease");
@@ -520,8 +520,8 @@ internal static class SaveFolderChecks
                 "copy rewrites container metadata but preserves game payloads " + version);
         }
         string manualHash = LauncherSaves.SaveFolderSlotFingerprint(manual);
-        check(!(await Copy(0)).Ok && !(await LauncherSaves.CopyToEmptySlotAsync(settings, root, manual, 0)).Ok &&
-            (await LauncherSaves.CopyToEmptySlotAsync(settings, root, manual, 14)).Ok &&
+        check(!(await Copy(0)).Ok && !(await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, manual, 0)).Ok &&
+            (await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, manual, 14)).Ok &&
             LauncherSaves.SaveFolderSlotFingerprint(manual) == manualHash &&
             LauncherSaves.SaveFolderSlotFingerprint(auto) == original,
             "a manual slot can be duplicated but existing slots and the original are never replaced");
@@ -540,7 +540,7 @@ internal static class SaveFolderChecks
         McpToolHelpers.OnCheck = () => { if (++checks == 2) cancel.Cancel(); };
         try
         {
-            await LauncherSaves.CopyToEmptySlotAsync(settings, root, auto, 2, cancel.Token);
+            await LauncherSaves.CopyToEmptySlotAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, auto, 2, cancel.Token);
             throw new Exception("copy ignored cancellation");
         }
         catch (OperationCanceledException)

@@ -190,13 +190,12 @@ internal static class LauncherClones
     /// Locate the checkout for a repo. Order: the folder the user picked, the
     /// port folder itself, a managed copy.
     /// </summary>
-    internal static CloneLocation FindClone(string repo, LauncherAdapter? adapter, string portDir)
+    internal static CloneLocation FindClone(LauncherSettings settings, string repo, LauncherAdapter? adapter, string portDir)
     {
         var requirement = RequirementFor(repo, adapter);
         if (requirement is null || requirement.Marker.Length == 0)
             return new CloneLocation { Requirement = requirement };
 
-        var settings = LauncherSettingsStore.Current;
         var empty = new CloneLocation { Marker = requirement.Marker, Env = requirement.Env, Requirement = requirement };
 
         string picked = settings.Clones.TryGetValue(repo, out var entry) ? entry.Dir : string.Empty;
@@ -223,42 +222,34 @@ internal static class LauncherClones
     }
 
     /// <summary>Environment overrides that point a port at its checkout.</summary>
-    internal static Dictionary<string, string> CloneEnv(string repo, LauncherAdapter? adapter, string portDir)
+    internal static Dictionary<string, string> CloneEnv(LauncherSettings settings, string repo, LauncherAdapter? adapter, string portDir)
     {
-        var found = FindClone(repo, adapter, portDir);
+        var found = FindClone(settings, repo, adapter, portDir);
         if (!found.Ok || found.Env.Length == 0)
             return [];
         return new Dictionary<string, string>(StringComparer.Ordinal) { [found.Env] = found.Dir };
     }
 
     /// <summary>Validate and remember a checkout the user picked.</summary>
-    internal static string RememberClone(string repo, string dir)
+    internal static string RememberClone(string repo, string dir, Func<string, CloneEntry?, bool> persist)
     {
         var requirement = RequirementFor(repo, null);
         string root = ResolveRoot(dir, requirement?.Marker ?? string.Empty);
         if (root.Length == 0)
             return string.Empty;
 
-        var settings = LauncherSettingsStore.Current;
-        settings.Clones[repo] = new CloneEntry
+        var entry = new CloneEntry
         {
             Dir = root,
             Marker = requirement?.Marker ?? string.Empty,
             AddedAt = DateTime.UtcNow.ToString("o"),
             Source = "picked",
         };
-        LauncherSettingsStore.Save(settings);
-        return root;
+        return persist(repo, entry) ? root : string.Empty;
     }
 
     /// <summary>Forget a checkout the user picked.</summary>
-    internal static void ForgetClone(string repo)
-    {
-        var settings = LauncherSettingsStore.Current;
-        if (!settings.Clones.Remove(repo))
-            return;
-        LauncherSettingsStore.Save(settings);
-    }
+    internal static bool ForgetClone(string repo, Func<string, CloneEntry?, bool> persist) => persist(repo, null);
 
     /// <summary>Extract a user-picked archive into the managed clones folder.</summary>
     internal static async Task<CloneExtractResult> ExtractCloneAsync(string repo, string archive, LauncherAdapter? adapter,
@@ -301,13 +292,13 @@ internal static class LauncherClones
     /// a shell whose only job is to build and start <c>third_party/victory</c>;
     /// when the checkout already holds that build we can start it ourselves.
     /// </summary>
-    internal static CloneEngine? CloneEngineFor(string repo, LauncherAdapter? adapter, string portDir)
+    internal static CloneEngine? CloneEngineFor(LauncherSettings settings, string repo, LauncherAdapter? adapter, string portDir)
     {
         var requirement = RequirementFor(repo, adapter);
         if (requirement is null || requirement.EnginePaths.Count == 0)
             return null;
 
-        var found = FindClone(repo, adapter, portDir);
+        var found = FindClone(settings, repo, adapter, portDir);
         if (!found.Ok)
             return null;
 
@@ -334,15 +325,14 @@ internal static class LauncherClones
     }
 
     /// <summary>A renderer-safe view of the checkout situation.</summary>
-    internal static CloneStatus Status(string repo, LauncherAdapter? adapter, string portDir)
+    internal static CloneStatus Status(LauncherSettings settings, string repo, LauncherAdapter? adapter, string portDir)
     {
         var requirement = RequirementFor(repo, adapter);
         if (requirement is null)
             return new CloneStatus { Needed = false };
 
-        var found = FindClone(repo, adapter, portDir);
-        var engine = found.Ok ? CloneEngineFor(repo, adapter, portDir) : null;
-        var settings = LauncherSettingsStore.Current;
+        var found = FindClone(settings, repo, adapter, portDir);
+        var engine = found.Ok ? CloneEngineFor(settings, repo, adapter, portDir) : null;
         string picked = settings.Clones.TryGetValue(repo, out var entry) ? entry.Dir : string.Empty;
 
         return new CloneStatus

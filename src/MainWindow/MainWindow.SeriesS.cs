@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         if (evidence is { Error.Length: > 0 })
             return false;
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         return settings.Launch.AutoRetrySeriesS && repo.Length > 0;
     }
 
@@ -63,23 +63,23 @@ public sealed partial class MainWindow
             attempt = await BeginPluginLaunchAsync(retry, repo, string.Empty,
                 note => LauncherLog.Write("plugins", note));
             if (!attempt.IsVisible || _closed || _exitRequested || _updateHandoffInProgress || _closingForExplicitUpdate ||
-                _lifetime.IsCancellationRequested || _forceStoppedByUser)
+                _modules.Token.IsCancellationRequested || _forceStoppedByUser)
                 return;
             var process = LauncherExe.StartDetached(retry.Exe, retry.Args, retry.Workdir, retry.Env,
-                LauncherRuntime.Settings.Ui.LogMode);
+                _settingsSession.Current.Ui.LogMode);
             attempt.AttachGame(process, process.Id);
             UpdateForceStopButton();
-            _ = WatchGameExitAsync(attempt, retry, repo, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir);
-            if (!LauncherSettingsStore.TryRecordLaunch())
+            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, retry, repo, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir));
+            if (!_launchWrites.TryRecordLaunch())
                 LauncherLog.Write("launch", "游戏已启动，本次启动统计未保存。");
             SetLaunchHint(_text.Get("launchSeriesSRetry"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                           or ArgumentException or System.ComponentModel.Win32Exception)
         {
-            if (!_closed && !_lifetime.IsCancellationRequested && !_forceStoppedByUser)
-                ReportLaunchFailure("launch-process", error: error, repo: repo, operation: "SeriesS",
-                    elapsedSeconds: (DateTime.UtcNow - _launchFlowStartedAt)?.TotalSeconds);
+            if (!_closed && !_modules.Token.IsCancellationRequested && !_forceStoppedByUser)
+                OperationReports.ReportLaunchFailure("launch-process", error: error, repo: repo, operation: "SeriesS",
+                    elapsedSeconds: (DateTime.UtcNow - _preparation.StartedAt)?.TotalSeconds);
             ShowLauncherNotice("game.retry", _text.Get("launchFailedTitle"), error.Message);
             SetLaunchHint(null);
         }

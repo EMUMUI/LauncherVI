@@ -11,5 +11,6 @@
     <Compile Include="../../src/Shared/LauncherSingleInstance.cs" Link="LauncherSingleInstance.cs" />
     <Compile Include="../../src/Shared/LauncherProtocol.cs" Link="LauncherProtocol.cs" />
     <Compile Include="../../src/Shared/LauncherBuildInfo.cs" Link="LauncherBuildInfo.cs" />
+    <Compile Include="../../src/Shared/ProtocolRequests.cs" />
   </ItemGroup>
 </Project>

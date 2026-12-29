@@ -76,8 +76,10 @@ internal sealed record AiTurnCallbacks
 /// with in-process reuse of the compiled <c>LauncherVI --mcp</c> tools and optional Website public read-only MCP tools.
 /// Enforces a hard safety cap of <see cref="MaxToolCallRounds"/> tool rounds per user turn.
 /// </summary>
-internal sealed class AiChatOrchestrator
+internal sealed partial class AiChatOrchestrator(McpToolExecutor executor,
+    Func<string, JsonObject, CancellationToken, Task<(bool, string, string)>> executeLocal)
 {
+    internal AiProtocolClient.RenewSession? Renew { get; init; }
     internal const int MaxToolCallRounds = 6;
     // Reserve space for public website tools alongside local tools, skills and stickers.
     private const int OfficialToolLimit = 40;
@@ -184,7 +186,7 @@ internal sealed class AiChatOrchestrator
             [new AiChatMessage { Role = "user", Content = operation.ResumePrompt() }], null,
             new JsonObject { ["launcherVersion"] = LauncherBuildInfo.DisplayVersion, ["jingjingVersion"] = 2,
                 ["finalAnswerOnly"] = true, ["jingjingTurn"] = operation.Metadata() },
-            operation.SessionId, Receive, ct, AiReasoningPolicy.Official).ConfigureAwait(false);
+            operation.SessionId, Receive, ct, AiReasoningPolicy.Official, Renew).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!answer.TryFinish()) throw AiProtocolParsers.InvalidToolCall();
         string text = AiReplyPresentation.StripActions(answer.ToString(), out _);
@@ -557,7 +559,7 @@ internal sealed class AiChatOrchestrator
         string? diagnosticEvidence = null;
         if (bundledDiagnostic)
         {
-            diagnosticEvidence = await AiDiagnosticEvidence.CollectAsync(callbacks.Diagnostic!, settings, localCapabilities,
+            diagnosticEvidence = await AiDiagnosticEvidence.CollectAsync(callbacks.Diagnostic!, settings, localCapabilities, executor,
                 ct, investigation.Observe, scopedWebsiteLookup).ConfigureAwait(false);
             if (turnSession != SessionId) throw new OperationCanceledException(ct);
             if (operation is not null)
@@ -693,7 +695,7 @@ internal sealed class AiChatOrchestrator
                 JsonArray? openAiTools = roundTools is { Count: > 0 }
                     ? AiProtocolParsers.ConvertMcpToolsToOpenAi(roundTools)
                     : null;
-                await AiProtocolClient.StreamOfficialChatAsync(requestHistory, openAiTools, launcherContext, turnSession, HandleEvent, ct, AiReasoningPolicy.Official).ConfigureAwait(false);
+                await AiProtocolClient.StreamOfficialChatAsync(requestHistory, openAiTools, launcherContext, turnSession, HandleEvent, ct, AiReasoningPolicy.Official, Renew).ConfigureAwait(false);
             }
             else
             {
@@ -981,7 +983,7 @@ internal sealed class AiChatOrchestrator
 
         if (settings.AllowLauncherTools && toolName is "get_playability_ranking" or "get_key_bindings" or
             "get_storage_summary" or "preview_data_migration")
-            return await AiV2Actions.ExecuteAsync(toolName, args, ct).ConfigureAwait(false);
+            return await executeLocal(toolName, args, ct).ConfigureAwait(false);
 
         if (toolName == "manage_old_shader_cache")
         {
@@ -1203,7 +1205,7 @@ internal sealed class AiChatOrchestrator
 
         // All other tools execute directly via McpToolExecutor (preserving .bak backups, guards, and sanitization)
         var pendingUndo = SettingsUndo.Begin(turnSession, toolName, args);
-        McpToolResult mcpRes = await McpToolExecutor.ExecuteAsync(toolName, args, fileSession, ct).ConfigureAwait(false);
+        McpToolResult mcpRes = await executor.ExecuteAsync(toolName, args, fileSession, ct).ConfigureAwait(false);
         var payloadObject = mcpRes.Payload as JsonObject;
         if (!mcpRes.IsError && toolName == "scan_saves_directory")
         {

@@ -39,7 +39,7 @@ public sealed partial class LauncherRepositoryPane
     {
         using var read = new CancellationTokenSource();
         _historyRead = read;
-        var snapshot = SaveSnapshot(LauncherRuntime.Settings);
+        var snapshot = SaveSnapshot(_access.Current);
         int view = _saveViewGeneration;
         int generation = _historyGeneration;
         bool Current() => !read.IsCancellationRequested && generation == _historyGeneration &&
@@ -195,7 +195,7 @@ public sealed partial class LauncherRepositoryPane
         if (!SavePageVisible || _savesBusy || _readingSlots || entry.Generation != _historyGeneration) return;
         try
         {
-            if (HistoryMatches(entry, entry.Archive.Info, LauncherRuntime.Settings))
+            if (HistoryMatches(entry, entry.Archive.Info, _access.Current))
             {
                 // Pin the same ZIP from the confirmation preview through extraction.
                 // The shared restore flow takes care of the pre-restore backup and selection reset.

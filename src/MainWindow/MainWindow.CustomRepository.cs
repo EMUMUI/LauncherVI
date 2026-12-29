@@ -37,9 +37,9 @@ public sealed partial class MainWindow
         if (_closed || _customRepositoryDialogOpen || _launchInFlight || Root.XamlRoot is not { } root)
             return;
 
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _settingsSession.Current.Ui;
         string path = ui.CustomRepositoryExecutable;
-        string gameDir = LauncherRuntime.Settings.GameDir;
+        string gameDir = _settingsSession.Current.GameDir;
         var environment = ui.CustomRepositoryEnvironment is { } storedEnvironment
             ? new Dictionary<string, string>(storedEnvironment, StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -196,7 +196,7 @@ public sealed partial class MainWindow
             var script = await picker.PickSingleFileAsync();
             if (script is null)
                 return;
-            if (!LauncherLocalRepository.TryReadBatchScript(script.Path, LauncherRuntime.GameExePath(),
+            if (!LauncherLocalRepository.TryReadBatchScript(script.Path, _gamePaths.GameExePath(),
                     out var scriptExecutable, out var scriptArguments, out var scriptEnvironment, out var scriptError))
             {
                 SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), scriptError), InfoBarSeverity.Warning);
@@ -274,20 +274,19 @@ public sealed partial class MainWindow
             SetBusy(true);
             try
             {
-                var catalog = LauncherRuntime.RepositoryCatalog;
+                var catalog = _repositories.Current;
                 if (catalog?.Find(repo) is null)
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                     var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
-                    catalog = await downloader.FetchCatalogAsync(timeout.Token);
-                    LauncherRuntime.RepositoryCatalog = catalog;
+                    var fetched = await downloader.FetchCatalogAsync(timeout.Token);
+                    _repositories.Catalog.TryPublish(catalog, fetched);
+                    catalog = fetched;
                 }
                 verifiedRepo = catalog.Find(repo)?.Repo;
                 args.Cancel = verifiedRepo is null;
                 if (args.Cancel)
                     ShowStatus("customRepositoryNotFound");
-                else
-                    _repositoryCatalog = catalog;
             }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                                  or OperationCanceledException or UnauthorizedAccessException)
@@ -308,7 +307,7 @@ public sealed partial class MainWindow
         try
         {
             var result = await LauncherDialog.ShowSerializedAsync(dialog, "repository");
-            var current = LauncherRuntime.Settings.Ui;
+            var current = _settingsSession.Current.Ui;
             string repo = current.SelectedRepo, version = current.SelectedVersion;
             string? executable = null;
             if (result == ContentDialogResult.Primary && IsLocal() && IsCustomExecutable(path))
@@ -330,7 +329,7 @@ public sealed partial class MainWindow
 
             bool local = !string.IsNullOrEmpty(executable);
             bool selectionChanged = repo != current.SelectedRepo || version != current.SelectedVersion;
-            if (!LauncherSettingsChanges.SaveCustomRepository(repo, version, executable,
+            if (!_launchWrites.SaveCustomRepository(repo, version, executable,
                 local ? LauncherLocalRepository.ParseArguments(arguments.Text) : [],
                 local && passLaunchParams.IsChecked == true, local ? environment : []))
             {
@@ -361,7 +360,7 @@ public sealed partial class MainWindow
 
     private async Task LaunchCustomRepositoryAsync(bool fromButton)
     {
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _settingsSession.Current.Ui;
         string path = ui.CustomRepositoryExecutable;
         if (!IsCustomExecutable(path))
         {
@@ -370,27 +369,24 @@ public sealed partial class MainWindow
         }
         if (LauncherExe.IsXboxTitle(path))
         {
-            ReportLaunchFailure("launch-executable", repo: CustomRepositoryId, operation: "XboxTitle");
+            OperationReports.ReportLaunchFailure("launch-executable", repo: CustomRepositoryId, operation: "XboxTitle");
             await ShowErrorDialogAsync(_text.Get("launchFailedTitle"), _text.Get("launchXboxTitleAsPort"));
             return;
         }
 
-        _launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        var token = _launchCancellation.Token;
-        _launchInFlight = true;
+        var token = _preparation.Begin(_modules.Token);
         _forceStoppedByUser = false;
-        _launchFlowStartedAt = DateTime.UtcNow;
         bool reported = false;
         string failureStage = "launch-plan";
         LaunchSessions.Attempt? attempt = null;
         Process process;
         void ReportCustomFailure(string stage, string? detail = null, Exception? error = null, int? code = null)
         {
-            if (reported || _closed || _forceStoppedByUser || _lifetime.IsCancellationRequested)
+            if (reported || _closed || _forceStoppedByUser || _modules.Token.IsCancellationRequested)
                 return;
             reported = true;
-            ReportLaunchFailure(stage, detail, error, code, CustomRepositoryId, "Custom",
-                (DateTime.UtcNow - _launchFlowStartedAt)?.TotalSeconds);
+            OperationReports.ReportLaunchFailure(stage, detail, error, code, CustomRepositoryId, "Custom",
+                (DateTime.UtcNow - _preparation.StartedAt)?.TotalSeconds);
         }
 
         try
@@ -400,14 +396,14 @@ public sealed partial class MainWindow
             StartStage(_text.Get("launchStarting"));
             if (fromButton) await AwaitLaunchPaintAsync();
             token.ThrowIfCancellationRequested();
-            var settings = LauncherRuntime.Settings;
+            var settings = _settingsSession.Current;
             bool isLarp = LauncherLarpLaunch.IsPackage(path);
             bool autoLmb = LauncherLocalRepository.IsStandaloneLmb(path)
                 && LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments).Length == 0;
             if (isLarp || autoLmb)
-                await ResolveNestedGameDirectoryAsync();
+                await _gamePreflight.ResolveNestedGameDirectoryAsync(token);
             token.ThrowIfCancellationRequested();
-            string gameExe = LauncherRuntime.GameExePath();
+            string gameExe = _gamePaths.GameExePath();
             var passThrough = ui.CustomRepositoryPassLaunchParams && settings.Params.OverrideGameSettings
                 ? LauncherLaunch.BuildLocalPassThrough(settings.Params)
                 : null;
@@ -510,14 +506,14 @@ public sealed partial class MainWindow
             _forceStoppedByUser = false;
             UpdateForceStopButton();
             if (autoLmb || isLarp)
-                await ObserveStartupWindowAsync(process, token);
+                await GameWindowObserver.ObserveStartupWindowAsync(process, token);
             await ReturnFromLaunchLoadingAsync();
             token.ThrowIfCancellationRequested();
             if (!_closeRequests.Requested(process))
             {
                 SetLaunchHint(_text.Get("customRepositoryRunning"));
             }
-            _ = WatchGameExitAsync(attempt, localPlan, CustomRepositoryId, output, gpu);
+            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, localPlan, CustomRepositoryId, output, gpu));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || attempt is { IsVisible: false })
         {
@@ -532,13 +528,9 @@ public sealed partial class MainWindow
         }
         finally
         {
-            EnsureStartupWatcher(attempt);
-            _launchInFlight = false;
+            _preparation.Finish(() => EnsureStartupWatcher(attempt));
             ResumeDeferredContentCheck();
             if (_resumeSilentUpdate) ResumeSilentUpdate();
-            _launchFlowStartedAt = null;
-            _launchCancellation?.Dispose();
-            _launchCancellation = null;
             if (!_closed)
             {
                 StopStage();
@@ -584,7 +576,7 @@ public sealed partial class MainWindow
     /// larp 包里的 bin/launch.ps1 只认包目录的 game-dir.txt（configure.cmd 生成）。
     /// 启动器本来就知道游戏目录，缺这个文件就替用户写一份，省得脚本直接 throw。
     /// </summary>
-    private static void EnsureScriptPackageGameDir(LaunchPlan plan)
+    private void EnsureScriptPackageGameDir(LaunchPlan plan)
     {
         string? script = plan.Args.FirstOrDefault(arg =>
             arg.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
@@ -599,7 +591,7 @@ public sealed partial class MainWindow
         if (package is null || !LauncherLarpLaunch.IsPackage(Path.Combine(bin, "larp.exe")))
             return;
         string target = Path.Combine(package, "game-dir.txt");
-        string gameDir = LauncherRuntime.Settings.GameDir;
+        string gameDir = _settingsSession.Current.GameDir;
         if (gameDir.Length == 0 || !Directory.Exists(gameDir) || !File.Exists(Path.Combine(gameDir, "game_scarlett_master.exe")))
             return;
         if (File.Exists(target))

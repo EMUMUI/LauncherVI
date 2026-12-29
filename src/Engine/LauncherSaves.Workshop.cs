@@ -41,9 +41,11 @@ internal sealed class WorkshopSaveShare
     private readonly SaveSlot _slot;
     private readonly byte[] _digest;
 
-    internal WorkshopSaveShare(WorkshopSaveScope scope, SaveSlot slot, LauncherSettings settings, CancellationToken ct)
+    private readonly SaveAccess _access;
+    internal WorkshopSaveShare(SaveAccess access, WorkshopSaveScope scope, SaveSlot slot, LauncherSettings settings, CancellationToken ct)
     {
         _scope = scope;
+        _access = access;
         _slot = slot;
         _digest = SHA256.HashData(ReadPackage(settings, ct));
     }
@@ -54,7 +56,7 @@ internal sealed class WorkshopSaveShare
         if (!_scope.Matches(settings) || !_scope.ShareableSlots().Any(s =>
             StringComparer.OrdinalIgnoreCase.Equals(s.Dir, _slot.Dir)))
             throw new WorkshopSaveChangedException();
-        byte[] bytes = LauncherSaves.PackWorkshopSave(_slot, ct);
+        byte[] bytes = LauncherSaves.PackWorkshopSave(_access, _slot, ct);
         if (!_scope.Matches(settings)) throw new WorkshopSaveChangedException();
         return bytes;
     }
@@ -71,6 +73,7 @@ internal sealed class WorkshopSaveShare
 /// <summary>Keeps a verified download alive only while the player chooses a manual slot.</summary>
 internal sealed class WorkshopSaveImport : IDisposable
 {
+    private readonly SaveAccess _access;
     private readonly LauncherSettings _settings;
     private readonly WorkshopSaveScope _scope;
     private readonly string _root;
@@ -95,9 +98,10 @@ internal sealed class WorkshopSaveImport : IDisposable
         .ThenByDescending(c => IsReserved(c, reservedMask))
         .ThenBy(c => c.SlotNumber).ToList();
 
-    internal WorkshopSaveImport(LauncherSettings settings, WorkshopSaveScope scope, string root, SaveSlot source,
+    internal WorkshopSaveImport(SaveAccess access, LauncherSettings settings, WorkshopSaveScope scope, string root, SaveSlot source,
         IReadOnlyList<SaveFolderMapping> choices, CancellationToken ct)
     {
+        _access = access;
         _settings = settings;
         _scope = scope;
         _root = root;
@@ -127,7 +131,7 @@ internal sealed class WorkshopSaveImport : IDisposable
             ConfirmedSourceHash = _sourceHash,
             ConfirmedDestinationHash = hash,
         };
-        return LauncherSaves.ImportSaveFoldersAsync(_settings, _scope.Root, [selection], ct);
+        return LauncherSaves.ImportSaveFoldersAsync(_access, _settings, _scope.Root, [selection], ct);
     }
 
     public void Dispose()
@@ -144,7 +148,7 @@ internal static partial class LauncherSaves
 
     // Only the four save payload entries are embedded. Resolve the destination
     // from the local player profile using the same checks as a single-slot import.
-    internal static async Task<WorkshopSaveImport> StagePrologueAsync(LauncherSettings settings, CancellationToken ct)
+    internal static async Task<WorkshopSaveImport> StagePrologueAsync(SaveAccess access, LauncherSettings settings, CancellationToken ct)
     {
         const string digest = "621EF4181C9694A99C5ACEF40241285FF77C07CF8B2975777E88A45D0C5572C7";
         using var stream = typeof(LauncherSaves).Assembly.GetManifestResourceStream("LauncherVI.Prologue");
@@ -152,7 +156,7 @@ internal static partial class LauncherSaves
             throw new InvalidDataException("Missing or invalid embedded prologue.");
         byte[] bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
-        var preview = await StageWorkshopSaveAsync(bytes, digest, settings, ct).ConfigureAwait(false);
+        var preview = await StageWorkshopSaveAsync(access, bytes, digest, settings, ct).ConfigureAwait(false);
         if (preview.IsPrologue) return preview;
         preview.Dispose();
         throw new InvalidDataException("Expected a prologue autosave.");
@@ -181,10 +185,10 @@ internal static partial class LauncherSaves
 
     // Only the newest complete version is public. Never send the backup archive,
     // provider, local account, slot directory, older progress or filesystem times.
-    internal static byte[] PackWorkshopSave(SaveSlot selected, CancellationToken ct)
+    internal static byte[] PackWorkshopSave(SaveAccess access, SaveSlot selected, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running)
+        if (McpToolHelpers.DetectRunningGameProcesses(access.ReadSettings()).Running)
             throw new InvalidOperationException("Game is running.");
         string path = CheckedSlotPath(selected);
         var budget = new FolderBudget(ct);
@@ -219,7 +223,7 @@ internal static partial class LauncherSaves
         if (bytes.Length > WorkshopPackageLimit) throw new InvalidDataException("Save too large.");
         var after = ReadFolderSlot(new(path), budget);
         if (after is null || after.Version != current.Version || after.Modified != current.Modified ||
-            after.CleanTitle != current.CleanTitle || McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running)
+            after.CleanTitle != current.CleanTitle || McpToolHelpers.DetectRunningGameProcesses(access.ReadSettings()).Running)
             throw new InvalidOperationException("Save changed during export.");
         return bytes.ToArray();
     }
@@ -241,7 +245,7 @@ internal static partial class LauncherSaves
         throw new InvalidDataException("Invalid save container.");
     }
 
-    internal static async Task<WorkshopSaveImport> StageWorkshopSaveAsync(byte[] bytes, string sha256,
+    internal static async Task<WorkshopSaveImport> StageWorkshopSaveAsync(SaveAccess access, byte[] bytes, string sha256,
         LauncherSettings settings, CancellationToken ct, WorkshopSaveScope? scope = null)
     {
         ct.ThrowIfCancellationRequested();
@@ -290,7 +294,7 @@ internal static partial class LauncherSaves
             var source = ListSlotsReadOnly(stage).Single();
             var choices = MapSaveFolderSlots(target, source, existing, ct);
             if (!scope.Matches(settings)) throw new WorkshopSaveChangedException();
-            return new WorkshopSaveImport(settings, scope, stage, source, choices, ct);
+            return new WorkshopSaveImport(access, settings, scope, stage, source, choices, ct);
         }
         catch
         {

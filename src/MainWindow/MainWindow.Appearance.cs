@@ -79,7 +79,7 @@ public sealed partial class MainWindow
         PreferencesPane.BindShaderCleanup(ClearShadersAsync);
         PreferencesPane.BindStorageGuard(() => _closed || _clearingShaders ||
             Volatile.Read(ref _autoPruningShaders) != 0 || ShaderCacheInUse() ||
-            Mcp.McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running);
+            Mcp.McpToolHelpers.DetectRunningGameProcesses(_settingsSession.Current).Running);
         PreferencesPane.BindPortInUse(() => _closed || LauncherProcess.IsRunningNoPump(_gameProcess));
         PreferencesPane.AppearanceChanged += AppearanceChanged;
         WallpaperLayer.WallpaperColorExtracted += OnWallpaperColorExtracted;
@@ -679,7 +679,7 @@ public sealed partial class MainWindow
         int version = ++_wallpaperSourceVersion;
         _wallpaperResolving = _wallpaperSourceKey.Length > 0;
         if (_wallpaperResolving)
-            _ = ResolveStageWallpaperAsync(_appearance, version, _lifetime.Token);
+            _ = ResolveStageWallpaperAsync(_appearance, version, _modules.Token);
     }
 
     private async Task ResolveStageWallpaperAsync(LauncherAppearanceSettings settings, int version, CancellationToken token)
@@ -794,7 +794,7 @@ public sealed partial class MainWindow
         _wallpaperAccentHex = null;
         int version = ++_wallpaperColorVersion;
         if (wallpaper is not null)
-            _ = ExtractWallpaperAccentAsync(wallpaper, version, _lifetime.Token);
+            _ = ExtractWallpaperAccentAsync(wallpaper, version, _modules.Token);
     }
 
     private async Task ExtractWallpaperAccentAsync(ActiveWallpaper wallpaper, int version, CancellationToken token)

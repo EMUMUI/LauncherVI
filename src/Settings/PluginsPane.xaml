@@ -63,6 +63,17 @@
                     </StackPanel>
                 </Button>
             </Grid>
+            <Grid ColumnSpacing="12" Padding="0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ModeDescription" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{StaticResource PluginTextBrush}" />
+                <Button x:Name="ChangeMode" Grid.Column="1" Click="ChangeMode_Click"
+                        Style="{StaticResource PluginCommandButtonStyle}" IsEnabled="False"
+                        AutomationProperties.AutomationId="PluginsChangeMode" />
+            </Grid>
             <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
                        Foreground="{StaticResource PluginMutedBrush}" AutomationProperties.LiveSetting="Polite"
                        AutomationProperties.AutomationId="PluginsStatus" />

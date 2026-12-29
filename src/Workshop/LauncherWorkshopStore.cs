@@ -970,11 +970,6 @@ internal static partial class LauncherWorkshopStore
 
     private static byte ToAsciiLower(byte b) => (b >= (byte)'A' && b <= (byte)'Z') ? (byte)(b + 32) : b;
 
-    internal static Func<string, CancellationToken, Task<IDisposable>>? AcquireRepoWriteLock { get; set; }
-    internal static Func<string, string, bool>? IsModVersionSkipped { get; set; }
-    internal static Func<WorkshopInstalledRecord, WorkshopInstalledRecord, LauncherModRollback.PendingSnapshot?>
-        CaptureRollbackSnapshot { get; set; } = LauncherModRollback.CaptureBeforeUpdate;
-
     /// <summary>
     /// Downloads and verifies a Mod package ONCE, deploys to all selected target repos,
     /// and cleanly uninstalls any unselected existing repos — preserving proxy protection
@@ -993,7 +988,7 @@ internal static partial class LauncherWorkshopStore
         IReadOnlyList<WorkshopInstalledRecord>? approvedDependents = null,
         IReadOnlyList<WorkshopItem>? dependencyCatalog = null, ModSyncStep? sync = null)
     {
-        using var operation = LauncherRuntime.PortOperation.TryEnterUpdate();
+        using var operation = TryBeginModUpdate();
         if (operation == null)
             return new(false, OperationBusy(language), 0, 0, installTargets.Count + removeRecords.Count, []);
         return await SyncModUnderOperationAsync(item, installTargets, removeRecords, progress, cancellation,
@@ -1239,7 +1234,7 @@ internal static partial class LauncherWorkshopStore
 
         // The AI migration owns one exclusive operation and one repository
         // lease for the whole shadow ledger. Its preview is read-only.
-        using var operation = migration == null ? LauncherRuntime.PortOperation.TryEnterUpdate() : null;
+        using var operation = migration == null ? TryBeginModUpdate() : null;
         if (migration == null && operation == null)
             return new(false, OperationBusy(language), 0, 0, targetBuilds.Count, []);
 
@@ -1482,7 +1477,7 @@ internal static partial class LauncherWorkshopStore
             return new(false, InvalidPackageNotice(language));
 
         bool isMod = !item.Kind.Equals("plugin", StringComparison.OrdinalIgnoreCase);
-        using var operation = isMod ? LauncherRuntime.PortOperation.TryEnterUpdate() : null;
+        using var operation = isMod ? TryBeginModUpdate() : null;
         if (isMod && operation == null) return new(false, OperationBusy(language));
 
         var reg = registry ?? LauncherWorkshopRegistry.Default();

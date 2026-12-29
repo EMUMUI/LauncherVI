@@ -76,6 +76,39 @@ internal static class LauncherLaunch
                 Enabled = true,
             }).ToList();
 
+    // Preview and execution must agree on protocol restrictions and adapter fallback.
+    internal static LaunchPlan? PlanFor(RepositoryVersion? version, LauncherSettings settings,
+        InstalledPort installed, LauncherAdapter? adapter, RepositoryCatalog? catalog,
+        bool applySidecars, out string error)
+    {
+        error = string.Empty;
+        if (version != null)
+        {
+            var plan = BuildContractLaunchPlan(version, settings, installed, adapter, catalog,
+                out error, applySidecars);
+            if (plan != null || !version.Requirement.AllowsLegacyFallback) return plan;
+        }
+
+        if (adapter == null || LauncherPortRegistry.IsNerrNative(installed.Repo, installed.Version))
+            return null;
+        return BuildLaunch(adapter, settings, installed, GameExePath(settings),
+            LauncherPrecompile.PortCacheDir(settings, installed.Repo), catalog, applySidecars);
+    }
+
+    internal static string GameExePath(LauncherSettings settings)
+    {
+        if (settings.GameDir.Length == 0)
+            return string.Empty;
+        if (settings.GameExe.Length > 0)
+        {
+            string explicitPath = Path.Combine(settings.GameDir, settings.GameExe.Replace('/', '\\'));
+            if (File.Exists(explicitPath))
+                return explicitPath;
+        }
+        string conventional = Path.Combine(settings.GameDir, LauncherScan.GameExeName);
+        return File.Exists(conventional) ? conventional : string.Empty;
+    }
+
     /// <summary>展开契约用的路径与设置上下文（复用在主启动、extras 检查与预编译）。</summary>
     internal static VersionContractContext BuildContractContext(InstalledPort installed, LauncherSettings settings,
         RepositoryVersion? version = null)
@@ -100,7 +133,7 @@ internal static class LauncherLaunch
         {
             InstallDir = installed.PortDir,
             GameDir = settings.GameDir,
-            GameExe = LauncherRuntime.GameExePath(),
+            GameExe = GameExePath(settings),
             CacheDir = cacheDir,
             // 缓存根的选择决定了端口读不读得到索引；启动和预编译必须用同一个，
             // 否则预编译写一处、play 读另一处，等于又分了一次流。
@@ -117,8 +150,8 @@ internal static class LauncherLaunch
     }
 
     /// <summary>按版本契约生成完整的 <see cref="LaunchPlan"/>，同时把当前仓库生效的「启动参数」或专项配置档合并进去。</summary>
-    internal static LaunchPlan? BuildContractLaunchPlan(RepositoryVersion version, LauncherSettings settings,
-        InstalledPort installed, LauncherAdapter? adapter, out string error, bool applySidecars = true)
+    private static LaunchPlan? BuildContractLaunchPlan(RepositoryVersion version, LauncherSettings settings,
+        InstalledPort installed, LauncherAdapter? adapter, RepositoryCatalog? catalog, out string error, bool applySidecars = true)
     {
         if (!version.IsLauncherCompatible)
         {
@@ -130,7 +163,7 @@ internal static class LauncherLaunch
                 applySidecars, out error);
 
         var activeParams = settings.EffectiveParamsFor(installed.Repo);
-        var record = LauncherRuntime.RepositoryCatalog?.Find(installed.Repo);
+        var record = catalog?.Find(installed.Repo);
         var portProfile = LauncherPortProfiles.ResolveForRepo(installed.Repo, version, record, installed.PortDir);
         var context = BuildContractContext(installed, settings, version);
         bool isLeonida = IsLeonidaContract(version, installed);
@@ -184,7 +217,7 @@ internal static class LauncherLaunch
     /// 用户附加预编译参数以及 larp 预编译补全，避免预编译与运行期环境变量失配。
     /// </summary>
     internal static PrecompilePlan? BuildContractPrecompilePlan(RepositoryVersion version, LauncherSettings settings,
-        InstalledPort installed, LauncherAdapter? adapter, out string error,
+        InstalledPort installed, LauncherAdapter? adapter, RepositoryCatalog? catalog, out string error,
         IReadOnlyList<GpuAdapter>? detectedGpus = null)
     {
         if (!version.IsLauncherCompatible)
@@ -196,7 +229,7 @@ internal static class LauncherLaunch
             return LauncherNerrNative.Precompile(version, BuildContractContext(installed, settings, version), out error);
 
         var activeParams = settings.EffectiveParamsFor(installed.Repo);
-        var record = LauncherRuntime.RepositoryCatalog?.Find(installed.Repo);
+        var record = catalog?.Find(installed.Repo);
         var portProfile = LauncherPortProfiles.ResolveForRepo(installed.Repo, version, record, installed.PortDir);
         var context = BuildContractContext(installed, settings, version);
         bool applyPresets = LauncherLaunchMerge.AppliesContractPresets(
@@ -693,8 +726,8 @@ internal static class LauncherLaunch
         return string.Empty;
     }
 
-    internal static LaunchPlan? BuildLaunch(LauncherAdapter adapter, LauncherSettings settings, InstalledPort installed,
-        string gameExe, string cacheDir, bool applySidecars = true)
+    private static LaunchPlan? BuildLaunch(LauncherAdapter adapter, LauncherSettings settings, InstalledPort installed,
+        string gameExe, string cacheDir, RepositoryCatalog? catalog, bool applySidecars = true)
     {
         var launch = adapter.Launch ?? throw new InvalidOperationException("该仓库没有启动配置");
         var context = BuildContext(adapter, settings, installed, gameExe, cacheDir);
@@ -790,7 +823,7 @@ internal static class LauncherLaunch
 
         var portProfile = LauncherPortProfiles.ResolveForRepo(
             installed.Repo,
-            record: LauncherRuntime.RepositoryCatalog?.Find(installed.Repo),
+            record: catalog?.Find(installed.Repo),
             portDir: installed.PortDir);
         if (portProfile is null)
             return plan;
@@ -1148,16 +1181,15 @@ internal static class LauncherLaunch
     }
 
     /// <summary>检查当前选中已装仓库版本里某条可选组件（如 dlss / fsr）的就绪状态。</summary>
-    internal static RepositoryExtras.ExtraReadiness SelectedExtraReadiness(string extraId)
+    internal static RepositoryExtras.ExtraReadiness SelectedExtraReadiness(LauncherSettings settings, RepositoryCatalog? catalog, string extraId)
     {
-        var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
         if (repo.Length == 0 || repo == LauncherLocalRepository.Id)
             return RepositoryExtras.ExtraReadiness.NotApplicable;
-        InstalledPort? installed = LauncherRuntime.InstalledFor(repo);
+        InstalledPort? installed = settings.FindInstalled(repo);
         if (installed is null)
             return RepositoryExtras.ExtraReadiness.NotApplicable;
-        RepositoryRecord? record = LauncherRuntime.RepositoryCatalog?.Find(repo);
+        RepositoryRecord? record = catalog?.Find(repo);
         RepositoryVersion? version = record?.Versions.FirstOrDefault(
             item => string.Equals(item.Name, installed.Version, StringComparison.OrdinalIgnoreCase));
         if (version is null)
@@ -1171,7 +1203,8 @@ internal static class LauncherLaunch
         LauncherLaunchMerge.ExtraIdForFramegenType(fgType);
 
     /// <summary>合并显卡兼容性提示与可选组件就绪状态提示，供主浮层与设置页共用。</summary>
-    internal static string CombineAdvisoryWithExtraReadiness(string? advisoryKey, string extraId,
+    internal static string CombineAdvisoryWithExtraReadiness(LauncherSettings settings, RepositoryCatalog? catalog,
+        string? advisoryKey, string extraId,
         bool enabled, Func<string, string> loc)
     {
         var lines = new List<string>(2);
@@ -1179,7 +1212,7 @@ internal static class LauncherLaunch
             lines.Add(loc(advisoryKey));
         if (enabled && extraId.Length > 0)
         {
-            var readiness = SelectedExtraReadiness(extraId);
+            var readiness = SelectedExtraReadiness(settings, catalog, extraId);
             if (readiness == RepositoryExtras.ExtraReadiness.PendingDownload)
                 lines.Add(string.Format(CultureInfo.CurrentCulture, loc("launchParamsExtraPendingHint"), extraId.ToUpperInvariant()));
             else if (readiness == RepositoryExtras.ExtraReadiness.Skipped)

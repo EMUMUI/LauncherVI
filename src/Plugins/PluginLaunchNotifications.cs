@@ -10,6 +10,38 @@ internal sealed class PluginLaunchNotifications(object instance, Action<string, 
     private readonly IGameProcessObserver? _observer = instance as IGameProcessObserver;
     private readonly Dictionary<Guid, int> _active = [];
 
+    internal static LaunchSessionInfo Copy(LaunchSessionInfo source) => new()
+    {
+        RepositoryId = source.RepositoryId,
+        Executable = source.Executable,
+        Arguments = source.Arguments.ToArray(),
+        WorkingDirectory = source.WorkingDirectory,
+        Environment = new Dictionary<string, string>(source.Environment, StringComparer.Ordinal),
+        ProcessId = source.ProcessId
+    };
+
+    internal static GameExitInfo Copy(GameExitInfo source) => new()
+    {
+        RepositoryId = source.RepositoryId,
+        Executable = source.Executable,
+        ExitCode = source.ExitCode,
+        DurationSeconds = source.DurationSeconds
+    };
+
+    internal void Launching(LaunchSessionInfo info) =>
+        LegacyCall(nameof(ILaunchObserver.OnGameLaunching), observer => observer.OnGameLaunching(Copy(info)));
+
+    internal void Started(LaunchSessionInfo info) =>
+        LegacyCall(nameof(ILaunchObserver.OnGameStarted), observer => observer.OnGameStarted(Copy(info)));
+
+    internal void Exited(GameExitInfo info) =>
+        LegacyCall(nameof(ILaunchObserver.OnGameExited), observer => observer.OnGameExited(Copy(info)));
+
+    private void LegacyCall(string name, Action<ILaunchObserver> call)
+    {
+        if (Legacy is { } observer) PluginCallbacks.Run(() => call(observer), error => log(name, error));
+    }
+
     internal void Notify(GameProcessEvent change)
     {
         if (_observer is null) return;
@@ -30,7 +62,27 @@ internal sealed class PluginLaunchNotifications(object instance, Action<string, 
             _active.Remove(id);
         }
 
-        try { _observer.OnGameProcessChanged(change); }
-        catch (Exception error) { log(nameof(IGameProcessObserver.OnGameProcessChanged), error); }
+        PluginCallbacks.Run(() => _observer.OnGameProcessChanged(change),
+            error => log(nameof(IGameProcessObserver.OnGameProcessChanged), error));
+    }
+}
+
+internal static class PluginCallbacks
+{
+    internal static void Run(Action action, Action<Exception> report)
+    {
+        try { action(); }
+        catch (Exception error)
+        {
+            try { report(error); }
+            catch (Exception) { /* Diagnostics must not break the next callback. */ }
+        }
+    }
+
+    internal static void Publish<T>(T? subscribers, Action<T> invoke, Action<Exception> report) where T : Delegate
+    {
+        if (subscribers is null) return;
+        foreach (T subscriber in subscribers.GetInvocationList())
+            Run(() => invoke(subscriber), report);
     }
 }

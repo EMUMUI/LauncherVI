@@ -11,15 +11,18 @@ internal sealed class DeploymentMods
     private readonly Dictionary<string, WorkshopItem> _new = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WorkshopInstalledRecord> _copies = new(StringComparer.OrdinalIgnoreCase);
     internal List<ModMigrationSummary> Transfers { get; } = [];
-    private DeploymentMods(InstalledBuild build, LauncherText text, IReadOnlyList<WorkshopItem> catalog)
+    private readonly LauncherUpdateCoordinator _coordinator;
+
+    private DeploymentMods(LauncherUpdateCoordinator coordinator, InstalledBuild build, LauncherText text, IReadOnlyList<WorkshopItem> catalog)
     {
+        _coordinator = coordinator;
         _build = build;
         _text = text;
         _catalog = catalog;
         _target = new(build.Repo, build.Version, build.BuildId, build.Directory, build.FileName);
     }
 
-    internal static async Task<DeploymentMods> AddChoicesAsync(InstalledBuild build, LauncherText text,
+    internal static async Task<DeploymentMods> AddChoicesAsync(LauncherUpdateCoordinator coordinator, LauncherSettings settings, InstalledBuild build, LauncherText text,
         List<PendingRepositoryExtra> pending, CancellationToken token)
     {
         IReadOnlyList<WorkshopItem> catalog = [];
@@ -34,8 +37,8 @@ internal sealed class DeploymentMods
             }
         }
         token.ThrowIfCancellationRequested();
-        var mods = new DeploymentMods(build, text, catalog);
-        string? lastUsed = LauncherRuntime.Settings.Stats.LastLaunchedDirectory(build.Repo);
+        var mods = new DeploymentMods(coordinator, build, text, catalog);
+        string? lastUsed = settings.Stats.LastLaunchedDirectory(build.Repo);
         await Task.Run(() => mods.Append(pending, lastUsed), token);
         return mods;
     }
@@ -129,7 +132,7 @@ internal sealed class DeploymentMods
     {
         var remaining = selected.Where(p => p.ModId != null).ToList();
         var warnings = new List<string>();
-        var coordinator = LauncherRuntime.UpdateCoordinator;
+        var coordinator = _coordinator;
         var preQueued = new Dictionary<string, LauncherUpdateCoordinator.UpdateTaskHandle>(StringComparer.OrdinalIgnoreCase);
 
         try
@@ -189,7 +192,7 @@ internal sealed class DeploymentMods
                 var incoming = ready.Where(p => !p.Migrate).Select(p => _new[p.ModId!]).ToArray();
                 if (incoming.Length > 0)
                 {
-                    string result = await WorkshopBatch.InstallAsync(incoming, _target, _catalog, _text, status, token,
+                    string result = await WorkshopBatch.InstallAsync(coordinator, incoming, _target, _catalog, _text, status, token,
                         preQueuedHandles: preQueued);
                     LauncherLog.Write("workshop", result);
                     if (result.Contains('\n')) warnings.Add(result);

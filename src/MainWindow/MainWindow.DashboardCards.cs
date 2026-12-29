@@ -132,7 +132,7 @@ public sealed partial class MainWindow
         // The settings page saves the card switches itself; without this hook a toggle
         // only showed up after a restart.
         // Legacy DashboardCardsSettingsControl removed; built-in widgets now live in Settings → 小组件.
-        Closed += DashboardCardsWindow_Closed;
+        _modules.OnClose("DashboardCards", DashboardCardsWindow_Closed);
         ApplyDashboardCardsPaletteFromRoot();
         UpdateDashboardCards(LauncherDashboardCardsPreferences.Load());
     }
@@ -143,7 +143,7 @@ public sealed partial class MainWindow
     private void DashboardCardsChanged(object? sender, LauncherDashboardCardsChangedEventArgs args) =>
         UpdateDashboardCards(args.Options);
 
-    private void DashboardCardsWindow_Closed(object sender, WindowEventArgs args)
+    private void DashboardCardsWindow_Closed()
     {
         // Legacy DashboardCardsSettingsControl removed.
         PreferencesPane.AppearanceChanged -= DashboardCardsAppearanceChanged;
@@ -198,7 +198,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
         _dashboardCardsRequest = request;
         _ = RefreshDashboardCardsAsync(options, generation, request);
     }
@@ -314,7 +314,7 @@ public sealed partial class MainWindow
         var requestToken = request.Token;
         try
         {
-            var snapshot = await LauncherDashboardCardsClient.FetchAsync(_text.Language, requestToken);
+            var snapshot = await LauncherDashboardCardsClient.FetchAsync(_text.Language, _settingsSession.Current.Cloud.ManifestTtlMinutes, requestToken);
             if (IsCurrentDashboardRequest(options, generation, request))
                 ApplyDashboardSnapshot(snapshot);
         }

@@ -130,7 +130,7 @@ public sealed partial class SettingsPane
         }
         RenderUpdateCenter();
         if (!_workshopChecked && _workshopChecks == 0 && !LauncherOnlineStatus.ManualOffline &&
-            LauncherRuntime.Settings.Updates.AutoCheck)
+            _access.Current.Updates.AutoCheck)
             _ = CheckModUpdatesAsync(CancellationToken.None);
     }
 
@@ -249,8 +249,8 @@ public sealed partial class SettingsPane
             dt is { } value ? value.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture) : never;
 
         string launcherTime = FormatTime(_lastLauncherCheckAt);
-        string repoRaw = LauncherRuntime.Settings.Updates.LastResult?.CheckedAt
-            ?? LauncherRuntime.Settings.Updates.LastCheckAt;
+        string repoRaw = _access.Current.Updates.LastResult?.CheckedAt
+            ?? _access.Current.Updates.LastCheckAt;
         string repoTime = string.IsNullOrWhiteSpace(repoRaw) ? never : DescribeCheckedAt(repoRaw);
         string workshopTime = FormatTime(_lastWorkshopCheckAt);
 

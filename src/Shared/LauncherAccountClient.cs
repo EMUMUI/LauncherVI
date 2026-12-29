@@ -157,11 +157,6 @@ internal static class LauncherAccountClient
 
     internal static bool CanEditPreferences => CurrentSession.Token is not null;
 
-    static LauncherAccountClient()
-    {
-        LauncherAuth.TokenProvider = static () => CurrentAccessToken;
-    }
-
     /// <summary>宿主内部读当前令牌（绝不暴露给插件、绝不写日志），用于并发 401 去重。</summary>
     internal static string? CurrentAccessToken =>
         LauncherOnlineStatus.AccountsDisabled ? null : CurrentSession.Token;

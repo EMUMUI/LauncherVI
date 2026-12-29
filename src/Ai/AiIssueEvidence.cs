@@ -13,7 +13,7 @@ internal static class AiIssueEvidence
     internal static bool Allowed(LauncherAiSettings expected) => expected.AllowLauncherTools &&
         LauncherAiSettingsStore.TryLoad(out var live) && live == expected;
 
-    internal static async Task<string> CollectAsync(LauncherAiSettings expected, CancellationToken token,
+    internal static async Task<string> CollectAsync(McpToolExecutor tools, LauncherAiSettings expected, CancellationToken token,
         AiInvestigationState? incident = null, bool localExport = false)
     {
         var session = new McpFileSession(McpFileAccessMode.ReadOnly);
@@ -21,7 +21,7 @@ internal static class AiIssueEvidence
         {
             token.ThrowIfCancellationRequested();
             if (!Allowed(expected)) throw new UnauthorizedAccessException();
-            var result = await McpToolExecutor.ExecuteAsync(tool, args, session, token).ConfigureAwait(false);
+            var result = await tools.ExecuteAsync(tool, args, session, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!Allowed(expected)) throw new UnauthorizedAccessException();
             if (result.IsError) throw new InvalidOperationException($"{tool} failed");

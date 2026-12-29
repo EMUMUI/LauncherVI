@@ -15,6 +15,7 @@ namespace LauncherVI;
 
 public sealed partial class AiIntegrationPane : UserControl
 {
+    internal AiProtocolClient.RenewSession? Renew { get; set; }
     private LauncherAiSettings _settings = LauncherAiSettings.Defaults;
     private Func<string, string> _text = static key => key;
     private bool _syncing;
@@ -365,7 +366,7 @@ public sealed partial class AiIntegrationPane : UserControl
         var ct = _opCts.Token;
         try
         {
-            AiQuotaStatus status = await AiProtocolClient.GetOfficialQuotaAsync(ct).ConfigureAwait(true);
+            AiQuotaStatus status = await AiProtocolClient.GetOfficialQuotaAsync(ct, Renew).ConfigureAwait(true);
             if (!Current(ct) || LauncherOnlineStatus.AccountsDisabled)
                 return;
             RenderOfficialQuota(status);
