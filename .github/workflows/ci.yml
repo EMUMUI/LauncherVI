@@ -84,7 +84,9 @@ jobs:
             'skin-web/SkinWebChecks.csproj'
           )
           foreach ($project in $projects) {
-            $scratch = Join-Path $env:RUNNER_TEMP "vi-session-$([Guid]::NewGuid().ToString('N'))"
+            # The launcher treats paths containing "session" as private. Use an ordinary
+            # data directory so the shader fixture can exercise the real file policy.
+            $scratch = Join-Path $env:RUNNER_TEMP "vi-check-$([Guid]::NewGuid().ToString('N'))"
             $env:GTAVI_TMP = (New-Item -ItemType Directory -Path $scratch).FullName
             dotnet run --project "tests/$project" -c Debug
           }

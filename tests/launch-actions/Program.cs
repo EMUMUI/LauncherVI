@@ -127,6 +127,8 @@ async Task CheckContinueAsync()
 
 async Task CheckCleanupAsync()
 {
+    if (McpLauncherFilePolicy.ProtectedPaths().Blocks(McpLocalPath.Parse(LauncherPaths.DefaultPortsDir)))
+        throw new InvalidOperationException("The fixture is under a protected path. Use an ordinary isolated GTAVI_TMP without private names such as 'session'.");
     const string old = "1.0";
     const string active = "2.0";
     string Cache(string version, string name) =>
@@ -176,7 +178,7 @@ async Task CheckCleanupAsync()
 
     var readOnly = await Run(request with { Writable = false });
     Check(Status(readOnly) == "read_only" && readOnly["previewId"] is null && File.Exists(shader),
-        "A read-only preview has no deletion capability");
+        $"A read-only preview has no deletion capability (status: {Status(readOnly)})");
     Check(Status(await Run(request with { Version = active })) == "current_or_registered",
         "The installed version cannot be selected for cleanup");
     settings.ShaderRoot = Path.Combine(root, "custom");
