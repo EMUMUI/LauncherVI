@@ -13,14 +13,6 @@ using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
-internal enum PortProfileFirstLaunchAction
-{
-    SaveAndLaunch,
-    OpenFullSettings,
-    AskAi,
-    SkipAndLaunch,
-}
-
 internal sealed record PortProfileFirstLaunchResult(
     PortProfileFirstLaunchAction Action,
     int SavedCount,

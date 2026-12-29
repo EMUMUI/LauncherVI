@@ -153,6 +153,7 @@ public sealed partial class MainWindow
     private async Task<bool> TryRestartLarpAsync(LaunchPlan recovery, string repo, GpuAdapter? gpu, string? runPortDir,
         string? runVersion, RepositoryVersion? runContract)
     {
+        int generation = _launchFlowGeneration;
         var output = new LauncherLarpLaunch.Output();
         LaunchSessions.Attempt? attempt = null;
         try
@@ -160,8 +161,7 @@ public sealed partial class MainWindow
             LauncherLog.Write("launch", $"larp: restarting {repo} once with a lower streaming budget and frame generation off");
             attempt = await BeginPluginLaunchAsync(recovery, repo, string.Empty,
                 note => LauncherLog.Write("plugins", note), recovery: true, recoveryGpu: gpu);
-            if (!attempt.IsVisible || _closed || _exitRequested || _updateHandoffInProgress || _closingForExplicitUpdate ||
-                _modules.Token.IsCancellationRequested || _forceStoppedByUser)
+            if (!attempt.IsVisible || !CanContinueGameExit(generation) || _forceStoppedByUser)
                 return false;
             var settingsRun = attempt.Settings;
             var dispatcher = DispatcherQueue;
@@ -174,16 +174,17 @@ public sealed partial class MainWindow
                     LauncherLog.WriteGameOutput("larp", line);
                 }, _settingsSession.Current.Ui.LogMode);
             attempt.AttachGame(process, process.Id);
-            UpdateForceStopButton();
-            SetLaunchHint(_text.Get("launchLarpRecovery"));
-            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, recovery, repo, output, gpu, larpRetried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir));
+            _modules.GameLaunch.TryRun("game.larp-stop", UpdateForceStopButton);
+            _modules.GameLaunch.TryRun("game.larp-hint", () => SetLaunchHint(_text.Get("launchLarpRecovery")));
+            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, recovery, repo, output, gpu,
+                retried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir));
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                       or ArgumentException or Win32Exception)
         {
             LauncherLog.Write("launch", $"larp: recovery launch failed: {error.Message}");
-            return false;
+            return attempt?.HasStartedGame == true;
         }
         finally
         {

@@ -152,7 +152,7 @@ internal static class LauncherAccountClient
         return LauncherSiteRoutes.OrderedAuthOrigins(primary, Volatile.Read(ref _activeAuthOrigin));
     }
 
-    private static bool IsTransientAuthStatus(HttpStatusCode? status) =>
+    internal static bool IsTransientAuthStatus(HttpStatusCode? status) =>
         status is null || (int)status.Value >= 500 || status.Value == HttpStatusCode.RequestTimeout;
 
     internal static bool CanEditPreferences => CurrentSession.Token is not null;
@@ -330,76 +330,47 @@ internal static class LauncherAccountClient
     }
 
 
-    internal static async Task<LauncherAccountPreferencesResponse> GetPreferencesAsync(CancellationToken cancellation)
+    internal static async Task<LauncherAccountPreferencesResponse> GetPreferencesAsync(
+        PreferenceSession session, CancellationToken cancellation)
     {
         using var online = new OnlineOperation(OnlineFeature.Account, cancellation);
-        var login = CurrentSession;
-        Exception? lastError = null;
-        foreach (Uri origin in ResolveAuthOrigins())
+        var (origin, preferences) = await session.SendAsync(ResolveAuthOrigins(), async source =>
         {
-            try
-            {
-                using var request = AuthorizedRequest(login, origin, HttpMethod.Get, "/api/launcher/preferences");
-                using var response = await LauncherData.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
-                if (IsTransientAuthStatus(response.StatusCode))
-                {
-                    lastError = new HttpRequestException("Upstream error.", null, response.StatusCode);
-                    continue;
-                }
-                response.EnsureSuccessStatusCode();
-                var result = await response.Content.ReadFromJsonAsync<LauncherAccountPreferencesResponse>(LauncherData.Json, cancellation).ConfigureAwait(false);
-                if (result is null || result.Colors is not { Length: > 0 and <= 32 } ||
-                    result.RankTags is not { Length: <= LauncherRankStyles.MaxTags } ||
-                    result.Bundles is { Length: > 32 } || result.Preferences is null ||
-                    !result.Colors.Contains(result.Preferences.Color, StringComparer.Ordinal))
-                    throw new InvalidDataException("Invalid launcher account preferences.");
-                Volatile.Write(ref _activeAuthOrigin, origin);
-                // Older services omit this field; future bundle IDs should not prevent
-                // saving the existing title and color choices on this client.
-                return result with { Bundles = result.Bundles?.Where(id => LauncherPreferenceLabels.Bundle(id) is not null)
-                    .Distinct(StringComparer.Ordinal).ToArray() };
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (HttpRequestException error) when (!IsTransientAuthStatus(error.StatusCode)) { throw; }
-            catch (Exception error) when (error is HttpRequestException or IOException or SocketException or OperationCanceledException)
-            {
-                lastError = error;
-            }
-        }
-        throw lastError ?? new HttpRequestException("Account service unavailable.");
+            using var request = AuthorizedRequest(session.Account, source, HttpMethod.Get, "/api/launcher/preferences");
+            using var response = await LauncherData.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<LauncherAccountPreferencesResponse>(LauncherData.Json, cancellation).ConfigureAwait(false);
+            if (result is null || result.Colors is not { Length: > 0 and <= 32 } ||
+                result.RankTags is not { Length: <= LauncherRankStyles.MaxTags } ||
+                result.Bundles is { Length: > 32 } || result.Preferences is null ||
+                !result.Colors.Contains(result.Preferences.Color, StringComparer.Ordinal))
+                throw new InvalidDataException("Invalid launcher account preferences.");
+            // Older services omit this field; future bundle IDs should not prevent
+            // saving the existing title and color choices on this client.
+            return result with { Bundles = result.Bundles?.Where(id => LauncherPreferenceLabels.Bundle(id) is not null)
+                .Distinct(StringComparer.Ordinal).ToArray() };
+        }, cancellation).ConfigureAwait(false);
+        if (session.Current && !cancellation.IsCancellationRequested) Volatile.Write(ref _activeAuthOrigin, origin);
+        return preferences;
     }
 
-    internal static async Task<LauncherPreferenceSaveResponse> SavePreferencesAsync(string color, string[]? rankTags, CancellationToken cancellation)
+    internal static async Task<LauncherPreferenceSaveResponse> SavePreferencesAsync(
+        PreferenceSession session, string color, string[]? rankTags, CancellationToken cancellation)
     {
         using var online = new OnlineOperation(OnlineFeature.Account, cancellation);
-        var login = CurrentSession;
-        Exception? lastError = null;
-        foreach (Uri origin in ResolveAuthOrigins())
+        var (origin, saved) = await session.SendAsync(ResolveAuthOrigins(), async source =>
         {
-            try
-            {
-                using var request = AuthorizedRequest(login, origin, HttpMethod.Put, "/api/launcher/preferences");
-                request.Content = JsonContent.Create(new { color, rankTags });
-                using var response = await LauncherData.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
-                if (IsTransientAuthStatus(response.StatusCode))
-                {
-                    lastError = new HttpRequestException("Upstream error.", null, response.StatusCode);
-                    continue;
-                }
-                response.EnsureSuccessStatusCode();
-                var result = await response.Content.ReadFromJsonAsync<LauncherPreferenceSaveResponse>(LauncherData.Json, cancellation).ConfigureAwait(false);
-                if (result?.DanmakuStyle is not { IsValid: true }) throw new InvalidDataException("Invalid saved launcher appearance.");
-                Volatile.Write(ref _activeAuthOrigin, origin);
-                return result;
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (HttpRequestException error) when (!IsTransientAuthStatus(error.StatusCode)) { throw; }
-            catch (Exception error) when (error is HttpRequestException or IOException or SocketException or OperationCanceledException)
-            {
-                lastError = error;
-            }
-        }
-        throw lastError ?? new HttpRequestException("Account service unavailable.");
+            using var request = AuthorizedRequest(session.Account, source, HttpMethod.Put, "/api/launcher/preferences");
+            request.Content = JsonContent.Create(new { color, rankTags });
+            using var response = await LauncherData.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<LauncherPreferenceSaveResponse>(LauncherData.Json, cancellation).ConfigureAwait(false);
+            if (result?.DanmakuStyle is not { IsValid: true } || result.Preferences is null)
+                throw new InvalidDataException("Invalid saved launcher appearance.");
+            return result;
+        }, cancellation).ConfigureAwait(false);
+        if (session.Current && !cancellation.IsCancellationRequested) Volatile.Write(ref _activeAuthOrigin, origin);
+        return saved;
     }
 
     internal static async Task RevokeAsync(LauncherSessionState.Snapshot expected)

@@ -41,12 +41,12 @@ public sealed partial class MainWindow
         // The first automatic check waits so startup never competes with network I/O.
         if (_settingsSession.Current.Updates.AutoCheck && LauncherUpdates.ShouldCheck(_settingsSession.Current))
         {
-            _ = _modules.RunAsync("ports.startup", () => _portUpdates.ScheduleAsync(
+            _ = _modules.Repository.RunAsync("ports.startup", () => _portUpdates.ScheduleAsync(
                 TimeSpan.FromMilliseconds(PortUpdateStartupDelayMs), _modules.Token,
                 () => RunPortUpdateCheckAsync(automatic: true)));
         }
         else if (_settingsSession.Current.Updates.AutoCheck)
-            _ = _modules.RunAsync("workshop.startup", () =>
+            _ = _modules.Workshop.RunAsync("workshop.startup", () =>
                 _portUpdates.ScheduleWorkshopAsync(Task.Delay(TimeSpan.FromSeconds(10), _modules.Token),
                     () => CheckWorkshopUpdatesAsync(startup: true)));
     }
@@ -159,7 +159,7 @@ public sealed partial class MainWindow
                 _settingsSession.Current.Updates, true, _text.Get("portUpdateChecking"), null);
             if (!automatic) PreferencesPane.ShowContentCheckStatus(_text.Get("contentChecking"));
 
-            _ = _modules.RunAsync("workshop.check", () =>
+            _ = _modules.Workshop.RunAsync("workshop.check", () =>
                 _portUpdates.CheckWorkshopAsync(() => CheckWorkshopUpdatesAsync()));
             var result = await LauncherUpdates.CheckAsync(_repositories.Registration, action.Token, LogPortUpdate).ConfigureAwait(true);
             if (_closed || action.IsCancellationRequested)

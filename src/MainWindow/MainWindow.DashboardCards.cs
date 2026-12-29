@@ -132,7 +132,7 @@ public sealed partial class MainWindow
         // The settings page saves the card switches itself; without this hook a toggle
         // only showed up after a restart.
         // Legacy DashboardCardsSettingsControl removed; built-in widgets now live in Settings → 小组件.
-        _modules.OnClose("DashboardCards", DashboardCardsWindow_Closed);
+        _modules.Core.OnClose("DashboardCards", DashboardCardsWindow_Closed);
         ApplyDashboardCardsPaletteFromRoot();
         UpdateDashboardCards(LauncherDashboardCardsPreferences.Load());
     }

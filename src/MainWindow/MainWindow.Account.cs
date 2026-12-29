@@ -25,10 +25,11 @@ public sealed partial class MainWindow
     private (int Greeting, int Details) _accountAvatarSampleSize;
     private bool _accountAvatarResampling;
     private readonly AccountRenewal _renewal;
+    private readonly ModuleEvent<long?> _accountChanged = new();
     private LauncherAccount? _rememberedAccount;
 
     private void AccountActionRequested(object? sender, EventArgs args) =>
-        _ = _modules.RunAsync("account.action", AccountActionAsync);
+        _ = _modules.Account.RunAsync("account.action", AccountActionAsync);
 
     private async Task AccountActionAsync()
     {
@@ -42,7 +43,8 @@ public sealed partial class MainWindow
         if (_account is not null)
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
-            _ = LauncherAccountClient.RevokeAsync(LauncherAccountClient.CurrentSession);
+            var session = LauncherAccountClient.CurrentSession;
+            _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(session));
             LauncherOnlineStatus.Clear(OnlineFeature.Account);
             _infoWindowClient.ResetAccount();
             _account = null;
@@ -82,7 +84,7 @@ public sealed partial class MainWindow
                     _accountStatus = "accountWaiting";
                     UpdateAccountDisplay();
                     PreferencesPane.SetAuthorizationPageReady(true);
-                    _ = _modules.RunAsync("account.browser", () => OpenPendingAuthorizationPageAsync(uri));
+                    _ = _modules.Account.RunAsync("account.browser", () => OpenPendingAuthorizationPageAsync(uri));
                 }))
                     throw new InvalidOperationException("The launcher dispatcher is shutting down.");
             });
@@ -109,7 +111,7 @@ public sealed partial class MainWindow
         catch (OperationCanceledException)
         {
             if (signedInSession is not null && !_closed && !network.IsCancellationRequested && !LauncherOnlineStatus.AccountsDisabled)
-                _ = _modules.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(signedInSession));
+                _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(signedInSession));
             _accountStatus = attempt.TimedOut ? "accountTimedOut" : null;
             if (attempt.TimedOut && !_closed)
                 ShowLauncherNotice("account.timeout", _text.Get("noticeAccount"), _text.Get("noticeTimeout"));
@@ -204,10 +206,10 @@ public sealed partial class MainWindow
         string? nickname = _account is null ? null : string.IsNullOrWhiteSpace(_account.Nickname)
             ? _text.Get("accountNoNickname") : _account.Nickname;
 
-        _modules.TryRun("account.greeting", () => UpdateAccountGreeting(nickname));
-        _modules.TryRun("account.danmaku", RefreshDanmakuBrushes);
-        _modules.TryRun("account.details", () => UpdateAccountDetails(nickname));
-        _modules.TryRun("account.avatar", RequestAccountAvatarResample);
+        _modules.Account.TryRun("account.greeting", () => UpdateAccountGreeting(nickname));
+        _modules.Widgets.TryRun("account.danmaku", RefreshDanmakuBrushes);
+        _modules.Account.TryRun("account.details", () => UpdateAccountDetails(nickname));
+        _modules.Account.TryRun("account.avatar", RequestAccountAvatarResample);
         NotifyAccountConsumers();
     }
 
@@ -247,15 +249,16 @@ public sealed partial class MainWindow
 
     }
 
-    private void NotifyAccountConsumers()
+    private void NotifyAccountConsumers() =>
+        _accountChanged.Publish(LauncherAccountClient.CanEditPreferences ? _account?.Uid : null);
+
+    private void BindAccountConsumers()
     {
-        // 账号这一份状态也要到插件那里：登录完成、退出登录、换账号都在这里汇合，
-        // 插件订阅 IPluginAccount.Changed 就能回落到匿名或切到带身份发送。
-        _modules.TryRun("account.plugins", () => _pluginHost?.NotifyAccountChanged());
-        _modules.TryRun("account.preferences", PreferencesPane.NotifyAccountStateChanged);
-        _modules.TryRun("account.ai", () =>
+        _accountChanged.Subscribe(_modules.Plugin, "account.plugins", _ => _pluginHost?.NotifyAccountChanged());
+        _accountChanged.Subscribe(_modules.AI, "account.preferences", _ => PreferencesPane.NotifyAccountStateChanged());
+        _accountChanged.Subscribe(_modules.AI, "account.ai", uid =>
         {
-            AiChatDrawer.NotifyAccountStateChanged(LauncherAccountClient.CanEditPreferences ? _account?.Uid : null);
+            AiChatDrawer.NotifyAccountStateChanged(uid);
 #if MODULE_FAULT_TESTS
             LauncherLog.Write("probe", "account.ai received");
 #endif
@@ -380,8 +383,8 @@ public sealed partial class MainWindow
         _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
         ApplyAppearance();
         UpdateAccountDisplay();
-        _modules.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
-        _ = _modules.RunAsync("account.scout", () => SyncStarScoutAsync());
+        _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
+        _ = _modules.Account.RunAsync("account.scout", () => SyncStarScoutAsync());
         return true;
     }
 
@@ -443,7 +446,7 @@ public sealed partial class MainWindow
     private void AccountRenewalTick()
     {
         if (!_closed && LauncherAccountClient.TokenNeedsRenewal)
-            _ = _modules.RunAsync("account.renew", _renewal.TickAsync);
+            _ = _modules.Account.RunAsync("account.renew", _renewal.TickAsync);
     }
 
     internal Task<bool> HandlePluginAuthRejectedAsync(string failedToken, CancellationToken cancellation) =>
@@ -454,7 +457,7 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession)) return;
-            _modules.TryRun("account.display", () =>
+            _modules.Account.TryRun("account.display", () =>
             {
                 if (result == LauncherRenewalOutcome.Renewed) UpdateAccountDisplay();
                 else ExpireAccountSession(profile, session);

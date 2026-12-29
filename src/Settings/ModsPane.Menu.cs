@@ -33,7 +33,7 @@ public sealed partial class ModsPane
     }
 
     private StackPanel BuildModActions(string key, WorkshopInstalledRecord mod, ModHealth health,
-        ModMenu? menu, out Button update, out Button more)
+        out Button update, out Button more)
     {
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right };
         const double height = 32;
@@ -77,10 +77,10 @@ public sealed partial class ModsPane
                     await ApplySelectionAsync([mod], "repair");
             };
         }
-        else if (!isPack && menu is not null)
+        else if (!isPack && _configurableRows.Contains(mod))
         {
             var open = RowButton(T("modsMenu", "菜单"), "ModMenu_");
-            open.Click += async (_, _) => await RunModActionAsync("Menu", () => ShowMenuAsync(menu, ModTitle(mod)));
+            open.Click += async (_, _) => await RunModActionAsync("Menu", () => ShowManagedMenuAsync(mod));
         }
 
         var flyout = new MenuFlyout { AreOpenCloseAnimationsEnabled = ModMotionEnabled };
@@ -330,20 +330,16 @@ public sealed partial class ModsPane
         return button;
     }
 
-    private async Task ShowMenuAsync(ModMenu menu, string title, InstalledConfig? source = null)
+    private async Task ShowMenuAsync(ConfigView view, ModConfigSession session, string title)
     {
-        if ((source?.Root ?? XamlRoot) is not { } root) return;
-        void Report(string message)
-        {
-            if (source is null) StatusText.Text = message;
-            else if (source.Current()) InstalledConfigStatus?.Invoke(message);
-        }
+        if (session.Menu is not { } menu || !view.Owner.Current()) return;
+        var root = view.Root;
         var theme = DialogTheme;
         Dictionary<string, JsonElement> values;
         try { values = menu.Read(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
         {
-            Report(T("modsConfigConflict", "无法安全读写配置。请退出游戏，检查配置后重新打开菜单。"));
+            view.Report(T("modsConfigConflict", "无法安全读写配置。请退出游戏，检查配置后重新打开菜单。"));
             return;
         }
         bool animate = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
@@ -889,7 +885,7 @@ public sealed partial class ModsPane
             if (_menuPickingPath) return;
             if (pending is { } script)
             {
-                if (source is not null && UseInstalledConfig(source) is { } blocked)
+                if (ConfigError(session.Check()) is { } blocked)
                 {
                     warning.Text = blocked;
                     warning.Visibility = Visibility.Visible;
@@ -924,34 +920,23 @@ public sealed partial class ModsPane
                 }
                 edited.Add(field.Key, value);
             }
-            try
+            if (ConfigError(session.Save(edited)) is { } failure)
             {
-                if (source is null) menu.Save(edited);
-                else if (UseInstalledConfig(source, () => menu.Save(edited)) is { } blocked)
-                {
-                    warning.Text = blocked;
-                    warning.Visibility = Visibility.Visible;
-                    return;
-                }
-                e.Cancel = false;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException
-                or ArgumentException or AggregateException)
-            {
-                warning.Text = menu.HasBindings ? T("modsConfigConflict", "无法安全读写配置。请退出游戏，检查配置后重新打开菜单。")
-                    : T("modsMenuWriteFailed", "无法保存设置，请检查数据目录和文件权限。");
+                warning.Text = failure;
                 warning.Visibility = Visibility.Visible;
+                return;
             }
+            e.Cancel = false;
         };
         try
         {
             string? reason = null;
-            bool CanShow() => source is null || (reason = UseInstalledConfig(source)) is null;
+            bool CanShow() => (reason = ConfigError(session.Check())) is null;
             var result = await LauncherDialog.TryShowSerializedAsync(dialog, "mods", CanShow);
-            if (result is null && source is not null)
-                Report(reason ?? T("modsCheckFailed", "无法核对模组状态，请稍后重试。"));
+            if (result is null)
+                view.Report(reason ?? T("modsCheckFailed", "无法核对模组状态，请稍后重试。"));
             if (result == ContentDialogResult.Primary)
-                Report(menu.MissingConfig && menu.MissingConfigBuilds.Count > 0
+                view.Report(menu.MissingConfig && menu.MissingConfigBuilds.Count > 0
                     ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         T("modsMenuSavedPartial", "已保存就绪仓库的设置；以下仓库需先启动一次游戏生成配置：{0}"),
                         string.Join(" / ", menu.MissingConfigBuilds))

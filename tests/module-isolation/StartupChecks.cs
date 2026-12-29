@@ -73,9 +73,9 @@ internal static class StartupChecks
         var state = new StartupUpdateCheck.State(new object(), false, false, false, false, false);
         List<bool> calls = [];
         int resumes = 0, failures = 0;
-        using var lifetime = new ModuleLifetime((_, _) => failures++);
+        using var modules = new ModuleManager(_ => failures++);
         using var stop = new CancellationTokenSource();
-        Task Run(Func<Task<bool>> restore) => lifetime.RunAsync("updates", () =>
+        Task Run(Func<Task<bool>> restore) => modules.Update.RunAsync("updates", () =>
             start.RunAsync(TimeSpan.Zero, stop.Token, restore, () => state,
                 manual => { calls.Add(manual); return Task.CompletedTask; }, () => resumes++, () => { }));
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

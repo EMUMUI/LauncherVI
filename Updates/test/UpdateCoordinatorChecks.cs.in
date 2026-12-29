@@ -4,16 +4,15 @@ using System.Net;
 
 // Compile the production coordinator with headless view and I/O boundaries.
 // Checks still go through UpdateFeedClient and a real in-memory signed manifest.
-namespace LauncherVI.Engine { }
 namespace LauncherVI
 {
     public sealed partial class MainWindow
     {
-        private readonly CancellationTokenSource _lifetime = new();
+        private readonly ModuleManager _modules = new(_ => { });
         private readonly object _updateFeed = new();
         private readonly Func<UpdateFeedClient> _create;
-        private CancellationTokenSource? _updateAction;
-        private bool _closed, _exitRequested, _loadingStagedUpdate, _backgroundDownloadActive, _updateHandoffInProgress;
+        private readonly UpdateOperation _updateOperation = new(), _backgroundDownload = new(), _preparingUpdate = new();
+        private bool _closed, _exitRequested, _updateHandoffInProgress;
         private bool _updateBlockedByRollback, _availableUpdateNotesFailed, _resumeSilentUpdate;
         private bool GameOrLaunchActive { get; set; }
         private UpdateRelease? _availableUpdate, _lastVerifiedManifest;
@@ -22,18 +21,17 @@ namespace LauncherVI
         private bool RequiredUpdateBlocking => ReferenceEquals(_availableUpdate, _lastVerifiedManifest) &&
             _availableUpdate is not null && RequiredReleaseFilter?.Invoke(_availableUpdate.Version) == true;
         private VerifiedUpdatePackage? _verifiedUpdatePackage;
-        private object? _preparingUpdate, _preparedUpdate;
+        private object? _preparedUpdate;
         private string? _availableUpdateNotes, _activeUpdateSourceLabel;
         private IReadOnlyList<UpdateFeedProbeResult> _lastUpdateProbeResults = [];
         private UpdateUiSnapshot _lastUpdateSnapshot = new(UpdateUiActivity.Idle);
         private readonly TaskCompletionSource<UpdateNotesResult> _notes = new();
-        private int _downloads, _preparations;
+        private int _downloads, _preparations, _notices, _publications;
 
         private MainWindow(Func<UpdateFeedClient> create)
         {
             _create = create;
-            _closed = _exitRequested = _loadingStagedUpdate = _backgroundDownloadActive = _updateHandoffInProgress = false;
-            _preparingUpdate = _preparedUpdate = null;
+            _closed = _exitRequested = _updateHandoffInProgress = false;
         }
 
         private sealed class OnlineOperation : IDisposable
@@ -43,7 +41,22 @@ namespace LauncherVI
             public void Dispose() { }
         }
         private static class OnlineFeature { public const string Updates = "updates"; }
-        private static class LauncherOnlineStatus { public static bool ManualOffline { get; set; } }
+        private static class LauncherOnlineStatus
+        {
+            private static CancellationTokenSource? _network = new();
+            public static CancellationToken NetworkToken => _network?.Token ?? new CancellationToken(true);
+            public static bool ManualOffline
+            {
+                get => _network is null;
+                set
+                {
+                    if (value == ManualOffline) return;
+                    using var previous = _network;
+                    _network = value ? null : new();
+                    previous?.Cancel();
+                }
+            }
+        }
         private static class LauncherLog { public static void Write(string category, string message) { } }
         private static class LauncherBuildInfo { public const string Version = "1.0.8.1"; }
         private sealed class UpdateSettings
@@ -53,14 +66,14 @@ namespace LauncherVI
             public string PreferredSource = "", SkippedTag = "", Mode = ModeSilent;
         }
         private sealed class SettingsStub { public UpdateSettings Updates { get; } = new(); }
-        private sealed class RuntimeStub { public SettingsStub Settings { get; } = new(); }
-        private readonly RuntimeStub LauncherRuntime = new();
-        private string EffectiveUpdateMode() => LauncherRuntime.Settings.Updates.Mode;
+        private sealed class SessionStub { public SettingsStub Current { get; } = new(); }
+        private readonly SessionStub _settingsSession = new();
+        private string EffectiveUpdateMode() => _settingsSession.Current.Updates.Mode;
         private UpdateFeedClient CreateUpdateOperationClient() => _create();
         private static void LogUpdateProbeRanking(IReadOnlyList<UpdateFeedProbeResult> results, Uri? uri) { }
         private record UpdateNotesResult(string? Notes, bool Failed);
         private Task<UpdateNotesResult> FetchUpdateNotesAsync(string version, Uri feed, CancellationToken ct) => _notes.Task;
-        private static void ShowLauncherNotice(string id, string category, string message) { }
+        private void ShowLauncherNotice(string id, string category, string message) => _notices++;
         private sealed class Text { public string Get(string key) => key; }
         private readonly Text _text = new();
         private sealed class PreferencesStub
@@ -82,12 +95,20 @@ namespace LauncherVI
                 "manual preview checks must show download guidance without staging a package");
         }
 
-        private void PublishUpdateState(UpdateUiSnapshot snapshot) => _lastUpdateSnapshot = snapshot;
-        private void ClearStagedUpdate() => _verifiedUpdatePackage = null;
+        private void PublishUpdateState(UpdateUiSnapshot snapshot)
+        {
+            _publications++;
+            _lastUpdateSnapshot = WithExitReadiness(snapshot);
+        }
+        private void ClearStagedUpdate()
+        {
+            _verifiedUpdatePackage = null;
+            _preparedUpdate = null;
+        }
         private TaskCompletionSource? _restoreGate;
         private async Task<bool> LoadStagedUpdateOnStartupAsync()
         {
-            Check(_loadingStagedUpdate, "restoration must own the startup gate");
+            Check(_startupUpdate.Restoring, "restoration must own the startup gate");
             if (_restoreGate is not null) await _restoreGate.Task;
             if (_verifiedUpdatePackage is not { } existing) return false;
             _availableUpdate = existing.Release;
@@ -96,24 +117,96 @@ namespace LauncherVI
         }
         private Task StartBackgroundDownloadAsync(UpdateRelease release)
         {
-            Check(_updateAction is null && ReferenceEquals(release, _availableUpdate), "discovery retained the action lock");
+            Check(!_updateOperation.Busy && ReferenceEquals(release, _availableUpdate), "discovery retained the action lock");
             _downloads++;
             return Task.CompletedTask;
         }
-        private Task PrepareSilentUpdateAsync(VerifiedUpdatePackage package)
+        private TaskCompletionSource? _prepareGate;
+        private async Task PrepareSilentUpdateAsync(VerifiedUpdatePackage package)
         {
-            Check(_updateAction is null && package.Matches(_availableUpdate!), "prepared a mismatched package");
+            Check(!_updateOperation.Busy && package.Matches(_availableUpdate!), "prepared a mismatched package");
             _preparations++;
-            return Task.CompletedTask;
+            if (_prepareGate is not null) await _prepareGate.Task;
+            _preparedUpdate = new object();
+            PublishUpdateState(_lastUpdateSnapshot);
         }
         private static void Check(bool condition, string message)
         {
             if (!condition) throw new InvalidOperationException("Update coordinator: " + message);
         }
 
+        private static async Task CheckLateResponsesAsync(VerifiedUpdatePackage staged, string key, Uri[] feeds,
+            byte[] newer)
+        {
+            foreach (string change in new[] { "source", "probe", "failed-source", "manual", "cancel", "exit", "withdraw", "offline", "reconnect" })
+            {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool fail = change == "failed-source";
+                var window = new MainWindow(() => new UpdateFeedClient(new AsyncFakeHandler
+                {
+                    ReplyAsync = async (_, _) =>
+                    {
+                        started.TrySetResult();
+                        await answer.Task;
+                        if (fail) throw new HttpRequestException("old mirror disconnected");
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(newer) };
+                    }
+                }, key, "stable", feeds))
+                {
+                    _availableUpdate = staged.Release,
+                    _verifiedUpdatePackage = staged,
+                    _availableUpdateNotes = "signed fallback",
+                    _lastUpdateSnapshot = new(UpdateUiActivity.Available, staged.Release.Version, CanInstall: true),
+                };
+                using var modules = window._modules;
+                using var cancellation = new CancellationTokenSource();
+                if (change == "withdraw") window.RequiredReleaseFilter = _ => false;
+                var check = window.CheckForUpdatesAsync(interactive: change != "manual", cancellation: cancellation.Token);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Check(window._updateOperation.Busy && window._lastUpdateSnapshot.IsWorking, "missing pending check");
+                switch (change)
+                {
+                    case "probe": window._settingsSession.Current.Updates.AutoProbeSource = true; break;
+                    case "manual": window._settingsSession.Current.Updates.Mode = UpdateSettings.ModeManual; break;
+                    case "cancel": cancellation.Cancel(); break;
+                    case "offline": LauncherOnlineStatus.ManualOffline = true; break;
+                    case "reconnect":
+                        LauncherOnlineStatus.ManualOffline = true;
+                        LauncherOnlineStatus.ManualOffline = false;
+                        break;
+                    case "exit": window._exitRequested = true; break;
+                    case "withdraw": window.RequiredReleaseFilter = null; break;
+                    default: window._settingsSession.Current.Updates.PreferredSource = "VIX"; break;
+                }
+                answer.SetResult();
+                await check.WaitAsync(TimeSpan.FromSeconds(3));
+                Check(!window._updateOperation.Busy && window._notices == 0 && window._downloads == 0 &&
+                    window._preparations == 0 && window._verifiedUpdatePackage == staged &&
+                    window._availableUpdate == staged.Release && window._availableUpdateNotes == "signed fallback" &&
+                    window._activeUpdateSourceLabel is null, $"late {change} result replaced the verified fallback");
+                if (change == "exit")
+                {
+                    Check(window._publications == 1, "exiting window published a late result");
+                    continue;
+                }
+                Check(window._lastUpdateSnapshot is { Activity: UpdateUiActivity.Available, IsWorking: false, CanInstall: true },
+                    $"late {change} result left the panel busy or failed");
+                fail = false;
+                LauncherOnlineStatus.ManualOffline = false;
+                window._settingsSession.Current.Updates.Mode = UpdateSettings.ModeSilent;
+                await window.CheckForUpdatesAsync(interactive: true).WaitAsync(TimeSpan.FromSeconds(3));
+                window._notes.SetResult(new("current notes", false));
+                Check(!window._updateOperation.Busy && window._availableUpdate?.Version == "1.2.0.0" &&
+                    window._downloads == 1 && modules.Update.Health.Failures == 0, $"next check blocked after {change}");
+            }
+            Console.WriteLine("PASS: late source, probe, failure, mode, cancellation, exit, withdrawal and network changes");
+        }
+
         private static async Task CheckStartupRefreshAsync(VerifiedUpdatePackage staged, string key, Uri[] feeds,
             byte[] newer)
         {
+            await CheckLateResponsesAsync(staged, key, feeds, newer);
             int calls = 0;
             bool fail = false;
             MainWindow Start(string mode)
@@ -128,7 +221,7 @@ namespace LauncherVI
                         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(newer) };
                     }
                 }, key, "stable", feeds)) { _verifiedUpdatePackage = staged };
-                window.LauncherRuntime.Settings.Updates.Mode = mode;
+                window._settingsSession.Current.Updates.Mode = mode;
                 return window;
             }
 
@@ -137,7 +230,7 @@ namespace LauncherVI
             try
             {
                 await offline.CheckForUpdatesAsync(true);
-                Check(calls == 0 && offline.PreferencesPane.Hint == "updateCheckOfflineHint" && offline._updateAction is null,
+                Check(calls == 0 && offline.PreferencesPane.Hint == "updateCheckOfflineHint" && !offline._updateOperation.Busy,
                     "manual offline check must show a hint without opening a feed");
             }
             finally { LauncherOnlineStatus.ManualOffline = false; }
@@ -168,17 +261,17 @@ namespace LauncherVI
             deferred._restoreGate.SetResult();
             await startup.WaitAsync(TimeSpan.FromSeconds(3));
             Check(calls == 1 && deferred._availableUpdate?.Version == "1.2.0.0"
-                && deferred._downloads == 0 && !deferred._manualCheckPending,
+                && deferred._downloads == 0 && !deferred._startupUpdate.Restoring && !deferred._updateOperation.Busy,
                 "manual check during startup was lost or duplicated");
             var switched = Start("silent");
             switched._restoreGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var switching = switched.ScheduleStartupUpdateCheckAsync(TimeSpan.Zero);
-            switched.LauncherRuntime.Settings.Updates.Mode = "manual";
+            switched._settingsSession.Current.Updates.Mode = "manual";
             switched._restoreGate.SetResult();
             await switching.WaitAsync(TimeSpan.FromSeconds(3));
             Check(calls == 0 && switched._preparations == 0 && switched._verifiedUpdatePackage == staged,
                 "old silent mode survived changed preference during verification");
-            switched.LauncherRuntime.Settings.Updates.Mode = "silent";
+            switched._settingsSession.Current.Updates.Mode = "silent";
             switched.ResumeSilentUpdate();
             Check(switched._preparations == 1 && switched._downloads == 0, "restored package was not reused");
 
@@ -208,12 +301,13 @@ namespace LauncherVI
             foreach (bool success in new[] { true, false })
             {
                 var busy = Start("silent");
-                busy._preparingUpdate = new object();
+                using var preparing = new CancellationTokenSource();
+                Check(busy._preparingUpdate.TryBegin(preparing, automatic: true), "preparation did not start");
                 var waiting = busy.ScheduleStartupUpdateCheckAsync(TimeSpan.Zero);
                 Check(calls == 0 && !waiting.IsCompleted, "feed raced the staged handoff");
-                busy._preparingUpdate = null;
+                Check(busy._preparingUpdate.End(preparing), "preparation lost ownership");
                 if (success) busy._preparedUpdate = new object();
-                busy._startupCheckIdle!.TrySetResult();
+                busy._startupUpdate.Wake();
                 await waiting.WaitAsync(TimeSpan.FromSeconds(3));
                 Check(success ? calls == 0 && busy.ReadyForExit(staged.Release)
                     : calls == 1 && busy._availableUpdate?.Version == "1.2.0.0" && busy._downloads == 1,
@@ -238,9 +332,10 @@ namespace LauncherVI
             var cancelled = Start("silent");
             cancelled.GameOrLaunchActive = true;
             var pending = cancelled.ScheduleStartupUpdateCheckAsync(TimeSpan.Zero);
-            cancelled._lifetime.Cancel();
+            cancelled._modules.RequestStop();
             await pending.WaitAsync(TimeSpan.FromSeconds(3));
-            Check(calls == 0 && cancelled._startupCheckIdle is null, "shutdown leaked the pending check");
+            Check(calls == 0 && !cancelled._startupUpdate.Waiting && cancelled._modules.Update.Health.Failures == 0,
+                "shutdown leaked the pending check");
             Console.WriteLine("PASS: staged startup refresh, manual, deferred game, handoff priority, offline fallback and shutdown");
         }
 
@@ -254,15 +349,20 @@ namespace LauncherVI
             {
                 Reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifest) }
             }, publicKey, "stable", feeds));
-            var settings = window.LauncherRuntime.Settings.Updates;
+            var settings = window._settingsSession.Current.Updates;
             await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
             Check(window._downloads == 1 && !window._notes.Task.IsCompleted, "first check blocked on notes or missed download");
             var first = window._availableUpdate!;
+            await UpdateTransferChecks.RunAsync(root, first, publicKey, feeds, contents);
             string source = Path.Combine(root, "coordinator-source.zip");
             File.WriteAllBytes(source, contents);
             await CheckStartupRefreshAsync(new(first, source), publicKey, feeds, sign([5, 8, 2], "1.2.0.0", "stable"));
             window._verifiedUpdatePackage = new(first, source);
+            window._prepareGate = new();
             await window.CheckForUpdatesAsync(false);
+            Check(window._lastUpdateSnapshot.Activity == UpdateUiActivity.Available && !window.ReadyForExit(first),
+                "a verified package was advertised as automatic before preparation completed");
+            window._prepareGate.SetResult();
             Check(window._lastUpdateSnapshot.Activity == UpdateUiActivity.ReadyToInstall && window._preparations == 1
                 && window._downloads == 1, "checked package must be reused");
             manifest = sign([9, 8, 7], version, "stable");
@@ -295,7 +395,7 @@ namespace LauncherVI
             window._notes.SetResult(new("stale notes", false));
             Check(window._lastUpdateSnapshot.Activity == UpdateUiActivity.UpToDate && window._availableUpdateNotes is null
                 && !window._availableUpdateNotesFailed, "stale notes replaced current state");
-            window._lifetime.Dispose();
+            window._modules.Dispose();
             Console.WriteLine("PASS: verified discovery, asynchronous notes, package identity, modes, skip and game deferral");
 
             string copied = Path.Combine(root, "coordinator-copy.zip");

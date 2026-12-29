@@ -20,6 +20,7 @@ internal sealed class ContinueSave
     internal async Task RefreshAsync(WindowSettings access, Func<string?> selected, Func<int, string> label,
         Action clear, Action changed, CancellationToken token)
     {
+        if (token.IsCancellationRequested) return;
         int generation = ++_generation;
         var context = selected() is { Length: > 0 } repo ? ContinueSaveContext.Capture(access.Current, repo) : null;
         if (context is null || context != _context)

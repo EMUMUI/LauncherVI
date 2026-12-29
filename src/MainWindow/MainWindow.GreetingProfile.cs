@@ -28,7 +28,7 @@ public sealed partial class MainWindow
         void RasterizationChanged(XamlRoot root, XamlRootChangedEventArgs change) => RequestAccountAvatarResample();
         xamlRoot.Changed += RasterizationChanged;
         ScaledContent.SizeChanged += (_, _) => RequestAccountAvatarResample();
-        _modules.OnClose("GreetingProfile", () => xamlRoot.Changed -= RasterizationChanged);
+        _modules.Account.OnClose("GreetingProfile", () => xamlRoot.Changed -= RasterizationChanged);
         RequestAccountAvatarResample();
     }
 

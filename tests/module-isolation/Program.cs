@@ -90,8 +90,9 @@ using (var next = new SignInAttempt(default, network.Token))
 }
 
 var exitFailures = new List<string>();
-using (var exits = new ModuleLifetime((name, _) => exitFailures.Add(name)))
+using (var exitHost = new ModuleManager(fault => exitFailures.Add(fault.Operation)))
 {
+    var exits = exitHost.GameLaunch;
     bool captured = false;
     await GameExitTasks.CompleteAsync(exits, true, () => throw new IOException(),
         () => { captured = true; return Task.CompletedTask; }, Task.FromException(new IOException()));
@@ -111,7 +112,13 @@ static async Task<LaunchStep> ReplayStages(bool oneClick = false, bool trial = f
     var events = new List<string>();
     var result = await stages.PrepareAsync(() => missing, after =>
         { events.Add(after ? "recheck" : "path"); return Task.FromResult(true); },
-        start => { events.Add("install"); if (repair) start(); return Task.FromResult(true); },
+        start =>
+        {
+            if (trial && (missing || deploy)) throw new Exception("trial entered deployment");
+            events.Add("install");
+            if (repair) start();
+            return Task.FromResult(true);
+        },
         () => events.Add("deployed"),
         () => { events.Add("cache"); return Task.FromResult(true); },
         () => { events.Add("extras"); return Task.FromResult(extras); },
@@ -131,6 +138,14 @@ Check(await ReplayStages(extras: false) == LaunchStep.ExtrasCancelled, "extras c
 Check(await ReplayStages(trial: true) == LaunchStep.Ready, "trial uses installed port");
 try { await ReplayStages(trial: true, repair: true); throw new Exception("trial repair allowed"); }
 catch (InvalidOperationException error) when (error.Message == "no trial deployment") { Check(true, "trial blocks repair"); }
+foreach (bool initiallyMissing in new[] { true, false })
+{
+    try { await ReplayStages(trial: true, deploy: initiallyMissing, missing: !initiallyMissing); throw new Exception("trial installed missing port"); }
+    catch (InvalidOperationException error) when (error.Message == "no trial deployment")
+    {
+        Check(true, $"trial blocks deployment before installation, initially missing={initiallyMissing}");
+    }
+}
 
 var prefs = new PreferenceRequests();
 var oldRead = prefs.Begin(true, true, true)!;
@@ -147,6 +162,8 @@ static void Check(bool ok, string name)
 }
 
 await StartupChecks.RunAsync(Check);
+await CoreChecks.RunAsync(Check);
+await LaunchFlowChecks.RunAsync(Check);
 using var rootBus = new PluginEventBus();
 using var abandoned = new PluginEventBus(rootBus);
 using var sibling = new PluginEventBus(rootBus);
@@ -205,7 +222,8 @@ void Reject(string path, string forbidden)
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Engine"), "*.cs", SearchOption.AllDirectories))
     Reject(path, @"\b(MainWindow|LauncherWorkshopStore|LauncherRuntime(?=\s*\.)|Microsoft\.UI)\b");
 Reject(Path.Combine(src, "Plugins", "PluginLaunchCoordinator.cs"), @"\b(MainWindow|Microsoft\.UI|LauncherRuntime)\b");
-Reject(Path.Combine(src, "Shared", "ModuleLifetime.cs"), @"\b(MainWindow|LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|Microsoft\.UI|LauncherVI\.)");
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Core"), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\b(MainWindow|LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|Microsoft\.UI|LauncherVI\.)");
 foreach (var path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
 {
     string relative = Path.GetRelativePath(src, path).Replace('\\', '/');
@@ -303,6 +321,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
 {
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges)\b");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
+    Reject(path, @"\bTryClearRollbackState\s*\(");
     if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");
 }
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Launch"), "*.cs"))
@@ -323,11 +342,12 @@ foreach (var file in new[] { "LauncherUpdates.cs", "LauncherRepositoryRegistrati
     Reject(Path.Combine(src, "Engine", file), @"\bLauncherSettingsStore\b");
 
 var failures = new List<string>();
-var lifecycle = new ModuleLifetime((name, _) => failures.Add(name));
+using var lifecycleHost = new ModuleManager(fault => failures.Add(fault.Operation));
+var lifecycle = lifecycleHost.Core;
 await lifecycle.RunAsync("sync", () => throw new InvalidOperationException());
 await lifecycle.RunAsync("async", async () => { await Task.Yield(); throw new InvalidOperationException(); });
 await lifecycle.RunAsync("next", () => Task.CompletedTask);
-lifecycle.Dispose();
+lifecycleHost.Dispose();
 await lifecycle.RunAsync("closed", () => throw new Exception());
 lifecycle.OnClose("late", () => failures.Add("released"));
 Check(failures.SequenceEqual(["sync", "async", "released"]), "startup factories and late disposal");
@@ -335,12 +355,13 @@ Check(failures.SequenceEqual(["sync", "async", "released"]), "startup factories 
 await lifecycle.ObserveAsync("game.exit", Task.FromException(new IOException()));
 Check(failures.Last() == "game.exit", "owned process failures observed after shutdown");
 
-using (var cleanup = new ModuleLifetime((_, _) => throw new IOException()))
+using (var cleanupHost = new ModuleManager(_ => throw new IOException()))
 {
+    var cleanup = cleanupHost.GameLaunch;
     bool completed = false;
     cleanup.TryRun("prune", () => throw new IOException());
     cleanup.TryRun("finish", () => completed = true);
-    cleanup.Dispose();
+    cleanupHost.Dispose();
     Check(completed && !cleanup.TryRun("late", () => completed = false), "maintenance failure permits independent cleanup");
 }
 
@@ -407,7 +428,7 @@ var steps = new List<string>();
 using (var releaseStop = new ManualResetEventSlim())
 {
     int stopped = 0, errors = 0;
-    var scope = new ModuleLifetime((_, _) => Interlocked.Increment(ref errors));
+    var scope = new ModuleManager(_ => Interlocked.Increment(ref errors));
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     using var registration = scope.Token.Register(() =>
     {
@@ -415,8 +436,8 @@ using (var releaseStop = new ManualResetEventSlim())
         releaseStop.Wait(TimeSpan.FromSeconds(5));
         throw new IOException();
     });
-    scope.OnClose("cancel", scope.RequestStop);
-    scope.OnClose("other", () => stopped++);
+    scope.Core.OnClose("cancel", scope.RequestStop);
+    scope.Account.OnClose("other", () => stopped++);
     scope.RequestStop();
     scope.Dispose();
     await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -427,15 +448,15 @@ using (var releaseStop = new ManualResetEventSlim())
     Check(errors == 1 && scope.Token.IsCancellationRequested, "one cancellation failure and stable late token");
 }
 
-var modules = new ModuleLifetime((name, _) => { steps.Add(name); throw new Exception("logger"); });
-modules.OnClose("A.stop", () => throw new InvalidOperationException());
-modules.OnClose("B.stop", () => steps.Add("released"));
-Check(!modules.Start("A", () => throw new Exception()), "optional failure");
-Check(modules.Start("B", () => steps.Add("ready")), "independent startup");
+var modules = new ModuleManager(fault => { steps.Add(fault.Operation); throw new Exception("logger"); });
+modules.Theme.OnClose("A.stop", () => throw new InvalidOperationException());
+modules.Workshop.OnClose("B.stop", () => steps.Add("released"));
+Check(!modules.Theme.Start("A", () => throw new Exception()), "optional failure");
+Check(modules.Workshop.Start("B", () => steps.Add("ready")), "independent startup");
 modules.Dispose();
 modules.Dispose();
 Check(steps.SequenceEqual(["A", "ready", "A.stop", "released"]), "ordered cleanup despite failing logger");
-try { modules.Start("C", () => { }); throw new Exception("accepted after shutdown"); }
+try { modules.Mod.Start("C", () => { }); throw new Exception("accepted after shutdown"); }
 catch (ObjectDisposedException) { }
 
 namespace LauncherVI.Engine
@@ -447,7 +468,8 @@ namespace LauncherVI.Engine
     }
     internal static class LauncherPaths
     {
-        internal static readonly string DataDir = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        internal static readonly string DataDir = Path.Combine(Environment.GetEnvironmentVariable("GTAVI_TMP")
+            ?? Path.GetTempPath(), Guid.NewGuid().ToString("N"));
     }
 }
 namespace LauncherVI.Mcp { internal enum McpFileAccessMode { Ask } }

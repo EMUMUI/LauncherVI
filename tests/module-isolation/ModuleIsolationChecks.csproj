@@ -11,7 +11,7 @@
     <Compile Include="../../LauncherVI.PluginApi/PluginSettings.cs" />
     <Compile Include="../../LauncherVI.PluginApi/ProcessObserverWorker.cs" />
     <Compile Include="../../src/Plugins/PluginLaunchNotifications.cs" />
-    <Compile Include="../../src/Shared/ModuleLifetime.cs" />
+    <Compile Include="../../src/Core/*.cs" />
     <Compile Include="../../src/Repository/RepositoryIcons.cs" />
     <Compile Include="../../src/Ai/LauncherAiSettings.cs" />
     <Compile Include="../../src/Engine/LauncherJob.cs" />
@@ -22,7 +22,7 @@
     <Compile Include="../../src/Launch/LaunchStages.cs" />
     <Compile Include="../../src/Launch/ShaderOutcome.cs" />
     <Compile Include="../../src/Launch/LaunchPreparation.cs" />
-    <Compile Include="../../src/Shared/PublishedSnapshot.cs" />
+    <Compile Include="../../src/Launch/GameLaunchFlow.cs" />
     <Compile Include="../../src/Updates/StartupUpdateCheck.cs" />
     <Compile Include="../../src/Updates/UpdateOperation.cs" />
     <Compile Include="../../src/Updates/PortUpdateOperations.cs" />

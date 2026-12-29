@@ -115,16 +115,17 @@ check('IntroStar.Visibility = Visibility.Visible' not in intro.partition('privat
       and settled.index('PaneTransform.ScaleX = PaneTransform.ScaleY = 1') < settled.index('if (show) PlayDrawerIntro();')
       and 'IntroScale' not in xaml, 'The first star frame renders at native size only after drawer zoom completes')
 saves = (root / 'src/Repository/LauncherRepositoryPane.xaml.cs').read_text('utf-8')
+refresh = saves.partition('private async Task RefreshSavesAsync(')[2].partition('private void FinishSaveRefresh(')[0]
 check('void RefreshSaves(bool recover = false)' in saves and
       saves.count('RefreshSaves(recover: true)') == 1 and
       'SavesRefresh_Click(object sender, RoutedEventArgs args) => RefreshSaves(recover: true)' in saves and
-      'bool discover = settings.Saves.Profile == 0 && settings.Saves.Dir.Length == 0;' in saves and
-      'if (recover && !discover)' in saves and
-      'LauncherSaves.EnsureReplacementsRecovered(currentSavesDir)' in saves and
-      'recover: recover && discover' in saves,
+      'bool discover = settings.Saves.Profile == 0 && settings.Saves.Dir.Length == 0;' in refresh and
+      refresh.count('EnsureReplacementsRecovered(') == 1 and
+      re.search(r'if \(recover && !discover\)\s+LauncherSaves\.EnsureReplacementsRecovered\(_saveAccess, currentSavesDir\);',
+                refresh) is not None and
+      'recovery: recover && discover ? _saveAccess : null' in refresh,
       'AI navigation and automatic refresh leave interrupted saves untouched until a local refresh')
 save_actions = (root / 'src/Repository/LauncherRepositoryPane.Saves.cs').read_text('utf-8')
-refresh = saves.partition('private async Task RefreshSavesAsync(')[2].partition('private void FinishSaveRefresh(')[0]
 engine = (root / 'src/Engine/LauncherSaves.cs').read_text('utf-8')
 scan = engine.partition('internal static SlotList ReadSlotChoices(')[2].partition('internal static string ProfileHome(')[0]
 check('Profile = settings.Saves.Profile' in save_actions and

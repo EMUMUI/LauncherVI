@@ -558,20 +558,40 @@ public sealed partial class MainWindow
         _forceStoppedByUser = false;
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
-        _seriesSRetryAttempted = false;
         Interlocked.Exchange(ref _larpPipelinePeak, 0);
         var job = _jobs.Start("launch", repo, repo);
-        var token = _preparation.Begin(_modules.Token, job);
         var stages = new LaunchStages(settings.Launch.OneClickLaunch, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"));
-        bool openFullProfileSettingsAfterExit = false;
-        bool askGraphicsAfterExit = false;
+        var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
+        var destination = LaunchStep.Ready;
         TaskCompletionSource<GameRunExitOutcome>? benchmarkExitTcs = null;
         LaunchSessions.Attempt? attempt = null;
-        var memory = new LaunchMemory(job, _text, CleanMemoryBeforeGameAsync, detail =>
-            _modules.TryRun("launch.memory.notice", () => ShowLauncherNotice("memory.low", _text.Get("memoryLowNoticeTitle"), detail)));
         try
         {
+            var interrupted = await flow.RunAsync(LaunchAsync,
+                failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
+                () => EnsureStartupWatcher(attempt));
+            if (interrupted is not { } stop) return;
+            benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(null, stop.Cancelled || _forceStoppedByUser, string.Empty));
+            if (_closed || _exitRequested) return;
+            if (stop.Error is { } error)
+                await FailAsync(_text.Get("launchFailedTitle"), error.Message);
+            else
+            {
+                await ReturnFromLaunchLoadingAsync();
+                if (!_closed) SetLaunchHint(_text.Get(_forceStoppedByUser ? "launchForceStopped" : "launchCancelled"));
+            }
+        }
+        finally
+        {
+            _forceStoppedByUser = false;
+            await FinishLaunchUiAsync(job, repo, destination);
+        }
+
+        async Task LaunchAsync(CancellationToken token)
+        {
+            var memory = new LaunchMemory(job, _text, CleanMemoryBeforeGameAsync, detail =>
+                _modules.GameLaunch.TryRun("launch.memory.notice", () => ShowLauncherNotice("memory.low", _text.Get("memoryLowNoticeTitle"), detail)));
             RefreshContinueSaveCard();
             // Measure before the stop action takes part of the button's width.
             if (fromButton && installAction is null) ExpandLaunchButton();
@@ -672,31 +692,17 @@ public sealed partial class MainWindow
             PortLaunchProfile? portProfile = LauncherPortProfiles.ResolveForRepo(
                 repo, contractVersion, repoRecord, installed.PortDir);
 
-            bool recheckExtras = compiled;
-            var checkedVersion = shaderCheck.Contract;
-            if (trial is null && portProfile is not null && !settings.HasPortProfilePrompted(repo))
-            {
-                recheckExtras = true;
-                PortProfileFirstLaunchAction firstLaunchAction =
-                    await PromptPortProfileFirstLaunchAsync(job, repo, portProfile, installed.PortDir, installed.Version, token)
-                        .ConfigureAwait(true);
-                if (firstLaunchAction is PortProfileFirstLaunchAction.OpenFullSettings or PortProfileFirstLaunchAction.AskAi)
-                {
-                    openFullProfileSettingsAfterExit = firstLaunchAction == PortProfileFirstLaunchAction.OpenFullSettings;
-                    askGraphicsAfterExit = firstLaunchAction == PortProfileFirstLaunchAction.AskAi;
-                    job.Finish(LauncherJobState.Cancelled);
-                    SetLaunchHint(null);
-                    return;
-                }
-            }
-
-            // 只在预编译、首次配置或目录刷新后复查。普通启动无需连续读取同一批运行库两次。
-            if ((recheckExtras || !ReferenceEquals(checkedVersion, VersionFor(repo, installed.Version))) &&
-                !await EnsureExtrasAsync(job, installed, repo, requiredExtras, token).ConfigureAwait(true))
+            destination = await stages.ConfirmProfileAsync(compiled,
+                portProfile is not null && !settings.HasPortProfilePrompted(repo)
+                    ? () => PromptPortProfileFirstLaunchAsync(job, repo, portProfile, installed.PortDir, installed.Version, token)
+                    : null,
+                () => !ReferenceEquals(shaderCheck.Contract, VersionFor(repo, installed.Version)),
+                () => EnsureExtrasAsync(job, installed, repo, requiredExtras, token), token);
+            if (destination != LaunchStep.Ready)
             {
                 job.Finish(LauncherJobState.Cancelled);
                 SetLaunchHint(null);
-                UpdateLaunchAvailability();
+                if (destination == LaunchStep.ExtrasCancelled) UpdateLaunchAvailability();
                 return;
             }
 
@@ -732,7 +738,9 @@ public sealed partial class MainWindow
                 SetLaunchHint(_text.Get("launchCancelled"));
                 return;
             }
+            token.ThrowIfCancellationRequested();
             var checkedPlan = await RunSmartPreflightAsync(job, repo, installed, plan, mode, token);
+            token.ThrowIfCancellationRequested();
             if (checkedPlan is null)
             {
                 job.Finish(LauncherJobState.Cancelled);
@@ -751,6 +759,7 @@ public sealed partial class MainWindow
             if (larpOutput is not null || LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
                 await PrepareLarpShaderHeapAsync(plan, larpGpu, token, repo, job, interactive: true).ConfigureAwait(true);
 
+            token.ThrowIfCancellationRequested();
             prepared.SyncMenu(job, repo, plan, trial, portProfile);
 
             stages.FailureStage = "launch-save";
@@ -782,6 +791,7 @@ public sealed partial class MainWindow
             }
 
             await memory.PrepareAsync("launch", _text.Get("launchStarting"), token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
             // Capture the port's output so a refusal ("invalid value for --res", a missing
             // DLL) shows up in the console and the log instead of vanishing.
             stages.FailureStage = "launch-process";
@@ -806,12 +816,11 @@ public sealed partial class MainWindow
             var benchmarkFpsObserver = new FallbackFpsCollector();
             // stdout may arrive synchronously before TrackGameRunAsync installs the real gate.
             benchmarkFpsObserver.AttachActivityGate(static () => false);
-            DateTimeOffset runStartedAt = DateTimeOffset.UtcNow;
             string runVersion = installed.Version;
             benchmarkExitTcs = new TaskCompletionSource<GameRunExitOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
             int gameGeneration = _stageGeneration;
             var settingsRun = attempt.Settings;
-            var startedProcess = LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
+            Process StartProcess() => LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
                 LarpSafeMode.EnvironmentFor(plan, mode),
                 line =>
                 {
@@ -823,33 +832,24 @@ public sealed partial class MainWindow
                     // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
                     ApplyGameStartupLine(line, gameGeneration);
                 }, showConsole);
-            if (nerrNative)
+            Task<Process?> ObserveChildAsync(Process wrapper, CancellationToken cancellation)
             {
-                attempt.AttachWrapper(startedProcess);
-                // Nerr.exe may exit or minimize as soon as the game opens. A preparation-only
-                // larp.exe has no game window. Keep the wrapper cancellable during setup.
                 UpdateForceStopButton();
-                var game = await GameWindowObserver.ObserveNerrGameAsync(startedProcess, installed.PortDir, token).ConfigureAwait(true);
-                if (game is null || !ReferenceEquals(_gameProcess, startedProcess) || token.IsCancellationRequested)
-                {
-                    game?.Dispose();
-                    token.ThrowIfCancellationRequested();
-                    if (!_forceStoppedByUser && ReferenceEquals(_gameProcess, startedProcess)
-                        && !_closeRequests.Requested(startedProcess))
-                        throw new IOException(_text.Language switch
-                        {
-                            "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
-                            "ja" => "ゲーム画面を確認できません。Nerr の準備ログを確認してから再試行してください。",
-                            "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
-                            _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
-                        });
-                    job.Finish(LauncherJobState.Cancelled);
-                    return;
-                }
-                startedProcess = game;
-                runStartedAt = DateTimeOffset.UtcNow;
+                return GameWindowObserver.ObserveNerrGameAsync(wrapper, installed.PortDir, cancellation);
             }
-            attempt.AttachGame(startedProcess, startedProcess.Id);
+            var started = await GameProcessHandoff.StartAsync(attempt, StartProcess,
+                nerrNative ? ObserveChildAsync : null,
+                wrapper => _forceStoppedByUser || !ReferenceEquals(_gameProcess, wrapper) || _closeRequests.Requested(wrapper),
+                token, TimeProvider.System);
+            if (started is not { } game)
+                throw new IOException(_text.Language switch
+                {
+                    "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
+                    "ja" => "ゲーム画面を確認できません。Nerr の準備ログを確認してから再試行してください。",
+                    "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
+                    _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
+                });
+            var (startedProcess, runStartedAt) = game;
             var reportAttempt = attempt;
             if (nerrNative) job.Log("已识别 Nerr Native 游戏窗口。");
             // 进程一拉起即挂载遥测采集，避免启动期崩溃被记录成 0 秒，同时通过 benchmarkExitTcs 接收真实退出码与脱敏崩溃原因。
@@ -881,10 +881,12 @@ public sealed partial class MainWindow
             // The sampler can return without a sample, or post a sample then upload it.
             // Never let an upload own the deadline for the local write.
             reportAttempt.LocalMetrics = Task.WhenAny(metricsWritten.Task, sampler);
+            _ = _modules.GameLaunch.ObserveAsync("launch.sampler", sampler);
             UpdateForceStopButton();
             if (!_launchWrites.TryRecordLaunch())
                 LauncherLog.Write("launch", "游戏已启动，本次启动统计未保存。");
-            _ = LauncherTelemetryClient.ReportGameLaunchAsync(repo, LauncherBuildInfo.DisplayVersion, CancellationToken.None);
+            _ = _modules.GameLaunch.RunAsync("launch.telemetry", () =>
+                LauncherTelemetryClient.ReportGameLaunchAsync(repo, LauncherBuildInfo.DisplayVersion, CancellationToken.None));
             job.SetProgress(100, "started", plan.Exe);
             job.Finish();
 
@@ -907,59 +909,31 @@ public sealed partial class MainWindow
                 SetLaunchHint(_text.Get("launchRunning"));
                 MinimizeToTaskbarForGame();
             }
-            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, plan, repo, larpOutput, larpGpu,
-                larpRetried: false,
+            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, plan, repo, larpOutput, larpGpu,
                 benchmarkExitTcs: benchmarkExitTcs,
                 benchmarkFpsObserver: benchmarkFpsObserver, exitedBeforeWindow: exitedBeforeWindow, runVersion: runVersion,
                 runContract: contractVersion, runPortDir: installed.PortDir,
                 recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null));
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || stages.FailureStage != "deploy-install")
+    }
+
+    private async Task FinishLaunchUiAsync(LauncherJob job, string repo, LaunchStep destination)
+    {
+        _modules.Repository.TryRun("launch.resume-content", ResumeDeferredContentCheck);
+        if (_resumeSilentUpdate) _modules.Update.TryRun("launch.resume-update", ResumeSilentUpdate);
+        if (_closed || _exitRequested) return;
+        _modules.GameLaunch.TryRun("launch.stop-stage", StopStage);
+        await _modules.GameLaunch.RunAsync("launch.restore", () => ReturnFromLaunchLoadingAsync());
+        if (_closed || _exitRequested) return;
+        _modules.GameLaunch.TryRun("launch.availability", UpdateLaunchAvailability);
+        _modules.GameLaunch.TryRun("launch.stop-button", UpdateForceStopButton);
+        OpenPreflightDestination(job);
+        if (destination == LaunchStep.OpenFullSettings)
+            OpenLaunchParamsSettingsForRepo(repo);
+        else if (destination == LaunchStep.AskAi && LauncherAuth.IsSignedIn)
         {
-            attempt?.AbortPreparation();
-            benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(null, true, string.Empty));
-            job.Finish(LauncherJobState.Cancelled);
-            await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-            SetLaunchHint(_text.Get(_forceStoppedByUser ? "launchForceStopped" : "launchCancelled"));
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
-                                          or ArgumentException or HttpRequestException or InvalidDataException
-                                          or System.ComponentModel.Win32Exception or OperationCanceledException)
-        {
-            attempt?.AbortPreparation();
-            if (job.State != LauncherJobState.Done)
-                ReportLaunchJobFailure(job, error is OperationCanceledException ? "deploy-download" : stages.FailureStage,
-                    error: error, operation: error is OperationCanceledException ? "Timeout" : null);
-            benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(null, _forceStoppedByUser, string.Empty));
-            job.Finish(LauncherJobState.Failed, null, error.Message);
-            await FailAsync(_text.Get("launchFailedTitle"), error.Message).ConfigureAwait(true);
-        }
-        finally
-        {
-            _preparation.Finish(() => EnsureStartupWatcher(attempt));
-            ResumeDeferredContentCheck();
-            if (_resumeSilentUpdate) ResumeSilentUpdate();
-            _forceStoppedByUser = false;
-            if (job.State is LauncherJobState.Running)
-                job.Finish(LauncherJobState.Failed);
-            if (!_closed)
-            {
-                StopStage();
-                await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-                if (!_closed)
-                {
-                    UpdateLaunchAvailability();
-                    UpdateForceStopButton();
-                    OpenPreflightDestination(job);
-                    if (openFullProfileSettingsAfterExit)
-                        OpenLaunchParamsSettingsForRepo(repo);
-                    else if (askGraphicsAfterExit && LauncherAuth.IsSignedIn)
-                    {
-                        FlushToolPalette();
-                        AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
-                    }
-                }
-            }
+            FlushToolPalette();
+            AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
         }
     }
 
@@ -1172,7 +1146,7 @@ public sealed partial class MainWindow
 
         // 装完立刻对齐选择并落盘：即使后续用户取消可选组件安装，主按钮与副标题也与磁盘实际装好的版本保持一致。
         RepositoryPickerPanel.AdoptSelection(repo, port.Version);
-        _pluginHost?.NotifyModBridgeChanged();
+        NotifyModBridgeChanged();
         _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
         UpdateLaunchAvailability();
 
@@ -1857,217 +1831,140 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool CanContinueGameExit(int generation) => !_closed && !_exitRequested && !_updateHandoffInProgress &&
+        !_closingForExplicitUpdate && !_modules.Token.IsCancellationRequested && generation == _launchFlowGeneration;
+
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private async Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,
-        LauncherLarpLaunch.Output? larpOutput = null, GpuAdapter? larpGpu = null, bool larpRetried = false,
+        LauncherLarpLaunch.Output? larpOutput = null, GpuAdapter? larpGpu = null, bool retried = false,
         TaskCompletionSource<GameRunExitOutcome>? benchmarkExitTcs = null,
         FallbackFpsCollector? benchmarkFpsObserver = null, bool exitedBeforeWindow = false, string? runVersion = null,
         RepositoryVersion? runContract = null, string? runPortDir = null,
         Task<KnownGoodRun?>? recoveryCapture = null)
     {
-        if (!attempt.TryWatch()) return;
-        var process = attempt.Process!;
-        bool forceStopped = false;
-        bool wasCurrent = false;
-        int code = 0;
-        bool outcomeReported = false;
-        Task reportWrite = Task.CompletedTask;
-        GameExitObservation? observed = null;
-        try
+        var lifetime = _modules.GameLaunch;
+        int generation = _launchFlowGeneration;
+        void PublishSample(int? exitCode, bool forced, string? summary)
         {
-            try
+            if (benchmarkExitTcs is null) return;
+            if (summary is null && exitCode is int failure && failure != 0 && !forced)
+                lifetime.TryRun("game.sample-summary", () => summary = LaunchCrashDiagnostics.BuildTelemetryCrashSummary(
+                    failure, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, larpOutput?.LastPipelineHash,
+                    null, null, null, benchmarkFpsObserver?.DetectedErrorSummary));
+            benchmarkExitTcs.TrySetResult(new GameRunExitOutcome(exitCode, forced, summary ?? string.Empty));
+        }
+
+        bool custom = repo == CustomRepositoryId;
+        using var flow = new GameExitFlow(attempt, lifetime, _deferredExit,
+            () => CanContinueGameExit(generation), PublishSample, retried);
+        var observed = await flow.ObserveAsync(plan?.Exe, custom, exitedBeforeWindow, () => benchmarkFpsObserver?.EnteredWorld,
+            run =>
             {
-                // Never include a custom executable name in native fault reports.
-                observed = await GameExitObservation.ReadAsync(process,
-                    repo == CustomRepositoryId ? null : plan?.Exe, _modules.Token);
-                if (observed is null) return;
-                code = observed.Value.Code;
                 runVersion ??= _settingsSession.Current.FindInstalled(repo)?.Version;
-            }
-            finally
-            {
-                forceStopped = attempt.Forced;
-                try
-                {
-                    if (observed is { } exit)
-                    {
-                        // ReleaseGameProcess may close the launcher on a deferred quit.
-                        // Start both writes before releasing the process. The crash
-                        // dialog also allows a short grace period for the history.
-                        if (forceStopped || code == 0)
-                        {
-                            benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(code, forceStopped, string.Empty));
-                            outcomeReported = true;
-                        }
-                        await GameExitTasks.CompleteAsync(_modules, _deferredExit.Pending,
-                            () => reportWrite = RecordPersonalRun(attempt, repo, runVersion, code, exit.Seconds, exit.Ended,
-                                forceStopped, exitedBeforeWindow, plan),
-                            () => LaunchRecovery.CompleteAsync(recoveryCapture, code, exit.Seconds,
-                                forceStopped, attempt.Settings.SafeMode), attempt.LocalMetrics);
-                    }
-                }
-                finally
-                {
-                    wasCurrent = attempt.CanHandleExit;
-                    ReleaseGameProcess(attempt, observed?.Code, observed?.Seconds);
-                }
-            }
+                return RecordPersonalRun(attempt, repo, runVersion, run.Evidence.Code, run.Evidence.Seconds,
+                    run.Evidence.Ended, run.Forced, exitedBeforeWindow, plan);
+            },
+            run => LaunchRecovery.CompleteAsync(recoveryCapture, run.Evidence.Code, run.Evidence.Seconds,
+                run.Forced, attempt.Settings.SafeMode),
+            ReleaseGameProcess);
+        if (observed is not { } result) return;
+        var outcome = result.Evidence;
+        int code = outcome.Code;
 
-            if (!wasCurrent || observed is not { } outcome) return;
-            var processSeconds = outcome.Seconds;
-            var processExitedAt = outcome.Ended;
-            var nativeExit = LaunchCrashDiagnostics.NativeFault(outcome);
+        // Recovery launches skip the normal window wait. Keep the original build even on deferred quit.
+        if (!result.Forced && code == 0 && runPortDir != null && !exitedBeforeWindow)
+            _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
 
-            // Recovery launches skip the normal window wait. Mark the original build
-            // even if an exit request was deferred until this run finished.
-            if (!forceStopped && code == 0 && runPortDir != null && !exitedBeforeWindow)
-                _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
-
-            if (_closed || _exitRequested)
-                return;
-
-            if (forceStopped)
-            {
-                SetLaunchHint(_text.Get("launchForceStopped"));
-                if (_gameProcess is null) RestoreFromGameMinimize();
-                return;
-            }
-
-            if (code == 0)
-            {
-                SetLaunchHint(null);
-                RestoreFromGameMinimize();
-                return;
-            }
-
-            // Normal gameplay crashes use the existing game report. Classify only nonzero
-            // exits before the first window or within the same two-second custom-port grace period.
-            bool startupExit = LaunchExitPolicy.IsStartupFailure(code, processSeconds, exitedBeforeWindow,
-                forceStopped, benchmarkFpsObserver?.EnteredWorld);
-            void ReportStartupExit(string? detail)
-            {
-                if (startupExit && !_closed && !_modules.Token.IsCancellationRequested)
-                    OperationReports.ReportLaunchFailure("launch-early-exit", detail, exitCode: code, repo: repo,
-                        operation: repo == CustomRepositoryId ? "Custom" : exitedBeforeWindow ? "BeforeWindow" : "EarlyExit",
-                        elapsedSeconds: processSeconds, nativeExit: nativeExit, runVersion: runVersion);
-            }
-
-            if (plan is null)
-            {
-                string summary = $"0x{code:X8}";
-                benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(
-                    code,
-                    false,
-                    LaunchCrashDiagnostics.BuildTelemetryCrashSummary(code, LauncherLarpLaunch.Failure.None, null, null, null, null, benchmarkFpsObserver?.DetectedErrorSummary)));
-                outcomeReported = true;
-                ReportStartupExit(benchmarkFpsObserver?.DetectedErrorSummary);
-                string report = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(_settingsSession.Current, repo, code, summary, null);
-                SetLaunchHint(null);
-                RestoreFromGameMinimize();
-                await ShowErrorDialogAsync(_text.Get("launchExitTitle"), summary, report);
-                return;
-            }
-
-            var larpFailures = larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None;
-            void CompleteCrashOutcome(string? exception = null, string? victoryError = null, string? portReport = null)
-            {
-                if (outcomeReported) return;
-                benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(
-                    code,
-                    false,
-                    LaunchCrashDiagnostics.BuildTelemetryCrashSummary(code, larpFailures, larpOutput?.LastPipelineHash,
-                        exception, victoryError, portReport, benchmarkFpsObserver?.DetectedErrorSummary)));
-                outcomeReported = true;
-            }
-
-            // Complete the original run before retry plugins can outlast the sampler's wait.
-            // A failed relaunch still falls through to the original crash dialog.
-            if (startupExit && _gameProcess is null && !_modules.Token.IsCancellationRequested)
-            {
-                if (larpOutput is not null &&
-                    LauncherLarpLaunch.RecoveryPlan(plan, larpGpu, code, larpFailures, larpRetried) is { } recovery)
-                {
-                    CompleteCrashOutcome();
-                    if (await TryRestartLarpAsync(recovery, repo, larpGpu, runPortDir, runVersion, runContract))
-                        return;
-                }
-                else if (!LauncherLarpLaunch.IsPackage(plan.Exe) && _repositories.AdapterFor(repo) is { } adapter
-                    && ShouldRetryWithSeriesS(code, plan, adapter, repo))
-                {
-                    CompleteCrashOutcome();
-                    await RetryWithSeriesSAsync(plan, adapter, repo, runPortDir, runVersion, runContract);
-                    return;
-                }
-            }
-
-            RestoreFromGameMinimize();
-
-            var analysis = await GameCrashAnalysis.CollectAsync(outcome, plan, repo, startupExit, larpOutput,
-                larpGpu, runContract, runPortDir, benchmarkFpsObserver?.DetectedErrorSummary, _text.Get,
-                summary =>
-                {
-                    benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(code, false, summary));
-                    outcomeReported = true;
-                }, ReportStartupExit, _modules.Token);
-            if (_closed) return;
-            ScheduleAutoCleanCrashDumps("crash-collect");
-            var (reason, detail, offerUpscalerFix, dialogEvidence) = analysis;
-            Rdna4UpscalerCrashFix? rdna4Fix = offerUpscalerFix
-                ? new(repo, LauncherPortProfiles.ResolveForRepo(repo, portDir: _settingsSession.Current.FindInstalled(repo)?.PortDir))
-                : null;
-
-            string diagnosticReport = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(_settingsSession.Current, repo, code, detail, plan);
-            // 进程已经退出了，副标题别再挂着「游戏运行中」。
-            SetLaunchHint(null);
-            // 崩溃弹窗只给三行 + 三个按钮，完整证据走「复制错误报告」；
-            // 若为 0x887A0005/0x887A0006 设备重置且当前端口尚未应用 NVIDIA 着色器缓存配置，附带一键提权修复条。
-            NvidiaProfileCrashFix? nvFix = null;
-            if (LauncherNvidiaProfile.IsDeviceRemovedCrash(code, larpFailures, detail)
-                && LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
-            {
-                try
-                {
-                    var nvProbe = await LauncherNvidiaProfile.ProbeAsync(repo, plan.Exe, plan.Workdir, adapters: null, _modules.Token)
-                        .ConfigureAwait(true);
-                    if (nvProbe.Status == NvidiaProfileStatus.NeedsApply)
-                        nvFix = new NvidiaProfileCrashFix(repo, plan.Exe, plan.Workdir, nvProbe.Protocol, nvProbe.TargetMiB);
-                }
-                catch (OperationCanceledException) { }
-            }
-            // Defer Event 1000 lookup until an authorized check matches this exact process exit.
-            if (nativeExit is { } identity)
-                LauncherVI.Mcp.McpRunEvidence.RememberNative(repo, runVersion, new DateTimeOffset(identity.ExitedUtc), code,
-                    async token =>
-                    {
-                        var reading = await identity.InspectAsync(token).ConfigureAwait(false);
-                        return new LauncherVI.Mcp.McpRunEvidence.NativeReading(reading.Status,
-                            reading.Fault?.Module, reading.Fault?.Offset);
-                    },
-                    processId: identity.ProcessId);
-            if (!reportWrite.IsCompleted)
-            {
-                await Task.WhenAny(reportWrite, Task.Delay(250, _modules.Token));
-                if (_closed || _exitRequested || _modules.Token.IsCancellationRequested) return;
-            }
-            await ShowGameCrashDialogAsync(reason, code, diagnosticReport,
-                nvidiaProfileFix: nvFix, rdna4UpscalerFix: rdna4Fix,
-                runRepo: repo, runVersion: runVersion, runtimeSeconds: processSeconds,
-                occurredAt: processExitedAt, dialogEvidence: processExitedAt is null ? null :
-                    dialogEvidence).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
-        finally
+        if (!flow.CanPresent) return;
+        if (!result.Crashed)
         {
-            if (!outcomeReported)
-            {
-                benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(
-                    observed?.Code,
-                    forceStopped,
-                    !forceStopped && code != 0
-                        ? LaunchCrashDiagnostics.BuildTelemetryCrashSummary(code, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, larpOutput?.LastPipelineHash, null, null, null, benchmarkFpsObserver?.DetectedErrorSummary)
-                        : string.Empty));
-            }
+            SetLaunchHint(result.Forced ? _text.Get("launchForceStopped") : null);
+            RestoreFromGameMinimize();
+            return;
         }
+
+        var nativeExit = LaunchCrashDiagnostics.NativeFault(outcome);
+        bool startupReported = false;
+        void ReportStartupExit(string? detail)
+        {
+            if (startupReported || !result.StartupFailure || !flow.CanPresent) return;
+            startupReported = true;
+            lifetime.TryRun("game.failure-report", () => OperationReports.ReportLaunchFailure(
+                "launch-early-exit", custom ? null : detail, exitCode: code, repo: repo,
+                operation: custom ? "Custom" : exitedBeforeWindow ? "BeforeWindow" : "EarlyExit",
+                elapsedSeconds: outcome.Seconds, nativeExit: nativeExit, runVersion: runVersion));
+        }
+
+        if (result.CanRetry && plan is not null)
+        {
+            GameExitRetry? retry = null;
+            await lifetime.RunAsync("game.retry-plan", async () =>
+            {
+                bool seriesEnabled = repo.Length > 0 && _settingsSession.Current.Launch.AutoRetrySeriesS;
+                var adapter = larpOutput is null ? _repositories.AdapterFor(repo) : null;
+                retry = await Task.Run(() => GameExitRetry.Select(result, plan, larpOutput, larpGpu,
+                    seriesEnabled, adapter), lifetime.Token);
+            });
+            if (retry is not null && await flow.TryRestartAsync(() => retry.Kind == GameRetryKind.Larp
+                ? TryRestartLarpAsync(retry.Plan, repo, larpGpu, runPortDir, runVersion, runContract)
+                : RetryWithSeriesSAsync(retry.Plan, repo, runPortDir, runVersion, runContract))) return;
+        }
+
+        if (!flow.CanPresent) return;
+        RestoreFromGameMinimize();
+        SetLaunchHint(null);
+        GameCrashAnalysis? analysis = null;
+        if (plan is not null)
+            await lifetime.RunAsync("game.crash-analysis", async () =>
+                analysis = await GameCrashAnalysis.CollectAsync(outcome, plan, repo, result.StartupFailure, larpOutput,
+                    larpGpu, runContract, runPortDir, benchmarkFpsObserver?.DetectedErrorSummary, _text.Get,
+                    flow.PublishSample, ReportStartupExit, lifetime.Token));
+        if (!flow.CanPresent) return;
+        if (analysis is null || plan is null)
+        {
+            flow.PublishSample();
+            ReportStartupExit(benchmarkFpsObserver?.DetectedErrorSummary);
+            string summary = $"0x{code:X8}";
+            string report = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(_settingsSession.Current, repo, code, summary, null);
+            await ShowErrorDialogAsync(_text.Get("launchExitTitle"), summary, report, canShow: () => flow.CanPresent);
+            return;
+        }
+
+        lifetime.TryRun("game.crash-cleanup", () => ScheduleAutoCleanCrashDumps("crash-collect"));
+        var (reason, detail, offerUpscalerFix, dialogEvidence) = analysis;
+        Rdna4UpscalerCrashFix? rdna4Fix = offerUpscalerFix
+            ? new(repo, LauncherPortProfiles.ResolveForRepo(repo, portDir: _settingsSession.Current.FindInstalled(repo)?.PortDir))
+            : null;
+        string diagnosticReport = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(
+            _settingsSession.Current, repo, code, detail, custom ? null : plan);
+        NvidiaProfileCrashFix? nvFix = null;
+        if (LauncherNvidiaProfile.IsDeviceRemovedCrash(code, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, detail)
+            && LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
+        {
+            await lifetime.RunAsync("game.nvidia-probe", async () =>
+            {
+                var probe = await LauncherNvidiaProfile.ProbeAsync(repo, plan.Exe, plan.Workdir, adapters: null, lifetime.Token);
+                if (probe.Status == NvidiaProfileStatus.NeedsApply)
+                    nvFix = new NvidiaProfileCrashFix(repo, plan.Exe, plan.Workdir, probe.Protocol, probe.TargetMiB);
+            });
+        }
+        if (!flow.CanPresent) return;
+        // Defer Event 1000 lookup until an authorized check matches this exact process exit.
+        if (nativeExit is { } identity)
+            LauncherVI.Mcp.McpRunEvidence.RememberNative(repo, runVersion, new DateTimeOffset(identity.ExitedUtc), code,
+                async token =>
+                {
+                    var reading = await identity.InspectAsync(token).ConfigureAwait(false);
+                    return new LauncherVI.Mcp.McpRunEvidence.NativeReading(reading.Status,
+                        reading.Fault?.Module, reading.Fault?.Offset);
+                },
+                processId: identity.ProcessId);
+        if (!await flow.WaitForReportAsync()) return;
+        await ShowGameCrashDialogAsync(reason, code, diagnosticReport,
+            nvidiaProfileFix: nvFix, rdna4UpscalerFix: rdna4Fix,
+            runRepo: repo, runVersion: runVersion, runtimeSeconds: outcome.Seconds,
+            occurredAt: outcome.Ended, dialogEvidence: outcome.Ended is null ? null : dialogEvidence,
+            canShow: () => flow.CanPresent);
     }
 
     /// <summary>取消部署或预编译。游戏已启动时先请求正常关闭，再由用户决定是否强停。</summary>

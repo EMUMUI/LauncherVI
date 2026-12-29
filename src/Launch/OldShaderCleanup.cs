@@ -5,8 +5,12 @@ using LauncherVI.Mcp;
 
 namespace LauncherVI;
 
-internal sealed class OldShaderCleanup
+internal sealed record OldShaderRequest(string Session, string Repo, string? Version, string? PreviewId,
+    bool Writable, Func<bool> Allowed, CancellationToken Cancellation);
+
+internal sealed class OldShaderCleanup(TimeProvider? clock = null)
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private sealed record OldShaderApproval(string Session, string Id, string Repo, string Version, string Active,
         string Selected, DateTimeOffset Expires, OldShaderSnapshot Snapshot);
     private OldShaderApproval? _oldShaderApproval;
@@ -27,13 +31,11 @@ internal sealed class OldShaderCleanup
             LauncherPrecompile.HasUserCacheDir(settings) || settings.Precompile.CacheMode != "perPort") return null;
         var root = McpLocalPath.Parse(LauncherPaths.DefaultPortsDir);
         if (McpLauncherFilePolicy.Load().Blocks(root) || LauncherPaths.HasReparsePoint(root.Root, root.Value)) return null;
-        var builds = LauncherInstalledBuilds.Load();
-        // A corrupted registry is not evidence that no builds are installed.
-        if (File.Exists(LauncherInstalledBuilds.StoreFile))
-        {
-            using var json = JsonDocument.Parse(File.ReadAllBytes(LauncherInstalledBuilds.StoreFile));
-            if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() != builds.Count) return null;
-        }
+        // Validate the same inventory we use for ownership. A partial or unreadable
+        // registry must not be interpreted as an empty list of installations.
+        IReadOnlyList<InstalledBuild> builds;
+        try { builds = LauncherInstalledBuilds.ReadForRemoval(); }
+        catch (IOException) { return null; }
         if (settings.Installed.Keys.Concat(builds.Select(b => b.Repo))
             .Any(r => !same.Equals(r, repo) && same.Equals(LauncherPrecompile.PortFolder(r), port))) return null;
         var registered = builds.Where(b => same.Equals(b.Repo, repo)).Select(b => b.Version).Append(active).ToArray();
@@ -52,8 +54,7 @@ internal sealed class OldShaderCleanup
             error == "cancelled" ? text.Get("cancel") : text.Get("aiOldShaderStopped"));
         (bool, string, string) Preview(object payload) =>
             (true, JsonSerializer.Serialize(payload), text.Get("aiOldShaderPreview"));
-        var pending = _oldShaderApproval;
-        _oldShaderApproval = null;
+        var pending = Interlocked.Exchange(ref _oldShaderApproval, null);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, request.Cancellation);
         var ct = linked.Token;
         var settings = settingsSession.Current;
@@ -64,12 +65,16 @@ internal sealed class OldShaderCleanup
             return Fail("shared_or_custom_cache_protected");
         if (ct.IsCancellationRequested || !request.Allowed()) return Fail("cancelled");
         bool larp = LauncherPipelineWarmup.IsLarpRepo(repo);
+        string selected = settings.Ui.SelectedVersion;
+        string active = LauncherPrecompile.InstalledVersionOf(settings, repo);
         bool Idle() => !ct.IsCancellationRequested && idle();
         bool SameTarget() => settings == settingsSession.Current && repo == settings.Ui.SelectedRepo &&
+            selected == settings.Ui.SelectedVersion && active == LauncherPrecompile.InstalledVersionOf(settings, repo) &&
             settings.Precompile.CacheMode == "perPort" && !LauncherPrecompile.HasUserCacheDir(settings);
         if (request.PreviewId is null)
         {
             var plan = await Task.Run(() => ReadOldShaderPlan(settings, repo), ct);
+            if (ct.IsCancellationRequested) return Fail("cancelled");
             if (plan is null || !SameTarget() || !request.Allowed()) return Fail("unverified_repository_or_registry");
             if (request.Version is not { } version)
             {
@@ -85,17 +90,19 @@ internal sealed class OldShaderCleanup
             string reason = plan.Status(version, out var item);
             if (item is null) return Fail(reason);
             var files = await Task.Run(() => OldShaderFiles.Preview(item, larp, ct), ct);
+            if (ct.IsCancellationRequested) return Fail("cancelled");
             if (!SameTarget() || !request.Allowed()) return Fail("target_changed");
             if (request.Writable && files.Files > 0)
                 _oldShaderApproval = new(request.Session, Guid.NewGuid().ToString("N"), repo, version, plan.Active,
-                    plan.Selected, DateTimeOffset.UtcNow.AddMinutes(5), files);
+                    plan.Selected, _clock.GetUtcNow().AddMinutes(5), files);
             return Preview(new { ok = true, repoId = repo, version, files = files.Files, bytes = files.Bytes,
                 previewId = _oldShaderApproval?.Id, status = files.Files == 0 ? "empty" : request.Writable ? "preview" : "read_only" });
         }
 
         if (!request.Writable || pending is null || pending.Session != request.Session || pending.Id != request.PreviewId ||
-            pending.Repo != repo || pending.Version != request.Version || DateTimeOffset.UtcNow >= pending.Expires)
+            pending.Repo != repo || pending.Version != request.Version || _clock.GetUtcNow() >= pending.Expires)
             return Fail("preview_required");
+        if (pending.Selected != selected || pending.Active != active) return Fail("target_changed");
         using var operation = operationGate.TryEnter();
         if (operation is null || !Idle() || clearing() || McpToolHelpers.DetectRunningGameProcesses(settings).Running)
             return Fail("busy");
@@ -104,15 +111,14 @@ internal sealed class OldShaderCleanup
             busy(true);
             var snapshot = pending.Snapshot;
             if (!request.Allowed() || !await confirm(repo, pending.Version, snapshot, ct) ||
-                !request.Allowed()) return Fail("cancelled");
+                ct.IsCancellationRequested || !request.Allowed()) return Fail("cancelled");
 
             var current = await Task.Run(() => ReadOldShaderPlan(settings, repo), ct);
             if (current is null || pending.Active != current.Active || pending.Selected != current.Selected ||
                 current.Status(pending.Version, out var target) != "available" || target is null ||
-                !SameTarget() || !request.Allowed() || DateTimeOffset.UtcNow >= pending.Expires) return Fail("target_changed");
+                !SameTarget() || !request.Allowed() || _clock.GetUtcNow() >= pending.Expires) return Fail("target_changed");
             if (!Idle() || McpToolHelpers.DetectRunningGameProcesses(settings).Running) return Fail("busy");
-            bool Continue() => Idle() && SameTarget() && !ct.IsCancellationRequested &&
-                pending.Selected == settings.Ui.SelectedVersion && pending.Active == LauncherPrecompile.InstalledVersionOf(settings, repo);
+            bool Continue() => Idle() && SameTarget() && _clock.GetUtcNow() < pending.Expires;
             var result = await Task.Run(() => OldShaderFiles.Clear(target, larp, snapshot, Continue, ct), ct);
             bool ok = result.Status == "completed";
             return (ok, JsonSerializer.Serialize(new { ok, status = result.Status, repoId = repo,

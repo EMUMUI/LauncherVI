@@ -306,6 +306,11 @@ try
         Check("VISE entry conflicts, local Luau and legacy dependencies", () => WorkshopAlphaReadinessChecks.Run(testRoot));
         if (args is ["--dependencies"]) return failed == 0 ? 0 : 1;
     }
+    if (args.Length == 0 || args is ["--mod-menu"] or ["--mod-config-session"])
+    {
+        Check("Mod configuration session rechecks grouped installations before writing", () => ModConfigSessionChecks.Run(testRoot));
+        if (args is ["--mod-config-session"]) return failed == 0 ? 0 : 1;
+    }
     if (args.Length == 0 || args is ["--mod-menu"])
     {
         Check("Mod menu native configuration profiles, conflict detection and lifecycle", () => ModBindingChecks.Run(testRoot));

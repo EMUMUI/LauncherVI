@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         var dispatcher = DispatcherQueue;
         var heard = new ConditionalWeakTable<LauncherJob, object>();
         jobs.Changed += OnJobChanged;
-        _modules.OnClose("SkinMotion", () => jobs.Changed -= OnJobChanged);
+        _modules.Theme.OnClose("SkinMotion", () => jobs.Changed -= OnJobChanged);
 
         void OnJobChanged(LauncherJob job)
         {

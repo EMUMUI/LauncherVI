@@ -959,8 +959,13 @@ static async Task CheckPendingUpdateWatchdogAndRollbackAsync(
         return Task.CompletedTask;
     });
     // 7. A separate successful update must release only its own backup after promotion.
+    await Reject<InvalidOperationException>(() =>
+        client.ApplyZipAsync(release, pkgPath, install, "0.3.2.0", (_, _) => Task.FromResult(false)));
+    Assert(UpdateWatchdog.ShouldSuppressAutoUpdate(UpdateWatchdog.TryReadRollbackState(install), release.Version,
+        out bool clearRetry) && !clearRetry, "failed manual retry keeps the rollback block until confirmed startup");
     string untouched = Directory.CreateDirectory(Path.Combine(work, ".launchervi-rollback-" + Guid.NewGuid().ToString("N"))).FullName;
     string healthyBackup = await client.ApplyZipAsync(release, pkgPath, install, "0.3.2.0", (_, _) => Task.FromResult(true));
+    Assert(UpdateWatchdog.TryReadRollbackState(install) is null, "confirmed manual retry releases the rollback block");
     Assert(File.Exists(Path.Combine(healthyBackup, "src", "pane.xbf")), "healthy update fixture must include a nested backup");
     if (OperatingSystem.IsWindows())
     {

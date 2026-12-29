@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 
     private void InitializeTelemetryUi()
     {
-        _modules.OnClose("telemetry.withdrawal", () => _scoutWrites.RetryScoutWithdrawal());
+        _modules.Core.OnClose("telemetry.withdrawal", () => _scoutWrites.RetryScoutWithdrawal());
         if (_scoutWrites.RetryScoutWithdrawal() != ScoutChoiceSave.Saved)
             _ = RetryScoutWithdrawalAsync(Volatile.Read(ref _scoutEpoch));
         var telemetry = _settingsSession.Current.Telemetry;
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         if (_closed)
             return;
 
-        _ = _modules.RunAsync("scout-count", () => RefreshStarScoutCountAsync());
+        _ = _modules.Core.RunAsync("scout-count", () => RefreshStarScoutCountAsync());
         if (WelcomeHost.Visibility == Visibility.Visible)
         {
             try { await ShowWelcomeAsync(); }
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         }
         // A theme-only upgrade must continue normal syncing without changing the existing choice.
         if (!_closed && !WelcomeShowScout && _settingsSession.Current.Telemetry.ConsentState != "unset")
-            _ = _modules.RunAsync("scout-sync", () => SyncStarScoutAsync());
+            _ = _modules.Core.RunAsync("scout-sync", () => SyncStarScoutAsync());
     }
 
     private async Task RefreshStarScoutCountAsync()

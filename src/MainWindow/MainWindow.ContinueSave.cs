@@ -28,7 +28,7 @@ public sealed partial class MainWindow
         if (_closed || ContinueSaveCard is null)
             return;
 
-        _ = _modules.RunAsync("saves.continue", () => _continueSave.RefreshAsync(_settingsSession,
+        _ = _modules.Save.RunAsync("saves.continue", () => _continueSave.RefreshAsync(_settingsSession,
             () => !_closed && CanShowContinueSaveNow() ? SelectedRepository : null,
             profile => profile == 0 ? _text.Get("savesOriginal") : string.Format(_text.Get("savesProfile"), profile),
             () =>

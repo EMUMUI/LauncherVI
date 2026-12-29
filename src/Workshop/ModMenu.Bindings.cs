@@ -61,6 +61,14 @@ internal sealed partial record ModMenu
     private Target[] Targets { get; init; } = [];
     private string? ConfigRoot { get; init; }
     private bool BuiltIn { get; init; }
+    internal string? ExtraSnapshot { get; private init; }
+
+    // A declaration or anchor can disappear even if the installation ledger is unchanged.
+    // Compare the verified destinations without replacing a form's original file snapshots.
+    internal bool HasSameTargets(ModMenu? other) => other is not null && Id == other.Id && BuiltIn == other.BuiltIn &&
+        ExtraSnapshot == other.ExtraSnapshot && Targets.Select(t => (t.Root, t.Build))
+            .SequenceEqual(other.Targets.Select(t => (t.Root, t.Build)));
+
     private static ModMenu? Combine(IEnumerable<ModMenu?> candidates)
     {
         var menus = candidates.OfType<ModMenu>().ToList();
@@ -233,8 +241,9 @@ internal sealed partial record ModMenu
         foreach (var p in Profiles.Value.Where(p => p.LegacyExtra))
         {
             var menus = new List<ModMenu?>();
+            var sources = new List<object>();
             foreach (var build in builds)
-            foreach (var manifest in build.Extras?.Values.AsEnumerable() ?? [])
+            foreach (var (key, manifest) in build.Extras?.AsEnumerable() ?? [])
             {
                 if (manifest?.Files == null || !p.Sha256.Equals(manifest.SourceSha256, StringComparison.OrdinalIgnoreCase)
                     || !Path.IsPathFullyQualified(manifest.Target ?? "") ||
@@ -244,9 +253,13 @@ internal sealed partial record ModMenu
                     Kind = "mod", SourceType = "extra", Id = p.Id, Version = p.Version, Sha256 = manifest.SourceSha256,
                     Files = manifest.Files.OfType<InstalledExtraFile>().Select(f => f.RelativePath).ToList(), InstalledPath = target,
                 }, true);
-                if (menu != null) menus.Add(menu with { Installation = new() { InstalledPath = build.Directory } });
+                if (menu is null) continue;
+                menus.Add(menu with { Installation = new() { InstalledPath = build.Directory } });
+                sources.Add(new { build.Repo, build.Version, build.BuildId, build.Directory, build.InstalledAt,
+                    build.FileName, build.SizeBytes, build.Sha256, key, manifest });
             }
-            if (Combine(menus) is { } combined) yield return (p.Id, p.Title ?? p.Id, combined);
+            if (Combine(menus) is { } combined)
+                yield return (p.Id, p.Title ?? p.Id, combined with { ExtraSnapshot = JsonSerializer.Serialize(sources) });
         }
     }
 

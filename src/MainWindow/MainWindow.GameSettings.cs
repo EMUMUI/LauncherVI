@@ -96,9 +96,8 @@ public sealed partial class MainWindow
 
     private void RequestGameClose(Process process)
     {
-        bool sent = TryRequestGameClose(process);
+        bool sent = Sessions.RequestClose(process, TryRequestGameClose, Environment.TickCount64);
         if (!ReferenceEquals(process, _gameProcess) || !LauncherProcess.IsRunningNoPump(process)) return;
-        _closeRequests.Record(process, sent, Environment.TickCount64);
         UpdateForceStopButton();
         if (sent) _ = RefreshStopAfterGraceAsync(process);
         string title = sent
@@ -126,22 +125,22 @@ public sealed partial class MainWindow
         if (attempt is null) return;
         attempt.AbortPreparation();
         if (!attempt.Watching && attempt.Process is not null)
-            _ = _modules.ObserveAsync("game.exit", WatchGameExitAsync(attempt, null, attempt.Settings.Repo));
+            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, null, attempt.Settings.Repo));
     }
 
     private void ReleaseGameProcess(LaunchSessions.Attempt attempt, int? code, double? seconds = null)
     {
         if (attempt.Finish(code, seconds) && !_closed)
         {
-            _modules.TryRun("game.shaders", () => ScheduleAutoPruneShaders("game-exit"));
-            _modules.TryRun("game.dumps", () => ScheduleAutoCleanCrashDumps("game-exit"));
+            _modules.GameLaunch.TryRun("game.shaders", () => ScheduleAutoPruneShaders("game-exit"));
+            _modules.GameLaunch.TryRun("game.dumps", () => ScheduleAutoCleanCrashDumps("game-exit"));
         }
         if (!_closed && _deferredExit.TryComplete())
             ExitFromTray();
         if (!_closed && !_exitRequested)
         {
-            _modules.TryRun("game.availability", UpdateLaunchAvailability);
-            _modules.TryRun("game.stop-button", UpdateForceStopButton);
+            _modules.GameLaunch.TryRun("game.availability", UpdateLaunchAvailability);
+            _modules.GameLaunch.TryRun("game.stop-button", UpdateForceStopButton);
         }
     }
 }

@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         _hostWindowState.MinimizedChanged += TaskSurfaceChanged;
         _updateCoordinator.Changed += OnUpdateCoordinatorChanged;
         LauncherDownloadGate.ActivityChanged += OnUpdateCoordinatorChanged;
-        _modules.OnClose("TitleUpdates", () =>
+        _modules.Update.OnClose("TitleUpdates", () =>
         {
             _hostWindowState.MinimizedChanged -= TaskSurfaceChanged;
             _updateCoordinator.Changed -= OnUpdateCoordinatorChanged;

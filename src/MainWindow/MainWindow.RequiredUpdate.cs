@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
-            _ = _modules.RunAsync("required-update-install", () => InstallAsync());
+            _ = _modules.Update.RunAsync("required-update-install", () => InstallAsync());
         };
         dialog.SecondaryButtonClick += (_, args) =>
         {

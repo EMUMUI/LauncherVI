@@ -21,6 +21,7 @@ namespace LauncherVI;
 public static class Program
 {
     internal static readonly string Root = Environment.GetEnvironmentVariable("GTAVI_TMP") ?? throw new InvalidOperationException();
+    internal static LauncherRuntime Runtime { get; } = new(() => LauncherSettingsStore.Current, LauncherSettingsStore.Save);
     internal static void Record(string text) => File.AppendAllText(Path.Combine(Root, "native-result.txt"), text + "\n");
     internal static void Fail(Exception e)
     {
@@ -62,7 +63,7 @@ public static class Program
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, path))!);
             File.WriteAllText(Path.Combine(root, path), root == folder ? "incoming" : "existing");
         }
-        var settings = LauncherRuntime.Settings;
+        var settings = Runtime.Settings;
         settings.Saves.Dir = target;
         settings.Saves.BackupDir = Path.Combine(Program.Root, "backups");
         if (!LauncherSettingsStore.Save(settings) || McpSaveTools.ActiveRoot(McpSaveTools.ReadSettings()) != target)
@@ -85,7 +86,7 @@ public static class Program
         foreach (bool allow in new[] { false, true })
         {
             accept = allow;
-            var reply = await McpSaveTools.ImportAsync(request, session, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), default);
+            var reply = await McpSaveTools.ImportAsync(request, session, new SaveAccess(Runtime.PortOperation, () => Runtime.Settings), default);
             if (prompts != (allow ? 2 : 1)) throw new Exception("Missing save approval");
             if (reply.IsError == allow || (allow ? reply.Payload["replaced"]?.ToString() != "1" :
                 reply.Payload["error"]?.ToString() != "confirmation_required"))
@@ -128,6 +129,28 @@ public partial class App : Application
         UnhandledException += (_, e) => Program.Fail(e.Exception);
         InitializeComponent();
     }
+
+    private static AiChatDrawerPane CreateDrawer(ModuleLifetime mod)
+    {
+        var runtime = Program.Runtime;
+        var settings = new WindowSettings(() => runtime.Settings, runtime.Save, LauncherSettingsStore.Reload,
+            LauncherSettingsStore.TryCommit, LauncherSettingsChanges.PersistSaveSelection,
+            () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
+        var game = new GameDirectoryAccess(runtime.GameExePath, runtime.SelectGameDirectory);
+        var repositories = new RepositoryAccess(runtime.Repositories, () => runtime.Catalog, runtime.AdapterFor,
+            runtime.RegisterInstalledPort, port => LauncherSettingsStore.SaveInstallation(port),
+            new(runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, settings.Read,
+                LauncherSettingsStore.InstalledVersionsForUpdate, settings.TryCommit,
+                runtime.AdapterFor, runtime.RegisterInstalledPort));
+        AiProtocolClient.RenewSession offline = static (_, _) => Task.FromResult(false);
+        var pane = new AiChatDrawerPane { DeepSettingsPane = new SettingsPane() };
+        pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
+            repositories, game, static () => null, offline);
+        pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
+            runtime.UpdateCoordinator, runtime.Jobs, offline, mod);
+        return pane;
+    }
+
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         try {
@@ -138,7 +161,8 @@ public partial class App : Application
                 CustomModel = "offline", AllowWebsiteMcp = false, AllowLauncherTools = true
             });
             _host = new Window();
-            var pane = new AiChatDrawerPane();
+            using var modules = new ModuleManager(fault => Program.Fail(new InvalidOperationException(fault.ToString())));
+            var pane = CreateDrawer(modules.Mod);
             var entry = new Button();
             var root = new Grid { Children = { entry, pane } };
             var state = new HostWindowState();
@@ -369,6 +393,7 @@ public sealed partial class AiChatDrawerPane
 
     private async Task CheckEvidenceAsync()
     {
+        await CheckLocalOverviewAsync();
         using var turn = new CancellationTokenSource();
         _turnCts = turn;
         _turnDrawerGeneration = _animationGeneration;
@@ -402,18 +427,44 @@ public sealed partial class AiChatDrawerPane
         Program.Record("PASS no local evidence option after revocation");
     }
 
+    private async Task CheckLocalOverviewAsync()
+    {
+        // A legacy document would be migrated by a normal load. Reading an AI overview
+        // must neither persist that migration nor publish an unrelated draft.
+        const string legacy = """{"ui":{"selectedRepo":"disk/repo"},"updates":{"independentMode":false}}""";
+        var path = LauncherPaths.SettingsFile;
+        var live = _windowSettings.Current;
+        string previous = live.Ui.SelectedRepo;
+        byte[]? original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        try
+        {
+            live.Ui.SelectedRepo = "draft/repo";
+            File.WriteAllText(path, legacy);
+            var overview = await BuildLocalOverviewAsync(shaders: false, CancellationToken.None);
+            if (!overview.Contains("disk/repo") || overview.Contains("draft/repo") || File.ReadAllText(path) != legacy ||
+                !ReferenceEquals(_windowSettings.Current, live) || live.Ui.SelectedRepo != "draft/repo")
+                throw new Exception("Local overview changed settings or exposed an unpublished draft");
+            Program.Record("PASS local overview reads disk without migration or draft leakage");
+        }
+        finally
+        {
+            live.Ui.SelectedRepo = previous;
+            if (original is null) File.Delete(path);
+            else File.WriteAllBytes(path, original);
+        }
+    }
+
     private async Task CheckProfileAsync(CancellationToken ct)
     {
         const string repo = "skuza-oss/vodka";
         var dir = Directory.CreateDirectory(Path.Combine(LauncherPaths.DataDir, "ports", "vodka")).FullName;
         File.WriteAllText(Path.Combine(dir, "vodka.exe"), "fixture only");
-        var settings = LauncherRuntime.Settings;
+        var settings = _windowSettings.Current;
         settings.Ui.SelectedRepo = repo;
         settings.Ui.SelectedVersion = "1";
         settings.MarkInstalled(new InstalledPort { Repo = repo, Version = "1", PortDir = dir, Exe = "vodka.exe" });
         if (!LauncherSettingsStore.Save(settings)) throw new Exception("Fixture settings");
         var initial = File.ReadAllBytes(LauncherPaths.SettingsFile);
-        DeepSettingsPane = new SettingsPane();
         foreach (bool allow in new[] { false, true })
         {
             var result = RequestDeepSettingsAsync(new() { ["kind"] = "fps_display", ["value"] = "on" }, ct);

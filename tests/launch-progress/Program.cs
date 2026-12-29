@@ -121,7 +121,16 @@ string workshopTransfers = File.ReadAllText(Path.Combine(repoRoot, "src", "Setti
 string workshopBatch = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.Batch.cs"));
 string workshopUpdates = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.Updates.cs"));
 string workshop = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.xaml.cs"));
-Assert(progressCs.Contains("PreferencesPane.WorkshopTransferChanged +=") &&
+string homeCanvas = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.HomeCanvas.cs"));
+string settingsPane = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "SettingsPane.xaml.cs"));
+Assert(workshopTransfers.Contains("_transferChanged.Publish(current)") &&
+    settingsPane.Contains("WorkshopControl.TransferChanged.Subscribe(mod,") &&
+    settingsPane.Contains("WorkshopControl.TransferResult.Subscribe(mod,") &&
+    settingsPane.Contains("WorkshopTransferChanged => WorkshopControl.TransferChanged") &&
+    progressCs.Contains("WorkshopTransferChanged.Subscribe(_modules.Workshop,") &&
+    homeCanvas.Contains("WorkshopTransferChanged.Subscribe(_modules.Mod,") &&
+    progressCs.Contains("LaunchProgressCard.UnregisterPropertyChangedCallback") &&
+    progressCs.Contains("card.UnregisterPropertyChangedCallback") &&
     progressCs.Contains("LaunchProgressCard.Visibility != Visibility.Visible") &&
     progressCs.Contains("available ? _workshopTransfer : null") &&
     progressCs.Contains("LaunchProgressCard.RegisterPropertyChangedCallback"),
@@ -256,7 +265,7 @@ Assert(launchCs.Contains("await EnsureInstalledAsync(job, repo, requestedVersion
     launchCs.Contains("new LaunchStages(settings.Launch.OneClickLaunch, trial is not null, installAction is not null") &&
     Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
     Regex.IsMatch(launchCs, @"!retired && !installed!\.IsAdopted[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(retired\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?StartStage\(action\);") &&
-    Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
+    Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*token\.ThrowIfCancellationRequested\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
     launchCs.Contains("deployed: RenderRepositorySelection") &&
     Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:\s*job\.Finish\(LauncherJobState\.Done, installed\);[\s\S]*?return;"),
     "Repairing a damaged import must pin the chosen version and stop after deployment by default");

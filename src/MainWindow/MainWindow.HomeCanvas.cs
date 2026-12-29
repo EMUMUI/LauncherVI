@@ -164,11 +164,11 @@ public sealed partial class MainWindow
             QueueModBridgeChanged();
         };
         PreferencesPane.RepositoryStateChanged += (_, _) => QueueModBridgeChanged();
-        PreferencesPane.WorkshopTransferChanged += activity =>
+        PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Mod, "workshop.inventory", activity =>
         {
             if (activity is null)
                 QueueModBridgeChanged();
-        };
+        });
         PreferencesPane.Dismissed += (_, _) => QueueModBridgeChanged();
         StartWorkshopRegistryWatcher();
 
@@ -521,7 +521,7 @@ public sealed partial class MainWindow
                 catch { }
                 Volatile.Write(ref _modBridgeNotifyQueued, 0);
                 if (!_closed)
-                    _pluginHost?.NotifyModBridgeChanged();
+                    NotifyModBridgeChanged();
             }))
         {
             Volatile.Write(ref _modBridgeNotifyQueued, 0);

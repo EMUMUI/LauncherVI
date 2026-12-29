@@ -1,0 +1,59 @@
+using System.ComponentModel;
+using System.IO;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using LauncherVI.Engine;
+
+namespace LauncherVI;
+
+internal readonly record struct LaunchInterruption(string Stage, Exception? Error, string? Operation = null)
+{
+    internal bool Cancelled => Error is null;
+}
+
+// A single preparation owns its job until the process watcher takes over. UI failure,
+// reporting failure and losing the window must all leave the next launch possible.
+internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifetime lifetime,
+    LauncherJob job, LaunchStages stages)
+{
+    internal async Task<LaunchInterruption?> RunAsync(Func<CancellationToken, Task> launch,
+        Action<LaunchInterruption> report, Action ensureWatcher)
+    {
+        if (preparation.Active)
+        {
+            job.Finish(LauncherJobState.Cancelled);
+            return new LaunchInterruption(stages.FailureStage, null);
+        }
+        var token = preparation.Begin(lifetime.Token, job);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            await launch(token);
+            return null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || stages.FailureStage != "deploy-install")
+        {
+            job.Finish(LauncherJobState.Cancelled);
+            return new LaunchInterruption(stages.FailureStage, null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
+            or ArgumentException or HttpRequestException or InvalidDataException or Win32Exception or COMException
+            or OperationCanceledException)
+        {
+            var failure = error is OperationCanceledException
+                ? new LaunchInterruption("deploy-download", error, "Timeout")
+                : new LaunchInterruption(stages.FailureStage, error);
+            if (job.State != LauncherJobState.Done)
+                lifetime.TryRun("launch.failure-report", () => report(failure));
+            job.Finish(LauncherJobState.Failed, null, error.Message);
+            return failure;
+        }
+        finally
+        {
+            // An already started game still needs a watcher during shutdown.
+            preparation.Finish(() => lifetime.Cleanup("launch.watch", ensureWatcher));
+            if (job.IsRunning)
+                job.Finish(token.IsCancellationRequested ? LauncherJobState.Cancelled : LauncherJobState.Failed);
+        }
+    }
+}

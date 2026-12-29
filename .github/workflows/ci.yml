@@ -67,6 +67,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $projects = @(
             'module-isolation/ModuleIsolationChecks.csproj'
+            'launch-actions/LaunchActionChecks.csproj'
+            'game-exit/GameExitChecks.csproj'
             'settings-search/SettingsSearchChecks.csproj'
             'appearance-accent/AppearanceAccentChecks.csproj'
             'settings-upgrade/SettingsUpgradeChecks.csproj'
@@ -152,6 +154,9 @@ jobs:
           dotnet run --project tests/precompile-progress/PrecompileProgressChecks.csproj -c Debug
           dotnet run --project tests/storage/StorageChecks.csproj -c Debug
           dotnet run --project tests/plugin-manifest/PluginManifestChecks.csproj -c Debug
+          $env:GTAVI_TMP = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "vi-plugin-host-$([Guid]::NewGuid().ToString('N'))")).FullName
+          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug
+          Remove-Item Env:GTAVI_TMP
           dotnet run --project tests/themepack-store/ThemePackStoreChecks.csproj -c Debug
           $validator = (Resolve-Path 'tests/themepack-store/bin/Debug/net8.0/ThemePackStoreChecks.dll').Path
           foreach ($sample in Get-ChildItem 'docs/theme-examples' -Directory) {

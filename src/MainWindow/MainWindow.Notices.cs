@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         LauncherAnnouncementDetails.Click += (_, _) =>
         {
             if (_barNotice is { } notice && _announcementDialog is null && !RequiredUpdateBlocking)
-                _ = _modules.RunAsync("notice-details", () => ShowAnnouncementAsync(notice));
+                _ = _modules.Core.RunAsync("notice-details", () => ShowAnnouncementAsync(notice));
         };
         // Keep local expiry active on the slower game timer. ProcessNotices gates network work separately.
         _onlineStatusTimer.Tick += (_, _) => ProcessNotices();
@@ -87,7 +87,7 @@ public sealed partial class MainWindow
             return;
 
         _noticeTickBusy = true;
-        _ = _modules.RunAsync("launcher-notices", () => AdvanceNoticesAsync(refresh));
+        _ = _modules.Core.RunAsync("launcher-notices", () => AdvanceNoticesAsync(refresh));
     }
 
     // A launch from the tray can beat the first visible page. Share the in-flight check with the
@@ -154,7 +154,7 @@ public sealed partial class MainWindow
                     SetAnnouncementBar(null);
                     if (_announcementDialog?.IsLoaded == true) _announcementDialog.Hide();
                     if (!_updateOperation.Busy && !_updateDialogOpen && CanPresentNotice())
-                        _ = _modules.RunAsync("required-update", () => ShowRequiredUpdateAsync(required));
+                        _ = _modules.Update.RunAsync("required-update", () => ShowRequiredUpdateAsync(required));
                     return;
                 }
             }
@@ -164,7 +164,7 @@ public sealed partial class MainWindow
                 SetAnnouncementBar(announcement);
             else if (_visiblePage == ShellPage.Home && !MainInteractionBlocked && _announcementDialog is null
                 && !_updateDialogOpen && CanPresentNotice())
-                _ = _modules.RunAsync("announcement", () => ShowAnnouncementAsync(announcement));
+                _ = _modules.Core.RunAsync("announcement", () => ShowAnnouncementAsync(announcement));
         }
         finally { _noticeTickBusy = false; }
     }

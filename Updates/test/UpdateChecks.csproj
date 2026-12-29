@@ -6,10 +6,18 @@
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <!-- Both trust resources have the same logical name. Switching profiles must
+       not reuse a newer assembly that still embeds the other channel. -->
+  <PropertyGroup Condition="'$(ManualPreviewChecks)' == 'true'">
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/preview/</IntermediateOutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../trust.alpha.json" Condition="'$(ManualPreviewChecks)' != 'true'" LogicalName="LauncherVI.Updates.Trust.json" />
     <EmbeddedResource Include="../trust.preview.json" Condition="'$(ManualPreviewChecks)' == 'true'" LogicalName="LauncherVI.Updates.Trust.json" />
     <Compile Include="../../src/MainWindow/MainWindow.UpdateCoordinator.cs;UpdateCoordinatorChecks.cs.in" />
+    <Compile Include="../../src/Core/*.cs" />
+    <Compile Include="../../src/Updates/StartupUpdateCheck.cs;../../src/Updates/UpdateOperation.cs;../../src/Updates/UpdateDiscovery.cs" />
+    <Compile Include="../../src/Updates/UpdatePackageTransfer.cs;../../src/Engine/LauncherUpdateCoordinator.cs;UpdateTransferChecks.cs.in" />
     <Compile Include="../UpdateHelper/UpdateParentProcess.cs" />
     <Compile Include="../UpdateHelperLauncher.cs" />
     <Compile Include="../UpdateRuntimeIdentity.cs" />

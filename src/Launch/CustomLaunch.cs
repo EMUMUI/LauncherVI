@@ -4,28 +4,46 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-internal static class CustomLaunch
+internal sealed class CustomLaunch
 {
-    internal static (LaunchPlan Plan, GpuAdapter? Gpu, bool SyncMenu, bool MissingGame) Prepare(
-        string path, UiSettings ui, LauncherSettings settings, string gameExe, bool isLarp, bool autoLmb)
+    private readonly string _path;
+    private readonly string[] _arguments;
+    private readonly Dictionary<string, string> _environment;
+    private readonly LaunchParamsSettings? _parameters;
+    internal bool IsLarp { get; }
+    internal bool AutoLmb { get; }
+
+    // Capture the executable, options and environment together before yielding to
+    // directory discovery. Only the resolved game location is supplied afterwards.
+    internal CustomLaunch(LauncherSettings settings)
     {
-        var passThrough = ui.CustomRepositoryPassLaunchParams && settings.Params.OverrideGameSettings
-            ? LauncherLaunch.BuildLocalPassThrough(settings.Params)
-            : null;
+        var ui = settings.Ui;
+        _path = ui.CustomRepositoryExecutable;
+        _arguments = LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments);
+        _environment = LauncherLocalRepository.NormalizeEnvironment(ui.CustomRepositoryEnvironment);
+        if (ui.CustomRepositoryPassLaunchParams && settings.Params.OverrideGameSettings)
+            _parameters = settings.Params.Clone();
+        IsLarp = LauncherLarpLaunch.IsPackage(_path);
+        AutoLmb = _arguments.Length == 0 && LauncherLocalRepository.IsStandaloneLmb(_path);
+    }
+
+    internal (LaunchPlan Plan, GpuAdapter? Gpu, LaunchParamsSettings? MenuSettings, bool MissingGame)
+        Prepare(string gameDir, string gameExe)
+    {
+        var passThrough = _parameters is null ? null : LauncherLaunch.BuildLocalPassThrough(_parameters);
         var (effectiveArgs, effectiveEnv) = LauncherLocalRepository.BuildEffectiveLaunch(
-            path, ui.CustomRepositoryArguments, settings.GameDir, gameExe,
-            ui.CustomRepositoryEnvironment, passThrough);
+            _path, _arguments, gameDir, gameExe, _environment, passThrough);
         var localPlan = new LaunchPlan
         {
-            Exe = path,
-            Workdir = Path.GetDirectoryName(path)!,
+            Exe = _path,
+            Workdir = Path.GetDirectoryName(_path)!,
             Args = [.. effectiveArgs],
             Env = effectiveEnv,
         };
-        var gpu = isLarp ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
+        var gpu = IsLarp ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
         localPlan = LauncherLarpLaunch.Prepare(localPlan, gpu, gameExe, LauncherPaths.DataDir);
-        return (localPlan, gpu, passThrough is not null,
-            (isLarp && localPlan.Args.Count == 0) || (autoLmb && gameExe.Length == 0));
+        return (localPlan, gpu, _parameters,
+            (IsLarp && localPlan.Args.Count == 0) || (AutoLmb && !File.Exists(gameExe)));
     }
 
     // powershell/cmd 按控制台代码页（中文机器 936）写错误，按 UTF-8 解会变乱码；其他端口（Rust 系）是 UTF-8，保持默认。
@@ -61,49 +79,52 @@ internal static class CustomLaunch
     /// </summary>
     internal static void EnsureScriptPackageGameDir(LaunchPlan plan, string gameDir)
     {
+        if (!IsConsoleHost(plan.Exe) || !Path.IsPathFullyQualified(gameDir) ||
+            !File.Exists(Path.Combine(gameDir, LauncherScan.GameExeName))) return;
         string? script = plan.Args.FirstOrDefault(arg =>
             arg.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
             || arg.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
             || arg.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
-        if (script is null || !Path.IsPathFullyQualified(script))
+        if (script is null || !Path.IsPathFullyQualified(script) || !File.Exists(script))
             return;
-        string? bin = Path.GetDirectoryName(script);
+        string? bin = Path.GetDirectoryName(Path.GetFullPath(script));
         if (bin is null || !string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase))
             return;
         string? package = Path.GetDirectoryName(bin);
-        if (package is null || !LauncherLarpLaunch.IsPackage(Path.Combine(bin, "larp.exe")))
+        if (package is null || LauncherPaths.HasReparsePoint(Path.GetPathRoot(bin)!, bin) ||
+            !LauncherPaths.TryResolveFileInside(bin, Path.GetFileName(script), out _) ||
+            !LauncherPaths.TryResolveFileInside(bin, "larp.exe", out var larp) || !LauncherLarpLaunch.IsPackage(larp))
             return;
         string target = Path.Combine(package, "game-dir.txt");
-        if (gameDir.Length == 0 || !Directory.Exists(gameDir) || !File.Exists(Path.Combine(gameDir, "game_scarlett_master.exe")))
-            return;
-        if (File.Exists(target))
-        {
-            // 文件在但指向的目录没有游戏（比如换过游戏目录），按当前配置纠正，否则脚本会一直找不到游戏。
-            string current = File.ReadLines(target).FirstOrDefault()?.Trim() ?? string.Empty;
-            if (current.Length > 0 && File.Exists(Path.Combine(current, "game_scarlett_master.exe")))
-                return;
-        }
         try
         {
-            File.WriteAllText(target, gameDir + Environment.NewLine, new System.Text.UTF8Encoding(false));
-            LauncherLog.Write("repo", $"已补写 game-dir.txt：{target} → {gameDir}");
+            if (File.Exists(target))
+            {
+                if (!LauncherPaths.TryResolveFileInside(package, "game-dir.txt", out _) ||
+                    new FileInfo(target).Length > 64 * 1024) return;
+                string current = File.ReadLines(target).FirstOrDefault()?.Trim() ?? string.Empty;
+                if (current.Length > 0 && File.Exists(Path.Combine(current, LauncherScan.GameExeName))) return;
+            }
+            LauncherPaths.WriteAllTextAtomic(target, gameDir + Environment.NewLine);
+            LauncherLog.Write("repo", "已补写 game-dir.txt");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LauncherLog.Write("repo", $"补写 game-dir.txt 失败：{ex.Message}");
+            LauncherLog.Write("repo", $"补写 game-dir.txt 失败：{ex.GetType().Name}");
         }
     }
 
     // 两秒内退出就返回退出码，还在跑返回 null。
-    internal static async Task<int?> ExitCodeSoonAsync(Process process, TimeSpan timeout)
+    internal static async Task<int?> ExitCodeSoonAsync(Process process, TimeSpan timeout, CancellationToken cancellation = default)
     {
-        using var cts = new CancellationTokenSource(timeout);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        cts.CancelAfter(timeout);
         try
         {
             await LauncherProcess.WaitForExitOffThreadAsync(process, cts.Token).ConfigureAwait(false);
             return process.ExitCode;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && cts.IsCancellationRequested)
         {
             return null;
         }

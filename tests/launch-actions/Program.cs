@@ -1,0 +1,421 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using LauncherVI;
+using LauncherVI.Engine;
+using LauncherVI.Mcp;
+
+if (args is ["--exit", var code])
+{
+    Console.WriteLine("ready");
+    Console.ReadLine();
+    return int.Parse(code);
+}
+string? scratch = args.Length == 1 ? args[0] : Environment.GetEnvironmentVariable("GTAVI_TMP");
+if (string.IsNullOrEmpty(scratch) || !Path.IsPathFullyQualified(scratch))
+    throw new ArgumentException("Provide an absolute temporary directory as the only argument or set GTAVI_TMP.");
+string root = Directory.CreateDirectory(Path.Combine(scratch, $"launch-actions-{Guid.NewGuid():N}")).FullName;
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", root);
+// Profiles are relative to the launcher installation, not LAUNCHER_VI_DATA.
+AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", Path.Combine(root, "host") + Path.DirectorySeparatorChar);
+const string repo = "test/port";
+int passed = 0;
+try
+{
+    if (LauncherPaths.DataDir != root || !LauncherPaths.IsInside(root, LauncherPaths.SaveRootDir))
+        throw new InvalidOperationException("Launcher data and profile roots must be redirected.");
+    await CheckContinueAsync();
+    await CheckCleanupAsync();
+    await CheckCustomAsync();
+    Console.WriteLine($"Launch actions: {passed} checks passed.");
+    return 0;
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+}
+
+void Check(bool ok, string message)
+{
+    if (!ok) throw new InvalidOperationException(message);
+    passed++;
+}
+
+static WindowSettings Access(Func<LauncherSettings> current, Func<LauncherSettings, bool, bool>? persist = null) =>
+    new(current, () => throw new NotSupportedException(), () => throw new NotSupportedException(),
+        (_, _) => throw new NotSupportedException(), persist ?? ((_, _) => throw new NotSupportedException()), () => null);
+
+static string Put(string path, string content = "fixture")
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllText(path, content);
+    return path;
+}
+
+async Task CheckContinueAsync()
+{
+    const string active = "SARC0000~1111111111111111";
+    const string newer = "SARC0001~2222222222222222";
+    const string duplicate = "SARC0002~3333333333333333";
+    string Slot(string dir, string id, string player = "player") =>
+        Put(Path.Combine(dir, "0009000000000001", player, id, "v1", "0"));
+    string saves = Path.Combine(root, "当前组", "saves");
+    File.SetLastWriteTimeUtc(Slot(saves, active), DateTime.UtcNow.AddDays(-1));
+    string other = Slot(saves, newer);
+    Slot(saves, duplicate);
+    Slot(saves, duplicate, "other");
+    string rollback = Slot(saves, active + ".rollback-" + Guid.NewGuid().ToString("N"));
+    var settings = new LauncherSettings { Saves = { Dir = saves } };
+    settings.Saves.ActiveSlots[repo] = active;
+    int writes = 0, clears = 0, changes = 0;
+    bool writable = false;
+    var access = Access(() => settings, (owner, full) =>
+    {
+        Check(ReferenceEquals(owner, settings) && !full, "Only the current selection is persisted");
+        writes++;
+        return writable;
+    });
+    var action = new ContinueSave();
+    string? selected = repo;
+    Task Refresh(Func<int, string>? label = null, CancellationToken token = default) =>
+        action.RefreshAsync(access, () => selected, label ?? (id => $"group {id}"), () => clears++, () => changes++, token);
+    await Refresh();
+    Check(action.Options.Select(x => x.Slot.Id).SequenceEqual([active, newer]) && action.Options[0].IsActive,
+        "Prefer the active slot and reject ambiguous cross-player IDs");
+    Check(File.Exists(rollback) && writes == 0 && clears == 1 && changes == 1, "Scan never repairs or writes");
+    Check(action.Select(access, repo, action.Options[0]) == ContinueSave.Selection.Ready && writes == 0,
+        "Already-active selection does not write");
+    var candidate = action.Options[1];
+    Check(action.Select(access, repo, candidate) == ContinueSave.Selection.Failed && writes == 1 &&
+        LauncherSaves.ActiveSlotFor(settings, repo) == active && settings.Saves.PendingSlotActivations.Count == 0,
+        "Denied persistence rolls back the selection");
+    writable = true;
+    File.AppendAllText(other, "changed");
+    Check(action.Select(access, repo, candidate) == ContinueSave.Selection.Stale && writes == 1,
+        "Changed save is rejected before persistence");
+    await Refresh();
+    Check(action.Select(access, repo, action.Options[1]) == ContinueSave.Selection.Ready && writes == 2 &&
+        LauncherSaves.ActiveSlotFor(settings, repo) == newer, "Successful selection is scoped to the current repository");
+    settings.Saves.Profile = 1;
+    string profile = LauncherSaves.ProfileSaves(LauncherSaves.ProfileHome(LauncherSaves.ProfilesDir, 1));
+    Slot(profile, active);
+    int published = changes;
+    // Switch after capture but before the scan is dispatched. The result must be ignored.
+    await Refresh(_ => { settings.Saves.Profile = 2; return "stale"; });
+    Check(changes == published && action.Options.Count == 0, "Ignore a scan after switching profiles");
+    await Refresh();
+    Check(action.Options.Count == 0 && !Directory.Exists(LauncherSaves.ResolveSavesDirFor(settings, repo)),
+        "Do not discover other groups or create a missing profile");
+    settings.Saves.Profile = 1;
+    await Refresh();
+    Check(action.Options.Single().RootDir == profile, "Read only the selected profile");
+    selected = null;
+    await Refresh();
+    Check(action.Options.Count == 0 && action.Select(access, repo, candidate) == ContinueSave.Selection.Stale,
+        "A disabled card drops its selection");
+    selected = repo;
+    Task latest = Task.CompletedTask;
+    await Refresh(_ => { latest = Refresh(_ => "latest"); return "stale"; });
+    await latest;
+    Check(action.Options.Single().Label == "latest", "A superseded scan cannot replace the newest label");
+    using var stop = new CancellationTokenSource();
+    stop.Cancel();
+    selected = null;
+    int cleared = clears;
+    await Refresh(token: stop.Token);
+    Check(cleared == clears, "A closed window does not receive a late clear callback");
+}
+
+async Task CheckCleanupAsync()
+{
+    const string old = "1.0";
+    const string active = "2.0";
+    string Cache(string version, string name) =>
+        Put(Path.Combine(LauncherPrecompile.VersionScopedCacheDir(repo, version), "shaders", name));
+    string shader = Cache(old, "compiled.bin");
+    string source = Cache(old, "source.hlsl");
+    string keep = Cache(active, "existing.bin");
+    var settings = new LauncherSettings
+    {
+        Ui = { SelectedRepo = repo, SelectedVersion = active },
+        Saves = { Dir = Path.Combine(root, "saved") },
+        Precompile = { CacheMode = "perPort" },
+    };
+    settings.Installed[repo] = new() { Repo = repo, Version = active, PortDir = Path.Combine(root, "installed") };
+    var clock = new TestClock();
+    var service = new OldShaderCleanup(clock);
+    var gate = new LauncherPortOperation();
+    var text = new LauncherText();
+    var state = Access(() => settings);
+    bool allowed = true;
+    var request = new OldShaderRequest("session", repo, old, null, true, () => allowed, default);
+    var busy = new List<bool>();
+    async Task<JsonObject> Run(OldShaderRequest input, Func<bool>? confirm = null, CancellationToken lifetime = default)
+    {
+        var (ok, json, _) = await service.RunAsync(input, state, gate, text, lifetime, () => true, () => false,
+            busy.Add, (id, version, snapshot, _) =>
+            {
+                if (id != repo || version != old || snapshot.Files != 1 || !gate.IsBusy || !busy.Last())
+                    throw new InvalidOperationException("Confirmation must match the preview and hold the operation lease");
+                return Task.FromResult(confirm?.Invoke() ?? throw new InvalidOperationException("Unexpected confirmation"));
+            });
+        var result = JsonNode.Parse(json)!.AsObject();
+        if (result["ok"]!.GetValue<bool>() != ok || json.Contains(Path.GetFileName(root), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Invalid public result");
+        return result;
+    }
+    async Task<OldShaderRequest> Preview()
+    {
+        var result = await Run(request);
+        if (result["previewId"]?.GetValue<string>() is not { } id || !File.Exists(shader))
+            throw new InvalidOperationException($"Expected a non-destructive preview, got {result}");
+        return request with { PreviewId = id };
+    }
+    static string? Status(JsonObject result) => (result["error"] ?? result["status"])?.GetValue<string>();
+    void Preserved(string reason) => Check(File.Exists(shader) && !gate.IsBusy &&
+        busy.SequenceEqual([true, false]), reason);
+
+    var readOnly = await Run(request with { Writable = false });
+    Check(Status(readOnly) == "read_only" && readOnly["previewId"] is null && File.Exists(shader),
+        "A read-only preview has no deletion capability");
+    Check(Status(await Run(request with { Version = active })) == "current_or_registered",
+        "The installed version cannot be selected for cleanup");
+    settings.ShaderRoot = Path.Combine(root, "custom");
+    Check(Status(await Run(request)) == "shared_or_custom_cache_protected", "Reject custom caches");
+    settings.ShaderRoot = "";
+    settings.Precompile.CacheMode = "shared";
+    Check(Status(await Run(request)) == "shared_or_custom_cache_protected", "Reject shared caches");
+    settings.Precompile.CacheMode = "perPort";
+    Put(LauncherInstalledBuilds.StoreFile, "[broken");
+    Check(Status(await Run(request)) == "unverified_repository_or_registry", "Corrupt registration is not an empty inventory");
+    Put(LauncherInstalledBuilds.StoreFile,
+        """[{"repo":"test/port","version":"0.5","buildId":"x","fileName":"test.exe","directory":"relative"}]""");
+    Check(Status(await Run(request)) == "unverified_repository_or_registry", "Unresolved installation paths cannot authorize cleanup");
+    File.Delete(LauncherInstalledBuilds.StoreFile);
+    var granted = await Preview();
+    settings.Ui.SelectedVersion = "3.0";
+    Check(Status(await Run(granted)) == "target_changed" && busy.Count == 0 && File.Exists(shader),
+        "A version change prior to execution suppresses the stale confirmation dialog");
+    settings.Ui.SelectedVersion = active;
+    granted = await Preview();
+    clock.Advance(TimeSpan.FromMinutes(5));
+    Check(Status(await Run(granted)) == "preview_required" && busy.Count == 0 && File.Exists(shader),
+        "Approval expires after five minutes without opening a dialog");
+    granted = await Preview();
+    Check(Status(await Run(granted, () => { clock.Advance(TimeSpan.FromMinutes(5)); return true; })) == "target_changed",
+        "An approval expiring during confirmation cannot be executed");
+    Preserved("An expired dialog cannot delete files or retain its lease");
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted with { Session = "another" })) == "preview_required" &&
+          Status(await Run(granted)) == "preview_required", "Another session cannot borrow or replay approval");
+    granted = await Preview();
+    using (gate.TryEnter())
+        Check(Status(await Run(granted)) == "busy" && busy.Count == 0 && File.Exists(shader),
+            "Concurrent installation excludes cleanup before confirmation");
+    granted = await Preview();
+    Check(Status(await Run(granted, () => false)) == "cancelled" &&
+          Status(await Run(granted)) == "preview_required", "Cancellation consumes approval");
+    Preserved("Cancellation releases gate and busy state");
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () => { allowed = false; return true; })) == "cancelled",
+        "Permission revoked in the dialog prevents cleanup");
+    Preserved("Revocation releases gate and busy state");
+    allowed = true;
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () => { settings.Ui.SelectedVersion = "3.0"; return true; })) == "target_changed",
+        "Version changed after preview");
+    Preserved("Do not delete after switching versions");
+    settings.Ui.SelectedVersion = active;
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () =>
+    {
+        Put(LauncherInstalledBuilds.StoreFile, System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new InstalledBuild { Repo = repo, Version = old, BuildId = "x", FileName = "port.exe",
+                Directory = Path.Combine(root, "other-install") },
+        }));
+        return true;
+    })) == "target_changed", "A version registered after preview is protected");
+    Preserved("A newly registered build retains its shaders");
+    File.Delete(LauncherInstalledBuilds.StoreFile);
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () => { File.AppendAllText(shader, "changed"); return true; })) == "target_changed",
+        "A modified shader invalidates the preview");
+    Preserved("Changed files survive failed validation");
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () => { McpToolHelpers.Running = true; return true; })) == "busy",
+        "Recheck for a game started during confirmation");
+    Preserved("Do not delete from running games");
+    McpToolHelpers.Running = false;
+    busy.Clear();
+    granted = await Preview();
+    try
+    {
+        await Run(granted, () => throw new InvalidOperationException("dialog fault"));
+        throw new InvalidOperationException("Confirmation failure must propagate");
+    }
+    catch (InvalidOperationException e) when (e.Message == "dialog fault")
+    {
+        Preserved("A broken confirmation leaves the next operation available");
+    }
+    busy.Clear();
+    granted = await Preview();
+    using (var close = new CancellationTokenSource())
+    {
+        bool cancelled;
+        try
+        {
+            var result = await Run(granted, () => { close.Cancel(); return true; }, close.Token);
+            cancelled = Status(result) == "cancelled";
+        }
+        catch (OperationCanceledException) when (close.IsCancellationRequested) { cancelled = true; }
+        Check(cancelled, "Closing cancels the request");
+    }
+    Preserved("Closing during confirmation releases the gate without deleting anything");
+    busy.Clear();
+    granted = await Preview();
+    Check(Status(await Run(granted, () => true)) == "completed" && !File.Exists(shader) && File.Exists(keep) &&
+          File.Exists(source) && !gate.IsBusy && busy.SequenceEqual([true, false]),
+        "After cancellation a fresh approval deletes only the reviewed compiled file");
+    Check(Status(await Run(granted)) == "preview_required", "Completed approval is consumed exactly once");
+}
+
+async Task CheckCustomAsync()
+{
+    string game = Path.Combine(root, "游戏 目录");
+    string gameExe = Put(Path.Combine(game, LauncherScan.GameExeName));
+    string bin = Path.Combine(root, "自定义 仓库", "bin");
+    string exe = Put(Path.Combine(bin, "larp.exe"));
+    var settings = new LauncherSettings { GameDir = game };
+    var ui = settings.Ui;
+    ui.CustomRepositoryExecutable = exe;
+    ui.CustomRepositoryArguments = ["run", "{gameExe}", "--label", "中文 路径", "{installDir}", "{gameDir}", "bad\r\narg"];
+    ui.CustomRepositoryEnvironment["用户变量"] = "有 空格";
+    var manual = new CustomLaunch(settings).Prepare(game, gameExe);
+    Check(manual.Plan.Workdir == bin && manual.Plan.Exe == exe && !manual.MissingGame && manual.MenuSettings is null &&
+          manual.Plan.Args.SequenceEqual(["run", gameExe, "--label", "中文 路径", bin, game]) &&
+          manual.Plan.Env["用户变量"] == "有 空格", "Expand placeholders into separate Unicode arguments and environment values");
+    manual.Plan.Env.Clear();
+    Check(ui.CustomRepositoryEnvironment.Count == 1 && ui.CustomRepositoryArguments[1] == "{gameExe}",
+        "Preparing a local plan does not mutate the original settings");
+    ui.CustomRepositoryArguments = ["--fps=60"];
+    ui.CustomRepositoryPassLaunchParams = true;
+    Check(new CustomLaunch(settings).Prepare(game, gameExe).MenuSettings is null,
+        "Do not apply pass-through without the game settings override");
+    settings.Params.OverrideGameSettings = true;
+    settings.Params.ExtraArgs = ["--game", "{gamePath}"];
+    var captured = new CustomLaunch(settings);
+    settings.Params.ExtraArgs.Clear();
+    ui.CustomRepositoryArguments[0] = "--fps=30";
+    ui.CustomRepositoryEnvironment.Clear();
+    var overridden = captured.Prepare(game, gameExe);
+    Check(overridden.MenuSettings is not null && overridden.Plan.Args.Count(a => a.StartsWith("--fps", StringComparison.Ordinal)) == 1 &&
+          overridden.Plan.Args.TakeLast(2).SequenceEqual(["--game", gameExe]), "Keep explicit options during pass-through");
+    Check(overridden.Plan.Args.Contains("--fps=60") && overridden.Plan.Env["用户变量"] == "有 空格" &&
+        overridden.MenuSettings?.ExtraArgs.Count == 2, "Late settings changes cannot mix two launch requests");
+
+    ui.CustomRepositoryPassLaunchParams = false;
+    Put(Path.Combine(bin, "shader_tune_table.json"));
+    var explicitArgs = new CustomLaunch(settings);
+    Check(!explicitArgs.AutoLmb && explicitArgs.Prepare(game, gameExe).Plan.Args.SequenceEqual(["--fps=30"]),
+        "Manual arguments bypass standalone auto-detection");
+    ui.CustomRepositoryArguments = [];
+    var standalone = new CustomLaunch(settings);
+    Check(standalone.AutoLmb && !standalone.IsLarp &&
+          standalone.Prepare(game, gameExe).Plan.Args.SequenceEqual(["run", gameExe, "--execute"]),
+        "A standalone package receives the selected game path as one argument");
+    Check(standalone.Prepare(game, "").MissingGame && standalone.Prepare(game, gameExe + ".missing").MissingGame,
+        "Standalone launch requires an existing game");
+    Directory.CreateDirectory(Path.Combine(bin, "shader-replace"));
+    var full = new CustomLaunch(settings);
+    var package = full.Prepare(game, gameExe);
+    Check(full.IsLarp && !full.AutoLmb && package.Plan.Args.SequenceEqual(["run", gameExe, "--execute"]) &&
+          package.Plan.Env["LARP_GAME_DIR"] == game && !package.MissingGame, "Detect a full Larp package");
+    Check(full.Prepare(game, "").MissingGame, "Full Larp launch requires a game");
+    Check(CustomLaunch.IsConsoleHost("PwSh.exe") && CustomLaunch.IsConsoleHost("PowerShell.EXE") &&
+          CustomLaunch.IsConsoleHost("cmd.exe") && !CustomLaunch.IsConsoleHost(exe), "Only console hosts use the OEM encoding");
+    var encoding = CustomLaunch.ConsoleOutputEncoding();
+    Check(encoding is null || encoding.CodePage > 0 && encoding.CodePage != 65001,
+        "Use the OEM code page or the default UTF-8 decoder");
+
+    // Synthetic package contents are never executed.
+    string script = Path.Combine(bin, "launch.ps1");
+    string target = Path.Combine(root, "自定义 仓库", "game-dir.txt");
+    var plan = new LaunchPlan { Exe = "pwsh.exe", Args = ["-File", script] };
+    CustomLaunch.EnsureScriptPackageGameDir(new LaunchPlan { Exe = "pwsh.exe", Args = ["-File", "bin/launch.ps1"] }, game);
+    Check(!File.Exists(target), "Relative script paths never authorize directory repair");
+    CustomLaunch.EnsureScriptPackageGameDir(plan, game);
+    Check(!File.Exists(target), "A missing script never authorizes directory repair");
+    Put(script);
+    CustomLaunch.EnsureScriptPackageGameDir(new LaunchPlan { Exe = exe, Args = [script] }, game);
+    Check(!File.Exists(target), "A script-like argument of an unrelated executable cannot trigger repair");
+    CustomLaunch.EnsureScriptPackageGameDir(plan, Path.Combine(root, "missing"));
+    Check(!File.Exists(target), "Do not write an invalid game directory");
+    CustomLaunch.EnsureScriptPackageGameDir(plan, game);
+    Check(File.ReadAllText(target) == game + Environment.NewLine, "Write the selected directory for a recognized package");
+    string another = Path.Combine(root, "其他游戏");
+    Put(Path.Combine(another, LauncherScan.GameExeName));
+    CustomLaunch.EnsureScriptPackageGameDir(plan, another);
+    Check(File.ReadAllText(target) == game + Environment.NewLine, "Keep a valid user configuration");
+    File.WriteAllText(target, Path.Combine(root, "uninstalled"));
+    CustomLaunch.EnsureScriptPackageGameDir(plan, another);
+    Check(File.ReadAllText(target) == another + Environment.NewLine, "Repair an obsolete configuration");
+    using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.None))
+        CustomLaunch.EnsureScriptPackageGameDir(plan, game);
+    Check(File.ReadAllText(target) == another + Environment.NewLine, "A locked configuration remains untouched");
+
+    // Start only this test host, never the game or a user-provided executable.
+    foreach (int code in new[] { 0, 17 })
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
+        };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+        start.ArgumentList.Add("--exit");
+        start.ArgumentList.Add(code.ToString());
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("Cannot start test child");
+        try
+        {
+            if (await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)) != "ready")
+                throw new InvalidOperationException("Test child failed to initialize");
+            var exit = CustomLaunch.ExitCodeSoonAsync(child, TimeSpan.FromSeconds(10));
+            child.StandardInput.Close();
+            Check(await exit == code, $"Preserve process exit code {code} during the grace period");
+            Check(await CustomLaunch.ExitCodeSoonAsync(child, TimeSpan.FromSeconds(2)) == code,
+                $"Preserve already-exited process code {code}");
+        }
+        finally
+        {
+            child.StandardInput.Close();
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+    using var current = Process.GetCurrentProcess();
+    Check(await CustomLaunch.ExitCodeSoonAsync(current, TimeSpan.FromMilliseconds(20)) is null && !current.HasExited,
+        "The grace period never terminates a running process");
+    using var cancel = new CancellationTokenSource();
+    cancel.Cancel();
+    try
+    {
+        await CustomLaunch.ExitCodeSoonAsync(current, TimeSpan.FromSeconds(2), cancel.Token);
+        throw new InvalidOperationException("User cancellation must not be mistaken for a successful startup");
+    }
+    catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+    {
+        Check(!current.HasExited, "Cancelling the grace period leaves process ownership with the session");
+    }
+}
+
+internal sealed class TestClock : TimeProvider
+{
+    private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+    public override DateTimeOffset GetUtcNow() => _now;
+    internal void Advance(TimeSpan interval) => _now += interval;
+}

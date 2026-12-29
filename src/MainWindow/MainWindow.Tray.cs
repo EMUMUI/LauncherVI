@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         }
         AppWindow.Closing += Window_Closing;
         Activated += Window_TrayActivated;
-        _modules.OnClose("Tray", Window_TrayClosed);
+        _modules.Core.OnClose("Tray", Window_TrayClosed);
     }
 
     private void Window_Closing(AppWindow sender, AppWindowClosingEventArgs args)

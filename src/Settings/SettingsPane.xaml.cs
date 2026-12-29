@@ -26,7 +26,7 @@ public sealed partial class SettingsPane : UserControl
     private Engine.LauncherPresets _presetService = null!;
     internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
         Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
-        Ai.AiProtocolClient.RenewSession renew)
+        Ai.AiProtocolClient.RenewSession renew, ModuleLifetime mod)
     {
         AiIntegrationControl.Renew = renew;
         _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
@@ -37,6 +37,8 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.AttachServices(updates, ports, settings);
         PluginsControl.AttachServices(jobs, ports);
         WorkshopControl.AttachServices(ports, updates, repositories, settings);
+        WorkshopControl.TransferChanged.Subscribe(mod, "workshop.mod-progress", ModsControl.ShowTransfer);
+        WorkshopControl.TransferResult.Subscribe(mod, "workshop.mod-result", ModsControl.ShowTransferResult);
         PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);
         _bindManage = pane => pane.AttachServices(ports, updates, repositories, settings);
         AttachServices(updates, settings);
@@ -310,9 +312,6 @@ public sealed partial class SettingsPane : UserControl
         WorkshopControl.CatalogChecked += ModsControl.SetCatalog;
         WorkshopControl.ModUpdateProgressChanged += ModsControl.ShowUpdateProgress;
         ModsControl.RefreshUpdatesAsync = WorkshopControl.RefreshUpdatesAsync;
-        WorkshopControl.TransferChanged += ModsControl.ShowTransfer;
-        WorkshopControl.TransferResult += ModsControl.ShowTransferResult;
-        WorkshopControl.TransferChanged += activity => WorkshopTransferChanged?.Invoke(activity);
         Func<bool> CaptureModsPage()
         {
             int page = _pageTransitionGeneration, scope = ModsControl.ScopeGeneration;
@@ -476,7 +475,7 @@ public sealed partial class SettingsPane : UserControl
 
     /// <summary>「仓库」页空状态里的「前往选择仓库」：外壳收起本面板并打开首页仓库面板。</summary>
     internal event EventHandler? RepositoryPickerRequested;
-    internal event Action<WorkshopPane.Transfer?>? WorkshopTransferChanged;
+    internal IModuleNotifications<WorkshopPane.Transfer?> WorkshopTransferChanged => WorkshopControl.TransferChanged;
     public bool IsOpen => _isOpen;
 
     /// <summary>

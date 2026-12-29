@@ -70,10 +70,11 @@ internal sealed class LauncherPluginHost
     /// <summary>The in-process plugin message bus; one instance per window.</summary>
     internal PluginBus Bus { get; } = new();
 
-    internal bool CompatibilityRequested { get; private set; }
-    internal bool StrictMode { get; }
-    internal bool StrictForced { get; } =
-        Environment.GetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY") == "1";
+    private readonly PluginStartupPolicy.Session _entryPolicy;
+    internal bool CompatibilityRequested => _entryPolicy.CompatibilityRequested;
+    internal bool StrictMode => _entryPolicy.StrictMode;
+    internal bool StrictForced => _entryPolicy.StrictForced;
+    internal bool DllEntryBlocked => _entryPolicy.DllEntryBlocked;
 
     internal LauncherPluginHost(LauncherPluginServices services)
     {
@@ -84,8 +85,8 @@ internal sealed class LauncherPluginHost
         _account = new PluginAccountService();
         LoadDisabledList();
         LoadPreferences();
-        CompatibilityRequested = PluginStartupPolicy.HasConsent(LauncherPaths.DataDir);
-        StrictMode = PluginStartupPolicy.Strict(StrictForced, CompatibilityRequested, _pluginSettingsReadFailed);
+        _entryPolicy = new(static () => LauncherPaths.DataDir,
+            Environment.GetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY") == "1", _pluginSettingsReadFailed);
         _capabilityPolicy = new PluginCapabilityPolicyStore(
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.json"),
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.fail-closed"));
@@ -199,21 +200,17 @@ internal sealed class LauncherPluginHost
     {
         try
         {
-            string path = DisabledListPath();
-            _disabledListExisted = File.Exists(path);
-            if (!_disabledListExisted)
-                return;
-            using var stream = File.OpenRead(path);
-            var ids = System.Text.Json.JsonSerializer.Deserialize<List<string>>(stream, PluginJson.Options)
-                ?? throw new System.Text.Json.JsonException();
+            var ids = PluginStartupPolicy.ReadSettings<List<string>>(DisabledListPath(), PluginJson.Options);
+            if (ids is null) return;
+            _disabledListExisted = true;
+            if (ids.Any(string.IsNullOrWhiteSpace)) throw new System.Text.Json.JsonException();
             foreach (string id in ids)
-                if (!string.IsNullOrEmpty(id))
-                    _disabled.Add(id);
+                _disabled.Add(id);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
                                           or System.Text.Json.JsonException)
         {
-            _pluginSettingsReadFailed = true;
+            _disabledListExisted = _pluginSettingsReadFailed = true;
             LauncherLog.Write("plugins", $"禁用列表读取失败：{error.Message}");
         }
     }
@@ -246,12 +243,8 @@ internal sealed class LauncherPluginHost
     {
         try
         {
-            string path = PreferencesPath();
-            if (!File.Exists(path))
-                return;
-            using var stream = File.OpenRead(path);
-            var stored = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, bool>>(stream,
-                PluginJson.Options) ?? throw new System.Text.Json.JsonException();
+            var stored = PluginStartupPolicy.ReadSettings<Dictionary<string, bool>>(PreferencesPath(), PluginJson.Options);
+            if (stored is null) return;
             foreach (var pair in stored)
                 _prefs[pair.Key] = pair.Value;
         }
@@ -263,13 +256,7 @@ internal sealed class LauncherPluginHost
         }
     }
 
-    internal bool TrySetCompatibility(bool allowed)
-    {
-        if (StrictForced || (allowed && _pluginSettingsReadFailed) ||
-            !PluginStartupPolicy.TrySetConsent(LauncherPaths.DataDir, allowed)) return false;
-        CompatibilityRequested = allowed;
-        return true;
-    }
+    internal bool TrySetCompatibility(bool allowed) => _entryPolicy.TrySetCompatibility(allowed);
 
     private void SavePreferences()
     {
@@ -361,7 +348,7 @@ internal sealed class LauncherPluginHost
 
         if (enabled)
         {
-            if (!PluginStartupPolicy.AllowsEntry(plugin.Manifest, StrictMode)) return false;
+            if (!_entryPolicy.AllowsEntry(plugin.Manifest)) return false;
             SetPreference(EnabledPreferenceKey(pluginId), true);
             if (_disabled.Remove(pluginId))
                 SaveDisabledList();
@@ -646,7 +633,9 @@ internal sealed class LauncherPluginHost
         foreach (var item in updated)
         {
             var plugin = FindPlugin(item.Id);
-            if (!item.Enabled || plugin is { IsBuiltIn: true } or { UserDisabled: true } or { Enabled: true }) continue;
+            // A valid DLL intentionally blocked by the current policy did not fail its update.
+            if (!item.Enabled || plugin is { IsBuiltIn: true } or { UserDisabled: true } or { Enabled: true }
+                or { EntryBlocked: true }) continue;
             var result = LauncherWorkshopStore.RollbackPlugin(item.Id, preparePluginReplace: PreparePluginReplace,
                 completePluginReplace: CompletePluginReplace, restoreEnabled: true);
             LauncherLog.Write("plugins", $"{item.Id}：更新后加载失败，{result.Message}");
@@ -838,14 +827,17 @@ internal sealed class LauncherPluginHost
         }
 
         // Apply the same policy on first scan, rescan and hot replacement, before loading any DLL.
-        if (!PluginStartupPolicy.AllowsEntry(manifest, StrictMode))
+        bool EntryBlocked()
         {
+            if (_entryPolicy.AllowsEntry(manifest)) return false;
+            loaded.EntryBlocked = true;
             loaded.Enabled = false;
             loaded.Error = "严格模式下不加载 DLL 插件。可在插件设置中查看兼容选项。";
             _plugins.Add(loaded);
             LauncherLog.Write("plugins", $"{name}：{loaded.Error}");
-            return;
+            return true;
         }
+        if (EntryBlocked()) return;
 
         // 清除旧版自动禁用记录，不把默认开启伪装成玩家手动选择。
         if (_disabled.Remove(manifest.Id))
@@ -853,7 +845,7 @@ internal sealed class LauncherPluginHost
 
         // A manifest-only plugin declares its widgets as data. It has no code to load,
         // which is what makes "drop the folder in and it works" true.
-        if (manifest.EntryAssembly.Length == 0)
+        if (PluginStartupPolicy.IsDeclarative(manifest))
         {
             loaded.Identity = PluginIdentity(manifest, folder);
             if (loaded.Identity.Length > 0)
@@ -892,6 +884,8 @@ internal sealed class LauncherPluginHost
         else
             LauncherLog.Write("plugins", $"{name}：入口程序集身份不可验证，受控能力保持拒绝");
 
+        // Computing the package identity can take time. Recheck the grant at the load boundary.
+        if (EntryBlocked()) return;
         try
         {
             var context = new PluginLoadContext(assemblyPath, hotReplace ? IsPluginFile : null);
@@ -1062,7 +1056,7 @@ internal sealed class LauncherPluginHost
     internal bool Reload(string pluginId)
     {
         var plugin = FindPlugin(pluginId);
-        if (plugin is null || !plugin.Enabled)
+        if (plugin is null || !plugin.Enabled || !_entryPolicy.AllowsEntry(plugin.Manifest))
             return false;
 
         string folder = plugin.Folder;
@@ -1802,6 +1796,7 @@ internal sealed class LoadedPlugin
 
     /// <summary>True when the player switched it off in settings (not a load failure).</summary>
     internal bool UserDisabled { get; set; }
+    internal bool EntryBlocked { get; set; }
 
     internal string Error { get; set; } = string.Empty;
     internal int Failures { get; set; }

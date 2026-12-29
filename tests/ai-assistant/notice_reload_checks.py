@@ -37,9 +37,15 @@ class AiNoticeReloadContracts(unittest.TestCase):
     def test_local_overview_reads_disk_without_migration(self):
         source = (ROOT / 'src/Ai/AiChatDrawerPane.LocalOverview.cs').read_text('utf-8')
         overview = method(source, 'BuildLocalOverviewAsync')
-        self.assertIn('LauncherSettingsStore.Load(persistMigration: false)', overview)
-        self.assertNotIn('LauncherSettingsStore.Current', overview)
-        self.assertNotIn('LauncherSettingsStore.Reload', overview)
+        self.assertIn('_managed.Read()', overview)
+        self.assertNotIn('LauncherSettingsStore', overview)
+        self.assertNotIn('_windowSettings', overview)
+        self.assertNotRegex(overview, r'_managed\.(Save|Replace)\b')
+
+        # Check the actual Read delegate, not an unrelated Load elsewhere in the host.
+        managed = (ROOT / 'src/App/ManagedSettings.cs').read_text('utf-8')
+        self.assertRegex(managed, r'ManagedSettings Create\(\)\s*=>\s*new\(\s*'
+                                  r'\(\)\s*=>\s*LauncherSettingsStore\.Load\(persistMigration:\s*false\),')
 
     def test_deleting_an_active_session_revokes_its_writer_before_removing_history(self):
         sessions = (ROOT / 'src/Ai/AiChatDrawerPane.Sessions.cs').read_text('utf-8')

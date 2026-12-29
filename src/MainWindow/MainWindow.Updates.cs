@@ -39,7 +39,7 @@ public sealed partial class MainWindow
     {
 #if DEBUG
         // 只有 Debug 构建才有这个演示入口（见 MainWindow.UpdateDemo.cs）。
-        _ = RunUpdateDialogDemoIfRequestedAsync();
+        _ = _modules.Update.RunAsync("update.demo", RunUpdateDialogDemoIfRequestedAsync);
 #endif
         try
         {
@@ -51,18 +51,16 @@ public sealed partial class MainWindow
             }
 
             UpdateTrustConfiguration trust = UpdateTrustConfiguration.Compiled;
-            _ = _modules.RunAsync("update.cleanup", () => UpdateMaintenance.ReclaimAsync(() => _verifiedUpdatePackage?.FilePath, _modules.Token));
+            _ = _modules.Update.RunAsync("update.cleanup", () => UpdateMaintenance.ReclaimAsync(() => _verifiedUpdatePackage?.FilePath, _modules.Token));
             LauncherLog.Write("update", $"更新信任材料已载入：channel={trust.Channel} feeds={trust.FeedUris.Count} [{string.Join(", ", trust.FeedUris.Select(uri => uri.Host))}]");
             _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
             GameSettingsSession.Changed += OnUpdateGameStateChanged;
-            _ = _modules.RunAsync("startup-update", () => _startupUpdate.RunAsync(
-                TimeSpan.FromSeconds(8), _modules.Token, LoadStagedUpdateOnStartupAsync, ReadUpdateState,
-                interactive => CheckForUpdatesAsync(interactive), ResumeSilentUpdate, () => _resumeSilentUpdate = true));
+            _ = ScheduleStartupUpdateCheckAsync(TimeSpan.FromSeconds(8));
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
         {
-            LauncherLog.Write("update", $"更新信任材料载入失败：{error.Message}");
+            LauncherLog.Write("update", $"更新信任材料载入失败：{error.GetType().Name}");
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed));
         }
     }
@@ -72,7 +70,7 @@ public sealed partial class MainWindow
     private async Task<bool> LoadStagedUpdateOnStartupAsync()
     {
         var verified = await _staging.LoadAsync(_modules.Token);
-        if (_closed || verified is null) return false;
+        if (_closed || _exitRequested || _modules.Token.IsCancellationRequested || verified is null) return false;
         var release = verified.Release;
         _availableUpdate = release;
         _verifiedUpdatePackage = verified;
@@ -120,8 +118,9 @@ public sealed partial class MainWindow
     {
         _preparingUpdate.Stop();
         _startupUpdate.Wake();
-        _preparedUpdate?.Dispose();
+        var prepared = _preparedUpdate;
         _preparedUpdate = null;
+        prepared?.Dispose();
     }
 
     private async Task PrepareSilentUpdateAsync(VerifiedUpdatePackage package)
@@ -135,7 +134,7 @@ public sealed partial class MainWindow
             var token = cts.Token;
             prepared = await Task.Run(() => UpdateHelperLauncher.PrepareAsync(package.Release, package.FilePath,
                 LauncherBuildInfo.Version, token, relaunchAfterUpdate: false), token).ConfigureAwait(true);
-            if (_closed || cts.IsCancellationRequested || !_preparingUpdate.Owns(cts)
+            if (_closed || _exitRequested || cts.IsCancellationRequested || !_preparingUpdate.Owns(cts)
                 || !ReferenceEquals(_verifiedUpdatePackage, package) || _availableUpdate is not { } release
                 || !package.Matches(release) || !EligibleForSilentUpdate(release))
                 return;
@@ -148,22 +147,26 @@ public sealed partial class MainWindow
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (UpdatePackageChangedException error)
         {
-            if (!_closed && ReferenceEquals(_verifiedUpdatePackage, package))
-                ClearStagedUpdate();
-            LauncherLog.Warn("update", $"暂存包校验失败，下次检查将重新下载：{error.Message}");
+            if (_closed || _exitRequested || cts.IsCancellationRequested || !_preparingUpdate.Owns(cts)
+                || !ReferenceEquals(_verifiedUpdatePackage, package)) return;
+            ClearStagedUpdate();
+            LauncherLog.Warn("update", $"暂存包校验失败，下次检查将重新下载：{error.GetType().Name}");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException
             or UnauthorizedAccessException or SecurityException or Win32Exception or CryptographicException or ArgumentException)
         {
-            LauncherLog.Warn("update", $"暂未完成更新交接准备，保留已下载的包：{error.Message}");
+            LauncherLog.Warn("update", $"暂未完成更新交接准备，保留已下载的包：{error.GetType().Name}");
         }
         finally
         {
-            prepared?.Dispose();
-            if (_preparingUpdate.End(cts))
+            try { prepared?.Dispose(); }
+            finally
             {
-                _startupUpdate.Wake();
-                if (!_closed && _resumeSilentUpdate && !GameOrLaunchActive) ResumeSilentUpdate();
+                if (_preparingUpdate.End(cts))
+                {
+                    _startupUpdate.Wake();
+                    if (!_closed && _resumeSilentUpdate && !GameOrLaunchActive) ResumeSilentUpdate();
+                }
             }
         }
     }
@@ -193,21 +196,21 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException
             or UnauthorizedAccessException or SecurityException or Win32Exception or ArgumentException)
         {
-            LauncherLog.Warn("update", $"退出时未能交接更新，暂存包已保留：{error.Message}");
+            LauncherLog.Warn("update", $"退出时未能交接更新，暂存包已保留：{error.GetType().Name}");
         }
     }
 
     private void StartPendingUpdatePromotionWatchdog(bool healthProbeActive) =>
-        _ = _modules.RunAsync("update.promotion", async () =>
+        _ = _modules.Update.RunAsync("update.promotion", async () =>
         {
             if (!await Task.Run(() => UpdateMaintenance.PromoteAsync(healthProbeActive,
                 () => App.HasUnhandledCrashOccurred, _modules.Token), _modules.Token)) return;
-            _modules.TryRun("plugins.cleanup", () => _pluginHost?.CleanupLegacyDanmaku());
-            if (_verifiedUpdatePackage is not null) _modules.TryRun("update.resume", ResumeSilentUpdate);
+            _modules.Plugin.TryRun("plugins.cleanup", () => _pluginHost?.CleanupLegacyDanmaku());
+            if (_verifiedUpdatePackage is not null) _modules.Update.TryRun("update.resume", ResumeSilentUpdate);
         });
 
-    private async void UpdateCheckRequested(object? sender, EventArgs args) =>
-        await CheckForUpdatesAsync(interactive: true).ConfigureAwait(true);
+    private void UpdateCheckRequested(object? sender, EventArgs args) =>
+        _ = _modules.Update.RunAsync("update.check", () => CheckForUpdatesAsync(interactive: true));
 
     private void UpdateModeChanged(object? sender, string mode)
     {
@@ -260,30 +263,10 @@ public sealed partial class MainWindow
         PublishUpdateState(_lastUpdateSnapshot);
     }
 
-    // Both manual and silent updates use the same verified package transfer. Only the
-    // silent path can be cancelled outside the explicit install confirmation dialog.
-    private async Task<string> TrackPackageDownloadAsync(UpdateFeedClient feed, UpdateRelease release,
-        string staging, CancellationToken token, Action<long, long> progress, bool background)
-    {
-        using var task = _updateCoordinator.Track("launcher", _text.Get("taskCenterLauncher"),
-            release.Version, canCancel: background);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, task.Token);
-        try
-        {
-            string package = await feed.DownloadVerifiedAsync(release, staging, linked.Token, (received, total) =>
-            {
-                task.ReportBytes(received, total, restart: received == 0);
-                progress(received, total);
-            });
-            task.Complete(true, _text.Get("taskCenterVerified"));
-            return package;
-        }
-        catch (OperationCanceledException)
-        {
-            task.Cancelled(_text.Get("consoleStateCancelled"));
-            throw;
-        }
-    }
+    private Task<string> TrackPackageDownloadAsync(UpdateFeedClient feed, UpdateRelease release,
+        string staging, CancellationToken token, Action<long, long> progress, bool background) =>
+        new UpdatePackageTransfer(_updateCoordinator, _text.Get)
+            .DownloadAsync(feed, release, staging, token, progress, background);
 
     private async Task StartBackgroundDownloadAsync(UpdateRelease release)
     {
@@ -303,6 +286,7 @@ public sealed partial class MainWindow
             string staging = _staging.UpdateStagingDirectory();
             string package;
             int lastWhole = -1;
+            var dispatcher = DispatcherQueue;
             using (var online = new OnlineOperation(OnlineFeature.Updates, cts.Token))
             {
                 package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, (received, total) =>
@@ -313,9 +297,9 @@ public sealed partial class MainWindow
                     if (whole == lastWhole)
                         return;
                     lastWhole = whole;
-                    DispatcherQueue.TryEnqueue(() =>
+                    dispatcher.TryEnqueue(() =>
                     {
-                        if (!_closed && !cts.IsCancellationRequested && _backgroundDownload.Owns(cts))
+                        if (!_closed && !_exitRequested && !cts.IsCancellationRequested && _backgroundDownload.Owns(cts))
                         {
                             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
                                 IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
@@ -325,7 +309,7 @@ public sealed partial class MainWindow
                 online.Complete(true);
             }
 
-            if (_closed || cts.IsCancellationRequested || !_backgroundDownload.Owns(cts)
+            if (_closed || _exitRequested || cts.IsCancellationRequested || !_backgroundDownload.Owns(cts)
                 || !ReferenceEquals(_availableUpdate, release) || !EligibleForSilentUpdate(release))
             {
                 UpdatePackageCleanup.Release(staging, package);
@@ -353,7 +337,7 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            if (!_closed && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
+            if (!_closed && !_exitRequested && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
             {
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
                     CanInstall: true, SourceConfigured: true));
@@ -363,8 +347,8 @@ public sealed partial class MainWindow
             or InvalidOperationException or InvalidDataException or CryptographicException or JsonException
             or ArgumentException or UnauthorizedAccessException or SecurityException)
         {
-            LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.Message}");
-            if (!_closed && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
+            LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}");
+            if (!_closed && !_exitRequested && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
             {
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
                     CanInstall: true, SourceConfigured: true));
@@ -403,7 +387,7 @@ public sealed partial class MainWindow
         }
         if (string.IsNullOrWhiteSpace(notes))
             notes = _text.Get(notesFailed ? "updateDialogNotesFailed" : "updateDialogNotesUnavailable");
-        if (_closed || action.IsCancellationRequested)
+        if (_closed || _exitRequested || action.IsCancellationRequested)
             return;
 
         var theme = LauncherDialogTheme.FromPalette(_palette,
@@ -467,12 +451,12 @@ public sealed partial class MainWindow
         // 「立即安装」是提交，不接音效。
         AttachDialogBackSound(dialog);
 
-        CancellationTokenSource? download = null;
-        bool installing = false;
+        var download = new UpdateOperation();
+        var dispatcher = DispatcherQueue;
 
         void ShowIdleState()
         {
-            installing = false;
+            if (_closed || _exitRequested || _updateHandoffInProgress) return;
             overlay.Visibility = Visibility.Collapsed;
             progressBar.IsIndeterminate = true;
             progressText.Text = string.Empty;
@@ -483,13 +467,12 @@ public sealed partial class MainWindow
             dialog.IsSecondaryButtonEnabled = true;
         }
 
-        async Task StartDownloadAsync()
+        async Task StartDownloadAsync(CancellationToken token)
         {
-            if (installing || _availableUpdate is not { } release)
+            if (_closed || _exitRequested || _availableUpdate is not { } release
+                || !string.Equals(release.Version, version, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            installing = true;
-            download = CancellationTokenSource.CreateLinkedTokenSource(action.Token);
             overlay.Visibility = Visibility.Visible;
             progressBar.IsIndeterminate = true;
             progressText.Text = string.Format(CultureInfo.CurrentCulture,
@@ -503,14 +486,14 @@ public sealed partial class MainWindow
 
             void Report(double percent)
             {
-                if (_closed || !installing)
-                    return;
+                if (token.IsCancellationRequested) return;
                 int whole = (int)Math.Clamp(percent, 0, 100);
-                if (!DispatcherQueue.HasThreadAccess)
+                if (!dispatcher.HasThreadAccess)
                 {
-                    DispatcherQueue.TryEnqueue(() => Report(whole));
+                    dispatcher.TryEnqueue(() => Report(whole));
                     return;
                 }
+                if (_closed || _exitRequested || _updateHandoffInProgress || !download.IsActive(token)) return;
                 string caption = string.Format(CultureInfo.CurrentCulture,
                     _text.Get("updateDialogDownloadingFormat"), whole);
                 progressBar.IsIndeterminate = false;
@@ -521,7 +504,7 @@ public sealed partial class MainWindow
 
             try
             {
-                bool launched = await DownloadAndStartUpdateAsync(release, download.Token,
+                bool launched = await DownloadAndStartUpdateAsync(release, token,
                     (received, total) =>
                     {
                         if (total > 0)
@@ -529,13 +512,9 @@ public sealed partial class MainWindow
                     }, () =>
                     {
                         progressText.Text = _text.Get("updateDialogStartingHelper");
-                        if (UpdateWatchdog.TryGetCurrentInstallDirectory() is { } installDirForDialog)
-                            UpdateWatchdog.TryClearRollbackState(installDirForDialog);
                     }).ConfigureAwait(true);
                 if (!launched)
                     return;
-                download.Dispose();
-                download = null;
                 _updateOperation.End(action);
                 dialog.Hide();
                 CloseForUpdate();
@@ -543,6 +522,7 @@ public sealed partial class MainWindow
             }
             catch (UpdateRuntimeChangedException error)
             {
+                if (_closed || _exitRequested || !download.IsActive(token)) return;
                 // 自更新 zip 不带运行时：这次发版的运行时和本机装的不一样，只能走安装包。
                 LauncherLog.Write("update", $"更新需要重新安装（本机 {error.Installed} / 清单 {error.Required}）");
                 ShowLauncherNotice("launcher.reinstall", _text.Get("updates"), _text.Get("updateRequiresReinstall"));
@@ -555,36 +535,29 @@ public sealed partial class MainWindow
                 or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
                 or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
             {
-                LauncherLog.Write("update", $"更新下载失败：{error.Message}");
+                if (_closed || _exitRequested || !download.IsActive(token)) return;
+                LauncherLog.Write("update", $"更新下载失败：{error.GetType().Name}");
                 ShowLauncherNotice("launcher.failure", _text.Get("updates"), UpdateFailureMessage(error));
-            }
-            finally
-            {
-                download?.Dispose();
-                download = null;
-                ShowIdleState();
             }
         }
 
-        dialog.PrimaryButtonClick += async (sender, args) =>
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
-            if (!installing)
-            {
-                args.Cancel = true;
-                await StartDownloadAsync();
-            }
+            args.Cancel = true;
+            _ = _modules.Update.RunAsync("update.install", () =>
+                download.RunAsync(action.Token, StartDownloadAsync, ShowIdleState));
         };
         dialog.SecondaryButtonClick += (_, args) =>
         {
-            if (installing)
+            if (download.Busy)
                 args.Cancel = true;
         };
         dialog.CloseButtonClick += (_, args) =>
         {
-            if (installing)
+            if (download.Busy)
             {
                 args.Cancel = true;
-                download?.Cancel();
+                download.Cancel();
                 return;
             }
             if (!UpdatePreferenceSaved(_updateWrites.SkipVersion(version)))
@@ -595,29 +568,29 @@ public sealed partial class MainWindow
             CancelBackgroundDownload();
             ClearStagedUpdate();
         };
+        dialog.Closing += (_, args) =>
+        {
+            if (!args.Cancel && !_updateHandoffInProgress) download.Stop();
+        };
 
         _updateDialogOpen = true;
-        ContentDialogResult result;
         try
         {
-            result = await LauncherDialog.ShowSerializedAsync(dialog, "update");
+            await LauncherDialog.TryShowSerializedAsync(dialog, "update",
+                () => !_closed && !_exitRequested && !action.IsCancellationRequested);
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException
             or InvalidOperationException or UnauthorizedAccessException)
         {
-            LauncherLog.Write("update", $"更新弹窗失败：{error.Message}");
+            LauncherLog.Write("update", $"更新弹窗失败：{error.GetType().Name}");
             return;
         }
         finally
         {
             _updateDialogOpen = false;
-            download?.Dispose();
-            download = null;
-            LaunchButton.Focus(FocusState.Keyboard);
+            download.Stop();
+            if (!_closed && !_exitRequested) LaunchButton.Focus(FocusState.Keyboard);
         }
-
-        if (result == ContentDialogResult.Primary)
-            _settingsSession.Current.Updates.SkippedTag = string.Empty;
     }
 
 
@@ -640,11 +613,11 @@ public sealed partial class MainWindow
         return await UpdateNotesClient.FetchAsync(version, feedUri, repo, cancellation).ConfigureAwait(true);
     }
 
-    private async void UpdateInstallRequested(object? sender, EventArgs args)
+    private void UpdateInstallRequested(object? sender, EventArgs args)
     {
-        if (_closed || _updateOperation.Busy || _updateFeed is null || _availableUpdate is null)
+        if (_closed || _updateOperation.Busy || _updateFeed is null || _availableUpdate is not { } release)
             return;
-        await InstallReleaseAsync(_availableUpdate).ConfigureAwait(true);
+        _ = _modules.Update.RunAsync("update.install", () => InstallReleaseAsync(release));
     }
 
     private async Task InstallReleaseAsync(UpdateRelease release)
@@ -657,14 +630,11 @@ public sealed partial class MainWindow
             return;
         }
 
-        // 用户主动安装（含面板里的「仍然安装」）：把「该版本不再提醒」与旧回退屏蔽状态一并清掉。
+        // 主动重试只取消跳过提醒。更新助手确认新版本已启动后才解除同版自动更新屏蔽。
         if (string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase))
         {
             if (!UpdatePreferenceSaved(_updateWrites.SkipVersion(string.Empty))) return;
         }
-        if (UpdateWatchdog.TryGetCurrentInstallDirectory() is { } installDirForManual)
-            UpdateWatchdog.TryClearRollbackState(installDirForManual);
-
         using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
         if (!_updateOperation.TryBegin(action)) return;
         bool installFailed = false;
@@ -672,15 +642,16 @@ public sealed partial class MainWindow
         {
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
                 IsWorking: true, SourceConfigured: true));
+            var dispatcher = PreferencesPane.DispatcherQueue;
             bool launched = await DownloadAndStartUpdateAsync(release, action.Token,
                 (received, total) =>
                 {
                     if (_closed || action.IsCancellationRequested || total <= 0)
                         return;
                     double percent = Math.Clamp(received * 100d / total, 0, 100);
-                    PreferencesPane.DispatcherQueue.TryEnqueue(() =>
+                    dispatcher.TryEnqueue(() =>
                     {
-                        if (!_closed && !action.IsCancellationRequested && _updateOperation.Owns(action))
+                        if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
                             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
                                 percent, IsWorking: true, SourceConfigured: true));
                     });
@@ -693,7 +664,7 @@ public sealed partial class MainWindow
         }
         catch (UpdateRuntimeChangedException error)
         {
-            if (!_closed)
+            if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
             {
                 installFailed = true;
                 // 自更新 zip 不带运行时：这次发版的运行时和本机装的不一样，只能走安装包。
@@ -711,7 +682,7 @@ public sealed partial class MainWindow
             or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
             or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
         {
-            if (!_closed)
+            if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
             {
                 installFailed = true;
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed, release.Version,
@@ -722,8 +693,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            _updateOperation.End(action);
-            if (!_closed && !_updateOperation.Busy && _availableUpdate is { } candidate)
+            if (_updateOperation.End(action) && !_closed && !_exitRequested && _availableUpdate is { } candidate)
             {
                 var activity = installFailed ? UpdateUiActivity.Failed : _verifiedUpdatePackage?.Matches(candidate) == true
                     ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available;
@@ -742,12 +712,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void PublishUpdateState(UpdateUiSnapshot snapshot)
     {
-        // "Ready" promises an automatic exit handoff. A downloaded package alone is
-        // still installable explicitly, including after switching to prompt/manual.
-        if (snapshot.Activity is UpdateUiActivity.ReadyToInstall or UpdateUiActivity.Available
-            && _availableUpdate is { } release)
-            snapshot = snapshot with { Activity = ReadyForExit(release)
-                ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available };
+        snapshot = WithExitReadiness(snapshot);
         _lastUpdateSnapshot = snapshot;
         RefreshTitleUpdates();
         string? notes = _availableUpdateNotes;
@@ -825,6 +790,7 @@ public sealed partial class MainWindow
             try
             {
                 startingHelper();
+                token.ThrowIfCancellationRequested();
                 using var helper = handoff.Start();
                 return true;
             }
@@ -836,7 +802,8 @@ public sealed partial class MainWindow
         }
         catch (UpdatePackageChangedException)
         {
-            if (reusedStaged && ReferenceEquals(_verifiedUpdatePackage, staged))
+            if (reusedStaged && !_closed && !_exitRequested && !token.IsCancellationRequested
+                && ReferenceEquals(release, _availableUpdate) && ReferenceEquals(_verifiedUpdatePackage, staged))
                 ClearStagedUpdate();
             throw;
         }

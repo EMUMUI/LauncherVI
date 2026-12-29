@@ -238,7 +238,7 @@ public sealed partial class MainWindow
         bool welcome = WelcomeHost.Visibility == Visibility.Visible;
         try
         {
-            Task consent = _modules.RunAsync("telemetry-consent", () => InitializeTelemetryConsentAsync());
+            Task consent = _modules.Core.RunAsync("telemetry-consent", () => InitializeTelemetryConsentAsync());
             // Only first-run choices affect which intro to play. Never wait on
             // the ordinary background Star Scout refresh to display the home UI.
             if (welcome)
@@ -262,7 +262,7 @@ public sealed partial class MainWindow
                     await ready;
             }
             else if (_startupHomePending && !_closed)
-                await _modules.RunAsync("theme-intro", () => PlayStartupThemeIntroAsync());
+                await _modules.Theme.RunAsync("theme-intro", () => PlayStartupThemeIntroAsync());
         }
         finally
         {

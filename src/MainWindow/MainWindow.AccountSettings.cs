@@ -23,8 +23,9 @@ public sealed partial class MainWindow
     {
         if (_closed || _account is null) return;
         long uid = _account.Uid;
-        _ = _modules.RunAsync("account.preferences.request", () => _preferences.RequestAsync(
-            selection, background, force, PreferencesPane.IsOpen, () => !_closed && _account?.Uid == uid,
+        _ = _modules.Account.RunAsync("account.preferences.request", () => _preferences.RequestAsync(
+            selection, background, force, PreferencesPane.IsOpen,
+            () => !_closed && _account?.Uid == uid && LauncherAccountClient.CurrentSession.Uid == uid,
             () => PreferencesPane.SetAccountPreferencesSaving(true,
                 _text.Get(selection is null ? "accountPreferenceLoading" : "accountPreferenceSaving")),
             saved =>
@@ -35,12 +36,18 @@ public sealed partial class MainWindow
             },
             result => ApplyAccountPreferences(result, !background || !PreferencesPane.AccountPreferencesDirty,
                 selection is null ? null : _text.Get("accountPreferenceSaved")),
-            () =>
+            failure =>
             {
-                if (selection is null) PreferencesPane.SetAccountPreferences(null, _text.Get("accountPreferenceUnavailable"));
-                else PreferencesPane.SetAccountPreferencesSaving(false, _text.Get("accountPreferenceSaveFailed"));
+                string? status = failure switch
+                {
+                    AccountPreferences.Failure.Load => _text.Get("accountPreferenceUnavailable"),
+                    AccountPreferences.Failure.Save => _text.Get("accountPreferenceSaveFailed"),
+                    _ => null,
+                };
+                if (selection is null) PreferencesPane.SetAccountPreferences(null, status);
+                else PreferencesPane.SetAccountPreferencesSaving(false, status);
             },
-            failed => _modules.RunAsync("account.preferences.renew", () => HandlePluginAuthRejectedAsync(failed, _modules.Token)),
+            failed => _modules.Account.RunAsync("account.preferences.renew", () => HandlePluginAuthRejectedAsync(failed, _modules.Token)),
             () => RefreshAccountPreferences(force: true), _modules.Token));
     }
 

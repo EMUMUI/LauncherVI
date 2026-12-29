@@ -17,7 +17,7 @@ public sealed partial class MainWindow
         catch (OperationCanceledException) when (_closed) { }
     }
 
-    private void StartIconPrefetch() => _ = _modules.RunAsync("icons.prefetch", PrefetchAsync);
+    private void StartIconPrefetch() => _ = _modules.Repository.RunAsync("icons.prefetch", PrefetchAsync);
 
     private async Task PrefetchAsync()
     {

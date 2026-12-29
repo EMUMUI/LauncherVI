@@ -120,7 +120,7 @@ public sealed partial class MainWindow
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated) HideFramePreview();
         };
-        _modules.OnClose("Shell", () =>
+        _modules.Core.OnClose("Shell", () =>
         {
             ++_navigationGeneration;
             HideFramePreview();

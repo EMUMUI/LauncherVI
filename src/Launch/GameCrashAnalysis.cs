@@ -12,13 +12,12 @@ internal sealed record GameCrashAnalysis(string Reason, string Detail, bool Offe
         int code = exit.Code;
         var startedUtc = exit.StartedUtc;
         var larpFailures = larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None;
-        var evidence = LauncherLaunch.ScanVictoryLog(startedUtc.ToLocalTime(), plan.Workdir);
-        // 端口已经把话说清楚时别再让用户猜错误码：日志里常有「哪个文件坏了」「崩在镜像哪个偏移」。
-        // 只认本次进程启动之后写下的记录 —— 早于 startedUtc 的是上一次运行留下的，
-        // 拿它当本次证据会把旧崩溃的偏移安到新崩溃上。
-        var portLog = LauncherPortLog.Scan(startedUtc);
-        // 端口自己写的崩溃日志（victory 系在端口目录、larp 在数据目录），与上面那条日志扫描互补。
-        var gameCrash = LauncherLaunch.ScanGameCrashLog(plan, startedUtc.ToLocalTime());
+        // Scan only this run's logs off the UI thread. Publishing the result stays on the owner thread.
+        var (evidence, portLog, gameCrash) = await Task.Run(() => (
+            LauncherLaunch.ScanVictoryLog(startedUtc.ToLocalTime(), plan.Workdir),
+            LauncherPortLog.Scan(startedUtc),
+            LauncherLaunch.ScanGameCrashLog(plan, startedUtc.ToLocalTime())), token);
+        token.ThrowIfCancellationRequested();
         publishSummary(LaunchCrashDiagnostics.BuildTelemetryCrashSummary(
             code, larpFailures, larpOutput?.LastPipelineHash, gameCrash?.Exception,
             evidence?.Error, portLog?.Report, observedError));

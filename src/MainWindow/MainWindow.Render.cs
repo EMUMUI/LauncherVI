@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         // VisibilityChanged can arrive before the presenter has changed state.
         var window = AppWindow;
         window.Changed += RenderWindowChanged;
-        _modules.OnClose("Render", () => window.Changed -= RenderWindowChanged);
+        _modules.Core.OnClose("Render", () => window.Changed -= RenderWindowChanged);
         // 兜底二：窗口被激活说明它确实在屏幕上（最小化时不会走到这里），把场景层对一遍。
         Activated += (_, args) =>
         {

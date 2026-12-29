@@ -83,7 +83,7 @@ public sealed partial class MainWindow
     private void DisposeOnlineStatusUi()
     {
         LauncherOnlineStatus.Changed -= OnlineStatusChanged;
-        _onlineStatusTimer.Tick -= UpdateVisibleOnlineRoutes;
+        if (_onlineStatusTimer is { } timer) timer.Tick -= UpdateVisibleOnlineRoutes;
         Root.SizeChanged -= OnlineStatusRoot_SizeChanged;
         Root.ActualThemeChanged -= OnlineStatusRoot_ActualThemeChanged;
         _onlineStatusMotion?.Stop();

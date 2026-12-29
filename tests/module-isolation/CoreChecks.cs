@@ -1,0 +1,69 @@
+using LauncherVI;
+
+internal static class CoreChecks
+{
+    internal static async Task RunAsync(Action<bool, string> check)
+    {
+        var faults = new List<ModuleFault>();
+        using var host = new ModuleManager(fault =>
+        {
+            faults.Add(fault);
+            throw new IOException("broken log sink");
+        });
+        ModuleLifetime[] scopes = [host.Account, host.GameLaunch, host.Save, host.Workshop, host.Mod,
+            host.Repository, host.Theme, host.Plugin, host.Update, host.AI, host.Connection, host.Widgets];
+        string[] expected = ["Account", "GameLaunch", "Save", "Workshop", "Mod", "Repository",
+            "Theme", "Plugin", "Update", "AI", "Connection", "Widgets"];
+        check(scopes.Select(s => s.Health.Module.ToString()).SequenceEqual(expected) &&
+            host.Snapshot().Length == expected.Length, "one distinct scope for each business module");
+        check(scopes.All(s => s.Start("initialize", () => { })) &&
+            host.Snapshot().All(s => s.Started == 1 && s.Failures == 0), "startup names are local to each module");
+        try { host.Save.Start("initialize", () => { }); throw new Exception("duplicate start allowed"); }
+        catch (InvalidOperationException) { check(true, "duplicate start rejected within one module"); }
+
+        foreach (bool failFirst in new[] { true, false })
+        {
+            var changed = new ModuleEvent<int>();
+            var values = new List<int>();
+            var bad = failFirst ? host.Plugin : host.AI;
+            var good = failFirst ? host.AI : host.Plugin;
+            void SubscribeBad() => changed.Subscribe(bad, "account.changed", _ => throw new IOException("sensitive value"));
+            void SubscribeGood() => changed.Subscribe(good, "account.changed", values.Add);
+            if (failFirst) { SubscribeBad(); SubscribeGood(); }
+            else { SubscribeGood(); SubscribeBad(); }
+            changed.Publish(1);
+            changed.Publish(2);
+            check(values.SequenceEqual([1, 2]) && bad.Health.Failures == 2 &&
+                bad.Health.LastFailure == new ModuleFault(bad.Health.Module, "account.changed", nameof(IOException)),
+                $"faulting subscriber and logger preserve the other receiver, first={failFirst}");
+        }
+        check(faults.Count == 4 && faults.All(f => !f.ToString().Contains("sensitive value")) &&
+            host.Account.Health.Failures == 0, "faults are attributed to recipients without exception text");
+        var before = host.Snapshot();
+        var ongoing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = host.Update.RunAsync("refresh", () => ongoing.Task);
+        host.RequestStop();
+        int starts = 0;
+        await host.Update.RunAsync("late", () => { starts++; return Task.CompletedTask; });
+        check(!host.Update.Start("late", () => starts++) && !host.Update.TryRun("late", () => starts++) &&
+            starts == 0 && scopes.All(s => s.Token.IsCancellationRequested), "stop closes new work before disposal");
+        ongoing.SetException(new IOException());
+        await completion;
+        check(host.Update.Health.Failures == 1 && before.Single(s => s.Module == ModuleId.Update).Failures == 0,
+            "health snapshots remain stable after a late fault");
+        int releases = 0;
+        host.Mod.OnClose("owner", () => releases++);
+        host.Dispose();
+        host.Dispose();
+        await host.GameLaunch.CompleteAsync("report", () => throw new IOException());
+        await host.GameLaunch.CompleteAsync("snapshot", () => { releases++; return Task.CompletedTask; });
+        check(releases == 2 && host.GameLaunch.Health.Failures == 1, "owned work finishes even after teardown");
+
+        using var next = new ModuleManager(_ => { });
+        var signal = new ModuleEvent<int>();
+        signal.Subscribe(next.Workshop, "stop", _ => next.RequestStop());
+        signal.Subscribe(next.Save, "refresh", _ => starts++);
+        signal.Publish(3);
+        check(starts == 0 && next.Snapshot().All(m => m.Failures == 0), "reentrant stop cuts off delivery without leaking window state");
+    }
+}

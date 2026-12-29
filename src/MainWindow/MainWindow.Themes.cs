@@ -109,7 +109,7 @@ public sealed partial class MainWindow
         Root.PreviewKeyDown += InlineLaunch_PreviewKeyDown;
         InitializeThemeSounds();
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
-        _initialThemeLoad = _modules.RunAsync("initial-themes", () => UpdateThemeInventoryAsync(initialScan, initial: true));
+        _initialThemeLoad = _modules.Theme.RunAsync("initial-themes", () => UpdateThemeInventoryAsync(initialScan, initial: true));
         // 第一次按方向键之前就把当前档位的播放器建好，别让那次按键替我们付开文件的钱。
         // 自更新健康探针期间延后到握手完成再预热，避免旧版 UpdateHelper 读取 child.MainModule 时
         // 与 MediaPlayer 加载 Media Foundation DLL 撞车（PEB 模块链变更引发 ERROR_PARTIAL_COPY）。
@@ -117,8 +117,11 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, StartThemeSoundPreload);
     }
 
-    private void StartThemeSoundPreload() =>
-        _modules.Start("PreloadThemeSoundPlayers", PreloadThemeSoundPlayers);
+    private void StartThemeSoundPreload()
+    {
+        // A low-priority callback can outlive a failed constructor or a closed window.
+        if (!_modules.Stopping) _modules.Theme.Start("PreloadThemeSoundPlayers", PreloadThemeSoundPlayers);
+    }
 
     private static bool IsThemeStoreError(Exception error) => error is LauncherThemePackStoreException or IOException or
         UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
@@ -398,7 +401,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        _ = _modules.RunAsync("workshop-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
+        _ = _modules.Theme.RunAsync("workshop-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
     }
 
     /// <summary>

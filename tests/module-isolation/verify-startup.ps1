@@ -1,15 +1,33 @@
 # Build Debug win-x64 with -p:LauncherModuleFaultTests=true before running.
-param([switch]$AccountsOnly, [string]$Bin = "$PSScriptRoot/../../bin/Debug/net8.0-windows10.0.22621.0/win-x64")
+[CmdletBinding(DefaultParameterSetName='Startup')]
+param(
+    [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
+    [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
+    [string]$Bin = "$PSScriptRoot/../../bin/Debug/net8.0-windows10.0.22621.0/win-x64"
+)
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path "$Bin/LauncherVI.exe").Path
-$root = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
+$scratch = if ($env:GTAVI_TMP) { $env:GTAVI_TMP } else { $env:TEMP }
+$root = New-Item -ItemType Directory -Path (Join-Path $scratch ([guid]::NewGuid()))
 $source = (Get-Content "$PSScriptRoot/../../src/MainWindow/MainWindow.*.cs" -Raw) -join "`n"
-$starts = [regex]::Matches($source, '_modules\.Start\("([^"]+)"')
+$starts = [regex]::Matches($source, '_modules\.(\w+)\.Start\("([^"]+)"')
 if (!$starts.Count) { throw 'No startup hooks found' }
+$owners = @{
+    'account.greeting' = 'Account'
+    'account.danmaku' = 'Widgets'
+    'account.details' = 'Account'
+    'account.avatar' = 'Account'
+    'account.plugins' = 'Plugin'
+    'account.preferences' = 'AI'
+}
+foreach ($hook in $starts) {
+    $owners.Add($hook.Groups[2].Value, $hook.Groups[1].Value)
+}
 Write-Output $root.FullName
 $failed = @()
-$modules = @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences')
-if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[1].Value } }
+$modules = @()
+if (!$StartupOnly) { $modules += @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences') }
+if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[2].Value } }
 foreach ($module in $modules) {
     $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -17,6 +35,9 @@ foreach ($module in $modules) {
     $info.WindowStyle = 'Hidden'
     $info.WorkingDirectory = Split-Path $exe
     $info.EnvironmentVariables['LAUNCHER_VI_DATA'] = $data.FullName
+    $info.EnvironmentVariables['LAUNCHER_APPEARANCE_DIR'] = $data.FullName
+    $info.EnvironmentVariables['LAUNCHER_CONNECTION_DIR'] = $data.FullName
+    $info.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data.FullName 'webview'
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
     $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
     $proc = [Diagnostics.Process]::Start($info)
@@ -31,7 +52,9 @@ foreach ($module in $modules) {
             $receipt = Select-String -Path "$($data.FullName)/logs/launcher.log" -SimpleMatch "account.ai received" | Select-Object -First 1
             $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
         }
-        if ($delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
+        $health = @(Select-String -Path "$($data.FullName)/logs/launcher.log" -ErrorAction SilentlyContinue -Pattern (
+            '\[modules\] health ' + [regex]::Escape($owners[$module]) + ' starts=\d+ faults=1\b'))
+        if ($health.Count -eq 1 -and $delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
             $errors[0].Line.Contains("[modules] $module failed")) {
             Write-Output "PASS $module"
         } else {

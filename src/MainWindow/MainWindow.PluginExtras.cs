@@ -60,7 +60,7 @@ public sealed partial class MainWindow
             string id = themePackId.ToLowerInvariant();
             if (!store.Uninstall(id)) return false;
             PreferencesPane.ForgetThemeInstall(id);
-            _ = _modules.RunAsync("plugin-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
+            _ = _modules.Theme.RunAsync("plugin-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
             return true;
         }
         catch (Exception error) when (error is LauncherThemePackStoreException or IOException

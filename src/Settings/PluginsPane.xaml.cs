@@ -151,7 +151,7 @@ public sealed partial class PluginsPane : UserControl
         if (_host is not { } host) return;
         ModeDescription.Text = _text(host.StrictForced ? "pluginsModeForced" :
             host.StrictMode ? "pluginsModeStrict" : "pluginsModeLegacy");
-        if (!host.StrictForced && host.CompatibilityRequested == host.StrictMode)
+        if (!host.StrictForced && host.DllEntryBlocked && (host.CompatibilityRequested || !host.StrictMode))
             ModeDescription.Text += " " + _text(host.CompatibilityRequested ? "pluginsNextLegacy" : "pluginsNextStrict");
         ChangeMode.Content = _text(host.CompatibilityRequested ? "pluginsUseStrict" : "pluginsUseLegacy");
         ChangeMode.IsEnabled = !host.StrictForced;
