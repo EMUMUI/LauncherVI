@@ -39,6 +39,7 @@ internal static class CoreChecks
         }
         check(faults.Count == 4 && faults.All(f => !f.ToString().Contains("sensitive value")) &&
             host.Account.Health.Failures == 0, "faults are attributed to recipients without exception text");
+        CheckNestedEvents(check);
         var before = host.Snapshot();
         var ongoing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = host.Update.RunAsync("refresh", () => ongoing.Task);
@@ -65,5 +66,38 @@ internal static class CoreChecks
         signal.Subscribe(next.Save, "refresh", _ => starts++);
         signal.Publish(3);
         check(starts == 0 && next.Snapshot().All(m => m.Failures == 0), "reentrant stop cuts off delivery without leaking window state");
+    }
+
+    private static void CheckNestedEvents(Action<bool, string> check)
+    {
+        using var source = new ModuleManager(_ => { });
+        using var closed = new ModuleManager(_ => { });
+        var changes = new ModuleEvent<int>();
+        List<int> progress = [], inventory = [], subscribedLater = [];
+        int retiredCalls = 0;
+        changes.Subscribe(source.Workshop, "progress", value =>
+        {
+            progress.Add(value);
+            if (value != 1) return;
+            // A synchronous refresh may publish the next snapshot while the current
+            // one is still being delivered to the other modules.
+            changes.Publish(2);
+            changes.Subscribe(source.Theme, "late-theme", subscribedLater.Add);
+            changes.Publish(3);
+            closed.Dispose();
+        });
+        changes.Subscribe(closed.Widgets, "retired", _ => retiredCalls++);
+        changes.Subscribe(source.Plugin, "bad", value =>
+        {
+            if (value == 2) throw new IOException();
+        });
+        changes.Subscribe(source.Mod, "inventory", inventory.Add);
+        changes.Publish(1);
+        changes.Publish(4);
+        check(progress.SequenceEqual([1, 2, 3, 4]) && inventory.SequenceEqual(progress),
+            "nested notifications never overwrite newer inventory with an older snapshot");
+        check(retiredCalls == 0 && source.Plugin.Health.Failures == 1 && source.Mod.Health.Failures == 0,
+            "nested delivery honors teardown and isolates the failed receiver");
+        check(subscribedLater.SequenceEqual([3, 4]), "a new subscriber only receives events published after attachment");
     }
 }

@@ -42,24 +42,35 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
     $proc = [Diagnostics.Process]::Start($info)
     try {
-        Start-Sleep -Seconds 5
-        $proc.Refresh()
-        $alive = !$proc.HasExited -and $proc.MainWindowHandle -ne 0 -and $proc.Responding
-        $closed = $alive -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
-        $errors = @(Select-String -Path "$($data.FullName)/logs/launcher.log" -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
+        # A cold XAML startup can exceed five seconds under build load. Wait for
+        # this process's fault and responsive window before requesting shutdown.
+        $log = Join-Path $data.FullName 'logs/launcher.log'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $ready = $false
+        $account = $module.StartsWith('account.')
+        while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
+            Start-Sleep -Milliseconds 250
+            $proc.Refresh()
+            if ($timer.Elapsed.TotalSeconds -lt 5 -or $proc.HasExited -or $proc.MainWindowHandle -eq 0 -or ![IO.File]::Exists($log)) { continue }
+            if (!(Select-String -LiteralPath $log -SimpleMatch "[modules] $module failed" -Quiet)) { continue }
+            if ($account -and !(Select-String -LiteralPath $log -SimpleMatch 'account.ai received' -Quiet)) { continue }
+            if ($proc.Responding) { $ready = $true; break }
+        }
+        $closed = $ready -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
+        $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
         $delivered = $true
-        if ($module.StartsWith("account.") -and $errors.Count -eq 1) {
-            $receipt = Select-String -Path "$($data.FullName)/logs/launcher.log" -SimpleMatch "account.ai received" | Select-Object -First 1
+        if ($account -and $errors.Count -eq 1) {
+            $receipt = Select-String -LiteralPath $log -SimpleMatch "account.ai received" | Select-Object -First 1
             $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
         }
-        $health = @(Select-String -Path "$($data.FullName)/logs/launcher.log" -ErrorAction SilentlyContinue -Pattern (
+        $health = @(Select-String -LiteralPath $log -ErrorAction SilentlyContinue -Pattern (
             '\[modules\] health ' + [regex]::Escape($owners[$module]) + ' starts=\d+ faults=1\b'))
         if ($health.Count -eq 1 -and $delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
             $errors[0].Line.Contains("[modules] $module failed")) {
             Write-Output "PASS $module"
         } else {
             $failed += $module
-            Write-Warning "FAIL $module"
+            Write-Warning "FAIL $module (ready=$ready, closed=$closed, errors=$($errors.Count), health=$($health.Count), delivered=$delivered)"
         }
     } finally {
         if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
