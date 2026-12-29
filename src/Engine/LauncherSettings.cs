@@ -1020,13 +1020,6 @@ internal sealed class LauncherSettings
     /// </summary>
     internal const int PipelineWarmAttemptLimit = 2;
 
-    /// <summary>
-    /// 下一趟「管线预热」记录尝试次数时不计这一趟。由预编译引擎在"缓存目录里没有索引、
-    /// 端口因此报 0 pipelines known"时置位，<see cref="RecordPipelineWarmAttempt"/> 读一次就清。
-    /// 放在设置这边是为了让记账不必反过来依赖预编译引擎（有几个测试项目只编 Engine 的个别文件）。
-    /// </summary>
-    internal static bool SkipNextWarmAttemptCredit { get; set; }
-
     // 记录格式与 Compiled 保持同一路子（"版本|…"），坏串一律当没记过：宁可多试一次，
     // 也不要因为一串手改坏的字符把管线预热永久关掉。格式与判定在 LauncherPipelineWarmup 里
     // （纯逻辑，测试工程直接编它）；这边只负责把它接到设置上。
@@ -1099,18 +1092,12 @@ internal sealed class LauncherSettings
     /// 修好也不会再自动预热了，所以这种一趟不计数。
     /// </para>
     /// </summary>
-    internal int RecordPipelineWarmAttempt(string repo, string version, string? pipelineDir = null)
+    internal int RecordPipelineWarmAttempt(string repo, string version, string? pipelineDir = null, bool skipCredit = false)
     {
         if (repo.Length == 0 || version.Length == 0)
             return 0;
 
-        if (SkipNextWarmAttemptCredit)
-        {
-            // 一次性信号：读完就清掉，别让下一次真正的空跑也白得一次免计。
-            // 也不记索引指纹：这一趟目录里本来就没有索引，等它真的出现时才算「变了」。
-            SkipNextWarmAttemptCredit = false;
-            return PipelineWarmAttempts(repo, version);
-        }
+        if (skipCredit) return PipelineWarmAttempts(repo, version);
 
         var index = CurrentPipelineIndex(repo, pipelineDir);
         bool warmed = false;

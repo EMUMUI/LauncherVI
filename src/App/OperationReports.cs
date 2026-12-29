@@ -17,10 +17,10 @@ internal static class OperationReports
     {
         try
         {
-            var known = LauncherRuntime.Repositories.Current?.Repositories.FirstOrDefault(
+            var known = Program.Runtime.Repositories.Current?.Repositories.FirstOrDefault(
                 r => string.Equals(r.Repo, repo, StringComparison.OrdinalIgnoreCase));
-            string? installed = known is null ? null : runVersion ?? LauncherRuntime.Settings.FindInstalled(known.Repo)?.Version;
-            string locale = LauncherRuntime.Settings.Ui.Language ?? "";
+            string? installed = known is null ? null : runVersion ?? Program.Runtime.Settings.FindInstalled(known.Repo)?.Version;
+            string locale = Program.Runtime.Settings.Ui.Language ?? "";
             var context = download is null || known is null ? null : new CrashOperation(
                 TargetVersion: download.TargetVersion, TargetBuild: download.TargetBuild, AssetId: download.AssetId,
                 DownloadSource: download.CancelledFallbackByUser ? "cc" : download.Source,

@@ -203,8 +203,9 @@ foreach (var path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirec
     string relative = Path.GetRelativePath(src, path).Replace('\\', '/');
     if (!relative.StartsWith("App/", StringComparison.Ordinal) && relative != "Engine/LauncherSettingsChanges.cs")
         Reject(path, @"\bLauncherSettingsChanges\s*\.");
+    if (!relative.StartsWith("App/", StringComparison.Ordinal)) Reject(path, @"\bProgram\s*\.\s*Runtime\b");
     if (relative is not ("App/App.xaml.cs" or "App/Program.cs" or "App/ManagedSettings.cs" or
-        "Engine/LauncherSettings.cs" or "Engine/LauncherSettingsChanges.cs" or "Engine/LauncherRuntime.cs"))
+        "Engine/LauncherSettings.cs" or "Engine/LauncherSettingsChanges.cs"))
         Reject(path, @"\bLauncherSettingsStore\s*\.");
 }
 Console.WriteLine("PASS host dependency checks");

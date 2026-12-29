@@ -8,7 +8,7 @@ namespace LauncherVI;
 /// <summary>
 /// Calls the vendor's official Ursa activator in its non-interactive JSON mode.
 /// The launcher never reconstructs HWID data, invokes a shell, or stores a card
-/// or activation token. The command is injected in tests through <see cref="Runner"/>.
+/// or activation token. The command is injected in tests through <see cref="ProcessRunner"/>.
 /// </summary>
 internal static class UrsaActivatorCli
 {
@@ -41,7 +41,6 @@ internal static class UrsaActivatorCli
     internal delegate Task<CliProcessResult> ProcessRunner(string fileName, IEnumerable<string> arguments,
         TimeSpan timeout, string? workingDirectory, CancellationToken cancellation);
 
-    internal static ProcessRunner? Runner { get; set; }
 
     private const int MaxOutputBytes = 16 * 1024;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
@@ -57,27 +56,27 @@ internal static class UrsaActivatorCli
         value is not null && TokenPattern.IsMatch(value.Trim().ToUpperInvariant());
 
     internal static Task<Result> CheckStatusAsync(string activator, string gameDirectory,
-        CancellationToken cancellation = default) =>
+        CancellationToken cancellation = default, ProcessRunner? runner = null) =>
         ExecuteAsync(activator, gameDirectory, ["--status", "--game-dir", gameDirectory, "--sync-cache", "--json"],
-            cancellation, mode: "status");
+            cancellation, mode: "status", runner);
 
     internal static Task<Result> PrintRescueCodeAsync(string activator, string gameDirectory,
-        CancellationToken cancellation = default) =>
+        CancellationToken cancellation = default, ProcessRunner? runner = null) =>
         ExecuteAsync(activator, gameDirectory, ["--print-rescue-code", "--json"],
-            cancellation, mode: "print_rescue_code");
+            cancellation, mode: "print_rescue_code", runner);
 
     internal static Task<Result> ActivateAsync(string activator, string gameDirectory, string activationToken,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, ProcessRunner? runner = null)
     {
         if (!ValidActivationToken(activationToken))
             return Task.FromResult(new Result { Status = State.InvalidArguments, ErrorCode = "ERR_INVALID_TOKEN_FORMAT" });
         return ExecuteAsync(activator, gameDirectory,
             ["--activate", "--token", activationToken.Trim().ToUpperInvariant(), "--game-dir", gameDirectory,
-                "--silent", "--json"], cancellation, mode: "activate");
+                "--silent", "--json"], cancellation, mode: "activate", runner);
     }
 
     private static async Task<Result> ExecuteAsync(string activator, string gameDirectory,
-        IReadOnlyList<string> arguments, CancellationToken cancellation, string mode)
+        IReadOnlyList<string> arguments, CancellationToken cancellation, string mode, ProcessRunner? runner)
     {
         cancellation.ThrowIfCancellationRequested();
         if (!TryValidateTarget(activator, gameDirectory, out string executable, out string root))
@@ -86,7 +85,6 @@ internal static class UrsaActivatorCli
         CliProcessResult process;
         try
         {
-            var runner = Runner;
             var result = runner is null
                 ? await RunProcessAsync(executable, arguments, root, cancellation).ConfigureAwait(false)
                 : await runner(executable, arguments, CommandTimeout, root, cancellation).ConfigureAwait(false);

@@ -30,14 +30,6 @@ internal static partial class LauncherBenchmarkCollector
 
     private static readonly Lazy<HardwareTelemetryPayload> s_hardwareSpec = new(CollectHardwareSpec);
 
-    private static readonly Func<int, double, IBenchmarkFrameSampler?> DefaultFrameSamplerFactory = EtwDxgiFrameSampler.TryStart;
-
-    /// <summary>
-    /// Factory for an elevated ETW DXGI Present sampler. Defaults to <see cref="EtwDxgiFrameSampler.TryStart(int, double)"/>;
-    /// when unavailable (e.g. non-elevated), collection gracefully falls back to stdout/window-title FPS sampling.
-    /// </summary>
-    internal static Func<int, double, IBenchmarkFrameSampler?>? FrameSamplerFactory { get; set; } = DefaultFrameSamplerFactory;
-
     internal static HardwareTelemetryPayload GetHardwareSpec() => s_hardwareSpec.Value;
 
     internal static async Task TrackGameRunAsync(
@@ -532,15 +524,12 @@ internal static partial class LauncherBenchmarkCollector
 
     private static IBenchmarkFrameSampler? TryStartFrameSampler(int pid, PlayerActivityGate? activityGate, FallbackFpsCollector fpsFallback)
     {
-        var factory = FrameSamplerFactory;
-        if (factory is null)
-            return null;
         try
         {
-            if (activityGate is not null && ReferenceEquals(factory, DefaultFrameSamplerFactory))
+            if (activityGate is not null)
                 return EtwDxgiFrameSampler.TryStart(pid, 0, () => activityGate.IsActive,
                     isInWorld: () => fpsFallback.IsInWorld, foreground: activityGate.Foreground);
-            return factory(pid, WarmupSkipSeconds);
+            return EtwDxgiFrameSampler.TryStart(pid, WarmupSkipSeconds);
         }
         catch
         {

@@ -104,7 +104,7 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
         // 退出码写进日志：以前端口自己报错退出 0，我们当成功，界面上什么都不留。
         job.Log($"预编译进程退出码 {exitText}（缓存 {cacheDir}）", "info");
         if (!precompileResult.Ok) return precompileResult;
-        LauncherPrecompile.RecordCompletion(settings, installed,
+        LauncherPrecompile.RecordCompletion(precompileResult, settings, installed,
             cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
             (line, level) => job.Log(line, level), contract);
         if (!writes.PersistPrecompile(settings, repo, true))

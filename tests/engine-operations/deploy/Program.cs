@@ -52,7 +52,11 @@ Check(freshSettings.Precompile.CacheMode == "shared", "New settings default to r
 var legacyV3 = System.Text.Json.JsonSerializer.Deserialize<LauncherSettings>(
     """{"Precompile":{"DefaultsVersion":3,"CacheMode":"perPort"}}""")!;
 legacyV3.MarkShaderCompiled("demo/port", "v1");
+Check(legacyV3.RecordPipelineWarmAttempt("demo/other", "v1", cache, skipCredit: true) == 0,
+    "an empty run does not spend a warmup attempt");
 legacyV3.RecordPipelineWarmAttempt("demo/port", "v1", cache);
+Check(legacyV3.PipelineWarmAttempts("demo/other", "v1") == 0,
+    "interleaved warmup bookkeeping is per run");
 legacyV3.MarkPipelineWarmed("demo/port", "v1", cache);
 Check(legacyV3.IsPipelineWarm("demo/port", "v1", cache)
     && legacyV3.PipelineWarmAttempts("demo/port", "v1") == 1, "warm state exists before migration");
