@@ -127,13 +127,7 @@ public sealed partial class MainWindow
     private static bool IsThemeStoreError(Exception error) => error is LauncherThemePackStoreException or IOException or
         UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
     private static LauncherAppearanceSettings WithoutThemePack(LauncherAppearanceSettings settings) =>
-        settings with
-        {
-            ActiveThemePackId = null,
-            UseLauncherIntro = false,
-            UseThemeColorOverride = false,
-            UseGameLoadingScreen = false
-        };
+        LauncherAppearanceSession.WithoutThemePack(settings);
 
     private async void ThemePackInstallRequested(object? sender, EventArgs args)
     {
@@ -413,9 +407,10 @@ public sealed partial class MainWindow
     private async Task<bool> UpdateThemeInventoryAsync(Task<ThemeInventory> scan, bool initial = false)
     {
         int version = ++_themeScanVersion;
+        int selectionVersion = _appearanceSession.ThemeSelectionVersion;
         var snapshot = await scan;
         if (_closed || version != _themeScanVersion) return false;
-        if (!initial) PreserveKeySoundSource();
+        if (!initial && selectionVersion == _appearanceSession.ThemeSelectionVersion) PreserveKeySoundSource();
         string? activeId = _appearance.ActiveThemePackId;
         _themeStoreUnavailable = !snapshot.Available;
         _installedThemePacks = snapshot.Packs;
@@ -433,10 +428,13 @@ public sealed partial class MainWindow
         // A failed enumeration does not mean that an active theme was uninstalled.
         if (!initial && !_themeStoreUnavailable && _themePackStore is not null && !string.IsNullOrEmpty(activeId) &&
             !_incompatibleThemes.Any(pack => pack.Id == activeId) &&
-            !_installedThemePacks.Any(pack => string.Equals(pack.Id, activeId, StringComparison.Ordinal)))
+            !_installedThemePacks.Any(pack => string.Equals(pack.Id, activeId, StringComparison.Ordinal)) &&
+            _appearanceSession.RemoveMissingTheme(selectionVersion) is { } result)
         {
-            _appearance = WithoutThemePack(_appearance);
-            _ = LauncherAppearanceFile.Save(_appearance);
+            bool ratioChanged = _appearance.WindowRatio != result.Display.WindowRatio;
+            _appearance = result.Display;
+            PreferencesPane.SetAppearanceSaveFailed(!result.Saved || result.HasPreview);
+            if (ratioChanged) ApplyWindowRatio();
         }
         PreferencesPane.SetThemePacks(_installedThemePacks, _incompatibleThemes, _themeStoreUnavailable);
         ApplyAppearance();

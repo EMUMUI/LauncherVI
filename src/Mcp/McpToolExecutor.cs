@@ -1263,7 +1263,7 @@ internal sealed partial class McpToolExecutor(SaveAccess saves, LauncherJobManag
         }
         if (appearanceChanged)
         {
-            if (!McpToolHelpers.SaveAppearanceVerified(appearance)) return SaveFailed("appearance.json");
+            if (!LauncherAppearanceFile.SaveVerified(appearance)) return SaveFailed("appearance.json");
             // Raw JSON can match even when the appearance reader discards a preset.
             if (args["appearance"] is JsonObject patch && (patch.ContainsKey("launcherAccentId") || patch.ContainsKey("accentMode")))
             {
@@ -1275,7 +1275,7 @@ internal sealed partial class McpToolExecutor(SaveAccess saves, LauncherJobManag
         }
         if (connectionChanged)
         {
-            if (!McpToolHelpers.SaveConnectionVerified(connection)) return SaveFailed("connection.json");
+            if (!LauncherConnectionRuntime.ApplyVerified(connection)) return SaveFailed("connection.json");
             verifiedFiles.Add("connection.json");
         }
 

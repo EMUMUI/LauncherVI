@@ -134,6 +134,23 @@ internal static class LauncherConnectionRuntime
     internal static bool Apply(LauncherConnectionSettings settings)
     {
         settings = settings.Normalize();
+        // Desktop changes also serve as a session preview if the file is locked.
+        UseSettings(settings);
+        return LauncherConnectionFile.Save(settings);
+    }
+
+    internal static void Reload() => UseSettings(LauncherConnectionFile.Load());
+
+    internal static bool ApplyVerified(LauncherConnectionSettings settings)
+    {
+        settings = settings.Normalize();
+        if (!LauncherConnectionFile.Save(settings) || !LauncherConnectionFile.MatchesSavedFile(settings)) return false;
+        UseSettings(settings);
+        return true;
+    }
+
+    private static void UseSettings(LauncherConnectionSettings settings)
+    {
         // In-flight operations keep their old handler and only new requests pick up the change.
         lock (SiteGate)
         {
@@ -148,7 +165,6 @@ internal static class LauncherConnectionRuntime
         }
         Volatile.Write(ref _lastProbeResults, new Dictionary<LauncherConnectionSource, LauncherProbeResult>());
         Volatile.Write(ref _hasProbeResults, false);
-        return LauncherConnectionFile.Save(settings);
     }
 
     internal static void PublishProbeResults(LauncherConnectionSettings measuredSettings,
@@ -266,6 +282,8 @@ internal static partial class RepositoryDownloadRoutes
 
 internal static class LauncherConnectionFile
 {
+    internal const int MaximumBytes = 4096;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -288,7 +306,7 @@ internal static class LauncherConnectionFile
         {
             string readPath = ReadPath();
             using var file = File.OpenRead(readPath);
-            if (file.Length > 4096)
+            if (file.Length > MaximumBytes)
                 return LauncherConnectionSettings.Defaults;
             return JsonSerializer.Deserialize<LauncherConnectionSettings>(file, Json)?.Normalize() ?? LauncherConnectionSettings.Defaults;
         }
@@ -301,39 +319,48 @@ internal static class LauncherConnectionFile
     private static string ReadPath() => LauncherSettingsPaths.ForRead("connection.json",
         Environment.GetEnvironmentVariable("LAUNCHER_CONNECTION_DIR"), FilePath, CanRead);
 
+    private static bool Isolated => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LAUNCHER_CONNECTION_DIR"));
+    private static string LivePath(bool isolated) => isolated ? FilePath() : LauncherSettingsPaths.Current("connection.json");
+
+    internal static bool MatchesSavedFile(LauncherConnectionSettings settings) =>
+        LauncherSettingsPaths.MatchesSavedFile(LivePath(Isolated), settings.Normalize(), Json, MaximumBytes);
+
     internal static bool Save(LauncherConnectionSettings settings)
     {
-        string? temporary = null;
         try
         {
-            string path = LauncherSettingsPaths.ForWrite("connection.json",
-                Environment.GetEnvironmentVariable("LAUNCHER_CONNECTION_DIR"), FilePath, CanRead);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (var file = new FileStream($"{path}.{Guid.NewGuid():N}.tmp", FileMode.CreateNew))
-            {
-                temporary = file.Name;
-                JsonSerializer.Serialize(file, settings, Json);
-            }
-            File.Move(temporary!, path, overwrite: true);
-            temporary = null;
+            bool isolated = Isolated;
+            string path = LivePath(isolated);
+            bool exists = File.Exists(path);
+            string? previous = exists ? LauncherSettingsPaths.ReadDocument(path, MaximumBytes) : null;
+            if (exists && previous is null) return false;
+            string next = JsonSerializer.Serialize(settings, Json);
+            if (!LauncherSettingsPaths.ReplaceDocument(path, next, MaximumBytes, exists, previous)) return false;
+            if (!isolated && previous is not null)
+                RollBackup(previous);
             return true;
         }
-        catch (Exception error) when (IsFileError(error))
+        catch (Exception error) when (IsFileError(error) || error is JsonException)
         {
             return false;
         }
-        finally
+    }
+
+    private static void RollBackup(string previous)
+    {
+        try
         {
-            if (temporary is not null)
-                try { File.Delete(temporary); }
-                catch (Exception error) when (IsFileError(error)) { }
+            if (JsonSerializer.Deserialize<LauncherConnectionSettings>(previous, Json) is not null)
+                LauncherSettingsPaths.ReplaceDocument(LauncherSettingsPaths.Backup("connection.json"),
+                    previous, MaximumBytes, overwrite: true);
         }
+        catch (Exception error) when (IsFileError(error) || error is JsonException) { }
     }
 
     private static bool CanRead(string path)
     {
         using var file = File.OpenRead(path);
-        return file.Length <= 4096
+        return file.Length <= MaximumBytes
             && JsonSerializer.Deserialize<LauncherConnectionSettings>(file, Json)?.Normalize() is not null;
     }
 

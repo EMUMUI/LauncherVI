@@ -19,7 +19,7 @@ public sealed partial class AiChatDrawerPane
 
     private IReadOnlyDictionary<string, string> ReadProfileValues(string repo)
     {
-        var disk = ReadManagedJson(LauncherPaths.SettingsFile, true);
+        var disk = ReadManagedJson(LauncherPaths.SettingsFile, "settings");
         var loaded = _managed.Read();
         // A pending telemetry preference or unrelated migration must not invalidate an INI read.
         if (!JsonNode.DeepEquals(disk["portProfileValues"],

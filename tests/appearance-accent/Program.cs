@@ -6,6 +6,9 @@ static void Check(bool pass, string message)
     if (!pass) throw new InvalidOperationException(message);
 }
 
+AppearanceWriteChecks.Run();
+if (args.Contains("--writes-only")) return;
+
 foreach (double size in new double[] { 2, 3, 4, 6, 8 })
 {
     foreach (double radius in new double[] { 0, 1, 1.5, 2, 13, 48 })
@@ -44,12 +47,12 @@ try
 
     File.WriteAllText(path, """{"material":"MicaAlt"}""");
     Check(LauncherAppearanceFile.Load().EffectiveMaterial == AppearanceMaterial.MicaAlt, "pre-wallpaper 1.x selection");
+    File.WriteAllText(path, """{"wallpaperMode":"none","material":"Mica"}""");
+    Check(LauncherAppearanceFile.Load().WallpaperMode == "none", "indistinguishable old default keeps city");
     File.WriteAllText(path, """{"wallpaperMode":"none","material":"AcrylicThin","motionEffects":"Full"}""");
     var oldMaterial = LauncherAppearanceFile.Load();
     Check(oldMaterial is { WallpaperMode: "material", EffectiveMaterial: AppearanceMaterial.AcrylicThin },
         "1.x selected material persists");
-    File.WriteAllText(path, """{"wallpaperMode":"none","material":"Mica"}""");
-    Check(LauncherAppearanceFile.Load().WallpaperMode == "none", "indistinguishable old default keeps city");
     var city = RoundTrip(oldMaterial.WithLauncherBackground(null));
     Check(city is { WallpaperMode: "none", Material: AppearanceMaterial.AcrylicThin }, "explicit 2.0 city survives reload");
     Check(RoundTrip(city.WithLauncherBackground(AppearanceMaterial.AcrylicBase)).EffectiveMaterial ==
@@ -162,11 +165,12 @@ try
     // With a dedicated data root, exercise real backup rotation and capture cleanup requests.
     LauncherVI.Engine.LauncherPaths.DataDir = directory.FullName;
     Environment.SetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR", null);
-    Check(LauncherAppearanceFile.Save(custom) && LauncherAppearanceFile.Save(city), "replace imported wallpaper");
+    bool SelectCity() => LauncherAppearanceFile.Save(LauncherAppearanceFile.Load().WithLauncherBackground(null));
+    Check(LauncherAppearanceFile.Save(custom) && SelectCity(), "replace imported wallpaper");
     Check(LauncherWallpaperStore.Released.Count == 0, "backup retains imported image");
     Check(LauncherAppearanceFile.Save(custom) && LauncherWallpaperStore.Released.Count == 0,
         "resurrected live selection remains available");
-    Check(LauncherAppearanceFile.Save(city) && LauncherAppearanceFile.Save(city) &&
+    Check(SelectCity() && SelectCity() &&
         LauncherWallpaperStore.Released.SequenceEqual(["sample.png"]), "retire copy only after backup rotates");
     Console.WriteLine("PASS 1.x material migration, city selection and retained wallpaper copies");
 }

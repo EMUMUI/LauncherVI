@@ -436,10 +436,12 @@ public sealed partial class MainWindow
         try
         {
             var settings = _settingsSession.Reload();
-            LauncherConnectionRuntime.Apply(LauncherConnectionFile.Load());
-            var loadedAppearance = LauncherAppearanceFile.Load();
+            LauncherConnectionRuntime.Reload();
+            PreferencesPane.InvalidatePendingWallpaperImport();
+            var loadedAppearance = _appearanceSession.Reload();
             bool ratioChanged = loadedAppearance.WindowRatio != _appearance.WindowRatio;
             _appearance = loadedAppearance;
+            PreferencesPane.SetAppearanceSaveFailed(false);
             if (ratioChanged)
                 ApplyWindowRatio();
 

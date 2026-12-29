@@ -798,7 +798,6 @@ public sealed partial class SettingsPane : UserControl
 
     internal void SetAppearanceSaveFailed(bool failed)
     {
-        _preferenceAppearanceSaveFailed = failed;
         AppearanceSaveStatus.Text = _text("appearanceSaveUnavailable");
         _saveStatusStoryboard?.Stop();
         _saveStatusStoryboard = null;
@@ -3266,12 +3265,20 @@ public sealed partial class SettingsPane : UserControl
     private static int ReadScale(double value) => (int)Math.Round(Math.Clamp(value,
         LauncherAppearanceSettings.MinimumUiScale, LauncherAppearanceSettings.MaximumUiScale), MidpointRounding.AwayFromZero);
     private static string? GetTag(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Tag as string;
-    private void Commit(LauncherAppearanceSettings settings)
+    internal void InvalidatePendingWallpaperImport() => WallpaperImportGeneration++;
+
+    internal Func<LauncherAppearanceSettings, LauncherAppearanceSettings, bool, bool>? SaveAppearance { private get; set; }
+
+    private bool Commit(LauncherAppearanceSettings settings, bool reset = false)
     {
         if (settings == _appearance)
-            return;
-        _appearance = settings;
-        AppearanceChanged?.Invoke(this, settings);
+            return true;
+        var previous = _appearance;
+        bool saved = SaveAppearance?.Invoke(previous, settings, reset) == true;
+        // The window synchronously applies the accepted value or the session-only preview.
+        if (_appearance != previous)
+            AppearanceChanged?.Invoke(this, _appearance);
+        return saved;
     }
 
     private void RequestDismiss(bool shellTransition = false)

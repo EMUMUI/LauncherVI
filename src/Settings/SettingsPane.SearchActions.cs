@@ -24,7 +24,6 @@ public sealed partial class SettingsPane
     private string _returnSettingQuery = "";
     private bool _returnToRecent, _showRecentSettings;
     private MenuFlyout? _preferenceMenu;
-    private bool _preferenceAppearanceSaveFailed;
     internal event Action? PortPreferencesReset;
 
     private void RecordPreferenceVisit(int category, SettingSearchResult? result)
@@ -356,12 +355,7 @@ public sealed partial class SettingsPane
             if (page == UpdatesButton && _portUpdatesWorking) return false;
             if (changes.Count == 0) return false;
             if (nextAppearance is not null)
-            {
-                Commit(nextAppearance);
-                if (!_preferenceAppearanceSaveFailed) return true;
-                Commit(appearance);
-                return false;
-            }
+                return Commit(nextAppearance, reset: true);
             void Apply(LauncherSettings target)
             {
                 foreach (var write in engineWrites) write(target);

@@ -277,10 +277,51 @@ public sealed partial class AiChatDrawerPane
         if (Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_EVIDENCE_ONLY") == "1")
         {
             await CheckEvidenceAsync();
+            CheckAppearanceBackup();
             return;
         }
         if (issueOnly) return;
         await CheckConsentAsync();
+    }
+
+    private void CheckAppearanceBackup()
+    {
+        const string variable = "LAUNCHER_APPEARANCE_DIR";
+        string fixture = Path.Combine(Program.Root, "fixture");
+        string live = LauncherSettingsPaths.Current("appearance.json");
+        string backup = LauncherSettingsPaths.Backup("appearance.json");
+        if (live != Path.Combine(fixture, "appearance.json") || Environment.GetEnvironmentVariable(variable) != fixture ||
+            File.Exists(live) || File.Exists(backup)) throw new Exception("Expected a fresh appearance fixture");
+        string source = Path.Combine(fixture, new string('图', 180), new string('景', 180),
+            new string('画', 180), new string('面', 180) + ".png");
+        var original = LauncherAppearanceSettings.Defaults with
+        {
+            Theme = AppearanceTheme.Light, WallpaperMode = "custom", WallpaperKind = "image", WallpaperSource = source
+        };
+        if (!LauncherAppearanceFile.Save(original) || new FileInfo(live).Length <= 4096)
+            throw new Exception("Expected a valid large appearance document");
+        File.Copy(live, backup);
+        if (!LauncherAppearanceFile.Save(original with { Theme = AppearanceTheme.Dark }))
+            throw new Exception("Appearance fixture change");
+        try
+        {
+            // Only the consolidated path has rolling backups. Both files already exist in the fixture.
+            Environment.SetEnvironmentVariable(variable, null);
+            _ = JsonSerializer.SerializeToNode(_windowSettings.Current, WebMaxDepth32Json);
+            var plan = ReadManagedBackup("appearance");
+            if (plan is null || plan.Changes.Count != 1 || plan.Changes["theme"]?.ToString() != "Light" ||
+                !RestoreManagedBackup(plan) || LauncherAppearanceFile.Load().WallpaperSource != source ||
+                ReadUndoSettings(true, false)["theme"]?.ToString() != "Light" ||
+                ReadUndoSettings(true, true)["theme"]?.ToString() != "Dark")
+                throw new Exception("Appearance restore or undo verification");
+            File.WriteAllText(backup, "{}" + new string(' ', LauncherAppearanceFile.MaximumBytes));
+            if (ReadManagedBackup("appearance") is not null) throw new Exception("Oversize backup accepted");
+            Program.Record("PASS appearance rollback after settings serialization, preserved wallpaper and bounded undo");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, fixture);
+        }
     }
 
     private async Task CheckImportReceiptsAsync(Panel host, List<string?> dispatched)

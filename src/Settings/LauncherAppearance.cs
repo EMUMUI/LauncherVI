@@ -26,6 +26,13 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
     bool UseGameLoadingScreen, string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent,
     bool EnableSettingsRail, string[] PinnedSettingsPages, string? LauncherAccentId, bool RememberWindowBounds = true)
 {
+    // The bounded source text travels with a 'with' edit, never with the serialized preferences.
+    // Empty means no readable source. Only a newly constructed value has no revision.
+    [JsonIgnore]
+    internal string? DiskRevision { get; init; }
+    // A narrow edit made by an older shell must not erase preferences added by a newer one.
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalPreferences { get; init; }
     public string? SelectedKeySoundPackId { get; init; }
     // Persist the user's choices independently of the active theme's recommendations.
     public string SoundMode { get; init; } = "theme";
@@ -134,7 +141,7 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
     }
 }
 
-internal static class LauncherAppearanceFile
+internal static partial class LauncherAppearanceFile
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -148,6 +155,8 @@ internal static class LauncherAppearanceFile
         bool? UseGameLoadingScreen, int? LoadingStatusBarScalePercent,
         bool? EnableSettingsRail, string[]? PinnedSettingsPages, JsonElement? LauncherAccentId, bool? RememberWindowBounds = null)
     {
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? AdditionalPreferences { get; init; }
         // Missing and explicit null both mean no UI sounds.
         public string? SelectedKeySoundProfileId { get; init; }
         public string? SelectedKeySoundPackId { get; init; }
@@ -181,15 +190,20 @@ internal static class LauncherAppearanceFile
             backup["wallpaperMode"] = "material";
     }
 
-    internal static LauncherAppearanceSettings Load()
+    internal static LauncherAppearanceSettings Load() => Load(null);
+
+    private static LauncherAppearanceSettings Load(string? document)
     {
-        var defaults = LauncherAppearanceSettings.Defaults;
+        var defaults = LauncherAppearanceSettings.Defaults with { DiskRevision = string.Empty };
         try
         {
-            var path = ReadPath();
-            MigrateLegacyFileIfNeeded(path);
-            using var file = File.OpenRead(path);
-            if (file.Length > 16384 || JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not { } stored)
+            if (document is null)
+            {
+                var path = ReadPath();
+                MigrateLegacyFileIfNeeded(path);
+                document = ReadDocument(path);
+            }
+            if (document is null || JsonSerializer.Deserialize<StoredAppearance>(document, Json) is not { } stored)
                 return defaults;
 
             // The old default had no provider or used @builtin. Never silently
@@ -240,6 +254,8 @@ internal static class LauncherAppearanceFile
                 accent,
                 stored.RememberWindowBounds ?? defaults.RememberWindowBounds)
             {
+                DiskRevision = document,
+                AdditionalPreferences = stored.AdditionalPreferences,
                 SelectedKeySoundPackId = profile is null ? null : provider,
                 SoundMode = stored.SoundMode is null
                     ? profile is not null ? "manual" : stored.ActiveThemePackId is { Length: > 0 } ? "off" : "theme"
@@ -269,54 +285,7 @@ internal static class LauncherAppearanceFile
     private static string ReadPath() => LauncherSettingsPaths.ForRead("appearance.json",
         Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR"), FilePath, CanRead);
 
-    internal static bool Save(LauncherAppearanceSettings settings)
-    {
-        string? temporaryPath = null;
-        try
-        {
-            string? directory = Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR");
-            // The previous live file becomes the rolling backup. Only retire a copy
-            // when it leaves that backup as well. A failed roll must retain its media.
-            string? backup = string.IsNullOrEmpty(directory) ? LauncherSettingsPaths.Backup("appearance.json") : null;
-            string? retire = null;
-            if (backup is not null) TryReadCustomSource(backup, out retire);
-            string path = LauncherSettingsPaths.ForWrite("appearance.json", directory, FilePath, CanRead);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
-            string? accent = LauncherPalette.NormalizeLauncherAccentId(settings.LauncherAccentId);
-            settings = settings with
-            {
-                LauncherAccentId = accent,
-                SoundMode = LauncherAppearanceSettings.NormalizeSoundMode(settings.SoundMode),
-                IntroMotion = LauncherAppearanceSettings.NormalizeMotionPreset(settings.IntroMotion),
-                LoadingMotion = LauncherAppearanceSettings.NormalizeMotionPreset(settings.LoadingMotion),
-                PageMotion = LauncherAppearanceSettings.NormalizeMotionPreset(settings.PageMotion),
-                DialogMotion = LauncherAppearanceSettings.NormalizeMotionPreset(settings.DialogMotion),
-                ControlMotion = LauncherAppearanceSettings.NormalizeMotionPreset(settings.ControlMotion),
-                AccentMode = settings.AccentMode == "custom" && accent is not null ? "custom" : "wallpaper"
-            };
-            using (var file = new FileStream(temporaryPath, FileMode.CreateNew))
-                JsonSerializer.Serialize(file, settings, Json);
-            File.Move(temporaryPath, path, overwrite: true);
-            temporaryPath = null;
-            if (backup is not null && retire is not null && !SameWallpaper(retire, settings.WallpaperSource) &&
-                TryReadCustomSource(backup, out var retained) && !SameWallpaper(retire, retained))
-                LauncherWallpaperStore.RemoveImportedCopy(retire);
-            return true;
-        }
-        catch (Exception error) when (IsPathError(error))
-        {
-            return false;
-        }
-        finally
-        {
-            if (temporaryPath is not null)
-            {
-                try { File.Delete(temporaryPath); }
-                catch (Exception error) when (IsPathError(error)) { }
-            }
-        }
-    }
+    private static string? ReadDocument(string path) => LauncherSettingsPaths.ReadDocument(path, MaximumBytes);
 
     private static bool SameWallpaper(string name, string? source) =>
         string.Equals(name, Path.GetFileName(source), StringComparison.OrdinalIgnoreCase);
@@ -328,7 +297,7 @@ internal static class LauncherAppearanceFile
         {
             if (!File.Exists(path)) return true;
             using var file = File.OpenRead(path);
-            if (file.Length > 16384 || JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not { } stored)
+            if (file.Length > MaximumBytes || JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not { } stored)
                 return false;
             if (stored.WallpaperMode == "custom") source = stored.WallpaperSource;
             return true;
@@ -339,7 +308,7 @@ internal static class LauncherAppearanceFile
     private static bool CanRead(string path)
     {
         using var file = File.OpenRead(path);
-        return file.Length <= 16384 && JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not null;
+        return file.Length <= MaximumBytes && JsonSerializer.Deserialize<StoredAppearance>(file, Json) is not null;
     }
 
     internal static string FilePath()

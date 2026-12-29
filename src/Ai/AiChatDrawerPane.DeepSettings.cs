@@ -138,7 +138,7 @@ public sealed partial class AiChatDrawerPane
         {
             var live = _managed.Read();
             var json = WebMaxDepth32Json;
-            var disk = ReadManagedJson(LauncherPaths.SettingsFile, true);
+            var disk = ReadManagedJson(LauncherPaths.SettingsFile, "settings");
             if (!JsonNode.DeepEquals(disk, JsonSerializer.SerializeToNode(live, json)) ||
                 !JsonNode.DeepEquals(disk, JsonSerializer.SerializeToNode(current, json)) || !Active()) return false;
             live.SetPortProfileValue(repo, change.Key, change.Remove ? null : change.After);

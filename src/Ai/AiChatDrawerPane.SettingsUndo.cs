@@ -16,7 +16,8 @@ public sealed partial class AiChatDrawerPane
         if (appearance && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR")))
             throw new InvalidDataException();
         string file = appearance ? "appearance.json" : "settings.json";
-        return ReadManagedJson(backup ? LauncherSettingsPaths.Backup(file) : LauncherSettingsPaths.Current(file), !appearance);
+        return ReadManagedJson(backup ? LauncherSettingsPaths.Backup(file) : LauncherSettingsPaths.Current(file),
+            appearance ? "appearance" : "settings");
     }
 
     private Task<string> ConfirmSettingsUndoAsync(AiSettingsUndo.Plan plan, CancellationToken ct)

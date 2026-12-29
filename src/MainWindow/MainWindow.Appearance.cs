@@ -28,6 +28,7 @@ public sealed partial class MainWindow
     private nint _appearanceHwnd;
     private WindowSubclassProc? _appearanceSubclass;
     private int _systemUpdateQueued;
+    private readonly LauncherAppearanceSession _appearanceSession = new();
     private LauncherAppearanceSettings _appearance = LauncherAppearanceSettings.Defaults;
     private LauncherPalette _palette;
     private AppearanceWindowStyle? _appliedWindowStyle;
@@ -69,7 +70,7 @@ public sealed partial class MainWindow
 
     private void InitializeAppearance()
     {
-        _appearance = LauncherAppearanceFile.Load();
+        _appearance = _appearanceSession.Reload();
         InitializeSkinPresentation();
         _appearanceDispatcher = DispatcherQueue;
         _appearanceHwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
@@ -81,7 +82,7 @@ public sealed partial class MainWindow
             Volatile.Read(ref _autoPruningShaders) != 0 || ShaderCacheInUse() ||
             Mcp.McpToolHelpers.DetectRunningGameProcesses(_settingsSession.Current).Running);
         PreferencesPane.BindPortInUse(() => _closed || LauncherProcess.IsRunningNoPump(_gameProcess));
-        PreferencesPane.AppearanceChanged += AppearanceChanged;
+        PreferencesPane.SaveAppearance = CommitAppearance;
         WallpaperLayer.WallpaperColorExtracted += OnWallpaperColorExtracted;
         WallpaperLayer.CustomWallpaperFailed += OnCustomWallpaperFailed;
         _systemColors.AdvancedEffectsEnabledChanged += SystemColorsChanged;
@@ -125,7 +126,7 @@ public sealed partial class MainWindow
         ContentViewport.SizeChanged -= AdaptiveViewportChanged;
         if (_appearanceSubclass is not null)
             RemoveWindowSubclass(_appearanceHwnd, _appearanceSubclass, 1);
-        PreferencesPane.AppearanceChanged -= AppearanceChanged;
+        PreferencesPane.SaveAppearance = null;
         WallpaperLayer.WallpaperColorExtracted -= OnWallpaperColorExtracted;
         WallpaperLayer.CustomWallpaperFailed -= OnCustomWallpaperFailed;
         _systemColors.AdvancedEffectsEnabledChanged -= SystemColorsChanged;
@@ -143,9 +144,15 @@ public sealed partial class MainWindow
 
     private void AppearanceChanged(object? sender, LauncherAppearanceSettings settings)
     {
-        if (settings == _appearance)
-            return;
+        if (settings != _appearance)
+            CommitAppearance(_appearance, settings, reset: false);
+    }
 
+    private bool CommitAppearance(LauncherAppearanceSettings before, LauncherAppearanceSettings requested, bool reset)
+    {
+        if (_closed) return false;
+        var result = _appearanceSession.Commit(before, requested, reset ? AppearanceEdit.Reset : AppearanceEdit.Selection);
+        var settings = result.Display;
         var previous = _appearance;
         if (previous.ActiveThemePackId != settings.ActiveThemePackId || previous.WallpaperMode != settings.WallpaperMode)
         {
@@ -157,11 +164,11 @@ public sealed partial class MainWindow
             _failedCustomPath = null;
         bool ratioChanged = settings.WindowRatio != previous.WindowRatio;
         _appearance = settings;
+        PreferencesPane.SetAppearanceSaveFailed(!result.Saved || result.HasPreview);
         if (ratioChanged)
             ApplyWindowRatio();
         ApplyAppearance();
-        bool saved = LauncherAppearanceFile.Save(settings);
-        PreferencesPane.SetAppearanceSaveFailed(!saved);
+        return result.Saved;
     }
 
     private void SystemColorsChanged(UISettings sender, object args) => QueueSystemAppearance();
