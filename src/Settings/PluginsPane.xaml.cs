@@ -76,7 +76,7 @@ public sealed partial class PluginsPane : UserControl
         _textSource = text;
         _text = text.Get;
         HeadingText.Text = _text("pluginsHeading");
-        UpdatePluginMode();
+        // UpdatePluginMode(); // 严格模式已暂时注释停用
         InstallLabel.Text = _text("pluginsInstall");
         OpenFolderLabel.Text = _text("pluginsOpenFolder");
         AutomationProperties.SetName(InstallButton, InstallLabel.Text);
@@ -145,6 +145,7 @@ public sealed partial class PluginsPane : UserControl
         Refresh();
     }
 
+    /* 严格模式切换入口已暂时注释停用
     private bool _changingMode;
 
     private void UpdatePluginMode()
@@ -194,6 +195,7 @@ public sealed partial class PluginsPane : UserControl
             StatusText.Visibility = Visibility.Visible;
         }
     }
+    */
 
     private string? _lastRenderedSignature;
 
@@ -215,7 +217,7 @@ public sealed partial class PluginsPane : UserControl
             return;
         if (PluginList.Children.Count > 0 && _lastRenderedSignature == ComputeRenderSignature())
         {
-            UpdatePluginMode();
+            // UpdatePluginMode(); // 严格模式已暂时注释停用
             return;
         }
         Refresh();
@@ -226,7 +228,7 @@ public sealed partial class PluginsPane : UserControl
     {
         if (PluginList is null)
             return;
-        UpdatePluginMode();
+        // UpdatePluginMode(); // 严格模式已暂时注释停用
         _lastRenderedSignature = ComputeRenderSignature();
 
         string? restore = XamlRoot is { } root && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is Control focused &&

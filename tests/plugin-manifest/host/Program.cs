@@ -80,6 +80,36 @@ Install(Disabled, true);
 Install(Swap, false);
 Install(Widget, false);
 
+var host = Start();
+Check(!Flag(host, "StrictMode") && !PluginFlag(host, Main, "EntryBlocked") &&
+    PluginFlag(host, Main, "Enabled") && PluginFixture.Starts == 1,
+    "DLL plugin starts directly when strict mode is disabled");
+Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
+Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
+Check((bool)Call(host, "Reload", Main) && PluginFixture.Starts == 2, "DLL plugin reload");
+Install("probe.new", true);
+Call(host, "ScanForNew", false);
+Check(PluginFlag(host, "probe.new", "Enabled") && PluginFixture.Starts == 3, "rescan loads new DLLs");
+Check((bool)Call(host, "PreparePluginReplace", Swap), "prepare replacement of a declarative plugin");
+Install(Swap, true);
+Call(host, "CompletePluginReplace", Swap, true);
+Check(PluginFlag(host, Swap, "Enabled") && PluginFixture.Starts == 4, "hot replacement can load updated code");
+Check((bool)Call(host, "Reload", Widget), "declarative plugins can still reload");
+Check(SetMode(host, false) && !Flag(host, "DllEntryBlocked") && !Flag(host, "StrictMode"),
+    "strict mode toggle is disabled");
+Call(host, "Shutdown");
+
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", "1");
+var forced = Start();
+Check(!Flag(forced, "StrictForced") && !Flag(forced, "StrictMode"), "strict env flag is ignored while disabled");
+Call(forced, "Shutdown");
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
+File.WriteAllText(list, "null");
+var badList = Start();
+Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
+Call(badList, "Shutdown");
+
+/* 严格模式宿主检查已暂时注释停用
 var strict = Start();
 Check(Flag(strict, "StrictMode") && PluginFlag(strict, Main, "EntryBlocked") && PluginFixture.Starts == 0, "strict startup");
 Check(PluginFlag(strict, Widget, "Enabled"), "declarative widget starts in strict mode");
@@ -124,6 +154,7 @@ var badGrant = Start();
 Check(Flag(badGrant, "StrictMode") && PluginFixture.Starts == 2 && PluginFlag(badGrant, Widget, "Enabled"),
     "damaged grant blocks code and preserves data widgets");
 Call(badGrant, "Shutdown");
+*/
 Console.WriteLine($"{count} plugin host checks passed");
 
 public sealed class PluginFixture : ILauncherPlugin
