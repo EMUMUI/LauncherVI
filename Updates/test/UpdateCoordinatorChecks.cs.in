@@ -34,14 +34,7 @@ namespace LauncherVI
             _closed = _exitRequested = _updateHandoffInProgress = false;
         }
 
-        private sealed class OnlineOperation : IDisposable
-        {
-            public OnlineOperation(string feature, CancellationToken token) { }
-            public void Complete(bool ok) { }
-            public void Dispose() { }
-        }
-        private static class OnlineFeature { public const string Updates = "updates"; }
-        private static class LauncherOnlineStatus
+        internal static class LauncherOnlineStatus
         {
             private static CancellationTokenSource? _network = new();
             public static CancellationToken NetworkToken => _network?.Token ?? new CancellationToken(true);

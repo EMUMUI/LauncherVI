@@ -284,30 +284,25 @@ public sealed partial class MainWindow
             EnsureUpdateRuntimeMatches(release);
             using var feed = CreateUpdateOperationClient();
             string staging = _staging.UpdateStagingDirectory();
-            string package;
             int lastWhole = -1;
             var dispatcher = DispatcherQueue;
-            using (var online = new OnlineOperation(OnlineFeature.Updates, cts.Token))
+            string package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, (received, total) =>
             {
-                package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, (received, total) =>
+                if (_closed || cts.IsCancellationRequested || total <= 0)
+                    return;
+                int whole = (int)Math.Clamp(received * 100d / total, 0, 100);
+                if (whole == lastWhole)
+                    return;
+                lastWhole = whole;
+                dispatcher.TryEnqueue(() =>
                 {
-                    if (_closed || cts.IsCancellationRequested || total <= 0)
-                        return;
-                    int whole = (int)Math.Clamp(received * 100d / total, 0, 100);
-                    if (whole == lastWhole)
-                        return;
-                    lastWhole = whole;
-                    dispatcher.TryEnqueue(() =>
+                    if (!_closed && !_exitRequested && !cts.IsCancellationRequested && _backgroundDownload.Owns(cts))
                     {
-                        if (!_closed && !_exitRequested && !cts.IsCancellationRequested && _backgroundDownload.Owns(cts))
-                        {
-                            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
-                                IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
-                        }
-                    });
-                }, background: true);
-                online.Complete(true);
-            }
+                        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
+                            IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
+                    }
+                });
+            }, background: true);
 
             if (_closed || _exitRequested || cts.IsCancellationRequested || !_backgroundDownload.Owns(cts)
                 || !ReferenceEquals(_availableUpdate, release) || !EligibleForSilentUpdate(release))
@@ -760,12 +755,18 @@ public sealed partial class MainWindow
         }
         else
         {
+            var network = LauncherOnlineStatus.NetworkToken;
+            if (network.IsCancellationRequested)
+            {
+                ShowLauncherNotice("launcher.offline", _text.Get("updates"), _text.Get("contentCheckOffline"));
+                return false;
+            }
             using var feed = CreateUpdateOperationClient();
-            using (var online = new OnlineOperation(OnlineFeature.Updates, token))
+            try
             {
                 package = await TrackPackageDownloadAsync(feed, release, staging, token, progress, background: false);
-                online.Complete(true);
             }
+            catch (OperationCanceledException) when (network.IsCancellationRequested) { return false; }
             if (feed.LastDownloadFeedUri is { } dlFeed)
                 LauncherLog.Write("update", $"更新包下载并验签通过：来源 {UpdateFeedClient.FormatSourceLabel(dlFeed)} ({dlFeed.Host})");
         }
