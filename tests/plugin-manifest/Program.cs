@@ -101,6 +101,16 @@ internal static class Program
             var strict = Start();
             Check("初始未授权", !PluginStartupPolicy.HasConsent(dir) && strict.StrictMode && !strict.AllowsEntry(code));
             Check("纯声明模式保留无代码组件", widget.IsLoadable(out _) && strict.AllowsEntry(widget));
+            var danmaku = new PluginManifest
+            {
+                Id = PluginStartupPolicy.DanmakuId, Name = "原生弹幕", Version = "1.2.0",
+                EntryAssembly = "LauncherV.Danmaku.dll", EntryType = "LauncherV.Danmaku.DanmakuPlugin",
+                Overlay = true, DefaultEnabled = true
+            };
+            Check("严格模式允许已核验内置弹幕小组件但仍拦截非内置副本",
+                strict.AllowsEntry(danmaku, isBundledDanmakuWidget: true) &&
+                Start(forced: true).AllowsEntry(danmaku, isBundledDanmakuWidget: true) &&
+                !strict.AllowsEntry(danmaku, isBundledDanmakuWidget: false));
             Check("首次确认不立即加载 DLL", strict.TrySetCompatibility(true) && strict.CompatibilityRequested &&
                 strict.DllEntryBlocked && !strict.AllowsEntry(code));
             var session = Start();

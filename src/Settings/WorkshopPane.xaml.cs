@@ -55,6 +55,8 @@ public sealed partial class WorkshopPane : UserControl
     private string? _activeThemeId;
 
     private string _kindFilter = "all";
+    private WorkshopSortMode _sortMode = WorkshopSortMode.Newest;
+    private bool _sortSyncing;
     private DispatcherQueueTimer? _searchDelay;
     internal Button ClearFilterControl => ClearFiltersButton;
     internal void StopSearchDelay() => _searchDelay?.Stop();
@@ -110,6 +112,7 @@ public sealed partial class WorkshopPane : UserControl
             LauncherButtonMotion.AttachFade(InstalledOnlyCheckBox);
             LauncherButtonMotion.AttachFade(PacksOnlyCheckBox);
             LauncherButtonMotion.AttachFade(LibraryButton);
+            LauncherButtonMotion.AttachFade(SortComboBox);
             LauncherButtonMotion.AttachFade(ThemeManagementScroll);
             LauncherButtonMotion.AttachFade(ThemeManagementStatus);
             LauncherButtonMotion.AttachFade(ThemeAnimationCheckBox);
@@ -353,6 +356,7 @@ public sealed partial class WorkshopPane : UserControl
         AutomationProperties.SetName(FilterSaveButton, FilterSaveText.Text);
         UpdateSaveToolbar();
         AutomationProperties.SetName(RefreshButton, RefreshButtonText.Text);
+        UpdateSortComboBox();
         UpdateLibraryButton();
         ToolTipService.SetToolTip(RefreshButton, RefreshButtonText.Text);
         AutomationProperties.SetName(SubmitWebButton, SubmitWebButtonText.Text);
@@ -384,6 +388,7 @@ public sealed partial class WorkshopPane : UserControl
         var controlDesign = new CornerRadius(6);
 
         LauncherCornerStyle.Apply(HeaderCard, Border.CornerRadiusProperty, cardDesign, _rounded);
+        LauncherCornerStyle.Apply(SortComboBox, Control.CornerRadiusProperty, controlDesign, _rounded);
         foreach (var button in new[]
                  {
                      RefreshButton, LibraryButton, SubmitWebButton, StatusExpandButton,
@@ -426,7 +431,7 @@ public sealed partial class WorkshopPane : UserControl
         if (_themeManagement)
             return [BrowseThemesButton, ImportThemeButton, ThemeBatchButton, .. _picks.Where(p => p.IsLoaded),
                 .. _dynamicButtons.Where(button => button.IsEnabled && button.IsLoaded)];
-        var stops = new List<Control> { StatusExpandButton, SearchBox, RefreshButton, LibraryButton, PublishAction };
+        var stops = new List<Control> { StatusExpandButton, SearchBox, SortComboBox, RefreshButton, LibraryButton, PublishAction };
         if (NoMatches.Visibility == Visibility.Visible) stops.Add(ClearFiltersButton);
         stops.AddRange(CategoryButtons);
         stops.AddRange(SecondaryControls);
@@ -787,8 +792,8 @@ public sealed partial class WorkshopPane : UserControl
 
     private void ArrangeToolbar(double width)
     {
-        // Keep search and refresh together, reserving one consistent slot for publishing.
-        bool stacked = width < 380;
+        // Keep search, sort and refresh together, reserving one consistent slot for publishing.
+        bool stacked = width < (SortComboBox.Visibility == Visibility.Visible ? 520 : 380);
         Grid.SetColumnSpan(SearchTools, stacked ? 2 : 1);
         Grid.SetRow(HeaderActions, stacked ? 1 : 0);
         Grid.SetColumn(HeaderActions, stacked ? 0 : 1);
@@ -809,8 +814,8 @@ public sealed partial class WorkshopPane : UserControl
     {
         Control[] row = _themeManagement && current.Parent is LauncherRankBadgeWrapPanel actions
             ? actions.Children.OfType<Control>().ToArray() :
-            current == RefreshButton || current == LibraryButton || current == PublishAction
-            ? [RefreshButton, LibraryButton, PublishAction]
+            current == SortComboBox || current == RefreshButton || current == LibraryButton || current == PublishAction
+            ? [SortComboBox, RefreshButton, LibraryButton, PublishAction]
             : current is Button button && CategoryButtons.Contains(button) ? CategoryButtons : SecondaryControls;
         int index = Array.IndexOf(row, current);
         if (index < 0 || direction == 0) return null;
@@ -913,6 +918,73 @@ public sealed partial class WorkshopPane : UserControl
         AutomationProperties.SetName(SearchBox, SearchBox.PlaceholderText);
     }
 
+    private string SortModeLabel(WorkshopSortMode mode) => mode switch
+    {
+        WorkshopSortMode.Featured => T("workshopSortFeatured", "推荐优先"),
+        WorkshopSortMode.Downloads => T("workshopSortDownloads", "最多下载"),
+        WorkshopSortMode.Name => T("workshopSortName", "按名称"),
+        _ => T("workshopSortNewest", "最近更新"),
+    };
+
+    private void UpdateSortComboBox()
+    {
+        SortComboBox.Visibility = SubmitWebButton.Visibility;
+        string label = T("workshopSortLabel", "排序方式");
+        AutomationProperties.SetName(SortComboBox, label);
+        ToolTipService.SetToolTip(SortComboBox, label);
+
+        _sortSyncing = true;
+        try
+        {
+            var modes = new[]
+            {
+                WorkshopSortMode.Newest,
+                WorkshopSortMode.Featured,
+                WorkshopSortMode.Downloads,
+                WorkshopSortMode.Name,
+            };
+            if (SortComboBox.Items.Count != modes.Length)
+            {
+                SortComboBox.Items.Clear();
+                foreach (var mode in modes)
+                    SortComboBox.Items.Add(new ComboBoxItem { Content = SortModeLabel(mode), Tag = mode });
+            }
+            else
+            {
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    if (SortComboBox.Items[i] is ComboBoxItem item)
+                    {
+                        item.Content = SortModeLabel(modes[i]);
+                        item.Tag = modes[i];
+                    }
+                }
+            }
+            int selected = Array.IndexOf(modes, _sortMode);
+            SortComboBox.SelectedIndex = selected >= 0 ? selected : 0;
+        }
+        finally
+        {
+            _sortSyncing = false;
+        }
+    }
+
+    private void SortComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_sortSyncing || SortComboBox.SelectedItem is not ComboBoxItem { Tag: WorkshopSortMode mode })
+            return;
+        if (mode == _sortMode)
+            return;
+        _sortMode = mode;
+        _highlightedKey = null;
+        _scrollToHighlighted = false;
+        SoundRequested?.Invoke(this, "select");
+        if (!IsWorkshopPageActive || _kindFilter is "save" or "preset")
+            return;
+        WorkshopScrollViewer.ChangeView(null, 0, null, true);
+        RenderList();
+    }
+
     private void UpdateKindFilterVisuals()
     {
         var controlDesign = new CornerRadius(6);
@@ -925,6 +997,7 @@ public sealed partial class WorkshopPane : UserControl
         PacksOnlyCheckBox.Visibility = _kindFilter == "mod" ? Visibility.Visible : Visibility.Collapsed;
         ThemeAnimationCheckBox.Visibility = ThemeSoundCheckBox.Visibility = ThemeDualModeCheckBox.Visibility =
             _kindFilter == "theme" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSortComboBox();
         UpdateLibraryButton();
         UpdatePresetToolbar();
         UpdateSaveToolbar();
@@ -1160,7 +1233,7 @@ public sealed partial class WorkshopPane : UserControl
         var builtIns = BuiltInPluginIds();
         string q = _searchQuery.Trim();
         var states = new Dictionary<WorkshopItem, (WorkshopInstallState State, WorkshopModInstallSummary? Summary)>(ReferenceEqualityComparer.Instance);
-        var filtered = _items.Where(item =>
+        var matched = _items.Where(item =>
         {
             if (!InLibraryView(item)) return false;
             // Hide stale legacy listings if a newer schema with this ID is already installed.
@@ -1188,14 +1261,13 @@ public sealed partial class WorkshopPane : UserControl
                 return false;
             states[item] = (state, summary);
             return true;
-        })
-        .OrderBy(row => _libraryView == LibraryView.Recent ? _library.Recent.IndexOf(ItemKey(row.Kind, row.Id)) : 0)
-        .ThenByDescending(row => string.Equals(ItemKey(row.Kind, row.Id), _highlightedKey, StringComparison.OrdinalIgnoreCase))
-        .ThenBy(row => row.Kind switch { "mod" => 0, "theme" => 1, _ => 2 })
-        .ThenByDescending(row => row.Featured)
-        .ThenByDescending(row => row.Downloads)
-        .ThenBy(row => row.LocalizedTitle(_language), StringComparer.OrdinalIgnoreCase)
-        .ToList();
+        });
+        var filtered = WorkshopCatalogSort.Order(
+            matched,
+            _sortMode,
+            _language,
+            _highlightedKey,
+            _libraryView == LibraryView.Recent ? _library.Recent : null);
 
         string? notice = _catalogNotice;
         if (WorkshopOffline)

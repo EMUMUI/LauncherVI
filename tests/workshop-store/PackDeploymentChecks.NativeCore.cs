@@ -109,7 +109,7 @@ internal static partial class PackDeploymentChecks
             "Installing the active core collided with an unmanaged disabled DLL.");
         File.Delete(otherSlot);
         var installed = await Apply(v1, null, "addon");
-        Require(installed.Ok && File.ReadAllText(At(dll)) == "stub-1.0" &&
+        Require(installed.Ok && installed.DownloadedComponentCount == 2 && File.ReadAllText(At(dll)) == "stub-1.0" &&
             Current().FileHashes[dll] == Hash("stub-1.0"u8.ToArray()) && LauncherWorkshopStore.ValidPackInventory(Current()),
             "Verified native core was not registered: " + installed.Message);
 
@@ -211,7 +211,8 @@ internal static partial class PackDeploymentChecks
                 "Repair ignored a changed sibling: " + file);
             File.WriteAllBytes(At(file), original);
         }
-        Require((await Repair(v1)).Ok && File.ReadAllText(At(data)) == "1.0" && Preserved(initial),
+        var repaired = await Repair(v1);
+        Require(repaired.Ok && repaired.DownloadedComponentCount == 0 && File.ReadAllText(At(data)) == "1.0" && Preserved(initial),
             "Repair blocked a bound configuration or adopted the player's hash.");
         var v2 = Release("2.0", updated);
         foreach (string file in new[] { dll, unbound, data, menu })
@@ -231,15 +232,17 @@ internal static partial class PackDeploymentChecks
         using (File.Open(At(config), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             var upgrade = await Apply(v2, Current(), "addon");
-            Require(upgrade.Ok && Preserved(updated) && Current().PlayerConfigs is [config] &&
+            Require(upgrade.Ok && upgrade.DownloadedComponentCount == 1 && Preserved(updated) && Current().PlayerConfigs is [config] &&
                 File.ReadAllText(At(dll)) == "stub-2.0" && File.ReadAllText(At(unbound)) == "other=2.0" &&
                 LauncherWorkshopStore.GetModHealth(Current(), true) == ModHealth.Ready,
                 "Upgrade did not preserve the INI with the new default digest: " + upgrade.Message);
         }
-        Require(LauncherWorkshopStore.ConfigureInstalledPack(Current(), target, ["core"], [], "en", default,
-                registry, _ => null).Ok && !File.Exists(At(music)) && Preserved(updated) &&
+        var configured = LauncherWorkshopStore.ConfigureInstalledPack(Current(), target, ["core"], [], "en", default,
+            registry, _ => null);
+        Require(configured.Ok && configured.DownloadedComponentCount == 0 && !File.Exists(At(music)) && Preserved(updated) &&
             Current().PlayerConfigs is [config], "Removing an optional component changed the configuration.");
-        Require((await Apply(v2, Current(), "addon")).Ok && File.Exists(At(music)) && Preserved(updated) &&
+        var addedAddon = await Apply(v2, Current(), "addon");
+        Require(addedAddon.Ok && addedAddon.DownloadedComponentCount == 1 && File.Exists(At(music)) && Preserved(updated) &&
             Current().PlayerConfigs is [config], "Adding an optional component lost the configuration.");
         File.Delete(At(data));
         Require((await Repair(v2)).Ok && File.ReadAllText(At(data)) == "2.0" && Preserved(updated),

@@ -349,7 +349,7 @@ internal sealed class LauncherPluginHost
 
         if (enabled)
         {
-            if (!_entryPolicy.AllowsEntry(plugin.Manifest)) return false;
+            if (!AllowsPluginEntry(plugin.Manifest, plugin.Folder, plugin.IsBuiltIn)) return false;
             SetPreference(EnabledPreferenceKey(pluginId), true);
             if (_disabled.Remove(pluginId))
                 SaveDisabledList();
@@ -830,7 +830,7 @@ internal sealed class LauncherPluginHost
         // Apply the same policy on first scan, rescan and hot replacement, before loading any DLL.
         bool EntryBlocked()
         {
-            if (_entryPolicy.AllowsEntry(manifest)) return false;
+            if (AllowsPluginEntry(manifest, folder, isBuiltIn)) return false;
             loaded.EntryBlocked = true;
             loaded.Enabled = false;
             _plugins.Add(loaded);
@@ -1053,10 +1053,14 @@ internal sealed class LauncherPluginHost
     /// does not observe settings changes (and for a manifest edited by hand on disk): the
     /// player gets the new behaviour without restarting the launcher.
     /// </summary>
+    private bool AllowsPluginEntry(PluginManifest manifest, string folder, bool isBuiltIn) =>
+        _entryPolicy.AllowsEntry(manifest,
+            isBundledDanmakuWidget: DanmakuWidgetPackage.IsBundledWidget(manifest, folder, AppContext.BaseDirectory, isBuiltIn));
+
     internal bool Reload(string pluginId)
     {
         var plugin = FindPlugin(pluginId);
-        if (plugin is null || !plugin.Enabled || !_entryPolicy.AllowsEntry(plugin.Manifest))
+        if (plugin is null || !plugin.Enabled || !AllowsPluginEntry(plugin.Manifest, plugin.Folder, plugin.IsBuiltIn))
             return false;
 
         string folder = plugin.Folder;

@@ -26,6 +26,12 @@
         <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="WorkshopBorderHoverBrush" />
         <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="WorkshopControlHoverForegroundBrush" />
         <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="WorkshopControlHoverForegroundBrush" />
+        <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="WorkshopControlHoverBrush" />
+        <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="WorkshopControlPressedBrush" />
+        <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="WorkshopBorderHoverBrush" />
+        <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="WorkshopBorderHoverBrush" />
+        <StaticResource x:Key="ComboBoxForegroundPointerOver" ResourceKey="WorkshopControlHoverForegroundBrush" />
+        <StaticResource x:Key="ComboBoxForegroundPressed" ResourceKey="WorkshopControlHoverForegroundBrush" />
 
         <Style x:Key="WorkshopSecondaryButtonStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="34" />
@@ -213,13 +219,20 @@
                 <StackPanel Spacing="8">
                     <Grid x:Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
                           ColumnSpacing="8" SizeChanged="HeaderGrid_SizeChanged">
-                        <Grid x:Name="SearchTools" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <Grid x:Name="SearchTools" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                             <TextBox x:Name="SearchBox" MinWidth="0" MinHeight="34" Padding="10,5" FontSize="14"
                                      TextChanged="SearchBox_TextChanged"
                                      Background="{StaticResource WorkshopCommandBrush}" BorderBrush="{StaticResource WorkshopCommandStrokeBrush}"
                                      PlaceholderText="搜索插件、Mod、主题、作者或仓库…"
                                      AutomationProperties.AutomationId="WorkshopSearchBox" />
-                            <Button x:Name="RefreshButton" Grid.Column="1" Width="34" Padding="0"
+                            <local:LauncherComboBox x:Name="SortComboBox" Grid.Column="1" MinWidth="126" MinHeight="34"
+                                                    VerticalAlignment="Center" FontSize="13"
+                                                    Background="{StaticResource WorkshopCommandBrush}"
+                                                    BorderBrush="{StaticResource WorkshopCommandStrokeBrush}"
+                                                    Foreground="{StaticResource WorkshopTextBrush}"
+                                                    SelectionChanged="SortComboBox_SelectionChanged"
+                                                    AutomationProperties.AutomationId="WorkshopSortComboBox" />
+                            <Button x:Name="RefreshButton" Grid.Column="2" Width="34" Padding="0"
                                     Style="{StaticResource WorkshopIconButtonStyle}"
                                     Click="RefreshButton_Click"
                                     AutomationProperties.AutomationId="WorkshopRefreshButton">
@@ -228,7 +241,7 @@
                                     <TextBlock x:Name="RefreshButtonText" Visibility="Collapsed" Text="刷新" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="LibraryButton" Grid.Column="2" Width="34" MinHeight="34" Padding="0"
+                            <Button x:Name="LibraryButton" Grid.Column="3" Width="34" MinHeight="34" Padding="0"
                                     Style="{StaticResource WorkshopIconButtonStyle}" Click="LibraryButton_Click"
                                     AutomationProperties.AutomationId="WorkshopLibrary">
                                 <FontIcon x:Name="LibraryIcon" Glyph="&#xE734;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />

@@ -38,12 +38,17 @@ internal static class DanmakuWidgetPackage
     internal static string Folder(string install) => Path.Combine(install, "widgets", Id);
     internal static bool ReservedId(string? id) => string.Equals(id?.Trim(), Id, StringComparison.OrdinalIgnoreCase);
 
+    internal static bool IsBundledWidget(PluginManifest manifest, string folder, string install, bool isBuiltIn) =>
+        isBuiltIn &&
+        string.Equals(Path.GetFullPath(folder), Path.GetFullPath(Folder(install)), StringComparison.OrdinalIgnoreCase) &&
+        manifest.Id == Id && manifest.EntryAssembly == AssemblyFile &&
+        manifest.EntryType == EntryType && manifest.Overlay && HasWidgetFiles(folder);
+
     internal static bool MayLoad(PluginManifest manifest, string folder, string install, bool isBuiltIn)
     {
         if (!string.Equals(Path.GetFullPath(folder), Path.GetFullPath(Folder(install)), StringComparison.OrdinalIgnoreCase))
             return !ReservedId(manifest.Id);
-        return isBuiltIn && manifest.Id == Id && manifest.EntryAssembly == AssemblyFile &&
-            manifest.EntryType == EntryType && manifest.Overlay && HasWidgetFiles(folder);
+        return IsBundledWidget(manifest, folder, install, isBuiltIn);
     }
 
     private static bool FileError(Exception ex) =>

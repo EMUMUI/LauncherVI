@@ -145,6 +145,7 @@ internal sealed record WorkshopOperationResult(
     bool PendingRestart = false)
 {
     internal ModDeploymentResult? Deployment { get; init; }
+    internal int DownloadedComponentCount { get; init; }
 }
 
 internal sealed record ModRepoOperationDetail(

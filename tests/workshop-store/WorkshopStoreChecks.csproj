@@ -62,6 +62,7 @@
     <Compile Include="..\..\src\Theme\LauncherThemePackStore.cs" Link="LauncherThemePackStore.cs" />
     <Compile Include="../../src/Theme/LauncherSkin.cs;../../src/Theme/LauncherSkinValidation.cs;../../src/Theme/SkinLayoutXml.cs" />
     <Compile Include="..\..\src\Workshop\LauncherWorkshopCatalog.cs" Link="LauncherWorkshopCatalog.cs" />
+    <Compile Include="..\..\src\Workshop\WorkshopCatalogSort.cs" Link="WorkshopCatalogSort.cs" />
     <Compile Include="..\..\src\Workshop\LauncherWorkshopStore.cs" Link="LauncherWorkshopStore.cs" />
     <Compile Include="..\..\src\Workshop\LauncherWorkshopStore.Plugins.cs" Link="LauncherWorkshopStore.Plugins.cs" />
     <Compile Include="..\..\src\Workshop\LauncherWorkshopStore.PluginRollback.cs" Link="LauncherWorkshopStore.PluginRollback.cs" />

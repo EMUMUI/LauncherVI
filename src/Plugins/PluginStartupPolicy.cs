@@ -114,9 +114,9 @@ internal static class PluginStartupPolicy
             return true;
         }
 
-        internal bool AllowsEntry(PluginManifest manifest)
+        internal bool AllowsEntry(PluginManifest manifest, bool isBundledDanmakuWidget = false)
         {
-            if (IsDeclarative(manifest)) return true;
+            if (IsDeclarative(manifest) || isBundledDanmakuWidget) return true;
             if (DllEntryBlocked) return false;
             var current = ReadConsent(_directory());
             if (current.HasValue && current == _startup) return true;
