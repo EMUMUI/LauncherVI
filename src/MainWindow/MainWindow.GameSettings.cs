@@ -120,9 +120,10 @@ public sealed partial class MainWindow
 
     // If a launch is cancelled or fails after Process.Start, the usual watcher below the
     // splash may never be installed. Keep the same owner until the process really exits.
-    private void EnsureStartupWatcher(LaunchSessions.Attempt? attempt)
+    private void EnsureStartupWatcher(LaunchSessions.Attempt? attempt, GameRunSampling? sampling = null)
     {
         if (attempt is null) return;
+        if (sampling is not null) _ = sampling.ObserveExitAsync(preparationCompleted: false);
         attempt.AbortPreparation();
         if (!attempt.Watching && attempt.Process is not null)
             _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, null, attempt.Settings.Repo));

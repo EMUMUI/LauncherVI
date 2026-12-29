@@ -3,17 +3,17 @@ using LauncherVI.Engine;
 namespace LauncherVI;
 
 internal readonly record struct GameExitResult(GameExitObservation Evidence, bool Forced, bool StartupFailure,
-    bool Retried, bool CloseRequested = false)
+    bool Retried, bool CloseRequested = false, bool PreparationCompleted = true)
 {
     internal bool Crashed => !Forced && Evidence.Code != 0;
-    internal bool CanRetry => Crashed && StartupFailure && !Retried && !CloseRequested;
+    internal bool CanRetry => Crashed && StartupFailure && PreparationCompleted && !Retried && !CloseRequested;
 }
 
 // An exit belongs to one attempt. The window can stop accepting UI work at any await,
 // but releasing the process and settling its sampler are unconditional.
 internal sealed class GameExitFlow(LaunchSessions.Attempt attempt, ModuleLifetime lifetime,
     GameSettingsSession.DeferredExit deferredExit, Func<bool> windowAvailable,
-    Action<int?, bool, string?>? publishSample, bool retried = false) : IDisposable
+    Action<int?, bool, string?>? publishSample, bool retried = false, bool preparationCompleted = true) : IDisposable
 {
     private GameExitResult? _result;
     private Task _report = Task.CompletedTask;
@@ -41,7 +41,8 @@ internal sealed class GameExitFlow(LaunchSessions.Attempt attempt, ModuleLifetim
                 LaunchExitPolicy.IsStartupFailure(evidence.Code, evidence.Seconds, beforeWindow, attempt.Forced, inWorld);
             // Finish clears the process's close request. Keep the user's intent for retry
             // policy without treating a normal close as a kill or changing the exit code.
-            var result = new GameExitResult(evidence, attempt.Forced, startup, retried, attempt.CloseRequested);
+            var result = new GameExitResult(evidence, attempt.Forced, startup, retried, attempt.CloseRequested,
+                preparationCompleted);
             _result = result;
 
             // During deferred quit the metrics write itself may be waiting for this outcome.

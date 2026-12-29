@@ -564,15 +564,14 @@ public sealed partial class MainWindow
             _text.Get("recoverySelectionChanged"));
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
         var destination = LaunchStep.Ready;
-        TaskCompletionSource<GameRunExitOutcome>? benchmarkExitTcs = null;
+        GameRunSampling? sampling = null;
         LaunchSessions.Attempt? attempt = null;
         try
         {
             var interrupted = await flow.RunAsync(LaunchAsync,
                 failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
-                () => EnsureStartupWatcher(attempt));
+                () => EnsureStartupWatcher(attempt, sampling));
             if (interrupted is not { } stop) return;
-            benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(null, stop.Cancelled || _forceStoppedByUser, string.Empty));
             if (_closed || _exitRequested) return;
             if (stop.Error is { } error)
                 await FailAsync(_text.Get("launchFailedTitle"), error.Message);
@@ -817,7 +816,16 @@ public sealed partial class MainWindow
             // stdout may arrive synchronously before TrackGameRunAsync installs the real gate.
             benchmarkFpsObserver.AttachActivityGate(static () => false);
             string runVersion = installed.Version;
-            benchmarkExitTcs = new TaskCompletionSource<GameRunExitOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            string runPortDir = installed.PortDir;
+            var reportAttempt = attempt;
+            var windowObservation = StartupWindowObservation.Unknown;
+            var run = new GameRunSampling(reportAttempt, _modules.GameLaunch, owner =>
+                WatchGameExitAsync(reportAttempt, plan, repo, larpOutput, larpGpu, sampling: owner,
+                    benchmarkFpsObserver: benchmarkFpsObserver,
+                    exitedBeforeWindow: windowObservation == StartupWindowObservation.ExitedBeforeWindow,
+                    runVersion: runVersion, runContract: contractVersion, runPortDir: runPortDir,
+                    recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null));
+            sampling = run;
             int gameGeneration = _stageGeneration;
             var settingsRun = attempt.Settings;
             Process StartProcess() => LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
@@ -835,7 +843,7 @@ public sealed partial class MainWindow
             Task<Process?> ObserveChildAsync(Process wrapper, CancellationToken cancellation)
             {
                 UpdateForceStopButton();
-                return GameWindowObserver.ObserveNerrGameAsync(wrapper, installed.PortDir, cancellation);
+                return GameWindowObserver.ObserveNerrGameAsync(wrapper, runPortDir, cancellation);
             }
             var started = await GameProcessHandoff.StartAsync(attempt, StartProcess,
                 nerrNative ? ObserveChildAsync : null,
@@ -850,14 +858,12 @@ public sealed partial class MainWindow
                     _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
                 });
             var (startedProcess, runStartedAt) = game;
-            var reportAttempt = attempt;
             if (nerrNative) job.Log("已识别 Nerr Native 游戏窗口。");
-            // 进程一拉起即挂载遥测采集，避免启动期崩溃被记录成 0 秒，同时通过 benchmarkExitTcs 接收真实退出码与脱敏崩溃原因。
-            var metricsWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // 采样与退出观察共用同一次启动的版本和结局，准备任务取消不代表游戏已退出。
             var sampler = LauncherBenchmarkCollector.TrackGameRunAsync(
                 startedProcess,
                 repo,
-                installed.Version,
+                runVersion,
                 LauncherLaunch.DescribeArgv(plan.Args),
                 CanSampleRun,
                 _modules.Token,
@@ -865,23 +871,12 @@ public sealed partial class MainWindow
                 plan.Env,
                 activeParams,
                 runStartedAt,
-                benchmarkExitTcs.Task,
+                run.Outcome,
                 feedback => scoutDispatcher.TryEnqueue(() =>
                     ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
-                payload =>
-                {
-                    if (!scoutDispatcher.TryEnqueue(async () =>
-                    {
-                        try { await RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun); }
-                        catch (Exception error) { LauncherLog.Write("reports", error.GetType().Name); }
-                        finally { metricsWritten.TrySetResult(); }
-                    })) metricsWritten.TrySetResult();
-                    return metricsWritten.Task;
-                });
-            // The sampler can return without a sample, or post a sample then upload it.
-            // Never let an upload own the deadline for the local write.
-            reportAttempt.LocalMetrics = Task.WhenAny(metricsWritten.Task, sampler);
-            _ = _modules.GameLaunch.ObserveAsync("launch.sampler", sampler);
+                payload => run.QueueMetricsAsync(action => scoutDispatcher.TryEnqueue(action.Invoke),
+                    () => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun)));
+            _ = run.ObserveSamplerAsync(sampler);
             UpdateForceStopButton();
             if (!_launchWrites.TryRecordLaunch())
                 LauncherLog.Write("launch", "游戏已启动，本次启动统计未保存。");
@@ -891,17 +886,13 @@ public sealed partial class MainWindow
             job.Finish();
 
             // 等游戏自己的窗口出来再收起动画；进程提前退出或超时就照常收尾。
-            var windowObservation = await GameWindowObserver.ObserveStartupWindowAsync(startedProcess, token).ConfigureAwait(true);
+            windowObservation = await GameWindowObserver.ObserveStartupWindowAsync(startedProcess, token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             bool exitedBeforeWindow = windowObservation == StartupWindowObservation.ExitedBeforeWindow;
             if (CanSampleRun()) benchmarkFpsObserver.StartupWindow = windowObservation;
-            if (!ReferenceEquals(_gameProcess, startedProcess))
-            {
-                benchmarkExitTcs?.TrySetResult(new GameRunExitOutcome(null, _forceStoppedByUser, string.Empty));
-                return;
-            }
+            if (!ReferenceEquals(_gameProcess, startedProcess)) return;
             if (!exitedBeforeWindow && !_forceStoppedByUser)
-                _launchWrites.RecordLaunchedDirectory(repo, installed.PortDir);
+                _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
             await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             if (!_closeRequests.Requested(startedProcess))
@@ -909,11 +900,7 @@ public sealed partial class MainWindow
                 SetLaunchHint(_text.Get("launchRunning"));
                 MinimizeToTaskbarForGame();
             }
-            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, plan, repo, larpOutput, larpGpu,
-                benchmarkExitTcs: benchmarkExitTcs,
-                benchmarkFpsObserver: benchmarkFpsObserver, exitedBeforeWindow: exitedBeforeWindow, runVersion: runVersion,
-                runContract: contractVersion, runPortDir: installed.PortDir,
-                recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null));
+            _ = run.ObserveExitAsync(preparationCompleted: true);
         }
     }
 
@@ -1837,7 +1824,7 @@ public sealed partial class MainWindow
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private async Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,
         LauncherLarpLaunch.Output? larpOutput = null, GpuAdapter? larpGpu = null, bool retried = false,
-        TaskCompletionSource<GameRunExitOutcome>? benchmarkExitTcs = null,
+        GameRunSampling? sampling = null,
         FallbackFpsCollector? benchmarkFpsObserver = null, bool exitedBeforeWindow = false, string? runVersion = null,
         RepositoryVersion? runContract = null, string? runPortDir = null,
         Task<KnownGoodRun?>? recoveryCapture = null)
@@ -1846,17 +1833,17 @@ public sealed partial class MainWindow
         int generation = _launchFlowGeneration;
         void PublishSample(int? exitCode, bool forced, string? summary)
         {
-            if (benchmarkExitTcs is null) return;
+            if (sampling is null) return;
             if (summary is null && exitCode is int failure && failure != 0 && !forced)
                 lifetime.TryRun("game.sample-summary", () => summary = LaunchCrashDiagnostics.BuildTelemetryCrashSummary(
                     failure, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, larpOutput?.LastPipelineHash,
                     null, null, null, benchmarkFpsObserver?.DetectedErrorSummary));
-            benchmarkExitTcs.TrySetResult(new GameRunExitOutcome(exitCode, forced, summary ?? string.Empty));
+            sampling.Publish(exitCode, forced, summary);
         }
 
         bool custom = repo == CustomRepositoryId;
         using var flow = new GameExitFlow(attempt, lifetime, _deferredExit,
-            () => CanContinueGameExit(generation), PublishSample, retried);
+            () => CanContinueGameExit(generation), PublishSample, retried, sampling?.PreparationCompleted ?? true);
         var observed = await flow.ObserveAsync(plan?.Exe, custom, exitedBeforeWindow, () => benchmarkFpsObserver?.EnteredWorld,
             run =>
             {
@@ -1872,7 +1859,7 @@ public sealed partial class MainWindow
         int code = outcome.Code;
 
         // Recovery launches skip the normal window wait. Keep the original build even on deferred quit.
-        if (!result.Forced && code == 0 && runPortDir != null && !exitedBeforeWindow)
+        if (result.PreparationCompleted && !result.Forced && code == 0 && runPortDir != null && !exitedBeforeWindow)
             _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
 
         if (!flow.CanPresent) return;

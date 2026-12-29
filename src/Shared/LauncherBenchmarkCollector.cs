@@ -8,16 +8,6 @@ using Microsoft.Win32;
 namespace LauncherVI;
 
 /// <summary>
-/// Authoritative exit outcome captured by the process owner (<c>WatchGameExitAsync</c>) before
-/// disposing the <see cref="Process"/> handle, preventing mid-game crash exit codes from being lost
-/// when the PID handle is closed between polling ticks.
-/// </summary>
-internal readonly record struct GameRunExitOutcome(
-    int? ExitCode,
-    bool ForceStopped,
-    string ErrorSummary);
-
-/// <summary>
 /// Low-overhead hardware spec and gameplay telemetry collector.
 /// Zero DLL injection, zero network/disk I/O while the game is running.
 /// All telemetry is packaged and uploaded asynchronously only after the game exits.

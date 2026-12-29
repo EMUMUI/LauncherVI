@@ -195,6 +195,12 @@ Assert(Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Close:\s*Reques
 string trayCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.Tray.cs"));
 string windowCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.xaml.cs"));
 string sessionCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.GameSettings.cs"));
+Assert(!launchCs.Contains("TaskCompletionSource<GameRunExitOutcome>") &&
+    launchCs.Contains("EnsureStartupWatcher(attempt, sampling)") &&
+    MethodBody(sessionCs, "void EnsureStartupWatcher(").Contains("sampling.ObserveExitAsync(") &&
+    launchCs.Contains("run.ObserveExitAsync(preparationCompleted: true)") &&
+    launchCs.Contains("run.Outcome,") && launchCs.Contains("run.QueueMetricsAsync("),
+    "normal and interrupted launches must share the exit observer and cancellable metrics delivery");
 Assert(Regex.IsMatch(trayCs, @"void ExitFromTray\(\)\s*=>\s*RequestExit\(warnedAboutTasks:\s*false\);"),
     "tray Exit must enter the shared exit path without skipping the active-task prompt");
 string trayExit = MethodBody(trayCs, "void RequestExit(");

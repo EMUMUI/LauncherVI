@@ -1,0 +1,78 @@
+namespace LauncherVI;
+
+// The process owner records the exit code before releasing the handle. Cancelling
+// launch preparation alone says nothing about whether the game was force-stopped.
+internal readonly record struct GameRunExitOutcome(int? ExitCode, bool ForceStopped, string ErrorSummary);
+
+internal sealed class GameRunSampling(LaunchSessions.Attempt attempt, ModuleLifetime lifetime,
+    Func<GameRunSampling, Task> watch)
+{
+    private readonly TaskCompletionSource<GameRunExitOutcome> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _metrics = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Func<GameRunSampling, Task>? _watch = watch;
+    private int _metricsQueued;
+
+    internal Task<GameRunExitOutcome> Outcome => _exit.Task;
+    internal bool PreparationCompleted { get; private set; }
+
+    // Both the normal path and the preparation finally block run on the owner thread.
+    // Claim the same observer once, keeping its version, plan and original sampler.
+    internal async Task ObserveExitAsync(bool preparationCompleted)
+    {
+        if (_watch is not { } observe) return;
+        _watch = null;
+        PreparationCompleted = preparationCompleted;
+        try
+        {
+            if (attempt.HasStartedGame)
+                await lifetime.CompleteAsync("game.exit", () => observe(this));
+        }
+        finally
+        {
+            // No game, a cancelled wait, or a failed observer has no authoritative code.
+            Publish(null, attempt.HasStartedGame && attempt.Forced, null);
+        }
+    }
+
+    internal void Publish(int? code, bool forced, string? summary) =>
+        _exit.TrySetResult(new GameRunExitOutcome(code, forced, summary ?? string.Empty));
+
+    // The local write may finish before the sampler uploads, or no sample may be produced.
+    internal async Task ObserveSamplerAsync(Task sampler)
+    {
+        attempt.LocalMetrics = _metrics.Task;
+        try { await lifetime.ObserveAsync("launch.sampler", sampler).ConfigureAwait(false); }
+        finally { FinishMetrics(); }
+    }
+
+    internal async Task QueueMetricsAsync(Func<Action, bool> enqueue, Func<Task> write)
+    {
+        if (Interlocked.Exchange(ref _metricsQueued, 1) != 0)
+        {
+            await _metrics.Task.ConfigureAwait(false);
+            return;
+        }
+
+        // An accepted dispatcher item can disappear during shutdown. The sampler
+        // must then release its process handle without waiting for a UI callback.
+        using var stop = lifetime.Token.Register(FinishMetrics);
+        try
+        {
+            if (!_metrics.Task.IsCompleted && enqueue(() => _ = WriteAsync()))
+                await _metrics.Task.ConfigureAwait(false);
+        }
+        finally { FinishMetrics(); }
+
+        async Task WriteAsync()
+        {
+            try
+            {
+                if (!_metrics.Task.IsCompleted)
+                    await lifetime.RunAsync("game.personal-metrics", write);
+            }
+            finally { FinishMetrics(); }
+        }
+    }
+
+    private void FinishMetrics() => _metrics.TrySetResult();
+}

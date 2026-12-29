@@ -314,6 +314,7 @@ using (var run = new Replay(1))
 }
 
 await GameStartChecks.RunAsync(Check);
+await GameRunSamplingChecks.RunAsync(Check);
 Check(!GameSettingsSession.IsRunning, "all settings sessions released");
 Console.WriteLine($"Game exit checks passed: {checks}");
 

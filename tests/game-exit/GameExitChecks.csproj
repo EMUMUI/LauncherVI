@@ -13,6 +13,7 @@
     <Compile Include="../../src/Engine/LaunchExitPolicy.cs" />
     <Compile Include="../../src/Launch/GameExitFlow.cs" />
     <Compile Include="../../src/Launch/GameProcessHandoff.cs" />
+    <Compile Include="../../src/Launch/GameRunSampling.cs" />
     <Compile Include="../../src/Launch/GameExitObservation.cs" />
     <Compile Include="../../src/Launch/GameExitRetry.cs" />
     <Compile Include="../../src/Launch/GameExitTasks.cs" />
