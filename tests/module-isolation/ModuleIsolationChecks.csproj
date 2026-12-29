@@ -16,6 +16,7 @@
     <Compile Include="../../src/Ai/LauncherAiSettings.cs" />
     <Compile Include="../../src/Engine/LauncherJob.cs" />
     <Compile Include="../../src/Engine/LauncherDownloadGate.cs" />
+    <Compile Include="../../src/Account/PreferenceRequests.cs" />
     <Compile Include="../../src/Account/SignInAttempt.cs" />
     <Compile Include="../../src/Launch/GameExitTasks.cs" />
     <Compile Include="../../src/Launch/LaunchStages.cs" />

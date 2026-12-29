@@ -132,6 +132,14 @@ Check(await ReplayStages(trial: true) == LaunchStep.Ready, "trial uses installed
 try { await ReplayStages(trial: true, repair: true); throw new Exception("trial repair allowed"); }
 catch (InvalidOperationException error) when (error.Message == "no trial deployment") { Check(true, "trial blocks repair"); }
 
+var prefs = new PreferenceRequests();
+var oldRead = prefs.Begin(true, true, true)!;
+var saving = prefs.Begin(false, false, true)!;
+Check(!prefs.Current(oldRead) && !prefs.End(oldRead) && prefs.Current(saving), "old preferences cannot overwrite save");
+Check(prefs.Begin(true, true, true) is null && prefs.End(saving), "forced preferences refresh queued once");
+prefs.MarkFetched();
+Check(prefs.Begin(true, false, false) is null && prefs.Begin(true, true, false) is not null, "idle TTL and forced refresh");
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);
