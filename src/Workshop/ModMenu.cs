@@ -376,7 +376,8 @@ internal sealed partial record ModMenu(string Id, ModMenu.Field[] Fields)
     }
 
     // Resolve once per Mod ID for every installed build. Switching repositories never switches preferences.
-    private static ModMenu? FromPackage(IEnumerable<WorkshopInstalledRecord> installations)
+    private static ModMenu? FromPackage(IEnumerable<WorkshopInstalledRecord> installations,
+        Func<string, Stream?>? openMissingPackMenu = null)
     {
         foreach (var record in installations.OrderByDescending(r => r.InstalledAt, StringComparer.Ordinal))
         {
@@ -384,12 +385,14 @@ internal sealed partial record ModMenu(string Id, ModMenu.Field[] Fields)
             string id = record.Id.ToLowerInvariant();
             var candidates = record.Files.Where(f => string.Equals(Path.GetFileName(f), $"{id}.vi-menu.json",
                 StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            if (candidates.Length != 1 || !record.FileHashes.TryGetValue(candidates[0], out var hash) ||
-                !LauncherPaths.TryResolveFileInside(record.InstalledPath, candidates[0], out var path)) continue;
+            if (candidates.Length != 1 || !record.FileHashes.TryGetValue(candidates[0], out var hash)) continue;
             try
             {
-                using var stream = File.OpenRead(path);
-                if (stream.Length is <= 0 or > 32768) continue;
+                // A same-version repair may supply the missing declaration. It still has
+                // to match the installed digest and every binding must belong to this record.
+                using var stream = LauncherPaths.TryResolveFileInside(record.InstalledPath, candidates[0], out var path)
+                    ? File.OpenRead(path) : openMissingPackMenu?.Invoke(candidates[0]);
+                if (stream is null || stream.Length is <= 0 or > 32768) continue;
                 byte[] bytes = new byte[(int)stream.Length];
                 stream.ReadExactly(bytes);
                 if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(hash, StringComparison.OrdinalIgnoreCase)) continue;

@@ -33,17 +33,19 @@ internal sealed class ModConfigSession : IDisposable
         menu.ExtraSnapshot is not null ? new(owner, menu, null) : throw new ArgumentException(nameof(menu));
 
     private static bool IsWorkshopMod(WorkshopInstalledRecord record) =>
-        record is { Kind: "mod", SourceType: "workshop", PackComponents: null, PackLayout: null };
+        record is { Kind: "mod", SourceType: "workshop" } &&
+        (record is { PackComponents: null, PackLayout: null } || LauncherWorkshopStore.ValidPackInventory(record));
 
     // The inventory only needs to know which rows get a button. Each dialog resolves a
     // fresh menu so its writable file snapshots are never shared with another form.
     internal static HashSet<WorkshopInstalledRecord> ConfigurableRows(IEnumerable<WorkshopInstalledRecord> records) =>
         ModMenu.ResolveRows(records.Where(IsWorkshopMod)).Keys.ToHashSet();
 
-    // Preferences are shared across installations, so the selected row alone is insufficient.
+    // The row can be re-enabled without rebuilding its flyout. A disabled pack must
+    // never become a write target through another installation with the same ID.
     private static WorkshopInstalledRecord[] Records(LauncherWorkshopRegistry registry, string id) =>
-        registry.ReadInventory().Where(r => IsWorkshopMod(r) &&
-            string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        registry.ReadInventory().Where(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase) &&
+            IsWorkshopMod(r) && (r.PackComponents is null || r.Enabled)).ToArray();
 
     internal static async Task<(ModConfigStatus Status, ModConfigSession? Session)> OpenInstalledAsync(
         ModConfigOwner owner, LauncherWorkshopRegistry registry, WorkshopInstalledRecord requested, ModConfigEntry entry)
@@ -64,8 +66,9 @@ internal sealed class ModConfigSession : IDisposable
             if (matches is not [var installed] || JsonSerializer.Serialize(installed) != expected ||
                 !LauncherWorkshopStore.IsRecordPresentOnDisk(installed)) return (ModConfigStatus.Changed, null);
             var menu = ModMenu.ResolveRows(records).GetValueOrDefault(installed);
-            // Only Discovery can offer the declared folder or continue to its installation picker.
-            if (menu is null && entry != ModConfigEntry.Discovery) return (ModConfigStatus.Changed, null);
+            // Packs may only use their own verified menu, never a fallback directory.
+            if (menu is null && (entry != ModConfigEntry.Discovery || installed.PackComponents is not null))
+                return (ModConfigStatus.Changed, null);
             if (menu is not null && LauncherWorkshopStore.GetModHealth(installed) != ModHealth.Ready)
                 return (ModConfigStatus.Conflict, null);
             return (ModConfigStatus.Ready, new(owner, menu, new(registry, installed, JsonSerializer.Serialize(records))));

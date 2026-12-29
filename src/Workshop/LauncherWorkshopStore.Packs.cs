@@ -49,7 +49,17 @@ internal static partial class LauncherWorkshopStore
         return profile?.Prefix == "bin" ? Path.Combine(target.Directory, "bin") : target.Directory;
     }
 
-    private static bool PackPathAllowed(string path, bool ursaCore, bool installed, string? targetPrefix = null)
+    private enum PackFileRole { Data, ModsCore, UrsaCore }
+
+    // Use manifest order, never selection/download order. A required add-on is still data-only.
+    private static PackFileRole PackRole(string layout, bool first, bool? required) => (layout, first, required) switch
+    {
+        ("mods-dir", true, true) => PackFileRole.ModsCore,
+        ("ursa-v1", true, _) => PackFileRole.UrsaCore,
+        _ => PackFileRole.Data
+    };
+
+    private static bool PackPathAllowed(string path, PackFileRole role, bool installed, string? targetPrefix = null)
     {
         if (!LocalModMigration.SafeRelative(path)) return false;
         if (targetPrefix == "bin")
@@ -57,9 +67,16 @@ internal static partial class LauncherWorkshopStore
             if (!path.StartsWith("bin/", StringComparison.OrdinalIgnoreCase)) return false;
             path = path[4..];
         }
-        if (path.StartsWith("mods/", StringComparison.OrdinalIgnoreCase))
-            return PackDataExtensions.Contains(Path.GetExtension(path));
-        return ursaCore && (UrsaBinaries.Contains(path, StringComparer.OrdinalIgnoreCase) ||
+        const string mods = "mods/";
+        if (path.StartsWith(mods, StringComparison.OrdinalIgnoreCase))
+        {
+            string extension = Path.GetExtension(path);
+            if (PackDataExtensions.Contains(extension)) return true;
+            var leaf = path.AsSpan(mods.Length);
+            return role == PackFileRole.ModsCore && extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) &&
+                leaf.Length > extension.Length && !leaf.Contains('/');
+        }
+        return role == PackFileRole.UrsaCore && (UrsaBinaries.Contains(path, StringComparer.OrdinalIgnoreCase) ||
             path == "安装与卡密激活说明.txt" || (installed && path == "runtime/winmm.dll"));
     }
 
@@ -80,18 +97,35 @@ internal static partial class LauncherWorkshopStore
             record.Files.Count != record.FileHashes.Count) return false;
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in components)
+        for (int i = 0; i < components.Count; i++)
         {
+            var part = components[i];
             if (part?.Files is not { Count: > 0 } || !ids.Add(part.Id)) return false;
-            bool core = record.PackLayout == "ursa-v1" && part == components[0];
+            var role = PackRole(record.PackLayout, i == 0, part.Required);
             foreach (string rel in part.Files)
             {
-                if (string.IsNullOrEmpty(rel) || !PackPathAllowed(rel, core, installed: true, record.PackTargetPrefix) ||
+                if (string.IsNullOrEmpty(rel) || !PackPathAllowed(rel, role, installed: true, record.PackTargetPrefix) ||
                     !files.Add(rel) || record.FileHashes.GetValueOrDefault(rel) is not { Length: 64 })
                     return false;
             }
         }
-        return files.Count == record.Files.Count && files.SetEquals(record.Files);
+        if (files.Count != record.Files.Count || !files.SetEquals(record.Files)) return false;
+        if (record.PackLayout != "mods-dir") return true;
+        // Enable also consumes DisabledFiles directly. A data-only pack owns no such slots.
+        if (!files.Any(IsToggleablePlugin)) return record.DisabledFiles is { Count: 0 };
+
+        // Older data-only packs have no required flag. A native core must have a complete
+        // digest-bound component ledger and exactly the active/disabled slots it owns.
+        if (record is not { Kind: "mod", SourceType: "workshop", InstallLayout: LauncherWorkshopCatalogParser.LayoutModsDir,
+                ProxyFiles.Count: 0, DisabledFiles: { } disabled } ||
+            string.IsNullOrWhiteSpace(components[0].Id) || !HostedDownloads.Digest(components[0].Sha256) ||
+            !string.Equals(record.Sha256, PackDigest(record), StringComparison.OrdinalIgnoreCase)) return false;
+        var remaining = new HashSet<string>(disabled, StringComparer.OrdinalIgnoreCase);
+        if (remaining.Count != disabled.Count) return false;
+        foreach (string rel in files.Where(IsToggleablePlugin))
+            if (!HostedDownloads.Digest(record.FileHashes[rel]) ||
+                (!record.Enabled && !remaining.Remove(rel + DisabledSuffix))) return false;
+        return remaining.Count == 0;
     }
 
     internal static bool NeedsPackRepair(WorkshopInstalledRecord record, InstalledPackComponent component)
@@ -110,7 +144,7 @@ internal static partial class LauncherWorkshopStore
     private sealed record StagedPartFile(string ComponentId, string Path, string Source, string Digest);
 
     // Hash the same read-locked archive that we extract. Archive names never become
-    // paths in the staging area. Only normalized data paths can reach publication.
+    // paths in the staging area. Only paths approved for this component can reach publication.
     private static List<StagedPartFile> StagePack(WorkshopPack pack, WorkshopPackPlan plan,
         IReadOnlyDictionary<string, string> archives, string stage, CancellationToken cancellation)
     {
@@ -121,13 +155,14 @@ internal static partial class LauncherWorkshopStore
         foreach (var part in plan.Downloads)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!pack.Components.Contains(part) || !archives.TryGetValue(part.Id, out string? path))
+            if (!pack.Components.Contains(part) || !HostedDownloads.Digest(part.Sha256) ||
+                !archives.TryGetValue(part.Id, out string? path))
                 throw new InvalidDataException("Missing component archive.");
             using var archive = OpenPackage(path);
             if (new FileInfo(path).Length != part.SizeBytes ||
                 !ComputeFileSha256(path).Equals(part.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Invalid component checksum.");
-            bool core = pack.Layout == "ursa-v1" && part.Id == pack.Components[0].Id;
+            var role = PackRole(pack.Layout, part == pack.Components[0], part.Required);
             int start = staged.Count;
             foreach (var entry in archive.Entries)
             {
@@ -138,7 +173,7 @@ internal static partial class LauncherWorkshopStore
                     ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000 ||
                     (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0 ||
                     (directory ? entry.Length != 0 || !LocalModMigration.SafeRelative(rel[..^1])
-                        : !PackPathAllowed(rel, core, installed: false) || !names.Add(rel)))
+                        : !PackPathAllowed(rel, role, installed: false) || !names.Add(rel)))
                     throw new InvalidDataException("Invalid component archive member.");
                 if (directory) continue;
                 remaining -= entry.Length;
@@ -146,7 +181,7 @@ internal static partial class LauncherWorkshopStore
                 ExtractChecked(entry, file);
                 staged.Add(new(part.Id, rel, file, ComputeFileSha256(file)));
             }
-            if (start == staged.Count || (core && !UrsaBinaries.All(names.Contains)))
+            if (start == staged.Count || (role == PackFileRole.UrsaCore && !UrsaBinaries.All(names.Contains)))
                 throw new InvalidDataException("Incomplete component.");
         }
         return staged;
@@ -261,6 +296,14 @@ internal static partial class LauncherWorkshopStore
         var refreshed = plan.Downloads.Select(c => c.Id).ToHashSet(comparer);
         if (refreshed.Overlaps(retained.Keys)) return RepairChanged(language);
 
+        // Resolve bindings from the locked, installed record. An incoming declaration
+        // must never grant an exemption for an existing file it now calls a setting.
+        HashSet<string>? modifiedConfigs = null;
+        bool KeepConfig(string rel) => previous is not null && !IsToggleablePlugin(rel) &&
+            !rel.EndsWith(".vi-menu.json", StringComparison.OrdinalIgnoreCase) &&
+            (modifiedConfigs ??= ModMenu.ModifiedConfigs(previous)).Contains(rel) &&
+            HostedDownloads.Digest(previous.FileHashes.GetValueOrDefault(rel));
+
         if (item == null)
         {
             if (previous == null || !MatchesPackTarget(previous, target) || !LoadDeployedBuilds().Contains(target) ||
@@ -308,6 +351,7 @@ internal static partial class LauncherWorkshopStore
             var requested = plan.Downloads.ToDictionary(c => c.Id, comparer);
             var files = staged.ToDictionary(f => f.Path, comparer);
             var missingFiles = new List<StagedPartFile>();
+            var modifiedFiles = new List<string>();
             foreach (var part in previous.PackComponents!)
             {
                 if (!requested.Remove(part.Id, out var source)) continue;
@@ -321,11 +365,24 @@ internal static partial class LauncherWorkshopStore
                     string path = CheckedSlot(root, LauncherModRollback.RecordedPath(previous, rel));
                     if (foreign.Contains(Path.GetFullPath(Path.Combine(root, rel)))) return Conflict(rel);
                     if (!Occupied(path)) missingFiles.Add(file);
-                    else if (!MatchesFile(root, path, file.Digest)) return Conflict(rel);
+                    else if (!MatchesFile(root, path, file.Digest)) modifiedFiles.Add(rel);
                 }
                 if (missingFiles.Count == start) return RepairChanged(language);
             }
             if (requested.Count > 0 || files.Count > 0 || missingFiles.Count == 0) return RepairChanged(language);
+
+            // A player can edit an INI before its first upgrade records PlayerConfigs.
+            // Only after checking the entire installed component can its missing menu be
+            // read from staging. Never use it in place of a damaged on-disk declaration.
+            if (modifiedFiles.Count > 0)
+            {
+                Stream? OpenMissingMenu(string rel) =>
+                    missingFiles.FirstOrDefault(entry => comparer.Equals(entry.Path, rel)) is { } menu &&
+                    !Occupied(CheckedSlot(root, rel)) ? File.OpenRead(menu.Source) : null;
+                modifiedConfigs = ModMenu.ModifiedConfigs(previous, OpenMissingMenu);
+                foreach (string rel in modifiedFiles)
+                    if (!KeepConfig(rel)) return Conflict(rel);
+            }
 
             // A distinct record digest lets recovery tell a committed repair from
             // an interrupted one without adopting any newer catalog metadata.
@@ -382,8 +439,8 @@ internal static partial class LauncherWorkshopStore
             candidate.Files = [.. candidate.FileHashes.Keys];
             if (!candidate.Enabled)
                 candidate.DisabledFiles = candidate.Files.Where(IsToggleablePlugin).Select(p => p + DisabledSuffix).ToList();
-            if (!ValidPackInventory(candidate)) return RepairChanged(language);
             candidate.Sha256 = PackDigest(candidate);
+            if (!ValidPackInventory(candidate)) return RepairChanged(language);
 
             var owned = new Dictionary<string, string>(comparer);
             foreach (var part in previous?.PackComponents ?? [])
@@ -407,18 +464,30 @@ internal static partial class LauncherWorkshopStore
                         if (item == null) return Conflict(rel);
                         continue;
                     }
+                    if (KeepConfig(rel)) continue;
                     string digest = previous!.FileHashes[rel];
                     if (!MatchesFile(root, path, digest)) return Conflict(rel);
                     owned.Add(path, digest);
                 }
             }
+            var writes = new List<StagedPartFile>();
             foreach (var file in staged)
             {
                 string path = CheckedSlot(root, LauncherModRollback.RecordedPath(candidate, file.Path));
-                if (foreign.Contains(Path.GetFullPath(Path.Combine(root, file.Path))) || (Occupied(path) && !owned.ContainsKey(path)))
-                    return Conflict(file.Path);
+                if (foreign.Contains(Path.GetFullPath(Path.Combine(root, file.Path)))) return Conflict(file.Path);
+                if (KeepConfig(file.Path))
+                {
+                    if (!File.Exists(path)) return Conflict(file.Path);
+                    continue;
+                }
+                if (Occupied(path) && !owned.ContainsKey(path)) return Conflict(file.Path);
+                writes.Add(file);
             }
-            return Commit(candidate, staged, owned);
+            // Keep the next archive's default digest, never the player's current bytes.
+            // A retired setting stays on disk but no longer belongs to this pack.
+            var playerConfigs = candidate.Files.Where(KeepConfig).ToList();
+            candidate.PlayerConfigs = playerConfigs.Count == 0 ? null : playerConfigs;
+            return Commit(candidate, writes, owned);
         }
 
         WorkshopOperationResult Commit(WorkshopInstalledRecord record, List<StagedPartFile> changes,
@@ -426,6 +495,8 @@ internal static partial class LauncherWorkshopStore
         {
             cancellation.ThrowIfCancellationRequested();
             if (!CurrentDeploymentTarget(target) || registry.InventoryStamp() != stamp) return RepairChanged(language);
+            if (record.Enabled && record.PackLayout == "mods-dir" && LoaderConflict(root, changes.Select(f => f.Path)))
+                return new(false, LoaderConflictMessage(language));
             var publication = new ModPublication(root, "");
             try
             {

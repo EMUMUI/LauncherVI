@@ -157,6 +157,22 @@ Mod 作者可以在工坊安装包中附带一份 UTF-8 JSON 声明，不加 BOM
 3. 只恢复「歌词颜色」的默认值。颜色回到 `#FF2478D4`，字体和字号保持刚才的选择。
 4. 返回首页，关闭再开启「显示歌词」。重新进入「歌词外观」可检查草稿。点保存后各页一起写入 `mod-menus/mod-community.appearance.json`。点取消则放弃本轮全部修改。
 
+## 模组包中的菜单
+
+对使用 `mods-dir` 布局的 `mod-pack`，建议把菜单声明、默认配置和核心 DLL 放在同一个必装组件中。这样只安装核心也能调整选项。例如 `community.vi-gangnamstyle` 的 `00_core.zip` 可以包含下列文件。
+
+```text
+mods/vi_dance_core.dll
+mods/vi_dance/community.vi-gangnamstyle.vi-menu.json
+mods/vi_dance/config.ini
+```
+
+只有发布清单的第一项 `components[0]` 标为必装，且归档大小及 SHA-256 校验通过，才能直接在 `mods/` 下安装 DLL。子目录中的 DLL、预先改名的 `.dll.disabled` 和其他可执行后缀不受支持。后续组件只接受允许的数据文件，即使单独下载或标为必装也一样。`ursa-v1` 沿用自己的文件清单。
+
+安装并启用后，在「设置 → Mod → 已安装 Mod」的对应行点「更多 → 菜单」。组件管理和更新入口仍保留。声明必须唯一，且与安装记录的摘要一致。上例中绑定的 `file` 应写成 `mods/vi_dance/config.ini`，从部署根目录起算。
+
+更新核心和修复缺失文件时，启动器保留玩家已修改的绑定配置，继续记录原包提供的默认值摘要。仅当原声明缺失时，同版修复才可从已核验的原归档重新读取声明。已修改的 DLL、菜单声明或未绑定文件仍会阻止覆盖。
+
 ## 配置绑定
 
 启动器自 1.0.3 起可在保存菜单时同步写入 Mod 自己的配置。作者可在[可视化编辑器](https://vi.ramirinko.top/workshop/docs/#menu-binding)预览字段和值。网页不读取本地文件。1.0.2 的解析器会拒绝包含 `binding` 的声明，使用此功能时请将 `minLauncherVersion` 设为 1.0.3 或更高。

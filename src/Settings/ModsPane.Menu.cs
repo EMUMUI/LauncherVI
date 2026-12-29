@@ -96,6 +96,10 @@ public sealed partial class ModsPane
         {
             MenuFlyoutItem PackCommand(string label, PackManageAction action) => Add(label, "Pack" + action,
                 () => RunModActionAsync("Pack" + action, () => OpenPackAsync(mod, action)));
+            // Keep the component manager on the row even when the pack supplies a settings menu.
+            var menu = _configurableRows.Contains(mod)
+                ? Add(T("modsMenu", "菜单"), "Menu", () => RunModActionAsync("Menu", () => ShowManagedMenuAsync(mod)))
+                : null;
             // With an update pending the row button becomes "Review updates".
             // Keep a direct path to the full selection in its usual catalog order.
             var managePack = Add(PackText("管理组件", "管理元件", "Manage components", "構成を管理"),
@@ -112,14 +116,16 @@ public sealed partial class ModsPane
                 }));
             flyout.Opening += (_, _) =>
             {
-                bool editable = PackBlock(mod, HealthOf(mod)) is null;
+                var currentHealth = HealthOf(mod);
+                bool editable = PackBlock(mod, currentHealth) is null;
+                if (menu is not null) menu.IsEnabled = editable && currentHealth == ModHealth.Ready;
                 bool pending = HasUpdate(mod);
                 managePack.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
                 checkPack.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
                 managePack.IsEnabled = checkPack.IsEnabled = repairPack.IsEnabled = editable;
                 activate.Visibility = WorkshopPane.IsUrsaInstallation(mod)
                     ? Visibility.Visible : Visibility.Collapsed;
-                activate.IsEnabled = editable && HealthOf(mod) == ModHealth.Ready;
+                activate.IsEnabled = editable && currentHealth == ModHealth.Ready;
                 folder.IsEnabled = PackFolder(mod) is not null;
             };
         }

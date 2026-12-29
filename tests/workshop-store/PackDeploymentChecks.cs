@@ -4,7 +4,7 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-internal static class PackDeploymentChecks
+internal static partial class PackDeploymentChecks
 {
     private static void Require(bool condition, string message)
     {
@@ -48,7 +48,7 @@ internal static class PackDeploymentChecks
                 archives, "en", default, registry, _ => null);
         WorkshopInstalledRecord Current() => registry.ReadInventory().Single();
 
-        foreach (string bad in new[] { "../outside.dat", "mods/../outside.dat", "mods/x.dll", "winmm.dll",
+        foreach (string bad in new[] { "../outside.dat", "mods/../outside.dat", "mods/sub/x.dll", "winmm.dll",
             "mods/ursa_4s/ursa_seat.lic", "mods/user.dat:stream.txt" })
         {
             var archive = Package("core", "1.0", bad);
@@ -159,6 +159,7 @@ internal static class PackDeploymentChecks
         Require(LauncherWorkshopStore.UninstallModRecord(Current(), registry, _ => null).Ok &&
             !File.Exists(At("runtime/winmm.dll")) && !File.Exists(At("winmm.dll")) &&
             File.ReadAllText(license) == "player", "Runtime copy or license ownership failure.");
+        await CheckNativeCoreAsync(baseline, target, registry, ledger);
         LauncherInstalledBuilds.Forget(target.Repo, target.Version, target.BuildId);
 
         async Task CheckRepairOnlyAsync()

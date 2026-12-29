@@ -49,6 +49,9 @@ internal static partial class LauncherWorkshopStore
         string root = record.InstalledPath;
         if (record.Kind != "mod" || !Path.IsPathFullyQualified(root)) return ModHealth.Conflict;
         if (!Directory.Exists(root) || record.Files.Count == 0) return ModHealth.Missing;
+        if ((record.PackLayout is not null || record.PackComponents is not null) &&
+            (record.DisabledFiles.Count != 0 || record.Files.Any(IsToggleablePlugin)) &&
+            !ValidPackInventory(record)) return ModHealth.Conflict;
         if (IsXboxTrigger(record.Id)) return ValidTriggerRecord(record) ? ModHealth.Ready : ModHealth.Conflict;
         var status = ModHealth.Ready;
         HashSet<string>? configs = null;

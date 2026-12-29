@@ -153,7 +153,8 @@ internal sealed partial record ModMenu
 
     private static ModMenu? FromProfile(WorkshopInstalledRecord record, bool extra = false)
     {
-        if (record.Kind != "mod" || record.SourceType != (extra ? "extra" : "workshop")) return null;
+        if (record.Kind != "mod" || record.SourceType != (extra ? "extra" : "workshop") ||
+            record.PackComponents is not null || record.PackLayout is not null) return null;
         var profile = Profiles.Value.FirstOrDefault(p => (!extra || p.LegacyExtra) &&
             p.Id.Equals(record.Id, StringComparison.OrdinalIgnoreCase) &&
             MatchesRelease(p, record.Version, record.Sha256, allowCompatible: !extra));
@@ -267,7 +268,8 @@ internal sealed partial record ModMenu
 
     // Keep the vendor digest in the ledger. Editing an option must not turn a player's file
     // into a new vendor default that can later be deleted by maintenance.
-    internal static HashSet<string> ModifiedConfigs(WorkshopInstalledRecord record)
+    internal static HashSet<string> ModifiedConfigs(WorkshopInstalledRecord record,
+        Func<string, Stream?>? openMissingPackMenu = null)
     {
         var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in record.PlayerConfigs ?? [])
@@ -275,7 +277,8 @@ internal sealed partial record ModMenu
                 LauncherPaths.TryResolveFileInside(record.InstalledPath, rel, out _) &&
                 Path.GetExtension(rel).ToLowerInvariant() is ".ini" or ".txt" or ".json" or ".toml")
                 keep.Add(rel);
-        var menu = Resolve([record]);
+        var menu = openMissingPackMenu is not null && record.PackComponents is { Count: > 0 }
+            ? FromPackage([record], openMissingPackMenu) : Resolve([record]);
         if (menu == null || !menu.HasBindings) return keep;
         foreach (var c in menu.Inputs.Select(f => f.Config).OfType<Binding>().DistinctBy(c => c.File))
         {
