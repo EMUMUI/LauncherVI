@@ -73,8 +73,9 @@ internal static partial class LauncherWorkshopStore
             string extension = Path.GetExtension(path);
             if (PackDataExtensions.Contains(extension)) return true;
             var leaf = path.AsSpan(mods.Length);
+            // The existing toggle operation appends .disabled to this same name.
             return role == PackFileRole.ModsCore && extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) &&
-                leaf.Length > extension.Length && !leaf.Contains('/');
+                leaf.Length > extension.Length && !leaf.Contains('/') && leaf.Length + DisabledSuffix.Length <= 255;
         }
         return role == PackFileRole.UrsaCore && (UrsaBinaries.Contains(path, StringComparer.OrdinalIgnoreCase) ||
             path == "安装与卡密激活说明.txt" || (installed && path == "runtime/winmm.dll"));

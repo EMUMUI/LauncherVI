@@ -55,7 +55,9 @@ internal static partial class PackDeploymentChecks
         Task<(ModConfigStatus Status, ModConfigSession? Session)> Open(WorkshopInstalledRecord record) =>
             ModConfigSession.OpenInstalledAsync(owner, registry, record, ModConfigEntry.Management);
 
-        foreach (string bad in new[] { "mods/.dll", "mods/vi_dance/x.dll", @"mods\vi_dance\x.dll",
+        int maxStem = 255 - ".dll".Length - LauncherWorkshopStore.DisabledSuffix.Length;
+        string tooLongToDisable = "mods/" + new string('x', maxStem + 1) + ".dll";
+        foreach (string bad in new[] { "mods/.dll", "mods/vi_dance/x.dll", @"mods\vi_dance\x.dll", tooLongToDisable,
             "mods/x.dll.disabled", "mods/x.asi", "mods/x.exe", "mods/x.cmd", "mods/x.ps1", "mods/x.bat" })
         {
             var blocked = await Apply(Pack(Zip("core", "1.0", (bad, "stub"))));
@@ -73,6 +75,9 @@ internal static partial class PackDeploymentChecks
         }
         Require((await Apply(Pack(basis))).Ok, "Data-only control package failed to install.");
         var dataOnly = Current();
+        Require(!(await Apply(Pack(basis, optional), dataOnly, "addon")).Ok && !File.Exists(At(dll)) &&
+            Current().PackComponents is [{ Id: "core" }] && File.ReadAllText(At(data)) == "data",
+            "An add-on downloaded on its own inherited the retained core's DLL permission.");
         dataOnly.DisabledFiles.Add("mods/unrelated.dll.disabled");
         Require(!LauncherWorkshopStore.ValidPackInventory(dataOnly) &&
             LauncherWorkshopStore.UninstallModRecord(Current(), registry, _ => null).Ok,
@@ -96,6 +101,13 @@ internal static partial class PackDeploymentChecks
         var mismatched = first with { Sha256 = Hash("different archive"u8.ToArray()) };
         Require(!(await Apply(Pack(mismatched))).Ok && !File.Exists(At(dll)) && registry.ReadInventory().Count == 0,
             "An unverified core installed its native entry.");
+        string otherSlot = At(dll + LauncherWorkshopStore.DisabledSuffix);
+        Directory.CreateDirectory(Path.GetDirectoryName(otherSlot)!);
+        File.WriteAllText(otherSlot, "local");
+        Require(!(await Apply(v1)).Ok && !File.Exists(At(dll)) && !File.Exists(At(config)) &&
+            File.ReadAllText(otherSlot) == "local" && registry.ReadInventory().Count == 0,
+            "Installing the active core collided with an unmanaged disabled DLL.");
+        File.Delete(otherSlot);
         var installed = await Apply(v1, null, "addon");
         Require(installed.Ok && File.ReadAllText(At(dll)) == "stub-1.0" &&
             Current().FileHashes[dll] == Hash("stub-1.0"u8.ToArray()) && LauncherWorkshopStore.ValidPackInventory(Current()),
