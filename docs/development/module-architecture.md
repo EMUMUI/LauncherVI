@@ -1,0 +1,74 @@
+# Core 与十二个业务模块
+
+[开发总规范](README.md) · [架构与代码](architecture.md) · [验证方法](verification.md) · [迁移进度](module-isolation-plan.md)
+
+Launcher VI 的新功能、修复和重构都按这张图确定归属。Core 提供共同能力。十二个业务模块处于同一层级，分别拥有自己的规则、状态与写入入口。图中名称表示职责，当前实现仍共享主程序集，部分代码仍在窗口、设置页和引擎中。
+
+```text
+LauncherVI
+└── Core 主干
+    ├── 模块管理器
+    ├── 生命周期管理
+    ├── 事件分发
+    ├── 异常隔离
+    ├── 服务契约
+    ├── 日志与健康监控
+    │
+    ├── Account       账号模块
+    ├── GameLaunch    游戏启动模块
+    ├── Save          存档模块
+    ├── Workshop      工坊模块
+    ├── Mod           Mod 模块
+    ├── Repository    仓库模块
+    ├── Theme         主题模块
+    ├── Plugin        插件模块
+    ├── Update        更新模块
+    ├── AI            AI 模块
+    ├── Connection    连接模块
+    └── Widgets       小组件模块
+```
+
+## Core 提供什么
+
+| 能力 | 接入点 | 约束 |
+| --- | --- | --- |
+| 模块管理器 | [ModuleManager、ModuleId](../../src/Core/ModuleManager.cs) | 每个窗口创建一个管理器。十二个身份各有独立作用域。`Core` 仅供窗口外壳和公共基础设施使用。 |
+| 生命周期管理 | [ModuleLifetime](../../src/Core/ModuleLifetime.cs) | 在 UI 线程登记启动项和关闭动作。同一模块内启动名唯一。请求停止即拒绝新工作，关闭按登记顺序逐项释放，重复关闭安全。 |
+| 事件分发 | [ModuleEvent&lt;T&gt;](../../src/Core/ModuleEvent.cs) | 在窗口线程发布类型明确的通知。订阅时指定接收模块及固定操作名，随窗口关闭解绑。跨线程发布者先切回所属窗口。 |
+| 异常隔离 | `Start`、`TryRun`、`RunAsync`、`Cleanup` | 逐个隔离可选步骤和订阅者。必需依赖失败时停止当前操作，保留失败原因与回退路径。业务层负责区分用户取消、超时和失败。 |
+| 服务契约 | [IModuleCompletion](../../src/Core/ModuleContracts.cs)、[PublishedSnapshot](../../src/Core/PublishedSnapshot.cs) | 只传所需能力。已启动的进程在关闭时仍要观察退出和释放资源。专属请求、结果和接口与所属业务一起维护。 |
+| 日志与健康监控 | [ModuleFault、ModuleHealth](../../src/Core/ModuleContracts.cs) | 记录模块、固定操作名和异常类型。快照包含成功启动项数、失败次数及最近一次故障。窗口关闭时汇总有故障的模块。禁止把参数、账号、路径或异常正文拼入操作名。 |
+
+Core 不引用 WinUI、窗口、引擎或具体业务实现。应用装配层创建服务，窗口保存控件、处理焦点和导航、收集确认并显示结果。业务模块只获得自己需要的能力。避免传入整个窗口或使用全局服务查找。
+
+## 业务归属和现有目录
+
+| 模块 | 负责的决策与写入 | 从这里开始 |
+| --- | --- | --- |
+| Account | 登录、续期、退出和账号偏好。请求绑定登录会话与线路，迟到响应不能覆盖新选择。 | [Account](../../src/Account/)、[账号客户端](../../src/Shared/LauncherAccountClient.cs) |
+| GameLaunch | 启动预检、部署与编译顺序、进程交接、停止、退出和重试。直接调用对应模块处理存档与仓库操作。 | [Launch](../../src/Launch/)、[启动流程](../../src/Launch/GameLaunchFlow.cs)、[退出流程](../../src/Launch/GameExitFlow.cs) |
+| Save | 存档组、继续游戏选档、备份与恢复。保存选择前重新核对当前目录、档案和槽位。 | [Save](../../src/Save/)、[LauncherSaves](../../src/Engine/LauncherSaves.cs) |
+| Workshop | 工坊分发、安装登记、依赖、传输、升级和卸载。发布安装清单及传输状态。 | [Workshop](../../src/Workshop/)、[工坊面板](../../src/Settings/WorkshopPane.xaml.cs) |
+| Mod | Mod 的启停、配置、目标归属、合并与冲突处理。多个设置入口共用同一配置会话和文件校验。 | [Mod](../../src/Mod/)、[菜单绑定](../../src/Workshop/ModMenu.Bindings.cs)、[文件合并](../../src/Engine/LauncherModMerge.cs) |
+| Repository | 端口目录、版本、契约、安装登记与部署。向启动流程返回已核对的构建。 | [Repository](../../src/Repository/)、[部署](../../src/Engine/RepositoryDeployment.cs) |
+| Theme | 外观、主题包、播放与预览。窗口负责把状态应用到控件。 | [Theme](../../src/Theme/)、[外观绑定](../../src/MainWindow/MainWindow.Themes.cs) |
+| Plugin | 插件发现、授权、加载、事件和卸载。维护公开扩展契约。 | [Plugins](../../src/Plugins/)、[PluginApi](../../LauncherVI.PluginApi/) |
+| Update | 启动器更新发现、下载、验签、安装交接与回滚。端口和工坊内容仍由各自模块决定版本及安装规则。 | [Updates 协调逻辑](../../src/Updates/)、[更新库与助手](../../Updates/) |
+| AI | 对话、工具参数、权限与输出裁剪。工具操作复用目标模块的同一写入入口和确认规则。 | [Ai](../../src/Ai/)、[MCP](../../src/Mcp/) |
+| Connection | 网络状态、来源选择、离线切换和网络会话取消。账号及更新模块自行判断本次结果是否仍适用。 | [Connection](../../src/Connection/) |
+| Widgets | 小组件的实例、布局、显示状态和交互。插件提供的小组件仍由 Plugin 核对加载权限。 | [Widgets](../../src/Widgets/)、[主页绑定](../../src/MainWindow/MainWindow.HomeCanvas.cs) |
+
+目录名可沿用现有拼写。新增逻辑优先放进负责的模块。旧实现按实际改动迁移，保留设置格式、路径保护、授权提示和失败补偿。仅拆分 `partial` 文件无法建立独立的状态所有权。
+
+## 每次改动如何接入
+
+1. **先找写入方。** 在 PR 说明由哪个模块决定结果，哪些页面、插件或工具会触发操作。各入口独立核对权限，最终调用同一实现。若要改变模块划分，同步更新本表、`ModuleId` 和边界测试。
+2. **区分请求和通知。** 需要返回成功、失败或取消时，直接调用可取消的服务。已经发生的变化可以发布通知。使用只读结果或快照，避免把控件和可变的业务对象交给订阅者持有。
+3. **明确任务何时失效。** 在异步操作开始时记住会话、目标和取消信号。切换账号、来源、游戏进程或安装版本后，在重试、写入和刷新界面前再次核对。已经提交的工作由原持有方收尾。
+4. **验证故障只影响所属操作。** 单独回放正常、失败、取消、关闭、重入和迟到结果。跨模块通知交换出错方与接收顺序。运行 [模块隔离检查](../../tests/module-isolation/) 及改动所需的专项，明确区分模拟回放、桌面实测和真实游戏验证。
+
+例如，工坊传输变化时，[设置页](../../src/Settings/SettingsPane.xaml.cs) 转发通知，[工坊进度卡](../../src/MainWindow/MainWindow.LaunchProgress.cs) 和 [Mod 列表](../../src/MainWindow/MainWindow.HomeCanvas.cs) 分别订阅。进度展示失败仍允许 Mod 刷新。配置保存则直接进入 [ModConfigSession](../../src/Mod/ModConfigSession.cs)，由它核对安装和文件身份后返回明确结果。
+
+## 隔离的限制
+
+进程内的异常处理无法恢复死锁、原生崩溃或任意第三方代码造成的破坏。默认严格模式阻止 DLL 入口。用户明确授权并重启后，兼容插件仍在启动器进程内执行。撤销后停止加载新 DLL，已经加载的代码需要重启才能卸载。不能把受控子进程的回收能力推及进程内插件。

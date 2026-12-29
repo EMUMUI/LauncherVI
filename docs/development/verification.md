@@ -8,6 +8,8 @@
 
 ## 按改动选最小验证
 
+按 [模块归属](module-architecture.md) 选择专项。改动 Core 或跨模块事件时运行 [模块隔离](../../tests/module-isolation/) 并检查故障接收方、解绑和迟到任务。改动选档、旧着色器或自定义启动时运行 [启动动作](../../tests/launch-actions/)，进程与退出重试使用 [游戏退出](../../tests/game-exit/)。修改插件入口时，配合 [宿主探针](../../tests/plugin-manifest/host/) 验证授权撤销与热替换。命令和窗口故障注入步骤见[模块交接](module-isolation-handoff.md#接手步骤)。
+
 | 改动 | 至少观察到的结果 | 相关检查入口 |
 | --- | --- | --- |
 | 改一项设置或迁移配置 | 缺键能读取，旧值保留，拒写有提示，重读与界面一致 | [部署检查](../../tests/engine-operations/deploy/Program.cs) 与对应设置页 |
