@@ -128,7 +128,9 @@ public sealed partial class MainWindow : Window
             _modules.Update.Start("InitializeTitleUpdates", () => InitializeTitleUpdates());
             // Load this optional XBF outside MainWindow's XAML factory. A failed child
             // must not invalidate the entire shell or hide the underlying exception.
-            RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(UpdateHealth.IsUpdateHealthProbeActive(), repositories.Publish, _icons);
+            RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(UpdateHealth.IsUpdateHealthProbeActive(),
+                repositories.Publish, _icons, _modules.Repository.Token);
+            _modules.Repository.OnClose("repository.picker", RepositoryPickerPanel.Shutdown);
             RepositoryPickerPanel.Name = nameof(RepositoryPickerPanel);
             Canvas.SetZIndex(RepositoryPickerPanel, 8);
             ScaledContent.Children.Insert(ScaledContent.Children.IndexOf(ParamsFlyout), RepositoryPickerPanel);

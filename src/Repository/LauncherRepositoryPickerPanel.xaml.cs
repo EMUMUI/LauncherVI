@@ -205,12 +205,16 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     internal bool RoundedCorners { get; private set; } = true;
 
     private Action<RepositoryCatalog?>? _publishCatalog;
+    private CancellationToken _windowStop;
+    private bool Stopping => _windowStop.IsCancellationRequested;
 
-    internal static LauncherRepositoryPickerPanel CreateForShell(bool healthProbe, Action<RepositoryCatalog?> publishCatalog, RepositoryIcons icons)
+    internal static LauncherRepositoryPickerPanel CreateForShell(bool healthProbe, Action<RepositoryCatalog?> publishCatalog,
+        RepositoryIcons icons, CancellationToken windowStop)
     {
+        LauncherRepositoryPickerPanel panel;
         try
         {
-            return new LauncherRepositoryPickerPanel { _publishCatalog = publishCatalog, _icons = icons };
+            panel = new LauncherRepositoryPickerPanel();
         }
         catch (Exception error) when (!healthProbe && error is Microsoft.UI.Xaml.Markup.XamlParseException
             or System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException
@@ -224,8 +228,40 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 throw;
             LauncherLog.Warn("repository", $"仓库面板加载失败，改用手动选择：{error.GetType().Name} (0x{error.HResult:X8})");
             // Never attach a half-initialized control. Its generated XAML loader cannot be retried.
-            return new LauncherRepositoryPickerPanel(useManualPicker: true) { _publishCatalog = publishCatalog, _icons = icons };
+            panel = new LauncherRepositoryPickerPanel(useManualPicker: true);
         }
+        panel._publishCatalog = publishCatalog;
+        panel._icons = icons;
+        panel._windowStop = windowStop;
+        return panel;
+    }
+
+    // Window teardown must not return focus or notify Dismissed like a normal back action.
+    internal void Shutdown()
+    {
+        if (_useManualPicker) return;
+        _closing = true;
+        ++_generation;
+        ++_heightSyncGeneration;
+        _overlayBlur?.Release();
+        RefreshRing.IsActive = false;
+        StopSheetHeightAnimation();
+        _sheetStoryboard?.Stop();
+        _levelStoryboard?.Stop();
+        _searchStoryboard?.Stop();
+        foreach (var entry in _expandStoryboards) entry.Value.Stop();
+        foreach (var entry in _chevronStoryboards) entry.Value.Stop();
+        _expandStoryboards.Clear();
+        _chevronStoryboards.Clear();
+    }
+
+    private void QueueAfterLayout(Action work)
+    {
+        if (Stopping) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!Stopping) work();
+        });
     }
 
     public LauncherRepositoryPickerPanel() : this(useManualPicker: false) { }
@@ -416,6 +452,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private void ApplySurfaceEffects()
     {
+        if (Stopping) return;
         // Sheet 位于 <Viewbox>（ScaledViewport）内且随开合做缩放/位移动画；
         // 使用原地改色的半透明实色而非 in-app AcrylicBrush，彻底避免 DirectComposition
         // 合成层在关闭或模态弹窗切换时在底部按钮上残留暗色矩形块。
@@ -466,6 +503,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// </summary>
     internal void Load(string? preferredRepo, string? preferredVersion = null)
     {
+        if (Stopping) return;
         if (preferredRepo is { Length: > 0 })
             SelectedRepo = preferredRepo;
         if (preferredVersion is not null)
@@ -493,6 +531,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     internal void Show(string? preferredRepo)
     {
+        if (Stopping) return;
         if (_useManualPicker)
         {
             CustomRepositoryRequested?.Invoke(this, EventArgs.Empty);
@@ -524,8 +563,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             DeferFocus(SearchToggle, FocusState.Programmatic);
 
         // 打开后报一次滚动状态：报告「滚不动」时先看这一行。
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => LogListScrollState("面板打开"));
+        QueueAfterLayout(() => LogListScrollState("面板打开"));
     }
 
     /// <summary>
@@ -593,7 +631,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (!requested.RequiresLauncherUpdate)
             List.SelectedItem = requested;
         var selection = List.SelectedItem;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        QueueAfterLayout(() =>
         {
             if (!_closing && Visibility == Visibility.Visible && _items.Contains(requested) &&
                 ReferenceEquals(selection, List.SelectedItem))
@@ -604,7 +642,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     internal void Dismiss(bool immediate = false)
     {
-        if (Visibility != Visibility.Visible || (_closing && !immediate))
+        if (Stopping || Visibility != Visibility.Visible || (_closing && !immediate))
             return;
 
         // 关闭前先把焦点交回外壳按钮：等面板折叠时列表项已经被销毁，
@@ -659,7 +697,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// </summary>
     private async Task FetchRepositoriesAsync()
     {
-        if (_fetching)
+        if (Stopping || _fetching)
             return;
         _fetching = true;
         if (!HasListing) CatalogChanged?.Invoke();
@@ -673,7 +711,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
         try
         {
-            var catalog = await downloader.FetchCatalogAsync(CancellationToken.None, allowOffline: false).ConfigureAwait(true);
+            var catalog = await downloader.FetchCatalogAsync(_windowStop, allowOffline: false).ConfigureAwait(true);
+            if (Stopping) return;
             _refreshFailure = null;
             _cachedListing = _installedOnly = false;
             _publishCatalog?.Invoke(catalog);
@@ -686,12 +725,14 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or OperationCanceledException or UnauthorizedAccessException)
         {
+            if (Stopping) return;
             _refreshFailure = error;
             LauncherLog.Write("repository", $"仓库面板读取失败：{error.Message}");
             // Keep an existing list intact. A disk listing is display-only and never enters LauncherRuntime.
             if (!HasListing)
             {
                 var listing = await Task.Run(downloader.LoadListing);
+                if (Stopping) return;
                 var offline = LauncherRepositoryContractCache.LoadOffline(listing);
                 _cachedListing = listing is not null;
                 _installedOnly = !_cachedListing && offline is not null;
@@ -710,7 +751,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         finally
         {
             _fetching = false;
-            SetRefreshBusy(false);
+            if (!Stopping) SetRefreshBusy(false);
         }
 
         if (_refreshFailure is not null)
@@ -1099,7 +1140,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             List.SelectedItem = match;
             if (match is not null)
             {
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                QueueAfterLayout(() =>
                 {
                     if (!_closing && Visibility == Visibility.Visible && ReferenceEquals(List.SelectedItem, match) &&
                         _items.Contains(match))
@@ -1771,7 +1812,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// <summary>把当前仓库列表的图标补到本地缓存；拿不到就保持字形兜底，不抛给界面。</summary>
     private async Task PrefetchIconsAsync()
     {
-        if (_iconPrefetching || (_repositories.Count == 0 && _previews.Count == 0))
+        if (Stopping || _iconPrefetching || (_repositories.Count == 0 && _previews.Count == 0))
             return;
         _iconPrefetching = true;
         bool loaded = false;
@@ -1785,7 +1826,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                     if (path.Length == 0)
                     {
                         if (_icons is null) continue;
-                        path = await _icons.LoadAsync(repository.Repo, repository.Icon, CancellationToken.None);
+                        path = await _icons.LoadAsync(repository.Repo, repository.Icon, _windowStop);
+                        if (Stopping) return;
                         loaded |= path.Length > 0;
                     }
                     if (path.Length > 0 && Same(repository.Repo, SelectedRepo))
@@ -1794,6 +1836,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 catch (Exception error) when (error is IOException or HttpRequestException or InvalidDataException
                                                   or OperationCanceledException or UnauthorizedAccessException)
                 {
+                    if (Stopping) return;
                     LauncherLog.Write("repository", $"仓库图标下载失败（{repository.Repo}）：{error.Message}");
                 }
             }
@@ -1990,6 +2033,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         storyboard.Completed += (_, _) =>
         {
+            if (Stopping) return;
             LevelHost.Opacity = 1;
             LevelMotion.X = 0;
         };
@@ -2433,6 +2477,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     /// </summary>
     private void FitSheetToWindow()
     {
+        if (Stopping) return;
         double height = ActualHeight > 0
             ? ActualHeight
             : (Parent as FrameworkElement)?.ActualHeight is > 0 and double parentHeight
@@ -2495,7 +2540,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             return;
         int generation = ++_heightSyncGeneration;
         _heightSyncQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        QueueAfterLayout(() =>
         {
             _heightSyncQueued = false;
             if (Visibility != Visibility.Visible || _closing)
@@ -2611,7 +2656,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         storyboard.Completed += (_, _) =>
         {
-            if (generation != _heightSyncGeneration)
+            if (Stopping || generation != _heightSyncGeneration)
                 return;
             StopSheetHeightAnimation();
             Sheet.Height = targetHeight;
@@ -2683,18 +2728,13 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (target is null)
             return;
         int generation = _generation;
-        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            {
-                if (generation != _generation || Visibility != Visibility.Visible || _closing)
-                    return;
-                if (target.Focus(state))
-                    return;
-                if (attempts > 1)
-                    DeferFocus(target, state, attempts - 1);
-            }))
+        QueueAfterLayout(() =>
         {
-            target.Focus(state);
-        }
+            if (generation != _generation || Visibility != Visibility.Visible || _closing)
+                return;
+            if (!target.Focus(state) && attempts > 1)
+                DeferFocus(target, state, attempts - 1);
+        });
     }
 
     // ---------------------------------------------------------------- 行渲染
@@ -2986,7 +3026,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private void CompleteSheetAnimation(bool opening, int generation)
     {
-        if (generation != _generation)
+        if (Stopping || generation != _generation)
             return;
 
         _sheetStoryboard?.Stop();

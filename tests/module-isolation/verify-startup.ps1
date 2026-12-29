@@ -3,6 +3,7 @@
 param(
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
+    [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
     [string]$Bin = "$PSScriptRoot/../../bin/Debug/net8.0-windows10.0.22621.0/win-x64"
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,12 @@ $failed = @()
 $modules = @()
 if (!$StartupOnly) { $modules += @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences') }
 if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[2].Value } }
+if ($ModuleName) {
+    foreach ($name in $ModuleName) {
+        if ($name -cnotin $modules) { throw "Unknown injection point: $name" }
+    }
+    $modules = $modules | Where-Object { $_ -cin $ModuleName }
+}
 foreach ($module in $modules) {
     $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -70,7 +77,8 @@ foreach ($module in $modules) {
             Write-Output "PASS $module"
         } else {
             $failed += $module
-            Write-Warning "FAIL $module (ready=$ready, closed=$closed, errors=$($errors.Count), health=$($health.Count), delivered=$delivered)"
+            $status = if ($proc.HasExited) { '0x{0:X8}' -f $proc.ExitCode } else { 'running' }
+            Write-Warning "FAIL $module (ready=$ready, closed=$closed, exit=$status, errors=$($errors.Count), health=$($health.Count), delivered=$delivered)"
         }
     } finally {
         if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
