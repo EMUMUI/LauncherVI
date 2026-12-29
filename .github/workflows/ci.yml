@@ -107,6 +107,7 @@ jobs:
           dotnet run --project tests/mcp-server/McpServerChecks.csproj -c Debug -- $tmp $launcher
           dotnet run --project tests/mcp-server/McpServerChecks.csproj -c Debug --no-build -- --evidence-only
           python -B -X utf8 tests/mcp-server/evidence_stdio.py $launcher $env:RUNNER_TEMP
+          python -B -X utf8 tests/mcp-server/context_checks.py $launcher $env:RUNNER_TEMP --ui-settings-only
           python -X utf8 tests/mcp-server/catalog_checks.py $launcher
           dotnet run --project tests/account-session/AccountSessionChecks.csproj -c Debug -- --callback-only
           python -X utf8 tests/ai-assistant/notice_reload_checks.py
@@ -166,6 +167,7 @@ jobs:
             ./tools/Build-LauncherSkin.ps1 -Source $sample.FullName -Output $package -Validator $validator
           }
           dotnet run --project tests/connection-smoke/ConnectionSmokeChecks.csproj -c Debug
+          dotnet run --project tests/connection-smoke/ConnectionSmokeChecks.csproj -c Debug --no-build -- --settings-commit
           dotnet run --project tests/version-display/VersionDisplayChecks.csproj -c Debug -- launcher-strings.json
           $tmp = Join-Path $env:RUNNER_TEMP "vi-engine-ops"
           dotnet run --project tests/engine-operations/EngineOperationsChecks.csproj -c Debug -- $tmp
