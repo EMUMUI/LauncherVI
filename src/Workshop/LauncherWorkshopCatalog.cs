@@ -41,6 +41,7 @@ internal sealed record WorkshopItem(
     internal IReadOnlyList<string> EffectiveProxyFiles => ProxyFiles ?? [];
     internal string PackageHosting { get; init; } = "";
     internal WorkshopPack? Pack { get; init; }
+    internal string UpdatedAt { get; init; } = "";
     internal IReadOnlyList<Uri> PreviewImages { get; init; } = [];
     internal IReadOnlyList<WorkshopCompanionPlugin> CompanionPlugins { get; init; } = [];
 
@@ -820,6 +821,7 @@ internal static partial class LauncherWorkshopCatalogParser
                         (!item.TryGetProperty("package", out var package) || package.ValueKind == JsonValueKind.Null),
                     PackageHosting = hosting,
                     Pack = pack,
+                    UpdatedAt = ReadString(item, "updatedAt"),
                     CompanionPlugins = companionPlugins,
                 });
             }
@@ -888,6 +890,7 @@ internal static partial class LauncherWorkshopCatalogParser
                 {
                     PreviewImages = pack.PreviewImages.Select(image => PreviewUri(image, theme: true))
                         .OfType<Uri>().Distinct().Take(LauncherThemeCatalog.MaxScreenshots).ToArray(),
+                    UpdatedAt = pack.PublishedAt,
                 });
             }
         }

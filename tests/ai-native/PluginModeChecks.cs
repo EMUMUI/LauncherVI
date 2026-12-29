@@ -14,6 +14,14 @@ namespace LauncherVI;
 // no executable payload. Only a strict host is ever asked to scan for plugins.
 public sealed partial class PluginsPane
 {
+    internal static Task CheckPluginModesAsync(Window window)
+    {
+        // 严格模式及其 UI 入口已暂时注释停用
+        Program.Record("plugin mode checks skipped (strict mode disabled)");
+        return Task.CompletedTask;
+    }
+
+    /* 严格模式 UI 检查已暂时注释停用
     internal static async Task CheckPluginModesAsync(Window window)
     {
         string data = Path.Combine(Program.Root, "fixture");
@@ -166,4 +174,5 @@ public sealed partial class PluginsPane
             if (FindStatus(VisualTreeHelper.GetChild(root, i), id) is { } found) return found;
         return null;
     }
+    */
 }

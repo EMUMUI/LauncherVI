@@ -176,6 +176,32 @@ internal static class WorkshopPackChecks
             throw new Exception("Failed to block incompatible pin");
         }
         catch (InvalidOperationException e) when (e.Message.Contains("2.0")) { }
-        Console.WriteLine("PASS  Pack parsing, dependency selection, pinning and compatibility");
+
+        // Verify updatedAt parsing and all four Workshop Discover sort modes (default = Newest).
+        var parsedSort = LauncherWorkshopCatalogParser.ParseExtensionsJson("""
+        {
+          "items": [
+            {"id":"a.old","kind":"mod","packageMode":"mod-package","version":"1.0","title":{"en":"Alpha"},"downloads":500,"featured":true,"publishedAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z"},
+            {"id":"b.mid","kind":"mod","packageMode":"mod-package","version":"1.0","title":{"en":"Charlie"},"downloads":50,"featured":false,"publishedAt":"2026-12-20T00:00:00Z"},
+            {"id":"c.new","kind":"plugin","packageMode":"declarative","version":"1.0","title":{"en":"Bravo"},"downloads":10,"featured":false,"publishedAt":"2026-12-05T00:00:00Z","updatedAt":"2026-12-30T04:00:00Z"}
+          ]
+        }
+        """).Items;
+        Check(parsedSort.Count == 3 && parsedSort.Single(x => x.Id == "c.new").UpdatedAt == "2026-12-30T04:00:00Z",
+            "Catalog parser did not retain updatedAt");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Newest, "en").Select(x => x.Id)
+            .SequenceEqual(["c.new", "b.mid", "a.old"]), "Newest sort did not order by updatedAt/publishedAt desc");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Featured, "en").Select(x => x.Id)
+            .SequenceEqual(["a.old", "b.mid", "c.new"]), "Featured sort did not preserve kind+featured+downloads order");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Downloads, "en").Select(x => x.Id)
+            .SequenceEqual(["a.old", "b.mid", "c.new"]), "Downloads sort did not order by downloads desc");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Name, "en").Select(x => x.Id)
+            .SequenceEqual(["a.old", "c.new", "b.mid"]), "Name sort did not order alphabetically");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Newest, "en", highlightedKey: "mod:a.old")
+            .First().Id == "a.old", "Highlighted item was not pinned to top");
+        Check(WorkshopCatalogSort.Order(parsedSort, WorkshopSortMode.Newest, "en", recentOrder: ["mod:b.mid", "mod:a.old", "plugin:c.new"])
+            .Select(x => x.Id).SequenceEqual(["b.mid", "a.old", "c.new"]), "Recent library view order was not preserved");
+
+        Console.WriteLine("PASS  Pack parsing, dependency selection, pinning, sorting and compatibility");
     }
 }

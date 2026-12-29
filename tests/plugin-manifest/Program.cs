@@ -96,39 +96,60 @@ internal static class Program
         try
         {
             string dir = consent.FullName;
-            string marker = Path.Combine(dir, "plugins-dll-consent.v1");
             PluginStartupPolicy.Session Start(bool forced = false, bool failed = false) => new(() => dir, forced, failed);
-            var strict = Start();
-            Check("初始未授权", !PluginStartupPolicy.HasConsent(dir) && strict.StrictMode && !strict.AllowsEntry(code));
-            Check("纯声明模式保留无代码组件", widget.IsLoadable(out _) && strict.AllowsEntry(widget));
-            Check("首次确认不立即加载 DLL", strict.TrySetCompatibility(true) && strict.CompatibilityRequested &&
-                strict.DllEntryBlocked && !strict.AllowsEntry(code));
             var session = Start();
-            Check("兼容授权跨重启", !session.StrictMode && session.AllowsEntry(code) && session.AllowsEntry(widget));
-            Check("强制严格不读入新 DLL，也不改写授权", !Start(forced: true).AllowsEntry(code) &&
-                !Start(forced: true).TrySetCompatibility(false) && session.AllowsEntry(code));
-            var unreadable = Start(failed: true);
-            Check("偏好读取失败时只允许声明式插件", !unreadable.AllowsEntry(code) && unreadable.AllowsEntry(widget)
-                && !unreadable.TrySetCompatibility(true));
-            var otherWindow = Start();
-            Check("可撤销兼容授权", session.TrySetCompatibility(false) && !session.CompatibilityRequested);
-            Check("兼容会话撤销后拒绝新 DLL 入口", !session.StrictMode && session.DllEntryBlocked &&
-                !session.AllowsEntry(code) && session.AllowsEntry(widget));
-            Check("另一个窗口撤销后，重载也须拒绝", !otherWindow.AllowsEntry(code) && !otherWindow.CompatibilityRequested);
+            Check("严格模式停用后默认允许 DLL 与声明式组件",
+                !session.StrictMode && !session.StrictForced && !session.DllEntryBlocked &&
+                session.CompatibilityRequested && session.AllowsEntry(code) &&
+                widget.IsLoadable(out _) && session.AllowsEntry(widget));
+            Check("强制严格与读取失败参数在停用后不拦截入口",
+                !Start(forced: true).StrictForced && Start(forced: true).AllowsEntry(code) &&
+                !Start(failed: true).StrictMode && Start(failed: true).AllowsEntry(code) &&
+                session.TrySetCompatibility(false) && session.AllowsEntry(code));
             Check("禁用列表漏项不能抹掉显式关闭", PluginStartupPolicy.ShouldDisable(
                 code, "example", false, false, false, false, false));
             Check("普通插件保留禁用列表和首次禁用规则", PluginStartupPolicy.ShouldDisable(
                 code, "example", false, false, true, true, false) && PluginStartupPolicy.ShouldDisable(
                 code, "example", false, true, false, null, false));
+            var danmaku = new PluginManifest
+            {
+                Id = PluginStartupPolicy.DanmakuId, Name = "原生弹幕", Version = "1.2.0",
+                EntryAssembly = "LauncherV.Danmaku.dll", EntryType = "LauncherV.Danmaku.DanmakuPlugin",
+                Overlay = true, DefaultEnabled = true
+            };
+            Check("内置原生弹幕保留默认启用并尊重显式关闭",
+                !PluginStartupPolicy.ShouldDisable(danmaku, PluginStartupPolicy.DanmakuId, true, true, true, null, false) &&
+                PluginStartupPolicy.ShouldDisable(danmaku, PluginStartupPolicy.DanmakuId, true, false, false, false, false) &&
+                PluginStartupPolicy.ShouldDisable(danmaku, PluginStartupPolicy.DanmakuId, true, false, false, null, true));
+
+            /* 严格模式回归用例已暂时注释停用
+            string marker = Path.Combine(dir, "plugins-dll-consent.v1");
+            var strict = Start();
+            Check("初始未授权", !PluginStartupPolicy.HasConsent(dir) && strict.StrictMode && !strict.AllowsEntry(code));
+            Check("纯声明模式保留无代码组件", widget.IsLoadable(out _) && strict.AllowsEntry(widget));
+            Check("首次确认不立即加载 DLL", strict.TrySetCompatibility(true) && strict.CompatibilityRequested &&
+                strict.DllEntryBlocked && !strict.AllowsEntry(code));
+            var compat = Start();
+            Check("兼容授权跨重启", !compat.StrictMode && compat.AllowsEntry(code) && compat.AllowsEntry(widget));
+            Check("强制严格不读入新 DLL，也不改写授权", !Start(forced: true).AllowsEntry(code) &&
+                !Start(forced: true).TrySetCompatibility(false) && compat.AllowsEntry(code));
+            var unreadable = Start(failed: true);
+            Check("偏好读取失败时只允许声明式插件", !unreadable.AllowsEntry(code) && unreadable.AllowsEntry(widget)
+                && !unreadable.TrySetCompatibility(true));
+            var otherWindow = Start();
+            Check("可撤销兼容授权", compat.TrySetCompatibility(false) && !compat.CompatibilityRequested);
+            Check("兼容会话撤销后拒绝新 DLL 入口", !compat.StrictMode && compat.DllEntryBlocked &&
+                !compat.AllowsEntry(code) && compat.AllowsEntry(widget));
+            Check("另一个窗口撤销后，重载也须拒绝", !otherWindow.AllowsEntry(code) && !otherWindow.CompatibilityRequested);
             File.WriteAllText(Path.Combine(dir, "plugins-prefs.json"), "{\"compatibility\":true}");
             Check("普通偏好不能恢复授权", !PluginStartupPolicy.HasConsent(dir));
-            Check("同一窗口重新同意仍需重启", session.TrySetCompatibility(true) && session.CompatibilityRequested &&
-                !session.AllowsEntry(code) && !otherWindow.AllowsEntry(code) && Start().AllowsEntry(code));
+            Check("同一窗口重新同意仍需重启", compat.TrySetCompatibility(true) && compat.CompatibilityRequested &&
+                !compat.AllowsEntry(code) && !otherWindow.AllowsEntry(code) && Start().AllowsEntry(code));
             if (OperatingSystem.IsWindows())
             {
                 var stale = Start();
                 var stamp = File.GetLastWriteTimeUtc(marker);
-                Check("另一窗口撤销后重新授权", session.TrySetCompatibility(false) && session.TrySetCompatibility(true));
+                Check("另一窗口撤销后重新授权", compat.TrySetCompatibility(false) && compat.TrySetCompatibility(true));
                 File.SetLastWriteTimeUtc(marker, stamp);
                 Check("授权已替换，同时间戳也不能继承", !stale.AllowsEntry(code) && Start().AllowsEntry(code));
                 var locked = Start();
@@ -146,6 +167,7 @@ internal static class Program
             Check("热替换前发现失效授权，仍保留声明式插件", !tampered.AllowsEntry(code) && tampered.AllowsEntry(widget));
             File.WriteAllBytes(marker, [1]);
             Check("恢复原版有效授权不解锁旧会话", !tampered.AllowsEntry(code) && Start().AllowsEntry(code));
+            */
 
             string disabled = Path.Combine(dir, "plugins-disabled.json");
             List<string>? ReadList() => PluginStartupPolicy.ReadSettings<List<string>>(disabled, JsonSerializerOptions.Default);
@@ -165,10 +187,11 @@ internal static class Program
             Check("无法读取禁用列表不能误判为文件缺失", denied);
         }
         finally { consent.Delete(true); }
-        Check("默认不允许 DLL", PluginStartupPolicy.Strict(false, false, false));
-        Check("明确选择兼容后允许 DLL", !PluginStartupPolicy.Strict(false, true, false));
-        Check("强制严格优先于兼容", PluginStartupPolicy.Strict(true, true, false));
-        Check("读取出错时回到严格模式", PluginStartupPolicy.Strict(false, true, true));
+        Check("严格模式停用后 Strict 始终返回 false",
+            !PluginStartupPolicy.Strict(false, false, false) &&
+            !PluginStartupPolicy.Strict(false, true, false) &&
+            !PluginStartupPolicy.Strict(true, true, false) &&
+            !PluginStartupPolicy.Strict(false, true, true));
     }
 
     private static async Task HandoffChecks()

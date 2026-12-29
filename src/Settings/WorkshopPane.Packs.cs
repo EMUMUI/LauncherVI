@@ -350,6 +350,8 @@ public sealed partial class WorkshopPane
                 keepInstalled && !choice.RepairOnly);
             state.IsError = !result.Ok;
             state.Message = result.Message;
+            if (result.Ok && result.DownloadedComponentCount > 0)
+                _ = LauncherWorkshopClient.ReportDownloadAsync(item.Id, item.Kind, CancellationToken.None);
             if (result.Ok && previous is null && CanShowPackActivation(item))
                 state.Message += " " + PackText("可在“管理组件”中激活。", "可在「管理元件」中啟用。",
                     "Open Manage components to activate.", "「構成を管理」から認証できます。");

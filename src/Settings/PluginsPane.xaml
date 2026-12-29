@@ -63,6 +63,7 @@
                     </StackPanel>
                 </Button>
             </Grid>
+            <!-- 严格模式入口已暂时注释停用
             <Grid ColumnSpacing="12" Padding="0,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -74,6 +75,7 @@
                         Style="{StaticResource PluginCommandButtonStyle}" IsEnabled="False"
                         AutomationProperties.AutomationId="PluginsChangeMode" />
             </Grid>
+            -->
             <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
                        Foreground="{StaticResource PluginMutedBrush}" AutomationProperties.LiveSetting="Polite"
                        AutomationProperties.AutomationId="PluginsStatus" />

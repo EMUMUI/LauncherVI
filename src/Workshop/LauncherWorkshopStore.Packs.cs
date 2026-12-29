@@ -510,7 +510,10 @@ internal static partial class LauncherWorkshopStore
                 publication.Prune();
                 return new(true, Loc(language, "模组包组件已保存。", "模組包元件已儲存。",
                     "Pack components saved.", "パックの構成を保存しました。"), root, record)
-                    { Deployment = new(ModDeploymentStage.Registered) };
+                    {
+                        Deployment = new(ModDeploymentStage.Registered),
+                        DownloadedComponentCount = plan.RepairOnly ? 0 : plan.Downloads.Count
+                    };
             }
             catch (Exception ex) when (InventoryError(ex))
             {

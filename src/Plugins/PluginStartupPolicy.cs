@@ -1,6 +1,7 @@
 using LauncherVI.Plugins;
-using Microsoft.Win32.SafeHandles;
-using System.Runtime.InteropServices;
+// 严格模式已暂时注释停用
+// using Microsoft.Win32.SafeHandles;
+// using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace LauncherVI;
@@ -15,6 +16,7 @@ internal static class PluginStartupPolicy
         string.Equals(folderName, manifest.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(manifest.EntryAssembly, "LauncherV.Danmaku.dll", StringComparison.OrdinalIgnoreCase);
 
+    /* 严格模式已暂时注释停用：保留代码以便后续按需恢复。
     private const string ConsentFile = "plugins-dll-consent.v1";
 
     // Keep the v1 marker byte-compatible. Each grant atomically replaces it. On Windows
@@ -75,17 +77,20 @@ internal static class PluginStartupPolicy
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
+    */
 
-    internal static bool Strict(bool forced, bool optedIn, bool readFailed) =>
-        forced || !optedIn || readFailed;
+    // 严格模式已暂时注释停用
+    // internal static bool Strict(bool forced, bool optedIn, bool readFailed) =>
+    //     forced || !optedIn || readFailed;
+    internal static bool Strict(bool forced, bool optedIn, bool readFailed) => false;
 
     internal static bool IsDeclarative(PluginManifest manifest) =>
         string.IsNullOrWhiteSpace(manifest.EntryAssembly) && string.IsNullOrWhiteSpace(manifest.EntryType);
 
-    // The current process may still contain DLLs until restart. Revocation can only
-    // tighten its entry policy, including when another window changes the marker.
+    // 严格模式已暂时注释停用：会话保持非严格状态并放行 DLL 入口。
     internal sealed class Session
     {
+        /*
         private readonly Func<string> _directory;
         private readonly bool _readFailed;
         private readonly Consent? _startup;
@@ -124,6 +129,20 @@ internal static class PluginStartupPolicy
             CompatibilityRequested = current.HasValue;
             return false;
         }
+        */
+
+        internal bool StrictForced => false;
+        internal bool StrictMode => false;
+        internal bool CompatibilityRequested => true;
+        internal bool DllEntryBlocked => false;
+
+        internal Session(Func<string> directory, bool forced, bool readFailed)
+        {
+        }
+
+        internal bool TrySetCompatibility(bool allowed) => true;
+
+        internal bool AllowsEntry(PluginManifest manifest) => true;
     }
 
     // File.Exists also returns false for access errors. Only absence is a clean first run.

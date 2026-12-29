@@ -683,8 +683,6 @@ public sealed partial class MainWindow
                     return;
             }
 
-            // 若该移植仓库拥有专属 JSON 配置档且从未弹出过首次引导，在真正启动前弹出快速配置框；
-            // 更新端口版本不清空已提示记录，仅卸载后重新部署才会再次引导；未匹配配置档的仓库永不弹窗。
             stages.FailureStage = "launch-plan";
             RepositoryVersion? contractVersion = VersionFor(repo, installed.Version);
             RepositoryRecord? repoRecord = ActiveRepositoryCatalog?.Find(repo);
@@ -692,9 +690,7 @@ public sealed partial class MainWindow
                 repo, contractVersion, repoRecord, installed.PortDir);
 
             destination = await stages.ConfirmProfileAsync(compiled,
-                portProfile is not null && !settings.HasPortProfilePrompted(repo)
-                    ? () => PromptPortProfileFirstLaunchAsync(job, repo, portProfile, installed.PortDir, installed.Version, token)
-                    : null,
+                prompt: null,
                 () => !ReferenceEquals(shaderCheck.Contract, VersionFor(repo, installed.Version)),
                 () => EnsureExtrasAsync(job, installed, repo, requiredExtras, token), token);
             if (destination != LaunchStep.Ready)
@@ -922,74 +918,6 @@ public sealed partial class MainWindow
             FlushToolPalette();
             AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
         }
-    }
-
-    /// <summary>
-    /// 首次启动专属配置档引导弹窗：保持游戏载入动画与状态在后台持续运行，
-    /// 仅当用户选择「前往完整专项设置」时收起载入态并跳转到「设置 → 启动参数」。
-    /// </summary>
-    private async Task<PortProfileFirstLaunchAction> PromptPortProfileFirstLaunchAsync(
-        LauncherJob job, string repo, PortLaunchProfile profile, string? installDir, string build, CancellationToken token)
-    {
-        if (_closed || Root.XamlRoot is not { } xamlRoot)
-            return PortProfileFirstLaunchAction.SkipAndLaunch;
-
-        StartStage(TextOrFallback("portProfileFirstLaunchWaitingStatus", "等待确认首次启动配置"));
-
-        PortProfileFirstLaunchResult result;
-        using (EnterPreLaunchDialogScope())
-        {
-            try
-            {
-                var theme = LauncherDialogTheme.FromPalette(GetShellPalette(),
-                    _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
-                result = await PortProfileFirstLaunchDialog.ShowAsync(_settingsSession,
-                    xamlRoot,
-                    repo,
-                    profile,
-                    _settingsSession.Current,
-                    _text,
-                    theme,
-                    DispatcherQueue,
-                    token,
-                    AttachDialogBackSound,
-                    installDir, build, reduceMotion: _reduceMotion).ConfigureAwait(true);
-            }
-            catch (Exception error) when (error is System.Runtime.InteropServices.COMException
-                                              or InvalidOperationException)
-            {
-                if (_closed)
-                    return PortProfileFirstLaunchAction.SkipAndLaunch;
-                token.ThrowIfCancellationRequested();
-                LauncherLog.Write("launch", $"首次专项配置弹窗未能打开（{profile.Id}）：{error.Message}");
-                job.Log($"首次专项配置弹窗未能打开（{error.Message}），本次按默认配置直接启动", "warn");
-                return PortProfileFirstLaunchAction.SkipAndLaunch;
-            }
-        }
-
-        if (_closed)
-            return PortProfileFirstLaunchAction.SkipAndLaunch;
-        token.ThrowIfCancellationRequested();
-
-        if (result.SaveWarning is { Length: > 0 } warning)
-            job.Log($"专项配置写入警告（{profile.Id}）：{warning}", "warn");
-
-        switch (result.Action)
-        {
-            case PortProfileFirstLaunchAction.AskAi:
-                job.Log("已暂停启动，打开 AI 画质咨询。");
-                break;
-            case PortProfileFirstLaunchAction.SaveAndLaunch:
-                job.Log($"首次专项配置（{profile.Id}）：已保存 {result.SavedCount} 项改动并继续启动");
-                break;
-            case PortProfileFirstLaunchAction.OpenFullSettings:
-                job.Log($"首次专项配置（{profile.Id}）：用户选择前往完整专项设置，暂缓本次启动");
-                break;
-            default:
-                job.Log($"首次专项配置（{profile.Id}）：用户选择暂不设置，直接启动");
-                break;
-        }
-        return result.Action;
     }
 
     /// <summary>收起主页浮层并直接打开「设置 → 启动参数」到指定仓库的专项配置页。</summary>
