@@ -1,0 +1,172 @@
+using LauncherVI.Engine;
+using LauncherVI.Updates;
+using System.Net;
+
+namespace LauncherVI.Engine
+{
+    // The real task coordinator is linked. These transfers don't acquire repository slots.
+    internal static class UpdateSettings
+    {
+        internal static int NormalizeMaxConcurrency(int value) => Math.Clamp(value, 1, 8);
+    }
+}
+
+namespace LauncherVI
+{
+    // Keep the same transport guard and stream wrapper as the window. The test
+    // controls the offline switch without accessing the machine's network.
+    internal sealed partial class OnlineOperation
+    {
+        static partial void CaptureSession(ref CancellationToken token) =>
+            token = MainWindow.LauncherOnlineStatus.NetworkToken;
+    }
+
+    internal static class UpdateTransferChecks
+    {
+        // Hold the UI continuation after the feed has fully verified and closed the ZIP.
+        private sealed class HeldDispatcher : SynchronizationContext
+        {
+            internal readonly TaskCompletionSource<Action> Posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public override void Post(SendOrPostCallback callback, object? state) =>
+                Posted.SetResult(() => callback(state));
+        }
+
+        internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
+        {
+            await CheckDialogAsync();
+            string staging = Directory.CreateDirectory(Path.Combine(root, "transfer", "staging")).FullName;
+            string unrelated = Path.Combine(staging, "unrelated.zip");
+            File.WriteAllText(unrelated, "keep");
+            await CheckNetworkSwitchAsync(staging, release, key, feeds);
+            var coordinator = new LauncherUpdateCoordinator(() => 1);
+            foreach (var (background, cancelBy) in new[]
+            {
+                (true, "task"), (false, "dialog"), (true, "network"), (false, "network"),
+                (true, "none"), (false, "none")
+            })
+            {
+                var transfer = new UpdatePackageTransfer(coordinator, name => name);
+                var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var feed = new UpdateFeedClient(OnlineOperation.Guard(new AsyncFakeHandler
+                {
+                    ReplyAsync = (_, _) => response.Task,
+                }), key, "stable", feeds);
+                using var dialog = new CancellationTokenSource();
+                var dispatcher = new HeldDispatcher();
+                var previous = SynchronizationContext.Current;
+                Task<string> download;
+                try
+                {
+                    SynchronizationContext.SetSynchronizationContext(dispatcher);
+                    download = transfer.DownloadAsync(feed, release, staging, dialog.Token, (_, _) => { }, background);
+                }
+                finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                response.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(contents) });
+                var finish = await dispatcher.Posted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var active = coordinator.GetSnapshots().Single(task => task.IsActive);
+                string file = Directory.GetFiles(staging, "*-LauncherVI-*.zip").Single();
+                Check(File.ReadAllBytes(file).SequenceEqual(contents), "verified package was not closed");
+                if (cancelBy == "task" || !background)
+                    Check(coordinator.Cancel(active.Id) == background, "wrong cancellation owner");
+                if (cancelBy == "dialog") dialog.Cancel();
+                if (cancelBy == "network")
+                {
+                    MainWindow.LauncherOnlineStatus.ManualOffline = true;
+                    MainWindow.LauncherOnlineStatus.ManualOffline = false;
+                }
+                finish();
+                bool cancelled = cancelBy != "none";
+                try
+                {
+                    string received = await download;
+                    Check(!cancelled && received == file, $"cancelled transfer reached staging: {cancelBy}, background={background}");
+                    UpdatePackageCleanup.Release(staging, received);
+                }
+                catch (OperationCanceledException) when (cancelled) { }
+                var completed = coordinator.GetSnapshots().Single(task => task.Id == active.Id);
+                Check(!completed.IsActive && !completed.IsError && completed.IsCancelled == cancelled &&
+                    completed.Status == (cancelled ? "consoleStateCancelled" : "taskCenterVerified"),
+                    "task center reported the wrong transfer outcome");
+                Check(!File.Exists(file) && File.ReadAllText(unrelated) == "keep", "wrong ZIP released");
+            }
+            Console.WriteLine("PASS: task-center, dialog and network cancellation after verification, package ownership and retry");
+        }
+
+        private static async Task CheckNetworkSwitchAsync(string staging, UpdateRelease release, string key, Uri[] feeds)
+        {
+            var coordinator = new LauncherUpdateCoordinator(() => 1);
+            var transfer = new UpdatePackageTransfer(coordinator, name => name);
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requests = 0;
+            using var feed = new UpdateFeedClient(OnlineOperation.Guard(new AsyncFakeHandler
+            {
+                ReplyAsync = async (_, token) =>
+                {
+                    Interlocked.Increment(ref requests);
+                    pending.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    throw new InvalidOperationException("Unexpected response");
+                }
+            }), key, "stable", feeds);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                var download = transfer.DownloadAsync(feed, release, staging, stop.Token, (_, _) => { }, background: true);
+                await pending.Task.WaitAsync(stop.Token);
+                MainWindow.LauncherOnlineStatus.ManualOffline = true;
+                MainWindow.LauncherOnlineStatus.ManualOffline = false;
+                await download.WaitAsync(stop.Token);
+                throw new InvalidOperationException("A retired network session returned a package");
+            }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+            finally { MainWindow.LauncherOnlineStatus.ManualOffline = false; }
+
+            var completed = coordinator.GetSnapshots().Single();
+            Check(requests == 1 && completed.IsCancelled && !completed.IsActive && !completed.IsError &&
+                Directory.GetFiles(staging).Select(Path.GetFileName).Single() == "unrelated.zip",
+                "old download retried a mirror, retained a partial ZIP, or failed instead of cancelling");
+            Console.WriteLine("PASS: disconnect during download stops the old session before any mirror retry");
+        }
+
+        private static async Task CheckDialogAsync()
+        {
+            var operation = new UpdateOperation();
+            using var lifetime = new CancellationTokenSource();
+            int resets = 0;
+            void Reset() => resets++;
+            CancellationToken first = default, second = default;
+            var old = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var dismissed = operation.RunAsync(lifetime.Token, token => { first = token; return old.Task; }, Reset);
+            await operation.RunAsync(lifetime.Token, _ => throw new Exception("duplicate install"), Reset);
+            operation.Stop();
+            operation.Stop();
+            Check(first.IsCancellationRequested && !operation.Busy, "dismissed install retained permission");
+
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var retry = operation.RunAsync(lifetime.Token, token => { second = token; return pending.Task; }, Reset);
+            old.SetResult();
+            await dismissed;
+            Check(operation.IsActive(second) && !operation.IsActive(first) && resets == 0,
+                "old completion affected the next attempt");
+            operation.Cancel();
+            Check(second.IsCancellationRequested && operation.Busy && !operation.IsActive(second),
+                "cancel button failed to suppress late progress");
+            pending.SetResult();
+            await retry;
+            Check(!operation.Busy && resets == 1, "cancel did not reset the open dialog exactly once");
+
+            try { await operation.RunAsync(lifetime.Token, _ => throw new IOException("fixture"), Reset); }
+            catch (IOException) { }
+            Check(!operation.Busy && resets == 2, "failed installation retained ownership");
+            await operation.RunAsync(lifetime.Token, _ => { lifetime.Cancel(); return Task.CompletedTask; }, Reset);
+            await operation.RunAsync(lifetime.Token, _ => throw new Exception("work after shutdown"), Reset);
+            Check(!operation.Busy && resets == 2, "shutdown touched the dismissed dialog");
+            Console.WriteLine("PASS: dialog dismissal, cancellation, retry, stale progress, failure and shutdown");
+        }
+
+        private static void Check(bool ok, string message)
+        {
+            if (!ok) throw new InvalidOperationException("Update transfer: " + message);
+        }
+    }
+}

@@ -1,6 +1,28 @@
 using System.Diagnostics;
 using LauncherVI;
 
+if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is null)
+{
+    var queue = new ProtocolRequests();
+    var open = new LauncherProtocolRequest(LauncherProtocolActivation.OpenPage, "settings");
+    var reload = new LauncherProtocolRequest(LauncherProtocolActivation.ReloadSettings);
+    if (!queue.Accept(open, 0) || queue.Accept(open with { Target = "SETTINGS" }, 1199) ||
+        !queue.Accept(open, 1200) || !queue.Accept(reload, 1201) || !queue.Accept(reload, 1202))
+        throw new Exception("protocol deduplication");
+    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var seen = new List<int>();
+    Task Send() => queue.RunAsync(default, _ => { }, n =>
+    {
+        seen.Add(n);
+        return n == 1 ? gate.Task : Task.CompletedTask;
+    });
+    var batch = new[] { Send(), Send(), Send() };
+    gate.SetResult();
+    await Task.WhenAll(batch).WaitAsync(TimeSpan.FromSeconds(3));
+    if (!seen.SequenceEqual([1, 3])) throw new Exception("obsolete navigation ran");
+    Console.WriteLine("PASS protocol deduplication, reload and replacement");
+}
+
 const string health = "--launchervi-health-v1";
 if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is not null)
 {

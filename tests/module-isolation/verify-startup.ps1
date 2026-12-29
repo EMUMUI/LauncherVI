@@ -1,0 +1,88 @@
+# Build Debug win-x64 with -p:LauncherModuleFaultTests=true before running.
+[CmdletBinding(DefaultParameterSetName='Startup')]
+param(
+    [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
+    [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
+    [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
+    [string]$Bin = "$PSScriptRoot/../../bin/Debug/net8.0-windows10.0.22621.0/win-x64"
+)
+$ErrorActionPreference = 'Stop'
+$exe = (Resolve-Path "$Bin/LauncherVI.exe").Path
+$scratch = if ($env:GTAVI_TMP) { $env:GTAVI_TMP } else { $env:TEMP }
+$root = New-Item -ItemType Directory -Path (Join-Path $scratch ([guid]::NewGuid()))
+$source = (Get-Content "$PSScriptRoot/../../src/MainWindow/MainWindow.*.cs" -Raw) -join "`n"
+$starts = [regex]::Matches($source, '_modules\.(\w+)\.Start\("([^"]+)"')
+if (!$starts.Count) { throw 'No startup hooks found' }
+$owners = @{
+    'account.greeting' = 'Account'
+    'account.danmaku' = 'Widgets'
+    'account.details' = 'Account'
+    'account.avatar' = 'Account'
+    'account.plugins' = 'Plugin'
+    'account.preferences' = 'AI'
+}
+foreach ($hook in $starts) {
+    $owners.Add($hook.Groups[2].Value, $hook.Groups[1].Value)
+}
+Write-Output $root.FullName
+$failed = @()
+$modules = @()
+if (!$StartupOnly) { $modules += @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences') }
+if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[2].Value } }
+if ($ModuleName) {
+    foreach ($name in $ModuleName) {
+        if ($name -cnotin $modules) { throw "Unknown injection point: $name" }
+    }
+    $modules = $modules | Where-Object { $_ -cin $ModuleName }
+}
+foreach ($module in $modules) {
+    $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $info.UseShellExecute = $false
+    $info.WindowStyle = 'Hidden'
+    $info.WorkingDirectory = Split-Path $exe
+    $info.EnvironmentVariables['LAUNCHER_VI_DATA'] = $data.FullName
+    $info.EnvironmentVariables['LAUNCHER_APPEARANCE_DIR'] = $data.FullName
+    $info.EnvironmentVariables['LAUNCHER_CONNECTION_DIR'] = $data.FullName
+    $info.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data.FullName 'webview'
+    $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
+    $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        # A cold XAML startup can exceed five seconds under build load. Wait for
+        # this process's fault and responsive window before requesting shutdown.
+        $log = Join-Path $data.FullName 'logs/launcher.log'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $ready = $false
+        $account = $module.StartsWith('account.')
+        while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
+            Start-Sleep -Milliseconds 250
+            $proc.Refresh()
+            if ($timer.Elapsed.TotalSeconds -lt 5 -or $proc.HasExited -or $proc.MainWindowHandle -eq 0 -or ![IO.File]::Exists($log)) { continue }
+            if (!(Select-String -LiteralPath $log -SimpleMatch "[modules] $module failed" -Quiet)) { continue }
+            if ($account -and !(Select-String -LiteralPath $log -SimpleMatch 'account.ai received' -Quiet)) { continue }
+            if ($proc.Responding) { $ready = $true; break }
+        }
+        $closed = $ready -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
+        $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
+        $delivered = $true
+        if ($account -and $errors.Count -eq 1) {
+            $receipt = Select-String -LiteralPath $log -SimpleMatch "account.ai received" | Select-Object -First 1
+            $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
+        }
+        $health = @(Select-String -LiteralPath $log -ErrorAction SilentlyContinue -Pattern (
+            '\[modules\] health ' + [regex]::Escape($owners[$module]) + ' starts=\d+ faults=1\b'))
+        if ($health.Count -eq 1 -and $delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
+            $errors[0].Line.Contains("[modules] $module failed")) {
+            Write-Output "PASS $module"
+        } else {
+            $failed += $module
+            $status = if ($proc.HasExited) { '0x{0:X8}' -f $proc.ExitCode } else { 'running' }
+            Write-Warning "FAIL $module (ready=$ready, closed=$closed, exit=$status, errors=$($errors.Count), health=$($health.Count), delivered=$delivered)"
+        }
+    } finally {
+        if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+        $proc.Dispose()
+    }
+}
+if ($failed.Count) { throw "Failed modules $failed" }

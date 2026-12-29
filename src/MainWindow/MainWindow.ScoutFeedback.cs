@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         {
             return;
         }
-        if (!string.Equals(LauncherRuntime.Settings.Telemetry.ConsentState, "accepted",
+        if (!string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted",
                 StringComparison.OrdinalIgnoreCase))
         {
             return;

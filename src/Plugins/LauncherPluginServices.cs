@@ -29,8 +29,16 @@ internal sealed class LauncherPluginServices
     private readonly Func<string> _language;
     private readonly Func<string> _greeting;
 
-    internal LauncherPluginServices(Func<string> language, Func<string> greeting)
+    private readonly Func<LauncherSettings> _readSettings;
+    private readonly Func<LauncherCatalog> _readCatalog;
+    private readonly LauncherJobManager _jobs;
+
+    internal LauncherPluginServices(Func<string> language, Func<string> greeting,
+        Func<LauncherSettings> readSettings, Func<LauncherCatalog> readCatalog, LauncherJobManager jobs)
     {
+        _readSettings = readSettings;
+        _readCatalog = readCatalog;
+        _jobs = jobs;
         _language = language;
         _greeting = greeting;
     }
@@ -52,8 +60,8 @@ internal sealed class LauncherPluginServices
 
     internal LauncherInfoSnapshot Snapshot()
     {
-        var settings = LauncherRuntime.Settings;
-        var catalog = LauncherRuntime.Catalog;
+        var settings = _readSettings();
+        var catalog = _readCatalog();
         var summary = catalog.Summary();
 
         var slots = new List<SaveSlotInfo>();
@@ -83,7 +91,7 @@ internal sealed class LauncherPluginServices
         var jobs = new List<JobInfo>();
         try
         {
-            foreach (var job in LauncherRuntime.Jobs.Active())
+            foreach (var job in _jobs.Active())
                 jobs.Add(new JobInfo { Id = job.Id, Label = job.Label, Percent = job.Progress.Percent });
         }
         catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
@@ -392,6 +400,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
         _owner = owner;
         _identity = identity;
         _session = session;
+        Events = session.Events = new PluginEventBus(services.Events);
     }
 
     public PluginManifest Manifest { get; }
@@ -419,7 +428,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
 
     public ISystemService System => _system ??= new PluginSystemService(_services.ReadLoad);
 
-    public ILauncherEvents Events => _services.Events;
+    public ILauncherEvents Events { get; }
 
     public IRankBadgeService Badges => _badges ??= new PluginRankBadgeService(Bridge);
 

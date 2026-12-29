@@ -52,7 +52,7 @@ public sealed partial class AiChatDrawerPane
             !ConversationScopeChanged(_settings) && AiManagedAction.Allowed(_settings) &&
             AiManagedAction.Allowed(LauncherAiSettingsStore.Load());
         bool Running() => _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning == true ||
-            McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running;
+            McpToolHelpers.DetectRunningGameProcesses(_windowSettings.Current).Running;
         if (!Active() || XamlRoot is not { } root) return ModError("cancelled");
         async Task<ContentDialogResult> Confirm(string title, string detail, bool offerSearch = false, ComboBox? choices = null)
         {
@@ -185,7 +185,7 @@ public sealed partial class AiChatDrawerPane
                 "\n" + string.Join("\n", i.Destinations!.Select(p => "→ " + p))));
         if (await Confirm(T("aiModImportTitle", "将这些 Mod 导入启动器？"), detail) != ContentDialogResult.Primary)
             return ModError("cancelled");
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null) return ModError("busy");
         if (!SameTarget()) return ModError("target_changed");
         if (Running()) return ModError("game_running");

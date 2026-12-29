@@ -121,7 +121,19 @@ string workshopTransfers = File.ReadAllText(Path.Combine(repoRoot, "src", "Setti
 string workshopBatch = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.Batch.cs"));
 string workshopUpdates = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.Updates.cs"));
 string workshop = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "WorkshopPane.xaml.cs"));
-Assert(progressCs.Contains("PreferencesPane.WorkshopTransferChanged +=") &&
+string homeCanvas = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.HomeCanvas.cs"));
+string settingsPane = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "SettingsPane.xaml.cs"));
+string workshopBindings = File.ReadAllText(Path.Combine(repoRoot, "src", "Settings", "SettingsPane.WorkshopBindings.cs"));
+Assert(workshopTransfers.Contains("_transferChanged.Publish(current)") &&
+    settingsPane.Contains("BindWorkshopNotifications(receivers)") &&
+    workshopBindings.Contains("WorkshopControl.TransferChanged.Subscribe(receivers.Mod,") &&
+    workshopBindings.Contains("WorkshopControl.TransferResult.Subscribe(receivers.Mod,") &&
+    settingsPane.Contains("WorkshopTransferChanged => WorkshopControl.TransferChanged") &&
+    progressCs.Contains("WorkshopTransferChanged.Subscribe(_modules.Workshop,") &&
+    homeCanvas.Contains("WorkshopTransferChanged.Subscribe(_modules.Mod,"),
+    "Settings and home must subscribe to workshop transfer updates under the owning module lifetimes");
+Assert(progressCs.Contains("LaunchProgressCard.UnregisterPropertyChangedCallback") &&
+    progressCs.Contains("card.UnregisterPropertyChangedCallback") &&
     progressCs.Contains("LaunchProgressCard.Visibility != Visibility.Visible") &&
     progressCs.Contains("available ? _workshopTransfer : null") &&
     progressCs.Contains("LaunchProgressCard.RegisterPropertyChangedCallback"),
@@ -153,8 +165,10 @@ foreach (string source in new[] { "download", "shader" })
 
 // Required and optional extra callbacks now belong to individual download tasks.
 string coordinator = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherUpdateCoordinator.cs"));
-Assert(launchCs.Contains("extraTask.ReportStatus(RepositoryExtras.LocalizeProgress") &&
-    launchCs.Contains("extraTask.ReportStatus(localized, percent)") &&
+string requiredSource = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchRequiredExtras.cs"));
+string optionalSource = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchExtraDownloads.cs"));
+Assert(requiredSource.Contains("extraTask.ReportStatus(RepositoryExtras.LocalizeProgress") &&
+    optionalSource.Contains("extraTask.ReportStatus(localized, percent)") &&
     Regex.IsMatch(coordinator, @"internal void ReportStatus\(string status, double\? percent = null\)\s*\{\s*lock \(_gate\)\s*\{\s*if \(!_isActive\) return;"),
     "late extra callbacks must only target the original task and ignore completed tasks");
 
@@ -184,6 +198,12 @@ Assert(Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Close:\s*Reques
 string trayCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.Tray.cs"));
 string windowCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.xaml.cs"));
 string sessionCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.GameSettings.cs"));
+Assert(!launchCs.Contains("TaskCompletionSource<GameRunExitOutcome>") &&
+    launchCs.Contains("EnsureStartupWatcher(attempt, sampling)") &&
+    MethodBody(sessionCs, "void EnsureStartupWatcher(").Contains("sampling.ObserveExitAsync(") &&
+    launchCs.Contains("run.ObserveExitAsync(preparationCompleted: true)") &&
+    launchCs.Contains("run.Outcome,") && launchCs.Contains("run.QueueMetricsAsync("),
+    "normal and interrupted launches must share the exit observer and cancellable metrics delivery");
 Assert(Regex.IsMatch(trayCs, @"void ExitFromTray\(\)\s*=>\s*RequestExit\(warnedAboutTasks:\s*false\);"),
     "tray Exit must enter the shared exit path without skipping the active-task prompt");
 string trayExit = MethodBody(trayCs, "void RequestExit(");
@@ -192,7 +212,7 @@ Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShut
     trayExit.IndexOf("ConfirmTaskExitAsync()", StringComparison.Ordinal) < trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
     taskPrompt.Contains("defaultButton: ContentDialogButton.Close") &&
     Regex.IsMatch(taskPrompt, @"== ContentDialogResult\.Primary\)\s*RequestExit\(warnedAboutTasks:\s*true\);") &&
-    !taskPrompt.Contains("_lifetime.Cancel()") && !taskPrompt.Contains("_exitRequested = true"),
+    !taskPrompt.Contains("_modules.RequestStop()") && !taskPrompt.Contains("_exitRequested = true"),
     "only an explicit confirmation can dismiss active tasks when no game is running");
 Assert(Regex.IsMatch(taskPrompt, @"if \(_taskExitPromptOpen\)\s*\{\s*ShowFromTray\(\);\s*return;") &&
     taskPrompt.Contains("IsWindowMinimized()) ShowFromTray()") &&
@@ -202,7 +222,7 @@ string prepareCancel = MethodBody(launchCs, "void CancelLaunchPreparation(");
 Assert(!trayCs.Contains("KillTrackedPortProcesses(") && !trayCs.Contains("TryRequestGameClose(") &&
     !windowCs.Contains("KillTrackedPortProcesses(") && !prepareCancel.Contains("Kill") && !prepareCancel.Contains("_gameProcess") &&
     trayExit.Contains("_deferredExit.Request()") && trayExit.Contains("MinimizeToTaskbarForGame()") &&
-    trayExit.IndexOf("_lifetime.Cancel()", StringComparison.Ordinal) > trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
+    trayExit.IndexOf("_modules.RequestStop()", StringComparison.Ordinal) > trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
     MethodBody(trayCs, "void ShowFromTray(").Contains("_deferredExit.Cancel()") &&
     MethodBody(sessionCs, "void ReleaseGameProcess(").Contains("_deferredExit.TryComplete()"),
     "closing the launcher must keep tracked games and their pipe readers alive until the last game exits");
@@ -249,10 +269,14 @@ Assert(!playback.Contains("LauncherThemePreview.Open(") && !playback.Contains("S
     intro.Contains("themePlaybackMediaFailed") && intro.Contains("await ClosePlaybackAsync(run);"),
     "intro playback skips reduced motion, reports failures and never substitutes cover art");
 
-Assert(Regex.IsMatch(launchCs, @"await EnsureInstalledAsync\([^;]*?\(\) =>\s*\{[^}]*?if \(trial is not null\) throw new InvalidOperationException\([^;]*;\s*installAction \?\?= ""launchDeployNow"";\s*\}\)") &&
-    launchCs.Contains("bool oneClickLaunch = trial is not null || settings.Launch.OneClickLaunch;") &&
+string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
+Assert(launchCs.Contains("await EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment)") &&
+    launchCs.Contains("new LaunchStages(settings.Launch.OneClickLaunch, trial is not null, installAction is not null") &&
+    Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
     Regex.IsMatch(launchCs, @"!retired && !installed!\.IsAdopted[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(retired\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?StartStage\(action\);") &&
-    Regex.IsMatch(launchCs, @"if \(installAction is not null\)[\s\S]*?RenderRepositorySelection\(\);[\s\S]*?if \(!oneClickLaunch\)[\s\S]*?job\.Finish\(LauncherJobState\.Done, installed\);[\s\S]*?return;"),
+    Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*token\.ThrowIfCancellationRequested\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
+    launchCs.Contains("deployed: RenderRepositorySelection") &&
+    Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:\s*job\.Finish\(LauncherJobState\.Done, installed\);[\s\S]*?return;"),
     "Repairing a damaged import must pin the chosen version and stop after deployment by default");
 string registration = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherRepositoryRegistration.cs"));
 string verifyCurrent = MethodBody(registration, "VerifyCurrentAsync(");

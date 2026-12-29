@@ -9,6 +9,19 @@ internal static class SaveActivationChecks
     {
         string work = Path.Combine(root, "activation");
         check(LauncherPaths.IsInside(root, LauncherPaths.DataDir), "activation checks stay inside the isolated data directory");
+        var environment = new Dictionary<string, string>();
+        var cancelled = new LauncherSettings();
+        cancelled.Saves.Profile = 1;
+        try
+        {
+            LauncherVI.LaunchSavePreparation.Apply(cancelled, "test", environment, "game.exe",
+                () => throw new InvalidOperationException(), _ => throw new InvalidOperationException(), new CancellationToken(true));
+            throw new InvalidOperationException("cancelled save operation accepted");
+        }
+        catch (OperationCanceledException) { check(environment.Count == 0, "cancelled launch cannot route a profile"); }
+        check(new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "SaveConflict")).CanSkip &&
+            !new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "WriteFailed")).CanSkip,
+            "only recoverable save errors offer a skip");
         foreach (int keep in new[] { 1, 10 })
         foreach (bool throws in new[] { false, true })
         {
@@ -208,7 +221,7 @@ internal static class SaveActivationChecks
         bool Select(string repo, string root, string slot) =>
             LauncherSaves.TryMarkActiveSlot(settings, repo, root, slot, () => true);
         SaveOperationResult Delete(string root, Func<bool> save) =>
-            LauncherSaves.DeleteSelectedSlot(settings, "owner/a", first, root, Slot, save);
+            LauncherSaves.DeleteSelectedSlot(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, "owner/a", first, root, Slot, save);
         Select(a, first, Slot);
         saves.PendingSlotActivations[a] = "intent";
         Select(b, second, other);

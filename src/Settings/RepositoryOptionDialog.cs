@@ -12,13 +12,13 @@ namespace LauncherVI;
 internal static class RepositoryOptionDialog
 {
     /// <summary>返回 true 表示用户确认并保存（没有可编辑项时直接返回 true）。</summary>
-    internal static async Task<bool> ShowAsync(XamlRoot root, string repo, RepositoryVersion version,
+    internal static async Task<bool> ShowAsync(WindowSettings access, XamlRoot root, string repo, RepositoryVersion version,
         LauncherText text, LauncherDialogTheme? theme = null)
     {
         // 没有调用方主题时退到跟随系统的中性深/浅色，仍然接管背景与字色。
         LauncherDialogTheme chrome = theme ?? DefaultTheme();
         var editor = new RepositoryOptionEditor(version.Settings,
-            LauncherRuntime.Settings.LaunchProfileFor(repo), text.Language);
+            access.Current.LaunchProfileFor(repo), text.Language);
         if (editor.IsEmpty)
             return true;
 
@@ -45,7 +45,7 @@ internal static class RepositoryOptionDialog
         if (result != ContentDialogResult.Primary)
             return false;
 
-        if (LauncherSettingsChanges.SaveLaunchProfile(repo, editor.Collect())) return true;
+        if (access.Profiles.SaveLaunchProfile(repo, editor.Collect())) return true;
         var error = LauncherDialog.Create(root, chrome, saveText,
             LauncherDialog.Text(string.Format(CultureInfo.CurrentCulture,
                 text.Get("portProfileSaveFailedFormat"), "settings.json"), chrome),

@@ -533,7 +533,13 @@ internal static partial class LauncherPrecompile
         string Error,
         string CacheDir,
         int? ExitCode,
-        Exception? Cause = null);
+        Exception? Cause = null)
+    {
+        internal bool SkipWarmCredit { get; init; }
+        internal bool LarpCompleted { get; init; }
+        internal (int Done, int Total, int Cached, int Translated, int Pipelines, int Skipped, bool HasBreakdown)?
+            VodkaPrepared { get; init; }
+    }
 
     /// <summary>Run the precompile step for one deployed port.</summary>
     internal static async Task<PrecompileRunResult> RunAsync(LauncherJob job,
@@ -553,13 +559,6 @@ internal static partial class LauncherPrecompile
 
         return await RunPlanAsync(job, plan, cancellation, progress, showConsole).ConfigureAwait(false);
     }
-
-    /// <summary>最近一趟 larp 预编译是否收到了 <c>pipelines: preload done, leaving</c> / <c>host pipelines: all made</c>。</summary>
-    internal static bool LastLarpPreloadCompleted { get; private set; }
-
-    /// <summary>最近一趟 VODKA <c>prepare-shaders</c> 的完成汇总（着色器数、缓存命中与预热管线数）。</summary>
-    internal static (int Done, int Total, int Cached, int Translated, int Pipelines, int Skipped, bool HasBreakdown)?
-        LastVodkaPrepared { get; private set; }
 
     /// <summary>
     /// 按已展开好的契约计划运行预编译。version.json 路径先把占位符展开成
@@ -581,9 +580,6 @@ internal static partial class LauncherPrecompile
         // 开局先把"这次用的是哪个缓存、里面有没有索引"写进日志：下次现场只要看一眼这两行，
         // 就知道是端口真的没东西可热，还是我们把索引和产物又拆到了两个目录。
         bool hadPipelineIndex = PipelineIndexBytes(plan.CacheDir, isLarp) >= 0;
-        LauncherSettings.SkipNextWarmAttemptCredit = false;
-        LastLarpPreloadCompleted = false;
-        LastVodkaPrepared = null;
         job.Log($"预编译：{plan.Exe}");
         job.Log($"参数：{LauncherLaunch.DescribeArgv(plan.Args)}");
         job.Log($"缓存目录：{plan.CacheDir}（{DescribePipelineIndex(plan.CacheDir, isLarp)}）");
@@ -745,8 +741,7 @@ internal static partial class LauncherPrecompile
             return new PrecompileRunResult(false, $"预编译进程退出（代码 {process.ExitCode}）{detail}", plan.CacheDir, process.ExitCode);
         }
 
-        LastLarpPreloadCompleted = sawLarpPreloadDone;
-        LastVodkaPrepared = vodkaPreparedResult;
+        bool skipWarmCredit = false;
 
         // 开局没有索引 + 端口报 0 pipelines known（或 larp 尚无管线清单且未产出 blob/清单）=
         // 这一趟根本没看见"账本"，不该消耗「管线预热 2 次尝试」的额度。
@@ -758,22 +753,27 @@ internal static partial class LauncherPrecompile
         else if (isLarp)
         {
             bool produced = LauncherPipelineWarmup.OutputLarp(plan.CacheDir, startedAt).Produced;
-            LauncherSettings.SkipNextWarmAttemptCredit = !hadPipelineIndex && !produced;
-            if (LauncherSettings.SkipNextWarmAttemptCredit)
+            skipWarmCredit = !hadPipelineIndex && !produced;
+            if (skipWarmCredit)
                 job.Log($"缓存目录里尚无 {LauncherPipelineWarmup.LarpDrawnPipelinesFile} / {LauncherPipelineWarmup.LarpCreatedPipelinesFile}，"
                         + "本次空跑不计入管线预热尝试次数", "warn");
         }
         else
         {
-            LauncherSettings.SkipNextWarmAttemptCredit = !hadPipelineIndex && sawZeroKnown;
-            if (LauncherSettings.SkipNextWarmAttemptCredit)
+            skipWarmCredit = !hadPipelineIndex && sawZeroKnown;
+            if (skipWarmCredit)
                 job.Log($"缓存目录里本来就没有 {PipelineIndexFile}，端口报 0 pipelines known；"
                         + "这次算环境问题，不计入管线预热尝试次数", "warn");
         }
 
         job.SetProgress(100, "预编译完成", plan.CacheDir);
         job.Log("预编译完成，缓存已就绪");
-        return new PrecompileRunResult(true, string.Empty, plan.CacheDir, process.ExitCode);
+        return new PrecompileRunResult(true, string.Empty, plan.CacheDir, process.ExitCode)
+        {
+            SkipWarmCredit = skipWarmCredit,
+            LarpCompleted = sawLarpPreloadDone,
+            VodkaPrepared = vodkaPreparedResult
+        };
     }
 
     private static double Ramp2(double elapsedSeconds) => 1 - Math.Exp(-elapsedSeconds / 180);
@@ -805,7 +805,7 @@ internal static partial class LauncherPrecompile
     /// <c>prepare-shaders</c> 的占位驱动校验误标为管线已预热），并为非 larp 端口写入预热标记。
     /// </summary>
     internal static PrecompileCompletionResult RecordCompletion(
-        LauncherSettings settings,
+        PrecompileRunResult run, LauncherSettings settings,
         InstalledPort installed,
         string cacheDir,
         DateTime stageStartedAt,
@@ -822,7 +822,7 @@ internal static partial class LauncherPrecompile
         settings.Stats.LastPrecompileAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
 
         string pipelineDir = PipelineDirectory(settings, repo, effectiveCacheDir, plan);
-        int attempt = settings.RecordPipelineWarmAttempt(repo, installed.Version, pipelineDir);
+        int attempt = settings.RecordPipelineWarmAttempt(repo, installed.Version, pipelineDir, run.SkipWarmCredit);
         if (LauncherPortRegistry.IsNerrNative(repo, installed.Version) && LauncherNerrNative.IsPreparation(plan))
         {
             settings.MarkPipelineWarmed(repo, installed.Version, pipelineDir);
@@ -831,7 +831,7 @@ internal static partial class LauncherPrecompile
         bool isLarpRepo = LauncherPipelineWarmup.IsLarpRepo(repo);
         var produced = LauncherPipelineWarmup.Output([pipelineDir], stageStartedAt, isLarpRepo);
         // larp 全部管线已命中旧缓存 blob 时不会重写磁盘文件，只要本次确切收到 preload done 回执且已有缓存产出即算完成。
-        if (!produced.Produced && isLarpRepo && LastLarpPreloadCompleted)
+        if (!produced.Produced && isLarpRepo && run.LarpCompleted)
             produced = LauncherPipelineWarmup.Output([pipelineDir], null, isLarpRepo);
 
         if (produced.Produced)
@@ -839,7 +839,7 @@ internal static partial class LauncherPrecompile
             settings.MarkPipelineWarmed(repo, installed.Version, pipelineDir);
             log?.Invoke($"管线预热产出：{produced.Evidence}（{produced.Dir}）", "info");
         }
-        else if (LastVodkaPrepared is { Done: > 0 } vodkaPrepared)
+        else if (run.VodkaPrepared is { Done: > 0 } vodkaPrepared)
         {
             // VODKA `prepare-shaders` 只翻译着色器到 shaders/ 并用占位 PSO 过驱动校验，不写游戏运行期所需的
             // pipelines/blobs/；绝不误标为管线已预热，避免玩家以为已编完进游戏却再次重编 6 万条管线。

@@ -10,12 +10,15 @@ using Windows.UI;
 
 public sealed partial class MainWindow
 {
-    private readonly LauncherInfoWindowClient _infoWindowClient = new();
+    private readonly LauncherInfoWindowClient _infoWindowClient;
     private bool _errorDialogOpen;
     private bool _suppressCrashDecoyForSession;
 
     private void ShowLauncherNotice(string id, string title, string detail) =>
         _infoWindowClient.Enqueue(id, title, detail);
+
+    private bool CanPresentError(Func<bool>? canShow) =>
+        !_closed && !_exitRequested && !_modules.Token.IsCancellationRequested && canShow?.Invoke() != false;
 
     private NoticeAppearance NoticeStyle()
     {
@@ -30,9 +33,10 @@ public sealed partial class MainWindow
     /// 关掉之后按钮回到默认状态（调用方负责收尾）。
     /// </summary>
     private async Task ShowErrorDialogAsync(string title, string detail, string? diagnosticReport = null,
-        (string Repo, string Version)? publicDownload404 = null)
+        (string Repo, string Version)? publicDownload404 = null, Func<bool>? canShow = null)
     {
-        if (_closed || _errorDialogOpen || Root.XamlRoot is not { } xamlRoot)
+        bool Current() => CanPresentError(canShow);
+        if (!Current() || _errorDialogOpen || Root.XamlRoot is not { } xamlRoot)
             return;
 
         var theme = LauncherDialogTheme.FromPalette(GetShellPalette(),
@@ -68,8 +72,8 @@ public sealed partial class MainWindow
         _errorDialogOpen = true;
         try
         {
-            var result = await LauncherDialog.ShowSerializedAsync(dialog, "ui");
-            if (askAiContext is null)
+            var result = await LauncherDialog.TryShowSerializedAsync(dialog, "ui", Current);
+            if (Current() && askAiContext is null)
             {
                 if (result == ContentDialogResult.Primary)
                     CopyToClipboard($"{title}\n{detail}");
@@ -86,10 +90,13 @@ public sealed partial class MainWindow
         finally
         {
             _errorDialogOpen = false;
-            if (askAiContext is not null)
-                _ = AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion);
-            else
-                LaunchButton.Focus(FocusState.Keyboard);
+            if (Current())
+            {
+                if (askAiContext is not null)
+                    _ = AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion);
+                else if (LaunchButton.XamlRoot is not null)
+                    LaunchButton.Focus(FocusState.Keyboard);
+            }
         }
     }
 
@@ -120,9 +127,10 @@ public sealed partial class MainWindow
         bool decoys = true, NvidiaProfileCrashFix? nvidiaProfileFix = null,
         Rdna4UpscalerCrashFix? rdna4UpscalerFix = null,
         string? runRepo = null, string? runVersion = null, double? runtimeSeconds = null,
-        DateTimeOffset? occurredAt = null, AiDialogEvidence? dialogEvidence = null)
+        DateTimeOffset? occurredAt = null, AiDialogEvidence? dialogEvidence = null, Func<bool>? canShow = null)
     {
-        if (_closed || _errorDialogOpen || Root.XamlRoot is not { } xamlRoot)
+        bool Current() => CanPresentError(canShow);
+        if (!Current() || _errorDialogOpen || Root.XamlRoot is not { } xamlRoot)
             return;
 
         var theme = LauncherDialogTheme.FromPalette(GetShellPalette(),
@@ -165,10 +173,12 @@ public sealed partial class MainWindow
             };
             fixButton.Click += async (_, _) =>
             {
+                if (!Current()) return;
                 fixButton.IsEnabled = false;
                 var outcome = await LauncherNvidiaProfile
-                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _lifetime.Token)
+                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _modules.Token)
                     .ConfigureAwait(true);
+                if (!Current() || !fixButton.IsLoaded) return;
                 fixStatus.Visibility = Visibility.Visible;
                 if (outcome.Applied)
                 {
@@ -230,13 +240,16 @@ public sealed partial class MainWindow
             };
             fixButton.Click += (_, _) =>
             {
-                if (LauncherLarpLaunch.EnableUpscalerOffWorkaround(
-                        LauncherRuntime.Settings.Ui.LaunchProfiles,
-                        LauncherRuntime.Settings.Launch.Rdna4DisableUpscalerRepos,
-                        rdnaFix.Repo,
-                        rdnaFix.Profile))
+                if (!Current()) return;
+                bool Apply(LauncherSettings target) => LauncherLarpLaunch.EnableUpscalerOffWorkaround(
+                    target.Ui.LaunchProfiles, target.Launch.Rdna4DisableUpscalerRepos, rdnaFix.Repo, rdnaFix.Profile);
+                if (!_settingsSession.TryCommit(Apply, (live, saved) => Apply(live)))
                 {
-                    LauncherRuntime.Save();
+                    fixStatus.Text = _text.Get("updatePreferenceSaveFailed");
+                    fixStatus.Visibility = Visibility.Visible;
+                }
+                else
+                {
                     LauncherLog.Write("launch", $"用户已在崩溃弹窗中为 {rdnaFix.Repo} 启用 AMD RDNA 4 禁用超分规避（LARP_UPSCALER=off）");
                     fixButton.IsEnabled = false;
                     fixStatus.Text = _text.Get("rdna4UpscalerCrashAppliedNotice");
@@ -455,12 +468,13 @@ public sealed partial class MainWindow
                     _text.Get("gameCrashOk"),
                     TextOrFallback("gameCrashDecoyRemoteNotice", "如因远程控制/录屏看到此页，点击下方「我已知晓，本次启动不再弹窗」即可恢复显示"),
                     dismissDecoyText), _palette, theme.Rounded).ConfigureAwait(true);
-                if (_closed || Root.XamlRoot is null)
+                if (!Current() || Root.XamlRoot is null)
                     return;
             }
 
-            var result = await LauncherDialog.ShowSerializedAsync(dialog, "ui");
-            if (crashAskAiContext is null && !openRepoSettingsAfterClose && !reviewRecovery)
+            // A different launch can take ownership while a prior dialog holds the gate.
+            var result = await LauncherDialog.TryShowSerializedAsync(dialog, "ui", Current);
+            if (Current() && crashAskAiContext is null && !openRepoSettingsAfterClose && !reviewRecovery)
             {
                 if (result == ContentDialogResult.Primary)
                     OpenConsolePane();
@@ -480,14 +494,17 @@ public sealed partial class MainWindow
             // 都要把 WDA_NONE 恢复回去并收掉诱饵，否则启动器以后所有截图里都没有它。
             _errorDialogOpen = false;
             decoy?.Dispose();
-            if (!_closed && crashAskAiContext is not null)
-                _ = AiChatDrawer.OpenWithErrorContextAsync(crashAskAiContext, LaunchButton, _reduceMotion);
-            else if (!_closed && openRepoSettingsAfterClose)
-                OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, LaunchButton, "repositorySection");
-            else if (!_closed && reviewRecovery)
-                _ = ReviewRecoveryAsync(runRepo);
-            else if (!_closed && LaunchButton.XamlRoot is not null)
-                LaunchButton.Focus(FocusState.Keyboard);
+            if (Current())
+            {
+                if (crashAskAiContext is not null)
+                    _ = AiChatDrawer.OpenWithErrorContextAsync(crashAskAiContext, LaunchButton, _reduceMotion);
+                else if (openRepoSettingsAfterClose)
+                    OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, LaunchButton, "repositorySection");
+                else if (reviewRecovery)
+                    _ = ReviewRecoveryAsync(runRepo);
+                else if (LaunchButton.XamlRoot is not null)
+                    LaunchButton.Focus(FocusState.Keyboard);
+            }
         }
     }
 

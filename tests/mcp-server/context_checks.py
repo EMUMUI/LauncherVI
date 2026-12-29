@@ -1,10 +1,10 @@
-"""Isolated stdio checks for the AI context, skip list and read-only shader previews."""
+"""Isolated stdio checks for AI context, settings, appearance and read-only shader previews."""
+import argparse
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 
@@ -116,6 +116,49 @@ def check_update_modes(exe, parent):
     print("Launcher update modes, legacy opt-out and separate repository preference passed.")
 
 
+def check_connection_commit(exe, parent):
+    with TemporaryDirectory(dir=parent) as folder:
+        root = Path(folder)
+        (root / "settings.json").write_text('{"schema":1}', encoding="utf-8")
+        path = root / "connection.json"
+        for source in ("CC", "R2"):
+            patch = {"connection": {"manualSource": source, "automaticSource": False}}
+            reply = call_tools(exe, root, [("update_settings", patch)])[2]
+            saved = json.loads(path.read_bytes())
+            assert saved["manualSource"] == source and saved["automaticSource"] is False
+            result = json.loads(reply["content"][0]["text"])
+            assert not reply.get("isError") and result["persistedVerified"], result
+            assert result["verifiedFiles"] == ["connection.json"]
+    print("PASS: MCP verifies both persisted download source identifiers")
+
+
+def check_appearance_commit(exe, parent):
+    with TemporaryDirectory(dir=parent) as folder:
+        root = Path(folder)
+        (root / "settings.json").write_text('{"schema":1}', encoding="utf-8")
+        path = root / "appearance.json"
+        # Escaping a long, localized wallpaper path can take a valid file past 4 KiB.
+        source = str(root / ("背景" * 80) / ("壁纸" * 80) / ("图片" * 80) / ("风景" * 80 + ".png"))
+        path.write_text(json.dumps({"theme": "Dark", "wallpaperMode": "custom",
+                                    "wallpaperSource": source}), encoding="utf-8")
+        patch = [("update_settings", {"appearance": {"theme": "Light"}})]
+        reply = call_tools(exe, root, patch)[2]
+        saved = json.loads(path.read_bytes())
+        assert 4096 < path.stat().st_size <= 16384
+        assert saved["theme"] == "Light" and saved["wallpaperSource"] == source
+        assert "diskRevision" not in saved
+        result = json.loads(reply["content"][0]["text"])
+        assert not reply.get("isError") and result["persistedVerified"], result
+        assert result["verifiedFiles"] == ["appearance.json"]
+
+        oversized = b'{"theme":"Dark"}' + b' ' * 16384
+        path.write_bytes(oversized)
+        rejected = call_tools(exe, root, patch)[2]
+        assert rejected.get("isError") and path.read_bytes() == oversized
+        assert json.loads(rejected["content"][0]["text"])["error"] == "save_failed"
+    print("PASS: MCP appearance size, verified write and refused replacement")
+
+
 def check_wallpaper_accent(exe, parent):
     with TemporaryDirectory(dir=parent) as folder:
         root = Path(folder)
@@ -201,7 +244,16 @@ def check_wallpaper_accent(exe, parent):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(dir=Path(sys.argv[2]).resolve()) as directory:
-        check(Path(sys.argv[1]).resolve(), Path(directory))
-        check_update_modes(Path(sys.argv[1]).resolve(), Path(directory))
-        check_wallpaper_accent(Path(sys.argv[1]).resolve(), Path(directory))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("launcher", type=Path)
+    parser.add_argument("temp_dir", type=Path)
+    parser.add_argument("--ui-settings-only", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(dir=args.temp_dir.resolve()) as directory:
+        exe, parent = args.launcher.resolve(), Path(directory)
+        if not args.ui_settings_only:
+            check(exe, parent)
+            check_update_modes(exe, parent)
+        check_connection_commit(exe, parent)
+        check_appearance_commit(exe, parent)
+        check_wallpaper_accent(exe, parent)

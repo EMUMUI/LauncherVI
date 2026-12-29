@@ -3,9 +3,9 @@ using LauncherVI.Engine;
 
 namespace LauncherVI.Mcp;
 
-internal static partial class McpToolExecutor
+internal sealed partial class McpToolExecutor
 {
-    private static async Task<McpToolResult> ActiveContextAsync(JsonObject args, CancellationToken token)
+    private async Task<McpToolResult> ActiveContextAsync(JsonObject args, CancellationToken token)
     {
         int wait = 0;
         if (args.ContainsKey("waitMs") && (!TryGetInt(args, "waitMs", out wait) || wait is < 0 or > 5000))
@@ -15,7 +15,7 @@ internal static partial class McpToolExecutor
         {
             if (!TryGetString(args, "jobId", out var id) || id.Length is 0 or > 96)
                 return McpToolResult.Fail("invalid_job", "Use a jobId returned by get_active_context.");
-            tracked = LauncherRuntime.Jobs.Get(id);
+            tracked = jobManager.Get(id);
             if (tracked is null)
                 return McpToolResult.Fail("job_not_found", "This process has no record of that job.");
             long deadline = Environment.TickCount64 + wait;
@@ -27,7 +27,7 @@ internal static partial class McpToolExecutor
             }
         }
 
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         string repo = settings.Ui.SelectedRepo;
         string version = settings.Ui.SelectedVersion;
         var port = settings.FindInstalled(repo);
@@ -35,7 +35,7 @@ internal static partial class McpToolExecutor
         bool registered = port is not null && !string.IsNullOrWhiteSpace(port.Exe) &&
             !string.IsNullOrWhiteSpace(port.PortDir) && File.Exists(Path.Combine(port.PortDir, port.Exe));
         var jobs = new JsonArray();
-        foreach (var job in tracked is null ? LauncherRuntime.Jobs.Recent() : new[] { tracked })
+        foreach (var job in tracked is null ? jobManager.Recent() : new[] { tracked })
         {
             var snapshot = job.Snapshot();
             jobs.Add(new JsonObject

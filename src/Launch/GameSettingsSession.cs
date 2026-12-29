@@ -74,13 +74,26 @@ internal static class GameSettingsSession
         internal void Started(Process process)
         {
             Process = process;
-            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string name in GraphicsKeys)
-                if (process.StartInfo.Environment.TryGetValue(name, out string? value) && !string.IsNullOrWhiteSpace(value))
-                    values[name] = value;
-            Overrides = new ReadOnlyDictionary<string, string>(values);
+            Overrides = ReadOverrides(process);
             Runs.Add(this);
             Notify();
+        }
+
+        private static IReadOnlyDictionary<string, string> ReadOverrides(Process process)
+        {
+            ProcessStartInfo start;
+            try { start = process.StartInfo; }
+            catch (InvalidOperationException)
+            {
+                // A child discovered via GetProcessesByName (Nerr) has no StartInfo in this
+                // process. Do not attribute the wrapper's or the launcher's settings to it.
+                return ReadOnlyDictionary<string, string>.Empty;
+            }
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in GraphicsKeys)
+                if (start.Environment.TryGetValue(name, out string? value) && !string.IsNullOrWhiteSpace(value))
+                    values[name] = value;
+            return new ReadOnlyDictionary<string, string>(values);
         }
 
         // Output is redirected from both stdout and stderr. Only a real port banner confirms
@@ -105,7 +118,11 @@ internal static class GameSettingsSession
     private static void Notify()
     {
         // A closing settings pane must not interrupt process tracking or exit cleanup.
-        try { Changed?.Invoke(); }
-        catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+        if (Changed is not { } handlers) return;
+        foreach (Action handler in handlers.GetInvocationList())
+        {
+            try { handler(); }
+            catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+        }
     }
 }

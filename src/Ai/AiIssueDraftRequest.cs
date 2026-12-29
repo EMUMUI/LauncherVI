@@ -3,7 +3,7 @@ namespace LauncherVI.Ai;
 // A draft is a single, stateless text request. It must never run the normal chat tool loop.
 internal static class AiIssueDraftRequest
 {
-    internal static async Task<IReadOnlyList<AiIssueDraft>> GenerateAsync(
+    internal static async Task<IReadOnlyList<AiIssueDraft>> GenerateAsync(AiProtocolClient.RenewSession? renew,
         LauncherAiSettings settings, string userText, string answer, string version, string language,
         Action<AiQuotaStatus> quota, Action<AiModerationEvent> moderation, CancellationToken ct,
         string evidence = "", AiIssueDraft.IssueQuote? quote = null)
@@ -55,7 +55,7 @@ internal static class AiIssueDraftRequest
 
         if (official)
             await AiProtocolClient.StreamOfficialChatAsync([message], null, null, Guid.NewGuid().ToString("N"),
-                Receive, ct, AiReasoningPolicy.Official).ConfigureAwait(false);
+                Receive, ct, AiReasoningPolicy.Official, renew).ConfigureAwait(false);
         else
             await AiProtocolClient.StreamCustomChatAsync(settings, key, instructions, [message], null,
                 Receive, ct).ConfigureAwait(false);

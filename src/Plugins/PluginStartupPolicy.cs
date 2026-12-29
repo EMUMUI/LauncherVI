@@ -1,4 +1,7 @@
 using LauncherVI.Plugins;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace LauncherVI;
 
@@ -12,6 +15,129 @@ internal static class PluginStartupPolicy
         string.Equals(folderName, manifest.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(manifest.EntryAssembly, "LauncherV.Danmaku.dll", StringComparison.OrdinalIgnoreCase);
 
+    private const string ConsentFile = "plugins-dll-consent.v1";
+
+    // Keep the v1 marker byte-compatible. Each grant atomically replaces it. On Windows
+    // distinguish two grants even when the filesystem gives both the same timestamp.
+    private readonly record struct Consent(DateTime Written, uint Volume, uint IndexHigh, uint IndexLow);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation info);
+
+    internal static bool HasConsent(string directory) => ReadConsent(directory).HasValue;
+
+    private static Consent? ReadConsent(string directory)
+    {
+        try
+        {
+            string path = Path.Combine(directory, ConsentFile);
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return null;
+            using var input = File.OpenRead(path);
+            if (input.ReadByte() != 1 || input.ReadByte() != -1) return null;
+            DateTime written = File.GetLastWriteTimeUtc(input.SafeFileHandle);
+            if (!OperatingSystem.IsWindows()) return new(written, 0, 0, 0);
+            if (!GetFileInformationByHandle(input.SafeFileHandle, out var info) || info.Links != 1)
+                return null;
+            return new(written, info.Volume, info.IndexHigh, info.IndexLow);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { return null; }
+    }
+
+    internal static bool TrySetConsent(string directory, bool allowed)
+    {
+        try
+        {
+            string path = Path.Combine(directory, ConsentFile);
+            if (allowed)
+            {
+                Directory.CreateDirectory(directory);
+                string temporary = path + "." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.WriteAllBytes(temporary, [1]);
+                    File.Move(temporary, path, overwrite: true);
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
+            else File.Delete(path);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal static bool Strict(bool forced, bool optedIn, bool readFailed) =>
+        forced || !optedIn || readFailed;
+
+    internal static bool IsDeclarative(PluginManifest manifest) =>
+        string.IsNullOrWhiteSpace(manifest.EntryAssembly) && string.IsNullOrWhiteSpace(manifest.EntryType);
+
+    // The current process may still contain DLLs until restart. Revocation can only
+    // tighten its entry policy, including when another window changes the marker.
+    internal sealed class Session
+    {
+        private readonly Func<string> _directory;
+        private readonly bool _readFailed;
+        private readonly Consent? _startup;
+
+        internal bool StrictForced { get; }
+        internal bool StrictMode { get; }
+        internal bool CompatibilityRequested { get; private set; }
+        internal bool DllEntryBlocked { get; private set; }
+
+        internal Session(Func<string> directory, bool forced, bool readFailed)
+        {
+            _directory = directory;
+            _readFailed = readFailed;
+            _startup = ReadConsent(directory());
+            CompatibilityRequested = _startup.HasValue;
+            StrictForced = forced;
+            StrictMode = DllEntryBlocked = Strict(forced, CompatibilityRequested, readFailed);
+        }
+
+        internal bool TrySetCompatibility(bool allowed)
+        {
+            if (StrictForced || (allowed && _readFailed)) return false;
+            if (!allowed) DllEntryBlocked = true;
+            if (!TrySetConsent(_directory(), allowed)) return false;
+            CompatibilityRequested = allowed;
+            return true;
+        }
+
+        internal bool AllowsEntry(PluginManifest manifest)
+        {
+            if (IsDeclarative(manifest)) return true;
+            if (DllEntryBlocked) return false;
+            var current = ReadConsent(_directory());
+            if (current.HasValue && current == _startup) return true;
+            DllEntryBlocked = true;
+            CompatibilityRequested = current.HasValue;
+            return false;
+        }
+    }
+
+    // File.Exists also returns false for access errors. Only absence is a clean first run.
+    internal static T? ReadSettings<T>(string path, JsonSerializerOptions options) where T : class
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return JsonSerializer.Deserialize<T>(stream, options) ?? throw new JsonException();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        { return null; }
+    }
+
     internal static bool ShouldDisable(PluginManifest manifest, string folderName, bool isBuiltIn,
         bool initiallyDisabled, bool listed, bool? explicitChoice, bool settingsReadFailed)
     {
@@ -20,6 +146,6 @@ internal static class PluginStartupPolicy
         if (IsBundledDanmaku(manifest, folderName, isBuiltIn) && manifest.DefaultEnabled)
             return explicitChoice == false || (explicitChoice is null && settingsReadFailed);
 
-        return initiallyDisabled || listed || (!manifest.DefaultEnabled && explicitChoice != true);
+        return initiallyDisabled || listed || explicitChoice == false || (!manifest.DefaultEnabled && explicitChoice != true);
     }
 }

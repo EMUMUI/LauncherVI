@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using System.IO;
+using LauncherVI.Engine;
+
+namespace LauncherVI;
+
+internal sealed class CustomLaunch
+{
+    private readonly string _path;
+    private readonly string[] _arguments;
+    private readonly Dictionary<string, string> _environment;
+    private readonly LaunchParamsSettings? _parameters;
+    internal bool IsLarp { get; }
+    internal bool AutoLmb { get; }
+
+    // Capture the executable, options and environment together before yielding to
+    // directory discovery. Only the resolved game location is supplied afterwards.
+    internal CustomLaunch(LauncherSettings settings)
+    {
+        var ui = settings.Ui;
+        _path = ui.CustomRepositoryExecutable;
+        _arguments = LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments);
+        _environment = LauncherLocalRepository.NormalizeEnvironment(ui.CustomRepositoryEnvironment);
+        if (ui.CustomRepositoryPassLaunchParams && settings.Params.OverrideGameSettings)
+            _parameters = settings.Params.Clone();
+        IsLarp = LauncherLarpLaunch.IsPackage(_path);
+        AutoLmb = _arguments.Length == 0 && LauncherLocalRepository.IsStandaloneLmb(_path);
+    }
+
+    internal (LaunchPlan Plan, GpuAdapter? Gpu, LaunchParamsSettings? MenuSettings, bool MissingGame)
+        Prepare(string gameDir, string gameExe)
+    {
+        var passThrough = _parameters is null ? null : LauncherLaunch.BuildLocalPassThrough(_parameters);
+        var (effectiveArgs, effectiveEnv) = LauncherLocalRepository.BuildEffectiveLaunch(
+            _path, _arguments, gameDir, gameExe, _environment, passThrough);
+        var localPlan = new LaunchPlan
+        {
+            Exe = _path,
+            Workdir = Path.GetDirectoryName(_path)!,
+            Args = [.. effectiveArgs],
+            Env = effectiveEnv,
+        };
+        var gpu = IsLarp ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
+        localPlan = LauncherLarpLaunch.Prepare(localPlan, gpu, gameExe, LauncherPaths.DataDir);
+        return (localPlan, gpu, _parameters,
+            (IsLarp && localPlan.Args.Count == 0) || (AutoLmb && !File.Exists(gameExe)));
+    }
+
+    // powershell/cmd 按控制台代码页（中文机器 936）写错误，按 UTF-8 解会变乱码；其他端口（Rust 系）是 UTF-8，保持默认。
+    internal static bool IsConsoleHost(string path) =>
+        Path.GetFileNameWithoutExtension(path) is var name &&
+        (name.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("pwsh", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("cmd", StringComparison.OrdinalIgnoreCase));
+
+    internal static System.Text.Encoding? ConsoleOutputEncoding()
+    {
+        try
+        {
+            int codePage = GetOEMCP();
+            if (codePage is <= 0 or 65001)
+                return null;
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            return System.Text.Encoding.GetEncoding(codePage);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException
+            or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern int GetOEMCP();
+
+    /// <summary>
+    /// larp 包里的 bin/launch.ps1 只认包目录的 game-dir.txt（configure.cmd 生成）。
+    /// 启动器本来就知道游戏目录，缺这个文件就替用户写一份，省得脚本直接 throw。
+    /// </summary>
+    internal static void EnsureScriptPackageGameDir(LaunchPlan plan, string gameDir)
+    {
+        if (!IsConsoleHost(plan.Exe) || !Path.IsPathFullyQualified(gameDir) ||
+            !File.Exists(Path.Combine(gameDir, LauncherScan.GameExeName))) return;
+        string? script = plan.Args.FirstOrDefault(arg =>
+            arg.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
+            || arg.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            || arg.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
+        if (script is null || !Path.IsPathFullyQualified(script) || !File.Exists(script))
+            return;
+        string? bin = Path.GetDirectoryName(Path.GetFullPath(script));
+        if (bin is null || !string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase))
+            return;
+        string? package = Path.GetDirectoryName(bin);
+        if (package is null || LauncherPaths.HasReparsePoint(Path.GetPathRoot(bin)!, bin) ||
+            !LauncherPaths.TryResolveFileInside(bin, Path.GetFileName(script), out _) ||
+            !LauncherPaths.TryResolveFileInside(bin, "larp.exe", out var larp) || !LauncherLarpLaunch.IsPackage(larp))
+            return;
+        string target = Path.Combine(package, "game-dir.txt");
+        try
+        {
+            if (File.Exists(target))
+            {
+                if (!LauncherPaths.TryResolveFileInside(package, "game-dir.txt", out _) ||
+                    new FileInfo(target).Length > 64 * 1024) return;
+                string current = File.ReadLines(target).FirstOrDefault()?.Trim() ?? string.Empty;
+                if (current.Length > 0 && File.Exists(Path.Combine(current, LauncherScan.GameExeName))) return;
+            }
+            LauncherPaths.WriteAllTextAtomic(target, gameDir + Environment.NewLine);
+            LauncherLog.Write("repo", "已补写 game-dir.txt");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("repo", $"补写 game-dir.txt 失败：{ex.GetType().Name}");
+        }
+    }
+
+    // 两秒内退出就返回退出码，还在跑返回 null。
+    internal static async Task<int?> ExitCodeSoonAsync(Process process, TimeSpan timeout, CancellationToken cancellation = default)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        cts.CancelAfter(timeout);
+        try
+        {
+            await LauncherProcess.WaitForExitOffThreadAsync(process, cts.Token).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && cts.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+}

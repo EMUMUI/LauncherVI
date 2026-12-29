@@ -8,6 +8,8 @@
 
 ## 按改动选最小验证
 
+按 [模块归属](module-architecture.md) 选择专项。改动 Core 或跨模块事件时运行 [模块隔离](../../tests/module-isolation/) 并检查故障接收方、解绑和迟到任务。改动选档、旧着色器或自定义启动时运行 [启动动作](../../tests/launch-actions/)，进程与退出重试使用 [游戏退出](../../tests/game-exit/)。修改插件入口时，配合 [宿主探针](../../tests/plugin-manifest/host/) 验证授权撤销与热替换。命令和窗口故障注入步骤见[模块交接](module-isolation-handoff.md#接手步骤)。
+
 | 改动 | 至少观察到的结果 | 相关检查入口 |
 | --- | --- | --- |
 | 改一项设置或迁移配置 | 缺键能读取，旧值保留，拒写有提示，重读与界面一致 | [部署检查](../../tests/engine-operations/deploy/Program.cs) 与对应设置页 |
@@ -64,7 +66,18 @@ python -B -X utf8 tests/mcp-server/evidence_stdio.py $launcher $tmp
 
 ### 界面和资源
 
-在配置了项目临时目录的工作区运行器中，使用 `pwsh -NoProfile -File tests/ai-native/Run.ps1 -EvidenceOnly` 验证离屏 WinUI 控件。该入口使用离线模型和模拟配置，检查取消草稿、取消与确认设置变更、配置读回、不同版本隔离和撤销本机权限。
+修改工坊模组包时，运行 `dotnet run --project tests/workshop-store -- --packs` 和 `dotnet run --project tests/workshop-store -- --mod-menu`。前者用合成 ZIP 验证核心 DLL、数据扩展、启停、菜单读写、补缺、升级、回滚和卸载。DLL 仅含测试文本，不会加载。在工作区运行器中另执行 `pwsh -NoProfile -File tests/ai-native/Run.ps1 -ModPackMenuOnly`，检查离屏 Mod 管理页是否保留组件管理按钮，并能通过「更多 → 菜单」打开设置、取消且不改文件。
+
+在配置了项目临时目录的工作区运行器中，使用 `pwsh -NoProfile -File tests/ai-native/Run.ps1 -EvidenceOnly` 验证离屏 WinUI 控件。该入口使用离线模型和模拟配置，检查取消草稿、取消与确认设置变更、配置读回、不同版本隔离和撤销本机权限。另用合成的外观文件验证恢复主题时保留壁纸、旧值可供撤销、超限备份不可用。
+
+修改插件授权界面时，在同一运行器中执行 `pwsh -NoProfile -File tests/ai-native/Run.ps1 -PluginsOnly`。它操作离屏的插件页、风险确认框和模式按钮，检查四种语言下的受限状态、确认、取消、拒写重试及损坏配置。检查实际窗口排版和真实插件兼容性需要另行验收。该脚本复制 Git 已跟踪的源码，新文件要先加入索引。
+
+修改外观写入时运行 `dotnet run --project tests/appearance-accent`，修改连接写入时运行 `dotnet run --project tests/connection-smoke -- --settings-commit`。另在仓库根目录用普通 Debug win-x64 构建检查实际 MCP 子进程的读回，覆盖两种下载源、合法的大文件和拒绝覆盖的超限文件。
+
+```powershell
+$launcher = (Resolve-Path 'bin/Debug/net8.0-windows10.0.22621.0/win-x64/LauncherVI.exe').Path
+python -B -X utf8 tests/mcp-server/context_checks.py $launcher $env:GTAVI_TMP --ui-settings-only
+```
 
 ```powershell
 # 修改弹窗工厂、使用方式或模板后

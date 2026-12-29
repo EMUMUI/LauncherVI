@@ -173,7 +173,7 @@ public sealed partial class PluginsPane
                     else SoundRequested?.Invoke(this, "back");
                     return;
                 }
-                using var lease = LauncherRuntime.PortOperation.TryEnter();
+                using var lease = _deployment.TryEnter();
                 var active = host.Plugins.FirstOrDefault(p => p.Manifest.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
                 if (lease is null || !ReferenceEquals(active, plugin) ||
                     LauncherWorkshopStore.GetPluginRollbackVersion(id) != version ||

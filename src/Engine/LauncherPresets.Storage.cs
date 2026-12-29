@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace LauncherVI.Engine;
 
-internal static partial class LauncherPresets
+internal sealed partial class LauncherPresets
 {
     private static string LocalDirectory => Path.Combine(LauncherPaths.DataDir, "workshop-presets");
 
@@ -130,13 +130,13 @@ internal static partial class LauncherPresets
         }
     }
 
-    private static State? ReadState()
+    private State? ReadState()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = readSettings();
         string repo = settings.Ui.SelectedRepo;
         if (string.IsNullOrWhiteSpace(repo) || Same(repo, "local")) return null;
         var installed = settings.FindInstalled(repo);
-        var record = (LauncherRuntime.RepositoryCatalog ?? LauncherRepositoryContractCache.LoadOffline())?.Find(repo);
+        var record = (readCatalog() ?? LauncherRepositoryContractCache.LoadOffline())?.Find(repo);
         string build = settings.Ui.SelectedVersion.Length > 0 ? settings.Ui.SelectedVersion
             : installed?.Version ?? record?.LatestCompatible?.Name ?? "";
         if (string.IsNullOrWhiteSpace(build)) return null;
@@ -174,10 +174,10 @@ internal static partial class LauncherPresets
         return Valid(data) ? state : null;
     }
 
-    internal static void Apply(PresetPreview preview, IEnumerable<string> keys, bool pinSupported = false)
+    internal void Apply(PresetPreview preview, IEnumerable<string> keys, bool pinSupported = false)
     {
-        using var lease = LauncherRuntime.PortOperation.TryEnter();
-        if (lease is null || Mcp.McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running)
+        using var lease = operations.TryEnter();
+        if (lease is null || Mcp.McpToolHelpers.DetectRunningGameProcesses(readSettings()).Running)
             throw new InvalidOperationException("The game or another port operation is running.");
         State state = ReadState() ?? throw new InvalidOperationException();
         var source = preview.Source;
@@ -214,10 +214,10 @@ internal static partial class LauncherPresets
             }
             string repo = state.Data.RepositoryId;
             // A slider or editor elsewhere may have uncommitted changes. Commit only this selection.
-            if (original.Count > 0 && !LauncherSettingsStore.TryCommit(draft =>
+            if (original.Count > 0 && !commitSettings(draft =>
             {
                 var disk = draft.PortProfileValuesFor(repo);
-                var live = LauncherRuntime.Settings.PortProfileValuesFor(repo);
+                var live = readSettings().PortProfileValuesFor(repo);
                 if (original.Any(p => disk.GetValueOrDefault(p.Key) != p.Value ||
                                       live.GetValueOrDefault(p.Key) != p.Value)) return false;
                 foreach (var key in original.Keys)
@@ -242,7 +242,7 @@ internal static partial class LauncherPresets
         }
     }
 
-    internal static void SaveLocal(string name, PresetData data)
+    internal void SaveLocal(string name, PresetData data)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 120 || name.Any(char.IsControl)
             || Capture() is not { } current || Compatibility(data, current) != "exact"

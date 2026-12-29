@@ -21,6 +21,7 @@ namespace LauncherVI;
 public static class Program
 {
     internal static readonly string Root = Environment.GetEnvironmentVariable("GTAVI_TMP") ?? throw new InvalidOperationException();
+    internal static LauncherRuntime Runtime { get; } = new(() => LauncherSettingsStore.Current, LauncherSettingsStore.Save);
     internal static void Record(string text) => File.AppendAllText(Path.Combine(Root, "native-result.txt"), text + "\n");
     internal static void Fail(Exception e)
     {
@@ -62,7 +63,7 @@ public static class Program
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, path))!);
             File.WriteAllText(Path.Combine(root, path), root == folder ? "incoming" : "existing");
         }
-        var settings = LauncherRuntime.Settings;
+        var settings = Runtime.Settings;
         settings.Saves.Dir = target;
         settings.Saves.BackupDir = Path.Combine(Program.Root, "backups");
         if (!LauncherSettingsStore.Save(settings) || McpSaveTools.ActiveRoot(McpSaveTools.ReadSettings()) != target)
@@ -85,7 +86,7 @@ public static class Program
         foreach (bool allow in new[] { false, true })
         {
             accept = allow;
-            var reply = await McpSaveTools.ImportAsync(request, session, default);
+            var reply = await McpSaveTools.ImportAsync(request, session, new SaveAccess(Runtime.PortOperation, () => Runtime.Settings), default);
             if (prompts != (allow ? 2 : 1)) throw new Exception("Missing save approval");
             if (reply.IsError == allow || (allow ? reply.Payload["replaced"]?.ToString() != "1" :
                 reply.Payload["error"]?.ToString() != "confirmation_required"))
@@ -128,17 +129,51 @@ public partial class App : Application
         UnhandledException += (_, e) => Program.Fail(e.Exception);
         InitializeComponent();
     }
+
+    private static AiChatDrawerPane CreateDrawer(WorkshopReceivers receivers)
+    {
+        var runtime = Program.Runtime;
+        var settings = new WindowSettings(() => runtime.Settings, runtime.Save, LauncherSettingsStore.Reload,
+            LauncherSettingsStore.TryCommit, LauncherSettingsChanges.PersistSaveSelection,
+            () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
+        var game = new GameDirectoryAccess(runtime.GameExePath, runtime.SelectGameDirectory);
+        var repositories = new RepositoryAccess(runtime.Repositories, () => runtime.Catalog, runtime.AdapterFor,
+            runtime.RegisterInstalledPort, port => LauncherSettingsStore.SaveInstallation(port),
+            new(runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, settings.Read,
+                LauncherSettingsStore.InstalledVersionsForUpdate, settings.TryCommit,
+                runtime.AdapterFor, runtime.RegisterInstalledPort));
+        AiProtocolClient.RenewSession offline = static (_, _) => Task.FromResult(false);
+        var pane = new AiChatDrawerPane { DeepSettingsPane = new SettingsPane() };
+        pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
+            repositories, game, static () => null, offline);
+        pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
+            runtime.UpdateCoordinator, runtime.Jobs, offline, receivers);
+        return pane;
+    }
+
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         try {
             Program.Record(LauncherIntegrity.Describe());
             if (LauncherPaths.DataDir != Path.Combine(Program.Root, "fixture")) throw new Exception("Isolation check");
+            bool packMenu = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_MOD_PACK_MENU_ONLY") == "1";
+            if (packMenu || Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
+            {
+                _host = new Window();
+                if (packMenu) await ModsPane.CheckPackMenuAsync(_host);
+                else await PluginsPane.CheckPluginModesAsync(_host);
+                Program.Record("PASS native UI");
+                _host.Close();
+                Exit();
+                return;
+            }
             LauncherAiSettingsStore.Save(LauncherAiSettings.Defaults with {
                 Mode = AiServiceMode.Custom, CustomBaseUrl = "http://127.0.0.1:1",
                 CustomModel = "offline", AllowWebsiteMcp = false, AllowLauncherTools = true
             });
             _host = new Window();
-            var pane = new AiChatDrawerPane();
+            using var modules = new ModuleManager(fault => Program.Fail(new InvalidOperationException(fault.ToString())));
+            var pane = CreateDrawer(new(modules.Mod, modules.Plugin, modules.Update, modules.Workshop, modules.Widgets));
             var entry = new Button();
             var root = new Grid { Children = { entry, pane } };
             var state = new HostWindowState();
@@ -158,7 +193,7 @@ public partial class App : Application
 
 public sealed partial class AiChatDrawerPane
 {
-    private static async Task Until(Func<bool> condition, string name)
+    internal static async Task Until(Func<bool> condition, string name)
     {
         for (int i = 0; i < 120; i++)
         {
@@ -194,7 +229,7 @@ public sealed partial class AiChatDrawerPane
         await Until(() => events.Count == 9 && !events[^1], "motion subscription released");
     }
 
-    private static void Press(Button button)
+    internal static void Press(Button button)
     {
         var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button) ?? new ButtonAutomationPeer(button);
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
@@ -244,10 +279,51 @@ public sealed partial class AiChatDrawerPane
         if (Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_EVIDENCE_ONLY") == "1")
         {
             await CheckEvidenceAsync();
+            CheckAppearanceBackup();
             return;
         }
         if (issueOnly) return;
         await CheckConsentAsync();
+    }
+
+    private void CheckAppearanceBackup()
+    {
+        const string variable = "LAUNCHER_APPEARANCE_DIR";
+        string fixture = Path.Combine(Program.Root, "fixture");
+        string live = LauncherSettingsPaths.Current("appearance.json");
+        string backup = LauncherSettingsPaths.Backup("appearance.json");
+        if (live != Path.Combine(fixture, "appearance.json") || Environment.GetEnvironmentVariable(variable) != fixture ||
+            File.Exists(live) || File.Exists(backup)) throw new Exception("Expected a fresh appearance fixture");
+        string source = Path.Combine(fixture, new string('图', 180), new string('景', 180),
+            new string('画', 180), new string('面', 180) + ".png");
+        var original = LauncherAppearanceSettings.Defaults with
+        {
+            Theme = AppearanceTheme.Light, WallpaperMode = "custom", WallpaperKind = "image", WallpaperSource = source
+        };
+        if (!LauncherAppearanceFile.Save(original) || new FileInfo(live).Length <= 4096)
+            throw new Exception("Expected a valid large appearance document");
+        File.Copy(live, backup);
+        if (!LauncherAppearanceFile.Save(original with { Theme = AppearanceTheme.Dark }))
+            throw new Exception("Appearance fixture change");
+        try
+        {
+            // Only the consolidated path has rolling backups. Both files already exist in the fixture.
+            Environment.SetEnvironmentVariable(variable, null);
+            _ = JsonSerializer.SerializeToNode(_windowSettings.Current, WebMaxDepth32Json);
+            var plan = ReadManagedBackup("appearance");
+            if (plan is null || plan.Changes.Count != 1 || plan.Changes["theme"]?.ToString() != "Light" ||
+                !RestoreManagedBackup(plan) || LauncherAppearanceFile.Load().WallpaperSource != source ||
+                ReadUndoSettings(true, false)["theme"]?.ToString() != "Light" ||
+                ReadUndoSettings(true, true)["theme"]?.ToString() != "Dark")
+                throw new Exception("Appearance restore or undo verification");
+            File.WriteAllText(backup, "{}" + new string(' ', LauncherAppearanceFile.MaximumBytes));
+            if (ReadManagedBackup("appearance") is not null) throw new Exception("Oversize backup accepted");
+            Program.Record("PASS appearance rollback after settings serialization, preserved wallpaper and bounded undo");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, fixture);
+        }
     }
 
     private async Task CheckImportReceiptsAsync(Panel host, List<string?> dispatched)
@@ -345,7 +421,7 @@ public sealed partial class AiChatDrawerPane
             var session = new McpFileSession(McpFileAccessMode.Ask, approveSave: RequestSaveApprovalAsync);
             var blocked = await McpSaveTools.ChangeDirectoryAsync(new JsonObject {
                 ["directories"] = new JsonObject { ["savesDir"] = request.SourceRoot }
-            }, session, turn.Token);
+            }, session, _managed.Save, turn.Token);
             if (blocked.Payload["error"]?.ToString() != "low_integrity" || _visibleAiDialog != null)
                 throw new Exception("Unexpected low-integrity result");
             Program.Record("PASS low-integrity explanation without prompt");
@@ -369,6 +445,7 @@ public sealed partial class AiChatDrawerPane
 
     private async Task CheckEvidenceAsync()
     {
+        await CheckLocalOverviewAsync();
         using var turn = new CancellationTokenSource();
         _turnCts = turn;
         _turnDrawerGeneration = _animationGeneration;
@@ -402,18 +479,44 @@ public sealed partial class AiChatDrawerPane
         Program.Record("PASS no local evidence option after revocation");
     }
 
+    private async Task CheckLocalOverviewAsync()
+    {
+        // A legacy document would be migrated by a normal load. Reading an AI overview
+        // must neither persist that migration nor publish an unrelated draft.
+        const string legacy = """{"ui":{"selectedRepo":"disk/repo"},"updates":{"independentMode":false}}""";
+        var path = LauncherPaths.SettingsFile;
+        var live = _windowSettings.Current;
+        string previous = live.Ui.SelectedRepo;
+        byte[]? original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        try
+        {
+            live.Ui.SelectedRepo = "draft/repo";
+            File.WriteAllText(path, legacy);
+            var overview = await BuildLocalOverviewAsync(shaders: false, CancellationToken.None);
+            if (!overview.Contains("disk/repo") || overview.Contains("draft/repo") || File.ReadAllText(path) != legacy ||
+                !ReferenceEquals(_windowSettings.Current, live) || live.Ui.SelectedRepo != "draft/repo")
+                throw new Exception("Local overview changed settings or exposed an unpublished draft");
+            Program.Record("PASS local overview reads disk without migration or draft leakage");
+        }
+        finally
+        {
+            live.Ui.SelectedRepo = previous;
+            if (original is null) File.Delete(path);
+            else File.WriteAllBytes(path, original);
+        }
+    }
+
     private async Task CheckProfileAsync(CancellationToken ct)
     {
         const string repo = "skuza-oss/vodka";
         var dir = Directory.CreateDirectory(Path.Combine(LauncherPaths.DataDir, "ports", "vodka")).FullName;
         File.WriteAllText(Path.Combine(dir, "vodka.exe"), "fixture only");
-        var settings = LauncherRuntime.Settings;
+        var settings = _windowSettings.Current;
         settings.Ui.SelectedRepo = repo;
         settings.Ui.SelectedVersion = "1";
         settings.MarkInstalled(new InstalledPort { Repo = repo, Version = "1", PortDir = dir, Exe = "vodka.exe" });
         if (!LauncherSettingsStore.Save(settings)) throw new Exception("Fixture settings");
         var initial = File.ReadAllBytes(LauncherPaths.SettingsFile);
-        DeepSettingsPane = new SettingsPane();
         foreach (bool allow in new[] { false, true })
         {
             var result = RequestDeepSettingsAsync(new() { ["kind"] = "fps_display", ["value"] = "on" }, ct);
@@ -442,7 +545,7 @@ public sealed partial class AiChatDrawerPane
         }
     }
 
-    private static async Task ClickDialogAsync(ContentDialog dialog, bool allow)
+    internal static async Task ClickDialogAsync(ContentDialog dialog, bool allow)
     {
         string name = allow ? "PrimaryButton" : "CloseButton";
         await Until(() => FindButton(dialog, name) is { IsEnabled: true }, name + " available");

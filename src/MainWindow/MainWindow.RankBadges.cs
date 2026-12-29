@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         _nextRankStyleRefresh = DateTimeOffset.UtcNow.AddMinutes(10);
         try
         {
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, LauncherOnlineStatus.NetworkToken);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, LauncherOnlineStatus.NetworkToken);
             cancel.CancelAfter(TimeSpan.FromSeconds(6));
             var client = LauncherConnectionHttp.GetSharedClient(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
             using var response = await client.GetAsync("https://vi.ramirinko.top/api/launcher/rank-styles",

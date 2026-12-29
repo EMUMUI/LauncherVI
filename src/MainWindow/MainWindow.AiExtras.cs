@@ -22,7 +22,7 @@ public sealed partial class MainWindow
             ActiveRepositoryCatalog?.ContentHash is not { Length: 64 } ||
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RepositoryDownloader.CatalogUrlVariable)))
             return null;
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         if (settings.Ui.SelectedRepo != repo || RepositoryPickerPanel.SelectedRepo != repo ||
             settings.FindInstalled(repo) is not { } installed ||
             installed.Repo != repo || installed.Version != RepositoryPickerPanel.SelectedVersion ||
@@ -36,15 +36,15 @@ public sealed partial class MainWindow
     {
         if (!DispatcherQueue.HasThreadAccess || _closed || token.IsCancellationRequested || !canProceed())
             return "cancelled";
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _portOperation.TryEnter();
         if (operation is null || ShaderCacheInUse()) return "busy";
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         var plan = SelectedAiExtra();
         if (plan is null || (plan.Repo, plan.Version, plan.ExtraId) != (repo, build, extraId))
             return "target_changed";
 
         ManagedExtraPlan? Current() =>
-            !_closed && !token.IsCancellationRequested && canProceed() && settings == LauncherRuntime.Settings
+            !_closed && !token.IsCancellationRequested && canProceed() && settings == _settingsSession.Current
                 ? SelectedAiExtra() : null;
 
         // Pin the selected executable against replacement while its hash is verified,
@@ -92,10 +92,10 @@ public sealed partial class MainWindow
         }
         if (result == ManagedExtraResult.Failed) return "install_failed";
         // A later settings I/O error must not turn a committed repair into a second install.
-        if (!_closed && settings == LauncherRuntime.Settings && SelectedAiExtra()?.Identity == plan.Identity &&
-            ExtraState(settings, repo, extraId) != plan.InstalledState)
+        if (!_closed && settings == _settingsSession.Current && SelectedAiExtra()?.Identity == plan.Identity &&
+            _extraChoices.ExtraState(settings, repo, extraId) != plan.InstalledState)
         {
-            try { MarkExtraState(repo, extraId, plan.InstalledState); }
+            try { _extraChoices.MarkExtraState(repo, extraId, plan.InstalledState); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 LauncherLog.Write("ai", "install_extra: state_save_failed");

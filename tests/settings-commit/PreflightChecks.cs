@@ -1,0 +1,35 @@
+using LauncherVI;
+using LauncherVI.Engine;
+
+internal static class PreflightChecks
+{
+    internal static async Task RunAsync(Action<bool, string> check)
+    {
+        string root = Path.Combine(LauncherPaths.DataDir, "preflight-" + Guid.NewGuid().ToString("N"));
+        string nested = Directory.CreateDirectory(Path.Combine(root, "game")).FullName;
+        string executable = Path.Combine(nested, LauncherGameAssets.ScarlettExecutable);
+        File.WriteAllText(executable, "");
+        foreach (var name in LauncherGameAssets.Archives) File.WriteAllText(Path.Combine(nested, name), "");
+        var settings = new LauncherSettings { GameDir = root };
+        string? selected = null;
+        int reads = 0;
+        var stale = new GamePreflight(() => ++reads == 1 ? settings : new LauncherSettings(),
+            () => executable, value => selected = value, key => key);
+        await stale.ResolveNestedGameDirectoryAsync(default);
+        check(selected is null && reads == 2, "discard stale nested directory");
+        var probe = new GamePreflight(() => settings, () => executable, value => selected = value, key => key);
+        try { await probe.ResolveNestedGameDirectoryAsync(new CancellationToken(true)); }
+        catch (OperationCanceledException) { }
+        check(selected is null, "cancelled nested probe cannot publish");
+        await probe.ResolveNestedGameDirectoryAsync(default);
+        check(selected == nested, "complete nested game detected");
+        settings.GameDir = nested;
+        foreach (var name in LauncherGameAssets.Archives) File.Delete(Path.Combine(nested, name));
+        var job = new LauncherJob();
+        check(await probe.CheckAsync(job, false, default) is null, "contract without external game skips archives");
+        settings.Params.ExtraSets.Add(new() { Name = "DARNER_ARCHIVE_CHECK", Value = "0", Enabled = false });
+        check(await probe.CheckAsync(job, true, default) is { Operation: "ArchivesEmpty" }, "disabled override does not skip missing archives");
+        settings.Params.ExtraSets[0].Enabled = true;
+        check(await probe.CheckAsync(job, true, default) is null, "explicit archive exemption preserved");
+    }
+}

@@ -13,14 +13,6 @@ using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
-internal enum PortProfileFirstLaunchAction
-{
-    SaveAndLaunch,
-    OpenFullSettings,
-    AskAi,
-    SkipAndLaunch,
-}
-
 internal sealed record PortProfileFirstLaunchResult(
     PortProfileFirstLaunchAction Action,
     int SavedCount,
@@ -28,7 +20,7 @@ internal sealed record PortProfileFirstLaunchResult(
 
 internal static class PortProfileFirstLaunchDialog
 {
-    internal static async Task<PortProfileFirstLaunchResult> ShowAsync(
+    internal static async Task<PortProfileFirstLaunchResult> ShowAsync(WindowSettings access,
         XamlRoot root,
         string repo,
         PortLaunchProfile profile,
@@ -294,13 +286,13 @@ internal static class PortProfileFirstLaunchDialog
         {
             if (GameSettingsSession.IsRunning)
                 return new(PortProfileFirstLaunchAction.OpenFullSettings, 0, text.Get("workshopPresetGameRunning"));
-            var (saved, warning) = PersistEdits(repo, profile, options, draftValues, editedKeys, !manualTrigger, installDir);
+            var (saved, warning) = PersistEdits(access, repo, profile, options, draftValues, editedKeys, !manualTrigger, installDir);
             return new(warning == null ? action : PortProfileFirstLaunchAction.OpenFullSettings, saved, warning);
         }
         // Only mark prompted when the user explicitly clicked Ignore while a recommendation was actually available.
         if (!manualTrigger && action == PortProfileFirstLaunchAction.SkipAndLaunch && hasRecommendation)
         {
-            if (!LauncherSettingsChanges.EditProfile(repo, _ => { }, markPrompted: true))
+            if (!access.Profiles.EditProfile(repo, _ => { }, markPrompted: true))
                 return new(action, 0, string.Format(text.Get("portProfileSaveFailedFormat"), "settings.json"));
         }
         return new(action, 0);
@@ -323,7 +315,7 @@ internal static class PortProfileFirstLaunchDialog
         return false;
     }
 
-    private static (int SavedCount, string? Warning) PersistEdits(
+    private static (int SavedCount, string? Warning) PersistEdits(WindowSettings access,
         string repo,
         PortLaunchProfile profile,
         IReadOnlyList<PortProfileOption> options,
@@ -333,7 +325,7 @@ internal static class PortProfileFirstLaunchDialog
         string? installDir)
     {
         // The game or another editor may have changed the files while the recommendation was open.
-        var settings = LauncherRuntime.Settings;
+        var settings = access.Current;
         var changes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         PortIniDocument? settingsIni = null;
         ControlsIniDocument? controlsIni = null;
@@ -400,7 +392,7 @@ internal static class PortProfileFirstLaunchDialog
         bool remember = markPrompted && warnings.Count == 0;
         if (changes.Count != 0 || remember)
         {
-            if (LauncherSettingsChanges.EditProfile(repo, draft =>
+            if (access.Profiles.EditProfile(repo, draft =>
             {
                 foreach (var (key, value) in changes) draft.SetPortProfileValue(repo, key, value);
             }, markPrompted: remember))

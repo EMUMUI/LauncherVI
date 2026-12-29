@@ -29,6 +29,15 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--startup-policy"])
+        {
+            StartupPolicyChecks();
+            DeclarativePluginIsLoadable();
+            DanmakuManifestSettingsAreRenderable();
+            HotReplaceChecks();
+            Console.WriteLine($"{_pass} passed, {_fail} failed");
+            return _fail == 0 ? 0 : 1;
+        }
         if (args is ["--launch-contract"])
         {
             FutureContractIsRejected();
@@ -79,21 +88,145 @@ internal static class Program
         public void OnGameExited(GameExitInfo session) { }
     }
 
-    private static async Task HandoffChecks()
+    private static void StartupPolicyChecks()
     {
-        var ready = new Observer(_ => Task.FromResult(true));
-        Check("交接成功", await PluginLaunchHandoff.ReleaseAsync([ready]));
-        Check("任一插件失败就不报告交接成功", !await PluginLaunchHandoff.ReleaseAsync(
-            [ready, new Observer(_ => Task.FromResult(false))]));
-        Check("交接异常隔离", !await PluginLaunchHandoff.ReleaseAsync(
-            [new Observer(_ => throw new InvalidOperationException())]));
-        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var code = new PluginManifest { Id = "example", EntryAssembly = "example.dll", EntryType = "Example.Plugin" };
+        var widget = new PluginManifest { Id = "widget", Widgets = [new DeclarativeWidget { Id = "clock" }] };
+        var consent = Directory.CreateTempSubdirectory("plugin-consent-");
         try
         {
-            Check("忽略取消的插件不会阻塞启动", !await PluginLaunchHandoff.ReleaseAsync(
-                [new Observer(_ => blocked.Task)], 50).WaitAsync(TimeSpan.FromSeconds(5)));
+            string dir = consent.FullName;
+            string marker = Path.Combine(dir, "plugins-dll-consent.v1");
+            PluginStartupPolicy.Session Start(bool forced = false, bool failed = false) => new(() => dir, forced, failed);
+            var strict = Start();
+            Check("初始未授权", !PluginStartupPolicy.HasConsent(dir) && strict.StrictMode && !strict.AllowsEntry(code));
+            Check("纯声明模式保留无代码组件", widget.IsLoadable(out _) && strict.AllowsEntry(widget));
+            Check("首次确认不立即加载 DLL", strict.TrySetCompatibility(true) && strict.CompatibilityRequested &&
+                strict.DllEntryBlocked && !strict.AllowsEntry(code));
+            var session = Start();
+            Check("兼容授权跨重启", !session.StrictMode && session.AllowsEntry(code) && session.AllowsEntry(widget));
+            Check("强制严格不读入新 DLL，也不改写授权", !Start(forced: true).AllowsEntry(code) &&
+                !Start(forced: true).TrySetCompatibility(false) && session.AllowsEntry(code));
+            var unreadable = Start(failed: true);
+            Check("偏好读取失败时只允许声明式插件", !unreadable.AllowsEntry(code) && unreadable.AllowsEntry(widget)
+                && !unreadable.TrySetCompatibility(true));
+            var otherWindow = Start();
+            Check("可撤销兼容授权", session.TrySetCompatibility(false) && !session.CompatibilityRequested);
+            Check("兼容会话撤销后拒绝新 DLL 入口", !session.StrictMode && session.DllEntryBlocked &&
+                !session.AllowsEntry(code) && session.AllowsEntry(widget));
+            Check("另一个窗口撤销后，重载也须拒绝", !otherWindow.AllowsEntry(code) && !otherWindow.CompatibilityRequested);
+            Check("禁用列表漏项不能抹掉显式关闭", PluginStartupPolicy.ShouldDisable(
+                code, "example", false, false, false, false, false));
+            Check("普通插件保留禁用列表和首次禁用规则", PluginStartupPolicy.ShouldDisable(
+                code, "example", false, false, true, true, false) && PluginStartupPolicy.ShouldDisable(
+                code, "example", false, true, false, null, false));
+            File.WriteAllText(Path.Combine(dir, "plugins-prefs.json"), "{\"compatibility\":true}");
+            Check("普通偏好不能恢复授权", !PluginStartupPolicy.HasConsent(dir));
+            Check("同一窗口重新同意仍需重启", session.TrySetCompatibility(true) && session.CompatibilityRequested &&
+                !session.AllowsEntry(code) && !otherWindow.AllowsEntry(code) && Start().AllowsEntry(code));
+            if (OperatingSystem.IsWindows())
+            {
+                var stale = Start();
+                var stamp = File.GetLastWriteTimeUtc(marker);
+                Check("另一窗口撤销后重新授权", session.TrySetCompatibility(false) && session.TrySetCompatibility(true));
+                File.SetLastWriteTimeUtc(marker, stamp);
+                Check("授权已替换，同时间戳也不能继承", !stale.AllowsEntry(code) && Start().AllowsEntry(code));
+                var locked = Start();
+                using (File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Check("无法读授权时新会话默认严格", Start().StrictMode);
+                    Check("撤销落盘失败也立即阻止新 DLL", !locked.TrySetCompatibility(false) && locked.DllEntryBlocked);
+                }
+                Check("撤销失败未伪报持久化", locked.CompatibilityRequested && !locked.AllowsEntry(code) &&
+                    Start().AllowsEntry(code));
+            }
+            var tampered = Start();
+            File.WriteAllBytes(marker, [1, 0]);
+            Check("损坏的授权无效", !PluginStartupPolicy.HasConsent(dir) && Start().StrictMode);
+            Check("热替换前发现失效授权，仍保留声明式插件", !tampered.AllowsEntry(code) && tampered.AllowsEntry(widget));
+            File.WriteAllBytes(marker, [1]);
+            Check("恢复原版有效授权不解锁旧会话", !tampered.AllowsEntry(code) && Start().AllowsEntry(code));
+
+            string disabled = Path.Combine(dir, "plugins-disabled.json");
+            List<string>? ReadList() => PluginStartupPolicy.ReadSettings<List<string>>(disabled, JsonSerializerOptions.Default);
+            Check("首次运行没有禁用列表", ReadList() is null);
+            File.WriteAllText(disabled, "[\"example\"]");
+            Check("读取正常禁用列表", ReadList() is ["example"]);
+            File.WriteAllText(disabled, "null");
+            bool malformed = false;
+            try { ReadList(); }
+            catch (JsonException) { malformed = true; }
+            Check("损坏的禁用列表不能当作首轮扫描", malformed);
+            File.Delete(disabled);
+            Directory.CreateDirectory(disabled);
+            bool denied = false;
+            try { ReadList(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { denied = true; }
+            Check("无法读取禁用列表不能误判为文件缺失", denied);
+        }
+        finally { consent.Delete(true); }
+        Check("默认不允许 DLL", PluginStartupPolicy.Strict(false, false, false));
+        Check("明确选择兼容后允许 DLL", !PluginStartupPolicy.Strict(false, true, false));
+        Check("强制严格优先于兼容", PluginStartupPolicy.Strict(true, true, false));
+        Check("读取出错时回到严格模式", PluginStartupPolicy.Strict(false, true, true));
+    }
+
+    private static async Task HandoffChecks()
+    {
+        StartupPolicyChecks();
+        var handoff = new PluginLaunchHandoff();
+        var ready = new Observer(_ => Task.FromResult(true));
+        Check("交接成功", await handoff.ReleaseAsync([ready]));
+        Check("任一插件失败就不报告交接成功", !await handoff.ReleaseAsync(
+            [ready, new Observer(_ => Task.FromResult(false))]));
+        Check("交接异常隔离", !await handoff.ReleaseAsync(
+            [new Observer(_ => throw new InvalidOperationException())]));
+        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stuckCalls = 0, healthyCalls = 0;
+        var stuck = new Observer(_ =>
+        {
+            Interlocked.Increment(ref stuckCalls);
+            entered.TrySetResult();
+            return blocked.Task;
+        });
+        var healthy = new Observer(_ => { Interlocked.Increment(ref healthyCalls); return Task.FromResult(true); });
+        try
+        {
+            var first = handoff.ReleaseAsync([stuck, healthy], 500);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check("忽略取消的插件不会阻塞启动", !await first.WaitAsync(TimeSpan.FromSeconds(5)));
+            Check("重试跳过未结束的插件，不阻止其他插件交接",
+                !await handoff.ReleaseAsync([healthy, stuck]) && healthyCalls == 2 && stuckCalls == 1);
         }
         finally { blocked.TrySetResult(true); }
+
+        var callback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unblock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hostile = new Observer(token =>
+        {
+            token.Register(() =>
+            {
+                callback.TrySetResult();
+                unblock.Task.GetAwaiter().GetResult();
+                throw new InvalidOperationException();
+            });
+            return unblock.Task;
+        });
+        try
+        {
+            var peerCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var peer = new Observer(token =>
+            {
+                token.Register(() => peerCanceled.TrySetResult(true));
+                return peerCanceled.Task;
+            });
+            var response = handoff.ReleaseAsync([peer, hostile], 500);
+            await callback.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check("阻塞取消回调不影响其他插件收到取消", await peerCanceled.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            Check("取消回调阻塞时交接仍按时结束", !await response.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally { unblock.TrySetResult(true); }
     }
 
     private static void GoodManifestLoads()

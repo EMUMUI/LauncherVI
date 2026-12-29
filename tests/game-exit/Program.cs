@@ -1,0 +1,394 @@
+using System.Diagnostics;
+using LauncherVI;
+using LauncherVI.Engine;
+
+if (args is ["--exit-probe", var exitCode])
+{
+    Environment.ExitCode = int.Parse(exitCode);
+    return;
+}
+
+int checks = 0;
+void Check(bool condition, string reason)
+{
+    if (!condition) throw new InvalidOperationException(reason);
+    checks++;
+}
+
+var crash = new GameExitResult(new GameExitObservation(1, DateTime.UnixEpoch, null, 1, 123, "probe.exe"),
+    Forced: false, StartupFailure: true, Retried: false);
+var original = new LaunchPlan
+{
+    Exe = "probe.exe", Workdir = "test", Args = ["run"], Env = new() { ["a"] = "b" },
+    Context = new() { ["key"] = "value" }, Notes = ["original"]
+};
+var series = GameExitRetry.Select(crash, original, null, null, true, new());
+Check(series is { Kind: GameRetryKind.SeriesS } && series.Plan.Args.SequenceEqual(["run", "--test-retry"]),
+    "eligible startup failure uses the adapter's Series S arguments");
+series!.Plan.Env.Clear();
+series.Plan.Context.Clear();
+series.Plan.Notes.Clear();
+Check(original.Args.Count == 1 && original.Env["a"] == "b" && original.Context["key"] == "value"
+    && original.Notes.Single() == "original", "Series S plugin contributions cannot change original evidence");
+Check(GameExitRetry.Select(crash, original, null, null, false, new()) is null &&
+    GameExitRetry.Select(crash, original, null, null, true, new(Supported: false)) is null &&
+    GameExitRetry.Select(crash, original, null, null, true, new(Configured: true)) is null,
+    "opt-out, unsupported and already-configured Series S");
+Check(GameExitRetry.Select(crash, new LaunchPlan { Workdir = "fatal" }, null, null, true, new()) is null,
+    "fatal log from this run blocks Series S");
+Check(GameExitRetry.Select(crash with { Evidence = crash.Evidence with { Code = 78 } }, original, null, null,
+    true, new()) is null, "unknown exit is not a reason to switch profiles");
+Check(GameExitRetry.Select(crash with { Retried = true }, original, null, null, true, new()) is null,
+    "a previous Larp or Series S retry blocks a later Series S retry");
+
+var root = Environment.GetEnvironmentVariable("GTAVI_TMP") ?? AppContext.BaseDirectory;
+var package = Path.Combine(root, "exit-probe-" + Guid.NewGuid().ToString("N"));
+var shaders = Path.Combine(package, "shader-replace");
+Directory.CreateDirectory(shaders);
+try
+{
+    var larp = new LaunchPlan { Exe = Path.Combine(package, "larp.exe"), Workdir = package,
+        Args = ["run", "--", "game-arg"], Env = new() { ["LARP_FRAME_GENERATION"] = "1" }, Notes = ["original"] };
+    var output = new LauncherLarpLaunch.Output();
+    Check(GameExitRetry.Select(crash, larp, output, null, true, new()) is null,
+        "an ineligible Larp failure cannot become a Series S retry");
+    output.Observe("host GPU device removed");
+    var gpu = new GpuAdapter("Nvidia", 4096, "test");
+    var recovery = GameExitRetry.Select(crash, larp, output, gpu, true, new());
+    Check(recovery is { Kind: GameRetryKind.Larp } && recovery.Plan.Args.Contains("1600")
+        && recovery.Plan.Args.TakeLast(2).SequenceEqual(["--", "game-arg"]), "actual Larp limits and passthrough preserved");
+    recovery!.Plan.Notes.Clear();
+    recovery.Plan.Env.Clear();
+    Check(larp.Notes.Count == 1 && larp.Env["LARP_FRAME_GENERATION"] == "1" && larp.Args.Count == 3,
+        "Larp contributions cannot modify original evidence");
+    Check(GameExitRetry.Select(crash with { Retried = true }, larp, output, gpu, true, new()) is null,
+        "a previous Series S or Larp retry blocks a later Larp retry");
+    Check(GameExitRetry.Select(crash with { CloseRequested = true }, larp, output, gpu, true, new()) is null,
+        "an explicit close request suppresses Larp recovery");
+}
+finally
+{
+    Directory.Delete(shaders);
+    Directory.Delete(package);
+}
+
+foreach (var (code, forced, world) in new[] { (0, false, false), (1, true, false),
+    (unchecked((int)0xC000013A), false, false), (1, false, true) })
+{
+    using var run = new Replay(code);
+    run.Attempt.Forced = forced;
+    var result = await run.ObserveAsync(enteredWorld: world);
+    Check(result is { StartupFailure: false } && result.Value.Forced == forced, "ineligible for a startup retry");
+    bool attempted = false;
+    Check(!await run.Flow.TryRestartAsync(() => Task.FromResult(attempted = true)) && !attempted,
+        "clean exit, force stop, console shutdown and gameplay cannot restart");
+    run.Flow.Dispose();
+    Check(run.Samples is [{ } sample] && sample.Code == code && sample.Forced == forced, "one authoritative outcome");
+    Check(run.ReleasedOnce && run.Flow.CanPresent, "release ownership before window actions");
+}
+
+foreach (bool sent in new[] { true, false })
+{
+    using var run = new Replay(1);
+    var process = run.Attempt.Process!;
+    using var other = new Process();
+    Check(!run.Sessions.RequestClose(other, _ => throw new Exception("wrong process"), 1)
+        && !run.Attempt.CloseRequested, "a stale stop button cannot suppress a different game's recovery");
+    bool posted = run.Sessions.RequestClose(process, target =>
+    {
+        Check(target == process && run.Attempt.CloseRequested, "intent is visible even if the game exits during WM_CLOSE");
+        return sent;
+    }, 100);
+    Check(posted == sent && run.Sessions.Stops.ActionFor(process, 101) ==
+        (sent ? GameSettingsSession.StopAction.Wait : GameSettingsSession.StopAction.Force),
+        "only a delivered close request needs the double-click grace period");
+    var result = await run.ObserveAsync();
+    Check(result is { Evidence.Code: 1, Forced: false, CloseRequested: true, CanRetry: false }
+        && !run.Attempt.CloseRequested && run.ReleasedOnce, "intent survives release without falsifying the exit code");
+    Check(GameExitRetry.Select(result!.Value, original, null, null, true, new()) is null &&
+        !await run.Flow.TryRestartAsync(() => throw new Exception("restarted a stopped game")) && run.Faults.Count == 0,
+        "a nonzero exit after Stop cannot restart with Series S or another plan");
+    run.Flow.Dispose();
+    Check(run.Samples is [{ Code: 1, Forced: false }], "a requested close never becomes a forced sample");
+}
+
+{
+    var sessions = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
+    var attempt = sessions.Begin(new() { RepositoryId = "fast-close" });
+    var process = new Process();
+    attempt.AttachGame(process, 42);
+    bool sent = sessions.RequestClose(process, _ =>
+    {
+        attempt.Finish(1);
+        return false;
+    }, 100);
+    Check(!sent && !sessions.Stops.Requested(process) && sessions.Active is null,
+        "finishing during close dispatch cannot resurrect a stop request for a disposed process");
+}
+
+foreach (bool custom in new[] { false, true })
+{
+    using var run = new Replay(23);
+    var result = await run.ObserveAsync(custom: custom);
+    Check(result is { StartupFailure: true, Crashed: true, Evidence: { Code: 23, Seconds: >= 0, Ended: not null } },
+        "real child exit evidence captured before release");
+    var evidence = result!.Value.Evidence;
+    Check(custom ? evidence is { PublicProcessId: null, Executable: null }
+        : evidence.PublicProcessId == run.Id && evidence.Executable == "probe.exe", "custom executable and PID stay private");
+    Check(run.Events.SequenceEqual(["report", "snapshot", "release", "dispose"]), "both writes start before release");
+    Check(run.ReleasedOnce && !run.Attempt.Finish(99), "duplicate release refused");
+    using var duplicate = run.CreateFlow();
+    Check(await duplicate.ObserveAsync(null, false, true, () => null, _ => throw new InvalidOperationException(),
+        _ => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException()) is null,
+        "only the first watcher owns this process");
+    duplicate.Dispose();
+    Check(run.Samples.Count == 0, "duplicate watcher cannot settle the sampler");
+    run.Flow.PublishSample("observed");
+    run.Flow.Dispose();
+    Check(run.Samples is [{ Code: 23, Summary: "observed" }], "detailed summary published exactly once");
+}
+
+foreach (bool failReport in new[] { true, false })
+{
+    using var run = new Replay(0);
+    run.Attempt.LocalMetrics = Task.FromException(new IOException());
+    await run.ObserveAsync(record: () => failReport ? throw new IOException() : Task.CompletedTask,
+        snapshot: () => failReport ? Task.CompletedTask : Task.FromException(new IOException()));
+    Check(run.Faults.SequenceEqual([failReport ? "game.report" : "game.snapshot", "game.metrics"]),
+        "report, snapshot and metrics failures are observed independently");
+    Check(run.ReleasedOnce && run.Events.Contains("report") && run.Events.Contains("snapshot"),
+        "sync or async write failure cannot strand a process or skip a sibling write");
+    var next = run.Sessions.Begin(new() { RepositoryId = "next" });
+    next.AttachGame(new Process(), run.Id);
+    Check(next.Finish(0) && !GameSettingsSession.IsRunning, "new session can finish after a write failure");
+}
+
+using (var run = new Replay(1))
+{
+    using var retried = run.CreateFlow(retried: true);
+    var result = await retried.ObserveAsync("probe.exe", false, true, () => null, _ => Task.CompletedTask,
+        _ => Task.CompletedTask, (attempt, code, seconds) => attempt.Finish(code, seconds));
+    Check(result is { StartupFailure: true, CanRetry: false } &&
+        !await retried.TryRestartAsync(() => Task.FromResult(true)), "a retried process is diagnosed without another restart");
+}
+
+using (var run = new Replay(1))
+{
+    Check(run.Deferred.Request(), "exit deferred for a tracked game");
+    run.Attempt.LocalMetrics = run.SamplingFinished.Task;
+    await run.ObserveAsync();
+    Check(run.Events.SequenceEqual(["sample", "report", "snapshot", "release", "dispose", "quit"]),
+        "deferred crash settles the sampler before waiting for its metrics");
+    Check(run.ReleasedOnce && !run.Flow.CanPresent && !run.Deferred.TryComplete(), "deferred quit completes only once");
+}
+
+using (var run = new Replay(1))
+{
+    var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    run.Deferred.Request();
+    await run.ObserveAsync(record: () => pending.Task).WaitAsync(TimeSpan.FromSeconds(8));
+    Check(!pending.Task.IsCompleted && run.ReleasedOnce && run.Events.Last() == "quit",
+        "a stalled report cannot hold deferred quit");
+    pending.SetException(new IOException());
+    Check(await run.FirstFault.Task.WaitAsync(TimeSpan.FromSeconds(3)) == "game.report",
+        "a late report exception remains observed");
+}
+
+foreach (bool throwOnRetry in new[] { false, true })
+{
+    using var run = new Replay(1);
+    await run.ObserveAsync();
+    bool sampleReady = false;
+    bool restarted = await run.Flow.TryRestartAsync(() =>
+    {
+        sampleReady = run.SamplingFinished.Task.IsCompletedSuccessfully;
+        var failed = run.Sessions.Begin(new() { RepositoryId = "same" }, recovery: true);
+        failed.AbortPreparation();
+        return throwOnRetry ? throw new IOException() : Task.FromResult(false);
+    });
+    Check(!restarted && sampleReady && await run.Flow.WaitForReportAsync(),
+        "a rejected or faulted retry still allows the original crash dialog");
+    Check(run.Faults.Contains("game.retry") == throwOnRetry, "retry fault is isolated");
+    Check(!await run.Flow.TryRestartAsync(() => Task.FromResult(true)), "at most one retry per exit");
+    run.Flow.PublishSample("late details");
+    Check(run.Samples is [{ Code: 1, Summary: null }], "late analysis cannot overwrite the original sample");
+}
+
+using (var run = new Replay(1))
+{
+    await run.ObserveAsync();
+    bool restarted = await run.Flow.TryRestartAsync(() =>
+    {
+        var retry = run.Sessions.Begin(new() { RepositoryId = "same" });
+        retry.AttachGame(new Process(), run.Id);
+        retry.Finish(0);
+        return Task.FromResult(true);
+    });
+    Check(restarted && !run.Flow.CanPresent && run.Samples.Count == 1,
+        "even a short-lived retry with the same PID supersedes the original crash");
+}
+
+using (var run = new Replay(1))
+{
+    var next = run.Sessions.Begin(new() { RepositoryId = "next" });
+    next.AttachGame(new Process(), run.Id);
+    Check(await run.ObserveAsync() is null && run.Sessions.Active == next && !run.Flow.CanPresent,
+        "an older exit cannot release or restore a newer game");
+    Check(run.ReleasedOnce && run.Samples is [{ Code: 1 }] && next.Finish(0), "older outcome and release still completed");
+    Check(!run.Flow.CanPresent, "the old UI stays retired after the newer game ends");
+}
+
+using (var run = new Replay(1))
+{
+    var next = run.Sessions.Begin(new() { RepositoryId = "same" });
+    next.AttachGame(new Process(), run.Id);
+    next.Finish(0);
+    Check(await run.ObserveAsync() is null && run.ReleasedOnce && !run.Flow.CanPresent,
+        "a newer game that already exited still supersedes the old run");
+}
+
+using (var run = new Replay(1))
+{
+    var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await run.ObserveAsync(record: () => pending.Task, worldProbe: () => throw new IOException());
+    Check(run.Faults.SequenceEqual(["game.world"]) && run.ReleasedOnce && run.Events.Contains("snapshot"),
+        "a broken world probe cannot skip the original writes and release");
+    Check(!await run.Flow.TryRestartAsync(() => Task.FromResult(true)) &&
+        await run.Flow.WaitForReportAsync().WaitAsync(TimeSpan.FromSeconds(3)) && !pending.Task.IsCompleted,
+        "unknown world state disables retry but a slow report cannot suppress the dialog");
+    pending.SetResult();
+}
+
+using (var run = new Replay(1))
+{
+    var report = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await run.ObserveAsync(record: () => report.Task);
+    var waiting = run.Flow.WaitForReportAsync();
+    run.WindowOpen = false;
+    report.SetResult();
+    Check(!await waiting && !await run.Flow.TryRestartAsync(() => Task.FromResult(true)),
+        "closing during the history grace period suppresses late dialogs and retries");
+}
+
+using (var run = new Replay(0))
+{
+    await run.ObserveAsync(record: () => { run.Modules.RequestStop(); return Task.CompletedTask; });
+    Check(run.Events.Contains("snapshot") && run.ReleasedOnce && !run.Flow.CanPresent,
+        "stop during a report still starts the in-flight snapshot");
+}
+
+foreach (string change in new[] { "current", "close", "new launch", "stop after show" })
+{
+    using var run = new Replay(1);
+    await run.ObserveAsync();
+    Check(await run.Flow.WaitForReportAsync(), "eligible when the crash dialog joins the queue");
+    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    async Task<bool> OpenWhenReadyAsync(Func<bool> canShow)
+    {
+        await gate.Task;
+        return canShow();
+    }
+    Func<bool> current = () => run.Flow.CanPresent;
+    var queued = OpenWhenReadyAsync(current);
+    if (change == "close") run.WindowOpen = false;
+    if (change == "new launch")
+    {
+        var newer = run.Sessions.Begin(new() { RepositoryId = "same" });
+        newer.AttachGame(new Process(), run.Id);
+        newer.Finish(0);
+    }
+    gate.SetResult();
+    Check(await queued == (change is "current" or "stop after show"),
+        $"dialog queue revalidates the original exit after waiting: {change}");
+    if (change == "stop after show") run.Modules.RequestStop();
+    Check(current() == (change == "current"), $"post-dialog actions require a current run: {change}");
+}
+
+using (var run = new Replay(1))
+{
+    run.Modules.RequestStop();
+    Check(await run.ObserveAsync() is null && run.ReleasedOnce, "cancelled wait releases without inventing evidence");
+    run.Flow.Dispose();
+    Check(run.Samples is [{ Code: null }] && !run.Events.Contains("report") && !run.Events.Contains("snapshot"),
+        "a cancelled wait always unblocks the sampler");
+}
+
+await GameStartChecks.RunAsync(Check);
+await GameRunSamplingChecks.RunAsync(Check);
+Check(!GameSettingsSession.IsRunning, "all settings sessions released");
+Console.WriteLine($"Game exit checks passed: {checks}");
+
+sealed class Replay : IDisposable
+{
+    private sealed class ProbeProcess(List<string> events) : Process
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) events.Add("dispose");
+            base.Dispose(disposing);
+        }
+    }
+
+    internal readonly List<string> Faults = [];
+    internal readonly List<string> Events = [];
+    internal readonly List<(int? Code, bool Forced, string? Summary)> Samples = [];
+    internal readonly TaskCompletionSource SamplingFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly TaskCompletionSource<string> FirstFault = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly LaunchSessions Sessions = new(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
+    internal readonly GameSettingsSession.DeferredExit Deferred = new();
+    internal readonly ModuleManager Modules;
+    internal readonly LaunchSessions.Attempt Attempt;
+    internal readonly GameExitFlow Flow;
+    internal readonly int Id;
+    internal bool WindowOpen = true;
+    internal bool ReleasedOnce => Events.Count(e => e == "release") == 1 && Events.Count(e => e == "dispose") == 1;
+
+    internal Replay(int code)
+    {
+        Modules = new(fault =>
+        {
+            Faults.Add(fault.Operation);
+            FirstFault.TrySetResult(fault.Operation);
+        });
+        Attempt = Sessions.Begin(new() { RepositoryId = "same" });
+        var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+        if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            info.ArgumentList.Add(typeof(Replay).Assembly.Location);
+        info.ArgumentList.Add("--exit-probe");
+        info.ArgumentList.Add(code.ToString());
+        var process = new ProbeProcess(Events) { StartInfo = info };
+        if (!process.Start()) throw new InvalidOperationException("Could not start the exit probe.");
+        Id = process.Id;
+        Attempt.AttachGame(process, Id);
+        Flow = CreateFlow();
+    }
+
+    internal GameExitFlow CreateFlow(bool retried = false) => new(Attempt, Modules.GameLaunch, Deferred, () => WindowOpen,
+        (code, forced, summary) =>
+        {
+            Events.Add("sample");
+            Samples.Add((code, forced, summary));
+            SamplingFinished.TrySetResult();
+        }, retried);
+
+    internal Task<GameExitResult?> ObserveAsync(bool custom = false, bool enteredWorld = false,
+        Func<Task>? record = null, Func<Task>? snapshot = null, Func<bool?>? worldProbe = null) =>
+        Flow.ObserveAsync(Path.Combine("folder", "probe.exe"), custom, true, worldProbe ?? (() => enteredWorld),
+            _ => { Events.Add("report"); return record?.Invoke() ?? Task.CompletedTask; },
+            _ => { Events.Add("snapshot"); return snapshot?.Invoke() ?? Task.CompletedTask; },
+            (attempt, code, seconds) =>
+            {
+                Events.Add("release");
+                attempt.Finish(code, seconds);
+                if (!Deferred.TryComplete()) return;
+                WindowOpen = false;
+                Events.Add("quit");
+            });
+
+    public void Dispose()
+    {
+        Flow.Dispose();
+        Attempt.Finish(null);
+        Modules.Dispose();
+    }
+}

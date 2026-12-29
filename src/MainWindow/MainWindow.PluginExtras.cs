@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         {
             if (_themePackStore is null)
                 _themePackStore = new LauncherThemePackStore();
-            LauncherThemePack installed = await _themePackStore.InstallArchiveAsync(archivePath, _lifetime.Token);
+            LauncherThemePack installed = await _themePackStore.InstallArchiveAsync(archivePath, _modules.Token);
             PreferencesPane.ForgetThemeInstall(installed.Id);
             await UpdateThemeInventoryAsync(BeginThemeScan());
             return ToThemePackInfo(installed);
@@ -60,7 +60,7 @@ public sealed partial class MainWindow
             string id = themePackId.ToLowerInvariant();
             if (!store.Uninstall(id)) return false;
             PreferencesPane.ForgetThemeInstall(id);
-            _ = StartupStepAsync("plugin-themes", UpdateThemeInventoryAsync(BeginThemeScan()));
+            _ = _modules.Theme.RunAsync("plugin-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
             return true;
         }
         catch (Exception error) when (error is LauncherThemePackStoreException or IOException

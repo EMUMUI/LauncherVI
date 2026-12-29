@@ -13,15 +13,9 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private const long ProtocolDedupeWindowMs = 1200;
-
-    private readonly SemaphoreSlim _protocolLock = new(1, 1);
+    private readonly ProtocolRequests _protocol = new();
     private LauncherProtocolRequest? _pendingProtocolRequest;
     private ContentDialog? _activeProtocolDialog;
-    private CancellationTokenSource? _protocolRequestCts;
-    private string? _lastProtocolKey;
-    private long _lastProtocolTick;
-    private int _protocolGeneration;
 
     /// <summary>
     /// 协议激活的接收端：本进程持有主窗口，所以由它监听命名管道，把第二个进程
@@ -29,7 +23,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void StartActivationListener()
     {
-        _ = LauncherSingleInstance.RunServerAsync(DispatchProtocolRequest, _lifetime.Token);
+        _ = _modules.Core.RunAsync("protocol.listener", () => LauncherSingleInstance.RunServerAsync(DispatchProtocolRequest, _modules.Token));
     }
 
     private bool DispatchProtocolRequest(LauncherProtocolRequest request)
@@ -62,18 +56,11 @@ public sealed partial class MainWindow
         if (_closed)
             return;
 
-        string key = ProtocolRequestKey(request);
-        long now = Environment.TickCount64;
-        // Identical reload requests can represent distinct writes in the same tool round.
-        if (request.Activation != LauncherProtocolActivation.ReloadSettings &&
-            string.Equals(key, _lastProtocolKey, StringComparison.OrdinalIgnoreCase) &&
-            now - _lastProtocolTick < ProtocolDedupeWindowMs)
+        if (!_protocol.Accept(request, Environment.TickCount64))
         {
             LauncherLog.Write("protocol", $"忽略重复协议激活：{request.Activation} target={request.Target ?? "(none)"}");
             return;
         }
-        _lastProtocolKey = key;
-        _lastProtocolTick = now;
 
         LauncherLog.Write("protocol", $"收到协议激活：{request.Activation} target={request.Target ?? "(none)"}");
         _hasProtocolActivation = true;
@@ -109,44 +96,20 @@ public sealed partial class MainWindow
 
     private void StartProtocolRequest(LauncherProtocolRequest request)
     {
-        int generation = Interlocked.Increment(ref _protocolGeneration);
-        if (request.Activation is LauncherProtocolActivation.OpenPage or LauncherProtocolActivation.DownloadRepo
-            or LauncherProtocolActivation.DeleteRepo or LauncherProtocolActivation.ReloadSettings)
-            RecordUiAction(request, generation, "pending");
-        else _lastUiAction = null;
-        var requestCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        var previousCts = Interlocked.Exchange(ref _protocolRequestCts, requestCts);
-        if (previousCts is not null)
+        _ = _modules.Core.RunAsync("protocol.request", () => _protocol.RunAsync(_modules.Token, generation =>
         {
-            try
-            {
-                previousCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Previous request already finished and disposed its CTS.
-            }
-        }
-
-        TryHideActiveProtocolDialog();
-        _ = ExecuteProtocolRequestAsync(request, generation, requestCts);
+            if (request.Activation is LauncherProtocolActivation.OpenPage or LauncherProtocolActivation.DownloadRepo
+                or LauncherProtocolActivation.DeleteRepo or LauncherProtocolActivation.ReloadSettings)
+                RecordUiAction(request, generation, "pending");
+            else _lastUiAction = null;
+            TryHideActiveProtocolDialog();
+        }, generation => ExecuteProtocolRequestAsync(request, generation)));
     }
 
-    private async Task ExecuteProtocolRequestAsync(
-        LauncherProtocolRequest request,
-        int generation,
-        CancellationTokenSource requestCts)
+    private async Task ExecuteProtocolRequestAsync(LauncherProtocolRequest request, int generation)
     {
-        bool lockTaken = false;
         try
         {
-            var token = requestCts.Token;
-            await _protocolLock.WaitAsync(token);
-            lockTaken = true;
-
-            if (_closed || generation != _protocolGeneration || token.IsCancellationRequested)
-                return;
-
             if (RequiredUpdateBlocking)
             {
                 if (_lastUiAction is not null) RecordUiAction(request, generation, "failed");
@@ -200,13 +163,6 @@ public sealed partial class MainWindow
         {
             if (_lastUiAction is not null) RecordUiAction(request, generation, "failed");
             LauncherLog.Write("protocol", $"处理协议激活失败 ({request.Activation} {request.Target ?? "(none)"}): {error}");
-        }
-        finally
-        {
-            if (lockTaken)
-                _protocolLock.Release();
-            Interlocked.CompareExchange(ref _protocolRequestCts, null, requestCts);
-            requestCts.Dispose();
         }
     }
 
@@ -285,7 +241,7 @@ public sealed partial class MainWindow
 
     private async Task<ContentDialogResult> ShowProtocolDialogAsync(ContentDialog? dialog, int generation)
     {
-        if (dialog is null || _closed || generation != _protocolGeneration || Root.XamlRoot is null)
+        if (dialog is null || _closed || generation != _protocol.Generation || Root.XamlRoot is null)
             return ContentDialogResult.None;
 
         TryHideActiveProtocolDialog();
@@ -293,7 +249,7 @@ public sealed partial class MainWindow
         if (HasOtherOpenContentDialog())
         {
             await Task.Delay(50);
-            if (_closed || generation != _protocolGeneration || HasOtherOpenContentDialog())
+            if (_closed || generation != _protocol.Generation || HasOtherOpenContentDialog())
             {
                 LauncherLog.Write("protocol", "已有其他应用内弹窗打开，本次协议弹窗暂不叠加显示。");
                 return ContentDialogResult.None;
@@ -361,9 +317,6 @@ public sealed partial class MainWindow
         }
         return false;
     }
-
-    private static string ProtocolRequestKey(LauncherProtocolRequest request) =>
-        $"{request.Activation}|{request.Target ?? string.Empty}|{request.Version ?? string.Empty}|{request.Build ?? string.Empty}|{request.Repo ?? string.Empty}|{request.Source ?? string.Empty}";
 
     private async Task HandleOpenPageProtocolAsync(string page)
     {
@@ -467,7 +420,7 @@ public sealed partial class MainWindow
 
     private async Task<string> HandleDeleteRepoProtocolAsync(LauncherProtocolRequest request, int generation)
     {
-        if (_closed || generation != _protocolGeneration)
+        if (_closed || generation != _protocol.Generation)
             return "cancelled";
         string repoId = request.Target ?? string.Empty;
         if (string.IsNullOrWhiteSpace(repoId))
@@ -482,11 +435,13 @@ public sealed partial class MainWindow
             return false;
         try
         {
-            var settings = LauncherSettingsStore.Reload();
-            LauncherConnectionRuntime.Apply(LauncherConnectionFile.Load());
-            var loadedAppearance = LauncherAppearanceFile.Load();
+            var settings = _settingsSession.Reload();
+            LauncherConnectionRuntime.Reload();
+            PreferencesPane.InvalidatePendingWallpaperImport();
+            var loadedAppearance = _appearanceSession.Reload();
             bool ratioChanged = loadedAppearance.WindowRatio != _appearance.WindowRatio;
             _appearance = loadedAppearance;
+            PreferencesPane.SetAppearanceSaveFailed(false);
             if (ratioChanged)
                 ApplyWindowRatio();
 

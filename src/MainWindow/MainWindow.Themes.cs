@@ -71,10 +71,11 @@ public sealed partial class MainWindow
         PreferencesPane.ThemePreviewRequested += ThemePreviewRequested;
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
         PreferencesPane.RemoveThemesAsync = RemoveThemesAsync;
-        PreferencesPane.ThemePackStoreInstalled += ThemePackStoreInstalled;
-        PreferencesPane.InitializeThemeStore(_themePackStore, _lifetime.Token);
+        PreferencesPane.ThemePackStoreInstalled.Subscribe(_modules.Theme, "workshop.theme-inventory",
+            args => ThemePackStoreInstalled(PreferencesPane, args));
+        PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Token);
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
-        // 它在 InitializeAppearance 里先订阅过一次 ApplyAppearance，所以到这里 _activeThemePack 已经是新的。
+        // 设置页在窗口完成提交和 ApplyAppearance 后才发布通知。
         PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
         PreferencesPane.Dismissed += (_, _) =>
         {
@@ -109,24 +110,24 @@ public sealed partial class MainWindow
         Root.PreviewKeyDown += InlineLaunch_PreviewKeyDown;
         InitializeThemeSounds();
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
-        _initialThemeLoad = StartupStepAsync("initial-themes", UpdateThemeInventoryAsync(initialScan, initial: true));
+        _initialThemeLoad = _modules.Theme.RunAsync("initial-themes", () => UpdateThemeInventoryAsync(initialScan, initial: true));
         // 第一次按方向键之前就把当前档位的播放器建好，别让那次按键替我们付开文件的钱。
         // 自更新健康探针期间延后到握手完成再预热，避免旧版 UpdateHelper 读取 child.MainModule 时
         // 与 MediaPlayer 加载 Media Foundation DLL 撞车（PEB 模块链变更引发 ERROR_PARTIAL_COPY）。
-        if (!IsUpdateHealthProbeActive())
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PreloadThemeSoundPlayers);
+        if (!UpdateHealth.IsUpdateHealthProbeActive())
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, StartThemeSoundPreload);
+    }
+
+    private void StartThemeSoundPreload()
+    {
+        // A low-priority callback can outlive a failed constructor or a closed window.
+        if (!_modules.Stopping) _modules.Theme.Start("PreloadThemeSoundPlayers", PreloadThemeSoundPlayers);
     }
 
     private static bool IsThemeStoreError(Exception error) => error is LauncherThemePackStoreException or IOException or
         UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
     private static LauncherAppearanceSettings WithoutThemePack(LauncherAppearanceSettings settings) =>
-        settings with
-        {
-            ActiveThemePackId = null,
-            UseLauncherIntro = false,
-            UseThemeColorOverride = false,
-            UseGameLoadingScreen = false
-        };
+        LauncherAppearanceSession.WithoutThemePack(settings);
 
     private async void ThemePackInstallRequested(object? sender, EventArgs args)
     {
@@ -151,7 +152,7 @@ public sealed partial class MainWindow
 
             picking = false;
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
-            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _lifetime.Token);
+            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _modules.Token);
             PreferencesPane.ForgetThemeInstall(installed.Id);
             if (_closed)
                 return;
@@ -161,7 +162,7 @@ public sealed partial class MainWindow
             if (!_themeStoreUnavailable)
                 PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
         catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException or InvalidOperationException or
             System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
         {
@@ -395,7 +396,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        _ = StartupStepAsync("workshop-themes", UpdateThemeInventoryAsync(BeginThemeScan()));
+        _ = _modules.Theme.RunAsync("workshop-themes", () => UpdateThemeInventoryAsync(BeginThemeScan()));
     }
 
     /// <summary>
@@ -406,9 +407,10 @@ public sealed partial class MainWindow
     private async Task<bool> UpdateThemeInventoryAsync(Task<ThemeInventory> scan, bool initial = false)
     {
         int version = ++_themeScanVersion;
+        int selectionVersion = _appearanceSession.ThemeSelectionVersion;
         var snapshot = await scan;
         if (_closed || version != _themeScanVersion) return false;
-        if (!initial) PreserveKeySoundSource();
+        if (!initial && selectionVersion == _appearanceSession.ThemeSelectionVersion) PreserveKeySoundSource();
         string? activeId = _appearance.ActiveThemePackId;
         _themeStoreUnavailable = !snapshot.Available;
         _installedThemePacks = snapshot.Packs;
@@ -426,10 +428,13 @@ public sealed partial class MainWindow
         // A failed enumeration does not mean that an active theme was uninstalled.
         if (!initial && !_themeStoreUnavailable && _themePackStore is not null && !string.IsNullOrEmpty(activeId) &&
             !_incompatibleThemes.Any(pack => pack.Id == activeId) &&
-            !_installedThemePacks.Any(pack => string.Equals(pack.Id, activeId, StringComparison.Ordinal)))
+            !_installedThemePacks.Any(pack => string.Equals(pack.Id, activeId, StringComparison.Ordinal)) &&
+            _appearanceSession.RemoveMissingTheme(selectionVersion) is { } result)
         {
-            _appearance = WithoutThemePack(_appearance);
-            _ = LauncherAppearanceFile.Save(_appearance);
+            bool ratioChanged = _appearance.WindowRatio != result.Display.WindowRatio;
+            _appearance = result.Display;
+            PreferencesPane.SetAppearanceSaveFailed(!result.Saved || result.HasPreview);
+            if (ratioChanged) ApplyWindowRatio();
         }
         PreferencesPane.SetThemePacks(_installedThemePacks, _incompatibleThemes, _themeStoreUnavailable);
         ApplyAppearance();
@@ -543,7 +548,7 @@ public sealed partial class MainWindow
             return;
         }
         PlayThemeSound("back");
-        if (_themePreviewCancellation is null && _portUpdateRunning) _portUpdateAction?.Cancel();
+        if (_themePreviewCancellation is null && _portUpdates.Running) _portUpdates.CancelCurrent();
         _ = ReturnFromLaunchLoadingAsync();
     }
 

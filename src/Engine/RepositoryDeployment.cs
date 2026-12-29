@@ -102,7 +102,7 @@ internal sealed class RepositoryDeployment : IDisposable
 
     // Called only under the repository write lease. Local reuse, cache hits and network transfers
     // all have to prove the same target and content again after waiting.
-    internal async Task<InstalledBuild> PublishAsync(LauncherSettings settings, CancellationToken cancellation)
+    internal async Task<InstalledBuild> PublishAsync(LauncherSettings settings, Func<LauncherSettings> readSettings, CancellationToken cancellation)
     {
         Stage = RepositoryInstallStage.Publication;
         cancellation.ThrowIfCancellationRequested();
@@ -142,7 +142,7 @@ internal sealed class RepositoryDeployment : IDisposable
             var current = Owner();
             if (current?.InstalledAt != owner?.InstalledAt || current?.Sha256 != owner?.Sha256)
                 throw new InvalidDataException("安装登记已变化，请重试");
-            ValidateTarget(LauncherRuntime.Settings);
+            ValidateTarget(readSettings());
             cancellation.ThrowIfCancellationRequested();
             if (!reuse) Directory.CreateDirectory(_directory);
             if (!reuse || pending)

@@ -19,7 +19,6 @@ public sealed partial class SettingsPane
     private DateTimeOffset? _lastWorkshopCheckAt;
     private string _workshopFailure = "", _operationMessage = "";
 
-    internal event Action<int>? PluginUpdateCountChanged;
     internal event Action<FrameworkElement>? TaskCenterRequested;
 
     private void InitializeUpdateCenter()
@@ -51,26 +50,23 @@ public sealed partial class SettingsPane
         LayoutContentFilters(4);
         LauncherCornerStyle.Apply(PortOptionsButton, Control.CornerRadiusProperty, new CornerRadius(8));
         PluginsControl.UpdatesRequested += SelectPluginUpdates;
-        WorkshopControl.CatalogChecked += (catalog, mods) =>
-        {
-            _updateCatalog = catalog;
-            _modUpdates = mods;
-        };
-        WorkshopControl.PluginUpdatesChanged += plugins =>
-        {
-            _pluginUpdates = plugins;
-            PluginsControl.SetUpdates(plugins);
-            _workshopChecked = true;
-            _lastWorkshopCheckAt = DateTimeOffset.Now;
-            _workshopFailure = "";
-            PluginUpdateCountChanged?.Invoke(plugins.Count);
-            RenderUpdateCenter();
-        };
-        WorkshopControl.WorkshopCheckFailed += message =>
-        {
-            _workshopFailure = message;
-            RenderUpdateCenter();
-        };
+    }
+
+    private void ShowWorkshopUpdates(WorkshopUpdateSnapshot snapshot)
+    {
+        _updateCatalog = snapshot.Catalog;
+        _modUpdates = snapshot.Mods;
+        _pluginUpdates = snapshot.Plugins;
+        _workshopChecked = true;
+        _lastWorkshopCheckAt = DateTimeOffset.Now;
+        _workshopFailure = "";
+        RenderUpdateCenter();
+    }
+
+    private void ShowWorkshopCheckFailure(string message)
+    {
+        _workshopFailure = message;
+        RenderUpdateCenter();
     }
 
     internal void SelectPluginUpdates(string? pluginId = null)
@@ -130,7 +126,7 @@ public sealed partial class SettingsPane
         }
         RenderUpdateCenter();
         if (!_workshopChecked && _workshopChecks == 0 && !LauncherOnlineStatus.ManualOffline &&
-            LauncherRuntime.Settings.Updates.AutoCheck)
+            _access.Current.Updates.AutoCheck)
             _ = CheckModUpdatesAsync(CancellationToken.None);
     }
 
@@ -249,8 +245,8 @@ public sealed partial class SettingsPane
             dt is { } value ? value.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture) : never;
 
         string launcherTime = FormatTime(_lastLauncherCheckAt);
-        string repoRaw = LauncherRuntime.Settings.Updates.LastResult?.CheckedAt
-            ?? LauncherRuntime.Settings.Updates.LastCheckAt;
+        string repoRaw = _access.Current.Updates.LastResult?.CheckedAt
+            ?? _access.Current.Updates.LastCheckAt;
         string repoTime = string.IsNullOrWhiteSpace(repoRaw) ? never : DescribeCheckedAt(repoRaw);
         string workshopTime = FormatTime(_lastWorkshopCheckAt);
 

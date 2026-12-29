@@ -63,6 +63,20 @@ internal sealed class LauncherJob
 
     private static int _counter;
 
+    internal static void Notify(Action<LauncherJob>? listeners, LauncherJob job)
+    {
+        if (listeners is null) return;
+        foreach (Action<LauncherJob> listener in listeners.GetInvocationList())
+        {
+            try { listener(job); }
+            catch (Exception error)
+            {
+                try { System.Diagnostics.Trace.TraceWarning($"Job listener failed ({error.GetType().Name})"); }
+                catch (Exception) { /* A diagnostic sink can also fail. */ }
+            }
+        }
+    }
+
     internal LauncherJob(string kind, string label, string repo = "")
     {
         Kind = kind;
@@ -134,7 +148,7 @@ internal sealed class LauncherJob
 
             if (toFile)
                 LauncherLog.Write(_logArea, part);
-            Changed?.Invoke(this);
+            Notify(Changed, this);
         }
     }
 
@@ -157,7 +171,7 @@ internal sealed class LauncherJob
                 string.IsNullOrWhiteSpace(phase) ? _progress.Phase : phase,
                 detail ?? string.Empty);
         }
-        Changed?.Invoke(this);
+        Notify(Changed, this);
     }
 
     internal void Attach(System.Diagnostics.Process process)
@@ -185,6 +199,13 @@ internal sealed class LauncherJob
     // The manager can inspect other jobs here. Never notify while holding _gate.
     internal event Action? HistoryReady;
 
+    internal static async Task SignalCancellationAsync(CancellationTokenSource source)
+    {
+        try { await source.CancelAsync().ConfigureAwait(false); }
+        catch (AggregateException) { /* A failed callback must not prevent child cleanup. */ }
+        catch (ObjectDisposedException) { }
+    }
+
     internal void Cancel()
     {
         lock (_gate)
@@ -195,14 +216,13 @@ internal sealed class LauncherJob
             _endedAt = DateTime.UtcNow;
         }
         Log("已请求取消…", "warn");
-        try { _cancel.Cancel(); }
-        catch (ObjectDisposedException) { }
+        _ = SignalCancellationAsync(_cancel);
         System.Diagnostics.Process[] children;
         lock (_gate)
             children = [.. _children];
         foreach (var child in children)
             KillTree(child);
-        Changed?.Invoke(this);
+        Notify(Changed, this);
         HistoryReady?.Invoke();
     }
 
@@ -223,7 +243,7 @@ internal sealed class LauncherJob
         if (error is not null)
             Log(error, "error");
         ReportSkippedDebugLines();
-        Changed?.Invoke(this);
+        Notify(Changed, this);
         HistoryReady?.Invoke();
     }
 
@@ -280,7 +300,7 @@ internal sealed class LauncherJobManager
     internal LauncherJob Start(string kind, string label, string repo = "")
     {
         var job = new LauncherJob(kind, label, repo);
-        job.Changed += snapshot => Changed?.Invoke(snapshot);
+        job.Changed += snapshot => LauncherJob.Notify(Changed, snapshot);
         job.HistoryReady += () => Prune();
         _jobs[job.Id] = job;
         if (!string.IsNullOrWhiteSpace(repo))
@@ -290,7 +310,7 @@ internal sealed class LauncherJobManager
             if (!job.IsRunning)
                 _byRepo.TryRemove(new KeyValuePair<string, LauncherJob>(repo, job));
         };
-        Changed?.Invoke(job);
+        LauncherJob.Notify(Changed, job);
         return job;
     }
 

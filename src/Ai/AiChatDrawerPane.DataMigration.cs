@@ -60,7 +60,7 @@ public sealed partial class AiChatDrawerPane
                 !ConversationScopeChanged(_settings) && AiManagedAction.Allowed(_settings) &&
                 AiManagedAction.Allowed(LauncherAiSettingsStore.Load());
             bool Idle() => _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning != true &&
-                LauncherRuntime.Jobs.Active().Count == 0 && !McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running;
+                _jobManager.Active().Count == 0 && !McpToolHelpers.DetectRunningGameProcesses(_windowSettings.Current).Running;
             try
             {
                 _managedActionBusy = true;
@@ -111,13 +111,13 @@ public sealed partial class AiChatDrawerPane
                 if (!Active() || await ShowAiDialogAsync(dialog) != ContentDialogResult.Primary || !Active())
                 { Fail("cancelled"); return; }
                 _fileApprovalDialog = null;
-                using var lease = LauncherRuntime.PortOperation.TryEnter();
+                using var lease = _deployment.TryEnter();
                 if (lease is null || !Idle()) { Fail("busy"); return; }
-                var settings = LauncherRuntime.Settings;
+                var settings = _windowSettings.Current;
                 bool Current() => !ct.IsCancellationRequested && session == _orchestrator.SessionId &&
                     _turnDrawerGeneration == _animationGeneration && _isOpen && !_isClosing &&
-                    source == LauncherPaths.DataDir && LauncherRuntime.Settings == settings &&
-                    LauncherRuntime.Jobs.Active().Count == 0;
+                    source == LauncherPaths.DataDir && _windowSettings.Current == settings &&
+                    _jobManager.Active().Count == 0;
                 void Switch(string target)
                 {
                     if (!Current() || !AiManagedAction.Allowed(LauncherAiSettingsStore.Load()) ||

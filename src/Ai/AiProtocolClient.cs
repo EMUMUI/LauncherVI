@@ -27,8 +27,7 @@ internal static class AiProtocolClient
     private static HttpClient? _httpClient;
     private static string _httpSignature = string.Empty;
 
-    /// <summary>Optional hook wired by MainWindow to silently renew an expired Bearer token once on HTTP 401.</summary>
-    internal static Func<LauncherSessionState.Snapshot, CancellationToken, Task<bool>>? TryRenewTokenAsync { get; set; }
+    internal delegate Task<bool> RenewSession(LauncherSessionState.Snapshot login, CancellationToken token);
 
     private static HttpClient GetHttpClient()
     {
@@ -208,7 +207,7 @@ internal static class AiProtocolClient
         catch (Exception) { return false; } // Never repeat a model or tool call for missing metadata.
     }
 
-    internal static async Task<AiQuotaStatus> GetOfficialQuotaAsync(CancellationToken ct)
+    internal static async Task<AiQuotaStatus> GetOfficialQuotaAsync(CancellationToken ct, RenewSession? renew)
     {
         if (LauncherOnlineStatus.AccountsDisabled) return new AiQuotaStatus { Ok = false, ErrorCode = "ip_direct" };
         using var online = new OnlineOperation(OnlineFeature.Ai, ct);
@@ -245,7 +244,7 @@ internal static class AiProtocolClient
                     req.Headers.TryAddWithoutValidation("X-Launcher-Machine-Id", LauncherAiMachineId.GetMachineId());
 
                     using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
-                    if ((int)resp.StatusCode == 401 && !renewedOnce && TryRenewTokenAsync is { } renew)
+                    if ((int)resp.StatusCode == 401 && !renewedOnce && renew is not null)
                     {
                         renewedOnce = true;
                         if (await renew(login, ct).ConfigureAwait(false))
@@ -288,7 +287,7 @@ internal static class AiProtocolClient
         string? sessionId,
         Action<AiStreamEvent> onEvent,
         CancellationToken ct,
-        string? reasoningEffort = null)
+        string? reasoningEffort, RenewSession? renew)
     {
         if (LauncherOnlineStatus.AccountsDisabled) throw new OperationCanceledException(ct);
         using var online = new OnlineOperation(OnlineFeature.Ai, ct);
@@ -334,7 +333,7 @@ internal static class AiProtocolClient
                 headers.CancelAfter(TimeSpan.FromSeconds(15));
                 using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headers.Token).ConfigureAwait(false);
                 headers.CancelAfter(Timeout.InfiniteTimeSpan);
-                if ((int)resp.StatusCode == 401 && !renewedOnce && TryRenewTokenAsync is { } renew)
+                if ((int)resp.StatusCode == 401 && !renewedOnce && renew is not null)
                 {
                     renewedOnce = true;
                     if (await renew(login, ct).ConfigureAwait(false))

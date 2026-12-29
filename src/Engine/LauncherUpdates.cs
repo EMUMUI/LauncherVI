@@ -214,7 +214,8 @@ internal static class LauncherUpdates
     /// 检查已安装仓库的新版本：统一走本站仓库目录（api.ramirinko.top / R2），
     /// 不再直连上游 GitHub / Gitea Releases，避免拉到未适配测试版或国内直连超时。
     /// </summary>
-    internal static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellation, Action<string>? log = null)
+    internal static async Task<UpdateCheckResult> CheckAsync(LauncherRepositoryRegistration registration,
+        CancellationToken cancellation, Action<string>? log = null)
     {
         var result = new UpdateCheckResult { CheckedAt = DateTime.UtcNow.ToString("o") };
 
@@ -235,7 +236,7 @@ internal static class LauncherUpdates
                 installedByRepo[build.Repo] = list = [];
             list.Add(build);
         }
-        foreach (var (repo, version) in LauncherSettingsStore.InstalledVersionsForUpdate())
+        foreach (var (repo, version) in registration.InstalledVersions())
         {
             if (!installedByRepo.ContainsKey(repo))
                 installedByRepo[repo] = [new InstalledBuild { Repo = repo, Version = version }];
@@ -294,7 +295,7 @@ internal static class LauncherUpdates
 
         cancellation.ThrowIfCancellationRequested();
         UpdateCheckResult? newer = null;
-        bool saved = LauncherSettingsStore.TryCommit(draft =>
+        bool saved = registration.CommitUpdateCheck(draft =>
         {
             cancellation.ThrowIfCancellationRequested();
             if (draft.Updates.LastResult is { } previous && ParseDate(previous.CheckedAt) > ParseDate(result.CheckedAt))
@@ -421,7 +422,8 @@ internal static class LauncherUpdates
             : DateTime.MinValue;
 
     /// <summary>只安装本批检查时选定的版本。目标缺失时不得退回自动选版。</summary>
-    internal static async Task<DeployOutcome> ApplyAsync(LauncherJob job, string repo, string? targetVersion,
+    internal static async Task<DeployOutcome> ApplyAsync(LauncherRepositoryRegistration registration,
+        LauncherJob job, string repo, string? targetVersion,
         CancellationToken cancellation, RepositoryDownloadTrace? trace = null, bool deferMods = false,
         Action<ModMigrationSummary>? reportMigration = null,
         IProgress<(long Received, long Total)>? progress = null,
@@ -435,15 +437,16 @@ internal static class LauncherUpdates
         cancellation.ThrowIfCancellationRequested();
         InstalledPort? installedPort = null;
         var install = await LauncherRepositoryInstall.InstallAsync(
-            repoCatalog,
-            LauncherSettingsStore.Current,
+            registration.ReadSettings, registration.AcquireWriteLock, repoCatalog,
+            registration.ReadSettings(),
             downloader,
             repo,
             versionName: targetVersion,
             accessToken: LauncherAccountClient.CurrentAccessToken,
             progress: progress,
             cancellation, trace, deferMods, acquireWriteLock,
-            commitSettings: record => installedPort = LauncherRepositoryRegistration.Commit(record)).ConfigureAwait(true);
+            commitSettings: record => installedPort = registration.Commit(record),
+            migrate: RepositoryMigration.MigrateDefaultMods).ConfigureAwait(true);
 
         if (!install.Ok || install.Build is not { } build)
         {
@@ -453,7 +456,7 @@ internal static class LauncherUpdates
         }
 
         cancellation.ThrowIfCancellationRequested();
-        var settings = LauncherSettingsStore.Current;
+        var settings = registration.ReadSettings();
         if (settings.Precompile.ClearOnVersionChange && settings.SeenVersions.TryGetValue(build.Repo, out var seen) &&
             seen.Length > 0 && !string.Equals(seen, build.Version, StringComparison.Ordinal))
         {

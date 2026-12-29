@@ -74,14 +74,14 @@ var session = new McpFileSession(McpFileAccessMode.FullAccess, approveSave: (req
 JsonObject Import(params string[] ids) => new() { ["sourceRoot"] = source,
     ["slotIds"] = new JsonArray(ids.Select(x => (JsonNode)x).ToArray()), ["conflictMode"] = "skip" };
 JsonObject Change(string path) => new() { ["directories"] = new JsonObject { ["savesDir"] = path } };
-Task<McpToolResult> Run(JsonObject args) => McpSaveTools.ImportAsync(args, session, default);
+Task<McpToolResult> Run(JsonObject args) => McpSaveTools.ImportAsync(args, session, new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), default);
 static string? Error(McpToolResult result) => (string?)result.Payload["error"];
 
-Check(Error(await McpSaveTools.ImportAsync(Import(first), new(McpFileAccessMode.ReadOnly), default)) == "read_only", "read-only call");
-Check(Error(await McpSaveTools.ImportAsync(Import(second), new(McpFileAccessMode.FullAccess), default)) == "confirmation_required", "missing UI");
+Check(Error(await McpSaveTools.ImportAsync(Import(first), new(McpFileAccessMode.ReadOnly), new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), default)) == "read_only", "read-only call");
+Check(Error(await McpSaveTools.ImportAsync(Import(second), new(McpFileAccessMode.FullAccess), new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), default)) == "confirmation_required", "missing UI");
 LauncherIntegrity.IsLow = true;
 Check(Error(await Run(Import(first))) == "low_integrity", "do not blame the source folder when Windows blocks saves");
-Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, default)) == "low_integrity" &&
+Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, McpToolHelpers.SaveSettingsWithBackup, default)) == "low_integrity" &&
       calls == 0 && McpSaveTools.ReadSettings().Saves.Dir == target, "no prompt or switch in low integrity");
 Check(!McpSaveTools.Scan(new() { ["path"] = source }, default).IsError, "read-only preview still works");
 LauncherIntegrity.IsLow = false;
@@ -134,17 +134,17 @@ var replaced = await Run(replace);
 Check((int?)replaced.Payload["imported"] == 1 && (int?)replaced.Payload["replaced"] == 1 &&
     File.ReadAllText(Blob(target, first)) == "first" && preview?.Changes[0] is { Skip: false, Target.Version: "v2" }, "replace");
 Check(LauncherSaves.ListBackups(LauncherPaths.SaveBackupDir).Any() && !replaced.Payload.ToJsonString().Contains(profile), "backup and result");
-Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(nested), session, default)) == "unsafe_directory", "reject nested override");
+Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(nested), session, McpToolHelpers.SaveSettingsWithBackup, default)) == "unsafe_directory", "reject nested override");
 choice = () => false;
-Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, default)) == "confirmation_required" &&
+Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, McpToolHelpers.SaveSettingsWithBackup, default)) == "confirmation_required" &&
     McpSaveTools.ReadSettings().Saves.Dir == target, "denied settings");
 choice = () => true;
-Check(!(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, default)).IsError &&
+Check(!(await McpSaveTools.ChangeDirectoryAsync(Change(source), session, McpToolHelpers.SaveSettingsWithBackup, default)).IsError &&
     McpSaveTools.ReadSettings().Saves.Dir == source && preview is { IsDirectoryChange: true }, "confirmed settings");
 var grouped = McpSaveTools.ReadSettings();
 grouped.Saves.Profile = 1;
 McpToolHelpers.SaveSettingsWithBackup(grouped);
-Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(target), session, default)) == "invalid_saves_directory" &&
+Check(Error(await McpSaveTools.ChangeDirectoryAsync(Change(target), session, McpToolHelpers.SaveSettingsWithBackup, default)) == "invalid_saves_directory" &&
       McpSaveTools.ReadSettings().Saves.Dir == source, "a portable profile cannot change the original save path");
 string custom = Path.Combine(root, "absent", "saves");
 Configure(custom);

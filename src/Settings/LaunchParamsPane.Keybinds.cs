@@ -37,7 +37,7 @@ public sealed partial class LaunchParamsPane
     {
         if (profile.KeybindSchema is not { } schema) return;
         string? installDir = CurrentProfileInstallDir();
-        string version = LauncherRuntime.Settings.Ui.SelectedVersion;
+        string version = _access.Current.Ui.SelectedVersion;
         _controlsIni ??= LauncherControlsIni.Load(profile, installDir: installDir);
         AddProfileFilterBar(_loc("paramsFlyoutSearchKeys"), ApplyKeybindsFilter);
         _keybindEditor = new KeybindEditor(this, profile, _controlsIni, installDir, CurrentLocale, _loc,
@@ -48,7 +48,7 @@ public sealed partial class LaunchParamsPane
                 ApplyKeybindsFilter();
                 UpdatePreview();
             }, () => _activeProfile == profile && _activeProfilePageId == page.Id
-                && _activeRepo == LauncherRuntime.Settings.Ui.SelectedRepo && version == LauncherRuntime.Settings.Ui.SelectedVersion
+                && _activeRepo == _access.Current.Ui.SelectedRepo && version == _access.Current.Ui.SelectedVersion
                 && installDir == CurrentProfileInstallDir(), _profileMotion, () => DialogTheme);
 
         _subPageFocusStops.AddRange(_keybindEditor.FocusStops);
@@ -84,7 +84,7 @@ public sealed partial class LaunchParamsPane
     {
         if (_keybindEditor == null || _activeProfile == null) return;
         var terms = _advancedSearchQuery.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         int modified = _keybindEditor.ModifiedCount;
         bool any = false;
         foreach (var binding in _activeOptionBindings)

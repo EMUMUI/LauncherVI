@@ -248,7 +248,8 @@ internal static class LauncherStorage
     }
 
     internal static (int Count, long Bytes, int Failed) Clean(LauncherSettings settings,
-        IReadOnlyList<StorageEntry> selected, CancellationToken token = default)
+        IReadOnlyList<StorageEntry> selected, Func<Action<LauncherSettings>, bool> edit,
+        CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
         var requested = selected.Where(e => e.CanClean && e.Kind != StorageKind.Repository)
@@ -281,22 +282,29 @@ internal static class LauncherStorage
                 try
                 {
                     var marks = settings.Precompile;
-                    var affected = marks.Compiled.Keys.Union(marks.PipelineWarm.Keys, Same)
-                        .Where(key => Same.Equals(cache.Path, Full(LauncherPrecompile.PortCacheDir(settings, key)))).ToArray();
+                    bool Affected(string key) =>
+                        Same.Equals(cache.Path, Full(LauncherPrecompile.PortCacheDir(settings, key)));
+                    var compiled = marks.Compiled.Where(p => Affected(p.Key)).ToArray();
+                    var warmed = marks.PipelineWarm.Where(p => Affected(p.Key)).ToArray();
                     var result = LauncherShaderCleanup.Clear(cache.Path, LauncherPipelineWarmup.IsLarpRepo(cache.Repo),
                         Protected(settings, cache.Repo));
-                    foreach (string key in affected)
-                    {
-                        marks.Compiled.Remove(key);
-                        marks.PipelineWarm.Remove(key);
-                    }
                     bytes += result.Bytes;
-                    if ((affected.Length == 0 || LauncherSettingsStore.Save(settings)) &&
+                    bool saved = compiled.Length + warmed.Length == 0 || edit(current =>
+                    {
+                        foreach (var pair in compiled)
+                            RemoveMatching(current.Precompile.Compiled, pair);
+                        foreach (var pair in warmed)
+                            RemoveMatching(current.Precompile.PipelineWarm, pair);
+                    });
+                    if (saved &&
                         result.Failed == 0 && result.Files == cache.FileCount) count++;
                 }
                 catch (Exception e) when (Unavailable(e)) { }
             }
         }
         return (count, bytes, selected.Count - count);
+
+        static void RemoveMatching<T>(IDictionary<string, T> values, KeyValuePair<string, T> pair) =>
+            values.Remove(pair);
     }
 }

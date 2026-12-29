@@ -238,17 +238,18 @@ internal static class LauncherPortAdoption
     }
 
     internal static PortAdoptOutcome Adopt(
+        LauncherPortOperation operations, Func<string, LauncherAdapter?> adapterFor,
         string repo,
         string version,
         string directory,
         string? exePath,
         string? buildId,
         RepositoryCatalog? catalog,
-        LauncherSettings? settings = null,
-        string? expectedSha256 = null,
-        Action<InstalledPort>? savePort = null)
+        LauncherSettings settings,
+        string? expectedSha256,
+        Action<InstalledPort> savePort)
     {
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = operations.TryEnter();
         if (operation is null)
             return new PortAdoptOutcome { ErrorKey = "repoAdoptBusy" };
 
@@ -306,8 +307,7 @@ internal static class LauncherPortAdoption
                     && string.Equals(b.Asset.Sha256, sha, StringComparison.OrdinalIgnoreCase)) != true)
             return new PortAdoptOutcome { ErrorKey = "repoAdoptChanged" };
 
-        var activeSettings = settings ?? LauncherSettingsStore.Current;
-        var adapter = LauncherRuntime.AdapterFor(cleanRepo);
+        var adapter = adapterFor(cleanRepo);
         var build = new InstalledBuild
         {
             Repo = cleanRepo,
@@ -328,7 +328,7 @@ internal static class LauncherPortAdoption
             Version = cleanVersion,
             DeployedAt = now,
             SizeBytes = LauncherPaths.DirSize(fullDir),
-            AdapterId = adapter?.Id ?? activeSettings.FindInstalled(cleanRepo)?.AdapterId ?? string.Empty,
+            AdapterId = adapter?.Id ?? settings.FindInstalled(cleanRepo)?.AdapterId ?? string.Empty,
             Source = "adopt",
             Launch = adapter?.Launch,
             Preload = adapter?.Preload,
@@ -336,13 +336,7 @@ internal static class LauncherPortAdoption
 
         try
         {
-            bool registered = LauncherInstalledBuilds.TryRecordAdoption(build, () =>
-            {
-                if (savePort is not null)
-                    savePort(port);
-                else
-                    LauncherSettingsStore.SaveInstallation(port);
-            });
+            bool registered = LauncherInstalledBuilds.TryRecordAdoption(build, () => savePort(port));
             if (!registered)
                 return new PortAdoptOutcome { ErrorKey = "repoAdoptConflict" };
 

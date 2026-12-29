@@ -15,6 +15,7 @@ public sealed partial class MainWindow
 
     private void InitializeWorkshopProgress()
     {
+        _modules.Widgets.OnClose("progress.layout", TrackProgressWidgets);
         // Same auto-sized dock slot, separate controls and cancellation. Launch/port tasks always win.
         _homeTransfer = new WorkshopTransferCard("HomeWorkshop", LaunchProgressCard.Background,
             LaunchProgressCard.BorderBrush, LaunchProgressStageText.Foreground, LaunchCardProgressBar.Foreground);
@@ -23,23 +24,28 @@ public sealed partial class MainWindow
         Grid.SetColumn(card, Grid.GetColumn(LaunchProgressCard));
         Grid.SetColumnSpan(card, Grid.GetColumnSpan(LaunchProgressCard));
         ControlPanel.Children.Add(card);
-        card.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => TrackProgressWidgets());
-        LaunchProgressCard.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        var cardToken = card.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            _modules.Widgets.TryRun("workshop.layout", TrackProgressWidgets));
+        _modules.Widgets.OnClose("workshop.layout", () =>
+            card.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, cardToken));
+        var launchToken = LaunchProgressCard.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
         {
-            ShowWorkshopProgress();
-            TrackProgressWidgets();
+            _modules.Workshop.TryRun("workshop.visibility", ShowWorkshopProgress);
+            _modules.Widgets.TryRun("launch.layout", TrackProgressWidgets);
         });
-        PreferencesPane.WorkshopTransferChanged += transfer =>
+        _modules.Workshop.OnClose("workshop.visibility", () =>
+            LaunchProgressCard.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, launchToken));
+        PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Workshop, "workshop.progress", transfer =>
         {
             _workshopTransfer = transfer;
             ShowWorkshopProgress();
-        };
+        });
     }
 
     private int _unifiedDownloadDepth;
 
     private bool IsUnifiedDownloadActive =>
-        _unifiedDownloadDepth > 0 || Engine.LauncherRuntime.UpdateCoordinator.HasActiveContentTransfer;
+        _unifiedDownloadDepth > 0 || _updateCoordinator.HasActiveContentTransfer;
 
     // The button owns the entire deployment, including preparation before the
     // coordinator creates a task. Only its own task may drive the percentage.

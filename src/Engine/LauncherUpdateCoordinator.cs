@@ -30,7 +30,7 @@ internal sealed record UpdateTaskSnapshot(
 ///   while directory writes/commits serialize safely.
 /// - Tasks shared by the home page and Settings. Only this session's recent history is retained.
 /// </summary>
-internal sealed class LauncherUpdateCoordinator
+internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
 {
     private readonly object _slotGate = new();
     private readonly Queue<SlotWaiter> _waiters = new();
@@ -58,8 +58,8 @@ internal sealed class LauncherUpdateCoordinator
         }
     }
 
-    internal static int EffectiveMaxConcurrency() =>
-        UpdateSettings.NormalizeMaxConcurrency(LauncherRuntime.Settings.Updates.MaxConcurrency);
+    private int EffectiveMaxConcurrency() =>
+        UpdateSettings.NormalizeMaxConcurrency(concurrencyLimit());
 
     /// <summary>Called when the user changes MaxConcurrency so queued waiters start immediately.</summary>
     internal void NotifyConcurrencyChanged()

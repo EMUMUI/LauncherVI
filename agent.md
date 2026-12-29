@@ -2,6 +2,8 @@
 
 > 开始修改前先读 [开发总规范](docs/development/README.md) 和 [贡献指南](CONTRIBUTING.md)。界面设计与验收见 [WinUI 设计](docs/development/design.md)，下文第 1–6 节可查现有控件用法。第 7–15 节列出兼容和维护边界。代码示例以目标分支为准。
 
+新增功能或修改旧功能时，按 [Core 与十二个业务模块](docs/development/module-architecture.md) 确定归属。界面只处理输入、展示和绑定。同一操作从主页、设置、AI 或插件触发时，复用负责该操作的模块，分别核对各入口的权限。生命周期、事件分发、异常隔离和健康记录接入 Core。跨模块改动按 [AGENTS.md](AGENTS.md) 验收。
+
 新增控件时，先用下面的现象检查是否漏接现有界面机制。
 
 - 圆角不跟窗口风格（Win10 还留着圆角）

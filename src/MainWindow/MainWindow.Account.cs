@@ -24,23 +24,27 @@ public sealed partial class MainWindow
     private ImageSource? _greetingAvatarSource;
     private (int Greeting, int Details) _accountAvatarSampleSize;
     private bool _accountAvatarResampling;
-    private readonly SemaphoreSlim _accountRenewGate = new(1, 1);
-    private DateTimeOffset _lastAuthRejectedAttempt = DateTimeOffset.MinValue;
+    private readonly AccountRenewal _renewal;
+    private readonly ModuleEvent<long?> _accountChanged = new();
     private LauncherAccount? _rememberedAccount;
 
-    private async void AccountActionRequested(object? sender, EventArgs args)
+    private void AccountActionRequested(object? sender, EventArgs args) =>
+        _ = _modules.Account.RunAsync("account.action", AccountActionAsync);
+
+    private async Task AccountActionAsync()
     {
         if (_closed)
             return;
         if (_signIn is not null)
         {
-            _signIn.Cancel();
+            await _signIn.CancelAsync();
             return;
         }
         if (_account is not null)
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
-            _ = LauncherAccountClient.RevokeAsync(LauncherAccountClient.CurrentSession);
+            var session = LauncherAccountClient.CurrentSession;
+            _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(session));
             LauncherOnlineStatus.Clear(OnlineFeature.Account);
             _infoWindowClient.ResetAccount();
             _account = null;
@@ -58,17 +62,15 @@ public sealed partial class MainWindow
 
         var network = LauncherOnlineStatus.NetworkToken;
         if (LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested) return;
-        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, network);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token, timeout.Token);
-        var signInToken = cancellation.Token;
+        using var attempt = new SignInAttempt(_modules.Token, network);
+        var signInToken = attempt.Token;
         var dispatcher = DispatcherQueue;
         LauncherSessionState.Snapshot? signedInSession = null;
         _signIn = attempt;
-        _accountStatus = "accountConnecting";
-        UpdateAccountDisplay();
         try
         {
+            _accountStatus = "accountConnecting";
+            UpdateAccountDisplay();
             var callback = new LauncherSignInCallback(_text.Language, _text.Get("accountReturn"),
                 _text.Get("accountDenied"), _text.Get("accountUnavailable"));
             var result = await LauncherAccountClient.SignInAsync(callback, signInToken, uri =>
@@ -82,7 +84,7 @@ public sealed partial class MainWindow
                     _accountStatus = "accountWaiting";
                     UpdateAccountDisplay();
                     PreferencesPane.SetAuthorizationPageReady(true);
-                    _ = OpenPendingAuthorizationPageAsync(uri);
+                    _ = _modules.Account.RunAsync("account.browser", () => OpenPendingAuthorizationPageAsync(uri));
                 }))
                     throw new InvalidOperationException("The launcher dispatcher is shutting down.");
             });
@@ -106,35 +108,19 @@ public sealed partial class MainWindow
             if (!_closed)
                 ShowLauncherNotice("account.welcome", _text.Get("noticeAccount"), string.Format(_text.Get("noticeWelcome"), nickname));
         }
-        catch (LauncherCcSignInUnavailableException)
-        {
-            _accountStatus = "accountCcUnavailable";
-            if (!_closed)
-                ShowLauncherNotice("account.cc.unavailable", _text.Get("noticeAccount"), _text.Get("accountCcUnavailable"));
-        }
-        catch (LauncherAuthorizationDeniedException)
-        {
-            _accountStatus = "accountDenied";
-            if (!_closed)
-                ShowLauncherNotice("account.denied", _text.Get("noticeAccount"), _text.Get("noticeDenied"));
-        }
         catch (OperationCanceledException)
         {
             if (signedInSession is not null && !_closed && !network.IsCancellationRequested && !LauncherOnlineStatus.AccountsDisabled)
-                _ = LauncherAccountClient.RevokeAsync(signedInSession);
-            _accountStatus = timeout.IsCancellationRequested && !attempt.IsCancellationRequested ? "accountTimedOut" : null;
-            if (timeout.IsCancellationRequested && !attempt.IsCancellationRequested)
-                if (!_closed)
-                    ShowLauncherNotice("account.timeout", _text.Get("noticeAccount"), _text.Get("noticeTimeout"));
+                _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(signedInSession));
+            _accountStatus = attempt.TimedOut ? "accountTimedOut" : null;
+            if (attempt.TimedOut && !_closed)
+                ShowLauncherNotice("account.timeout", _text.Get("noticeAccount"), _text.Get("noticeTimeout"));
         }
-        catch (Exception error) when (error is LauncherAuthorizationFailedException or LauncherAuthorizationUnavailableException
-            or HttpRequestException or IOException or SocketException or JsonException or InvalidDataException
-            or Win32Exception or InvalidOperationException or TimeoutException)
+        catch (Exception error) when (SignInFailure.From(error) is { } failure)
         {
-            _accountStatus = error is TimeoutException ? "accountTimedOut" : "accountUnavailable";
+            _accountStatus = failure.Status;
             if (!_closed)
-                ShowLauncherNotice(error is TimeoutException ? "account.timeout" : "account.failure", _text.Get("noticeAccount"),
-                    _text.Get(error is TimeoutException ? "noticeTimeout" : "noticeFailure"));
+                ShowLauncherNotice(failure.Id, _text.Get("noticeAccount"), _text.Get(failure.Notice));
         }
         finally
         {
@@ -195,7 +181,7 @@ public sealed partial class MainWindow
         _personalCenterOpening = true;
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, network);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, network);
             Uri uri = await LauncherAccountClient.GetPersonalCenterUriAsync(_text.Language, linked.Token);
             if (LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested ||
                 !login.SameLogin(LauncherAccountClient.CurrentSession)) return;
@@ -220,6 +206,15 @@ public sealed partial class MainWindow
         string? nickname = _account is null ? null : string.IsNullOrWhiteSpace(_account.Nickname)
             ? _text.Get("accountNoNickname") : _account.Nickname;
 
+        _modules.Account.TryRun("account.greeting", () => UpdateAccountGreeting(nickname));
+        _modules.Widgets.TryRun("account.danmaku", RefreshDanmakuBrushes);
+        _modules.Account.TryRun("account.details", () => UpdateAccountDetails(nickname));
+        _modules.Account.TryRun("account.avatar", RequestAccountAvatarResample);
+        NotifyAccountConsumers();
+    }
+
+    private void UpdateAccountGreeting(string? nickname)
+    {
         var nextName = nickname ?? string.Empty;
         bool nameChanged = NicknameText.Text != nextName;
         NicknameText.Text = nextName;
@@ -230,6 +225,10 @@ public sealed partial class MainWindow
         if (nickname is not null && changed && NicknameText.IsLoaded && !_reduceMotion)
             AnimateEntrance(GreetingIdentity, TimeSpan.Zero, fadeFrom: 1);
 
+    }
+
+    private void UpdateAccountDetails(string? nickname)
+    {
         string? statusTextOverride = null;
         if (_account is null && _rememberedAccount is { } remembered && _accountStatus == "accountNeedsSignIn")
         {
@@ -243,22 +242,27 @@ public sealed partial class MainWindow
                 remembered.Uid);
         }
 
-        RefreshDanmakuBrushes();
         PreferencesPane.SetAccountDanmakuStyle(_account?.DanmakuStyle);
         PreferencesPane.SetAccountDetails(nickname, _account?.Username, _account?.Uid.ToString(CultureInfo.InvariantCulture),
             _accountAvatar, _signIn is not null, LauncherAccountClient.CanEditPreferences, _accountStatus, AccountExpiryText(),
             statusTextOverride);
-        RequestAccountAvatarResample();
-        NotifyAccountConsumers();
+
     }
 
-    private void NotifyAccountConsumers()
+    private void NotifyAccountConsumers() =>
+        _accountChanged.Publish(LauncherAccountClient.CanEditPreferences ? _account?.Uid : null);
+
+    private void BindAccountConsumers()
     {
-        // 账号这一份状态也要到插件那里：登录完成、退出登录、换账号都在这里汇合，
-        // 插件订阅 IPluginAccount.Changed 就能回落到匿名或切到带身份发送。
-        _pluginHost?.NotifyAccountChanged();
-        PreferencesPane.NotifyAccountStateChanged();
-        AiChatDrawer.NotifyAccountStateChanged(LauncherAccountClient.CanEditPreferences ? _account?.Uid : null);
+        _accountChanged.Subscribe(_modules.Plugin, "account.plugins", _ => _pluginHost?.NotifyAccountChanged());
+        _accountChanged.Subscribe(_modules.AI, "account.preferences", _ => PreferencesPane.NotifyAccountStateChanged());
+        _accountChanged.Subscribe(_modules.AI, "account.ai", uid =>
+        {
+            AiChatDrawer.NotifyAccountStateChanged(uid);
+#if MODULE_FAULT_TESTS
+            LauncherLog.Write("probe", "account.ai received");
+#endif
+        });
     }
 
     private static byte[]? ReadAccountAvatar(string? data)
@@ -379,8 +383,8 @@ public sealed partial class MainWindow
         _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
         ApplyAppearance();
         UpdateAccountDisplay();
-        RefreshAccountPreferences(force: true);
-        _ = SyncStarScoutAsync();
+        _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
+        _ = _modules.Account.RunAsync("account.scout", () => SyncStarScoutAsync());
         return true;
     }
 
@@ -409,85 +413,18 @@ public sealed partial class MainWindow
     {
         if (_closed || _account is not null || _signIn is not null)
             return;
-        var expected = LauncherAccountClient.CurrentSession;
-        if (LauncherAccountClient.LoadStoredSession() is not { } stored)
-            return;
-
-        var profile = stored.Profile;
-        if (string.IsNullOrWhiteSpace(stored.Token))
+        var restored = await AccountRestore.RunAsync(
+            () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), _modules.Token);
+        if (_closed || restored is null || _account is not null || _signIn is not null) return;
+        if (restored.Session is not { } session)
         {
-            LauncherLog.Write("account", LauncherAccountClient.DescribeMissingTokenLog(stored.TokenClearedReason));
-            _rememberedAccount = profile;
+            _rememberedAccount = restored.Profile;
             _accountStatus = "accountNeedsSignIn";
             UpdateAccountDisplay();
             return;
         }
-
-        if (LauncherAccountClient.ResumeStoredToken(expected, stored) is not { } session) return;
-        GreetingSignedOutText.Text = _text.Get("greetingRestoring");
-        bool signedIn = LauncherAccountClient.CanEditPreferences;
-        bool pendingTransientRenewal = false;
-        if (!LauncherOnlineStatus.AccountsDisabled && (!signedIn || LauncherAccountClient.TokenNeedsRenewal))
-        {
-            LauncherRenewalOutcome outcome = await TrySilentRenewWithOutcomeAsync(profile, session).ConfigureAwait(true);
-            if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession)) return;
-            signedIn = LauncherAccountClient.ShouldKeepSessionOnRestore(
-                outcome,
-                LauncherAccountClient.CanEditPreferences,
-                LauncherAccountClient.TokenExpiresAt,
-                DateTimeOffset.UtcNow);
-            if (!signedIn)
-            {
-                string reason = outcome == LauncherRenewalOutcome.Rejected ? "rejected" : "expired";
-                if (!LauncherAccountClient.TryForgetToken(session, profile, reason)) return;
-                _rememberedAccount = profile;
-                _accountStatus = "accountNeedsSignIn";
-                UpdateAccountDisplay();
-                return;
-            }
-            if (outcome == LauncherRenewalOutcome.TransientFailure)
-            {
-                pendingTransientRenewal = true;
-                LauncherLog.Write("account", "启动时静默续期遇到临时网络异常，已保留本地会话令牌等待稍后重试");
-            }
-        }
-
-        try
-        {
-            if (!await ApplyAccountAsync(profile, session, _lifetime.Token)) return;
-            if (pendingTransientRenewal)
-                LauncherLog.Write("account", "临时网络异常，保留令牌等待稍后静默续期");
-            else if (LauncherAccountClient.TokenExpiresAt is { } expiresAt)
-                LauncherLog.Write("account", $"账号已恢复，令牌有效期至 {expiresAt.ToLocalTime():yyyy-MM-dd HH:mm}");
-        }
-        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException
-                                          or ArgumentException or System.ComponentModel.Win32Exception)
-        {
-            LauncherLog.Write("account", $"续用登录状态失败：{error.Message}");
-        }
-    }
-
-    /// <summary>
-    /// 后台静默续期：成功就一声不响地换上新令牌（顺带让插件收到 <c>Changed</c>），
-    /// 失败就回落到未登录。任何异常都不向外抛 —— 续期失败不该把界面弄崩。
-    /// </summary>
-    private async Task<LauncherRenewalOutcome> TrySilentRenewWithOutcomeAsync(LauncherAccount profile,
-        LauncherSessionState.Snapshot session)
-    {
-        if (LauncherOnlineStatus.AccountsDisabled) return LauncherRenewalOutcome.TransientFailure;
-        if (_closed || !LauncherAccountClient.CanEditPreferences)
-            return LauncherRenewalOutcome.Rejected;
-        try
-        {
-            return await LauncherAccountClient.RenewWithOutcomeAsync(profile, session, _lifetime.Token).ConfigureAwait(true);
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException
-                                          or InvalidDataException or OperationCanceledException
-                                          or System.Net.Sockets.SocketException)
-        {
-            LauncherLog.Write("account", $"静默续期失败：{error.GetType().Name} — {error.Message}");
-            return LauncherRenewalOutcome.TransientFailure;
-        }
+        if (session.SameLogin(LauncherAccountClient.CurrentSession))
+            await ApplyAccountAsync(restored.Profile, session, _modules.Token);
     }
 
     private void ExpireAccountSession(LauncherAccount account, LauncherSessionState.Snapshot session)
@@ -506,140 +443,26 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task<bool> TryRenewTokenForAiAsync(LauncherSessionState.Snapshot session, CancellationToken cancellation)
+    private void AccountRenewalTick()
     {
-        if (_closed || LauncherOnlineStatus.AccountsDisabled || _account is not { } account ||
-            account.Uid != session.Uid || LauncherAccountClient.AccessTokenFor(session) is null)
-            return false;
-        if (!await _accountRenewGate.WaitAsync(TimeSpan.FromSeconds(5), cancellation).ConfigureAwait(false))
-            return false;
-        try
-        {
-            if (_closed || _account is not { } current || current.Uid != account.Uid)
-                return false;
-            var active = LauncherAccountClient.CurrentSession;
-            if (!session.SameLogin(active)) return false;
-            if (!ReferenceEquals(session, active)) return true; // Another renewal finished while queued.
-            var outcome = await LauncherAccountClient.RenewWithOutcomeAsync(current, session, cancellation).ConfigureAwait(false);
-            if (outcome == LauncherRenewalOutcome.Renewed && session.SameLogin(LauncherAccountClient.CurrentSession))
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!_closed && session.SameLogin(LauncherAccountClient.CurrentSession)) UpdateAccountDisplay();
-                });
-                return true;
-            }
-            return false;
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            return false;
-        }
-        finally
-        {
-            _accountRenewGate.Release();
-        }
+        if (!_closed && LauncherAccountClient.TokenNeedsRenewal)
+            _ = _modules.Account.RunAsync("account.renew", _renewal.TickAsync);
     }
 
-    /// <summary>定时器里的静默续期：令牌快过期就换新的；仅在服务端明确拒绝时退出登录态，网络抖动不踢下线。</summary>
-    private async void AccountRenewalTick()
+    internal Task<bool> HandlePluginAuthRejectedAsync(string failedToken, CancellationToken cancellation) =>
+        _renewal.ForPluginAsync(failedToken, cancellation);
+
+    private void PublishRenewal(LauncherAccount profile, LauncherSessionState.Snapshot session, LauncherRenewalOutcome result)
     {
-        if (_closed || LauncherOnlineStatus.AccountsDisabled || LauncherOnlineStatus.ManualOffline || _account is not { } account || !LauncherAccountClient.TokenNeedsRenewal)
-            return;
-        if (!LauncherAccountClient.CanEditPreferences)
-            return;
-        var session = LauncherAccountClient.CurrentSession;
-        if (!await _accountRenewGate.WaitAsync(0))
-            return;
-        try
+        DispatcherQueue.TryEnqueue(() =>
         {
-            LauncherRenewalOutcome outcome = await TrySilentRenewWithOutcomeAsync(account, session);
-            if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession))
-                return;
-            if (outcome == LauncherRenewalOutcome.Renewed)
+            if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession)) return;
+            _modules.Account.TryRun("account.display", () =>
             {
-                // 令牌变了：插件那边靠这次刷新拿到新身份（PluginAccountService.Publish 会比对签名）。
-                UpdateAccountDisplay();
-                return;
-            }
-            if (outcome == LauncherRenewalOutcome.Rejected || !LauncherAccountClient.CanEditPreferences)
-            {
-                ExpireAccountSession(account, session);
-            }
-        }
-        finally
-        {
-            _accountRenewGate.Release();
-        }
-    }
-
-    /// <summary>
-    /// 插件或后台携带 Bearer 请求收到 401 时回调：
-    /// 先单飞尝试静默续期（成功则自动换新令牌不掉线）；只有服务端明确拒绝续期时才把启动器同步退回未登录态，
-    /// 避免「弹幕已经 401 掉线，但启动器仍假装已登录」。
-    /// </summary>
-    internal async Task<bool> HandlePluginAuthRejectedAsync(string failedToken, CancellationToken cancellation)
-    {
-        if (_closed)
-            return false;
-
-        var pendingSession = LauncherAccountClient.CurrentSession;
-        try
-        {
-            await _accountRenewGate.WaitAsync(cancellation).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-
-        try
-        {
-            if (_closed || LauncherOnlineStatus.AccountsDisabled || _account is not { } account)
-                return false;
-
-            // 并发 401 时可能已经由前一个请求静默换好新令牌：直接放行重试，不再重复打 /refresh。
-            var session = LauncherAccountClient.CurrentSession;
-            if (!pendingSession.SameLogin(session) || session.Uid != account.Uid) return false;
-            if (!string.IsNullOrEmpty(session.Token) && !string.Equals(session.Token, failedToken, StringComparison.Ordinal))
-                return true;
-
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-            if (now - _lastAuthRejectedAttempt < TimeSpan.FromSeconds(15))
-                return false;
-            _lastAuthRejectedAttempt = now;
-
-            LauncherRenewalOutcome outcome = await LauncherAccountClient
-                .RenewWithOutcomeAsync(account, session, _lifetime.Token)
-                .ConfigureAwait(false);
-
-            if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession))
-                return false;
-
-            if (outcome == LauncherRenewalOutcome.Renewed)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!_closed && session.SameLogin(LauncherAccountClient.CurrentSession))
-                        UpdateAccountDisplay();
-                });
-                return true;
-            }
-
-            if (outcome == LauncherRenewalOutcome.Rejected)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!_closed && _account is { } active && active.Uid == account.Uid)
-                        ExpireAccountSession(active, session);
-                });
-            }
-            return false;
-        }
-        finally
-        {
-            _accountRenewGate.Release();
-        }
+                if (result == LauncherRenewalOutcome.Renewed) UpdateAccountDisplay();
+                else ExpireAccountSession(profile, session);
+            });
+        });
     }
 
     /// <summary>账号页上那句"已登录，有效期至 …"；临时网络异常等待自动续期时给友好提示。</summary>

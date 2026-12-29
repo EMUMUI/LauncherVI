@@ -21,6 +21,43 @@ void Check(bool condition, string name)
 string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
 Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);
+if (args is ["--settings-commit"])
+{
+    try
+    {
+        var first = LauncherConnectionSettings.Defaults;
+        var second = first with { ManualSource = LauncherConnectionSource.Cc, AutomaticSource = false };
+        var third = second with { ProxyPort = 8191 };
+        string live = Path.Combine(data, "connection.json"), backup = live + ".bak";
+        Check(LauncherConnectionFile.Save(first) && LauncherConnectionFile.Save(second), "seed two connection revisions");
+        string before = File.ReadAllText(live), previous = File.ReadAllText(backup);
+        Check(LauncherConnectionFile.MatchesSavedFile(second) && !LauncherConnectionFile.MatchesSavedFile(first),
+            "CC converter matches the current file only");
+        LauncherConnectionRuntime.Reload();
+        Check(LauncherConnectionRuntime.Settings == second && File.ReadAllText(backup) == previous,
+            "a GUI reload never advances the backup");
+        using (File.Open(live, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Check(!LauncherConnectionRuntime.ApplyVerified(third) && LauncherConnectionRuntime.Settings == second,
+                "a rejected tool write cannot change the active proxy");
+        Check(File.ReadAllText(live) == before && File.ReadAllText(backup) == previous,
+            "a failed replacement preserves both connection revisions");
+        using (File.Open(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Check(LauncherConnectionRuntime.ApplyVerified(third) && LauncherConnectionRuntime.Settings == third &&
+                LauncherConnectionFile.MatchesSavedFile(third) &&
+                File.ReadAllText(backup) == previous, "a locked backup cannot reject the live write");
+        File.Delete(live);
+        Check(!LauncherConnectionFile.MatchesSavedFile(first) && LauncherConnectionFile.Load() == first,
+            "a fallback cannot verify a missing live file");
+        Check(LauncherConnectionFile.Save(second) && File.ReadAllText(backup) == previous,
+            "recreating the live file keeps the last good backup");
+        Check(!Directory.EnumerateFiles(data, "*.tmp").Any(), "no pending connection writes");
+    }
+    finally
+    {
+        if (Directory.Exists(data)) Directory.Delete(data, recursive: true);
+    }
+    return;
+}
 if (args is ["--parallel-download"])
 {
     try
@@ -280,6 +317,7 @@ retryClock.Advance(40);
 retry.Report(OnlineFeature.Presence, true);
 retryClock.Advance(20);
 Check(retry.TryBeginReconnect(), "Feature-only limited mode retries independently of other faults");
+await NetworkIsolationChecks.RunAsync(Check);
 var status = new OnlineStatusTracker(statusClock);
 int changes = 0;
 status.Changed += () => changes++;

@@ -31,7 +31,7 @@ public sealed partial class LauncherRepositoryPane
         List<SaveFolderScan> roots;
         try
         {
-            var result = await Task.Run(() => LauncherSaves.IsValidSaveTarget(path)
+            var result = await Task.Run(() => LauncherSaves.IsValidSaveTarget(path, _access.Current)
                 ? null : LauncherSaves.ScanSaveFolders(path, hint.Token));
             if (result is null)
                 return;
@@ -74,7 +74,7 @@ public sealed partial class LauncherRepositoryPane
     // configured, invalid path (for example a legacy Player~…\vN selection).
     private bool CanWriteSaveArchive(LauncherSettings settings, string target)
     {
-        if (settings.Saves.Dir.Length == 0 || LauncherSaves.IsValidSaveTarget(target))
+        if (settings.Saves.Dir.Length == 0 || LauncherSaves.IsValidSaveTarget(target, _access.Current))
             return true;
         ShowSavesNotice("savesFolderInvalidTarget");
         return false;
@@ -82,18 +82,18 @@ public sealed partial class LauncherRepositoryPane
 
     private async Task RunSaveFolderAsync(bool import, string? path = null, bool fromArchive = false, int? preferredSlot = null)
     {
-        if (XamlRoot is null || (!import && LauncherRuntime.Settings.Saves.Profile != 0) ||
+        if (XamlRoot is null || (!import && _access.Current.Saves.Profile != 0) ||
             !BeginSaveWork(requireRows: import || path is not null))
             return;
         string? work = null;
         int generation = _saveViewGeneration;
         try
         {
-            var settings = LauncherRuntime.Settings;
+            var settings = _access.Current;
             var snapshot = SaveSnapshot(settings);
             string previous = settings.Saves.Dir;
             string target = SavesDirNow();
-            bool StillCurrent() => IsCurrentSaveView(generation) && ReferenceEquals(settings, LauncherRuntime.Settings)
+            bool StillCurrent() => IsCurrentSaveView(generation) && ReferenceEquals(settings, _access.Current)
                 && SameSaveContext(snapshot)
                 && string.Equals(target, SavesDirNow(), StringComparison.OrdinalIgnoreCase);
             bool Busy() => PortInUse?.Invoke() == true || McpToolHelpers.DetectRunningGameProcesses(settings).Running;
@@ -103,7 +103,7 @@ public sealed partial class LauncherRepositoryPane
                 ShowSavesNotice("shaderCleanupBusy");
                 return;
             }
-            if (import && !await Task.Run(() => LauncherSaves.IsValidSaveTarget(target)))
+            if (import && !await Task.Run(() => LauncherSaves.IsValidSaveTarget(target, _access.Current)))
             {
                 if (IsCurrentSaveView(generation)) ShowSavesNotice("savesFolderInvalidTarget");
                 return;
@@ -119,7 +119,7 @@ public sealed partial class LauncherRepositoryPane
                 var roots = await WithFolderProgressAsync("savesFolderScanning", ct => Task.Run(() =>
                 {
                     var found = LauncherSaves.ScanSaveFolders(path, ct);
-                    if (found.Count == 0 && LauncherSaves.IsValidSaveTarget(path))
+                    if (found.Count == 0 && LauncherSaves.IsValidSaveTarget(path, _access.Current))
                         found.Add(new SaveFolderScan(path, []));
                     return found;
                 }, ct));
@@ -132,19 +132,19 @@ public sealed partial class LauncherRepositoryPane
                 string? chosen = await ChooseSaveRootAsync(path, roots);
                 if (chosen is null)
                     return;
-                if (!await Task.Run(() => LauncherSaves.IsValidSaveTarget(chosen)) || !StillCurrent())
+                if (!await Task.Run(() => LauncherSaves.IsValidSaveTarget(chosen, _access.Current)) || !StillCurrent())
                 {
                     if (IsCurrentSaveView(generation)) ShowSavesNotice("savesFolderChanged");
                     return;
                 }
-                using var operation = LauncherRuntime.PortOperation.TryEnter();
+                using var operation = _deployment.TryEnter();
                 if (operation is null || Busy())
                 {
                     ShowSavesNotice("shaderCleanupBusy");
                     return;
                 }
                 settings.Saves.Dir = chosen;
-                if (!LauncherSettingsStore.Save(settings))
+                if (!_access.PersistSaveSelection(settings, true))
                 {
                     settings.Saves.Dir = previous;
                     ShowSavesNotice("savesFolderSaveFailed");
@@ -186,7 +186,7 @@ public sealed partial class LauncherRepositoryPane
                 if (Busy())
                     return Task.FromResult(SaveOperationResult.Fail("", "SaveBusy"));
                 return TrackSaveAsync(fromArchive ? "savesImportAction" : "savesFolderAction",
-                    () => LauncherSaves.ImportSaveFoldersAsync(settings, target, selected, ct, preserveArchive: archive));
+                    () => LauncherSaves.ImportSaveFoldersAsync(_saveAccess, settings, target, selected, ct, preserveArchive: archive));
             });
             if (!IsCurrentSaveView(generation)) return;
             RefreshSaves();

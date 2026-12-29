@@ -10,7 +10,7 @@ namespace LauncherVI.Mcp;
 /// Pure stdio newline-delimited JSON-RPC 2.0 MCP server mode (<c>LauncherVI.exe --mcp</c>).
 /// Zero TCP ports, zero WinUI/XAML initialization, zero external NuGet dependencies.
 /// </summary>
-internal static class McpServerMode
+internal sealed class McpServerMode(McpToolExecutor tools)
 {
     internal const string Switch = "--mcp";
     private const string DefaultProtocolVersion = "2025-03-26";
@@ -28,9 +28,8 @@ internal static class McpServerMode
     internal static bool IsRequest(string[] args) =>
         args.Length > 0 && string.Equals(args[0], Switch, StringComparison.Ordinal);
 
-    internal static int Run(string[] args)
+    internal static int Run(Action start, Func<McpToolExecutor> createTools)
     {
-        _ = args;
         try
         {
             // Capture raw standard streams BEFORE redirecting Console.Out so no library or
@@ -43,11 +42,11 @@ internal static class McpServerMode
 
             try
             {
-                LauncherRuntime.Start();
+                start();
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                stderr.WriteLine($"[launcher-vi-mcp] LauncherRuntime.Start warning: {error.Message}");
+                stderr.WriteLine($"[launcher-vi-mcp] startup warning: {error.Message}");
             }
 
             using var reader = new StreamReader(rawInput, Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: 8192, leaveOpen: true);
@@ -64,7 +63,7 @@ internal static class McpServerMode
                 cts.Cancel();
             };
 
-            RunLoopAsync(reader, writer, stderr, cts.Token).GetAwaiter().GetResult();
+            new McpServerMode(createTools()).RunLoopAsync(reader, writer, stderr, cts.Token).GetAwaiter().GetResult();
             return 0;
         }
         catch (OperationCanceledException)
@@ -85,7 +84,7 @@ internal static class McpServerMode
         }
     }
 
-    internal static async Task RunLoopAsync(
+    internal async Task RunLoopAsync(
         TextReader reader,
         TextWriter writer,
         TextWriter stderr,
@@ -137,7 +136,7 @@ internal static class McpServerMode
     private const int MaxRequestCharacters = 512 * 1024;
     private static string RequestTooLarge() => SerializeError(null, -32600, "The request exceeds the local MCP input limit.");
 
-    internal static async Task<string?> HandleMessageAsync(
+    internal async Task<string?> HandleMessageAsync(
         string rawLine,
         TextWriter stderr,
         CancellationToken cancellation)
@@ -198,7 +197,7 @@ internal static class McpServerMode
                 "ping" => SerializeResult(idNode, new JsonObject()),
                 "tools/list" => SerializeResult(idNode, new JsonObject
                 {
-                    ["tools"] = McpToolExecutor.ListStdioTools()
+                    ["tools"] = tools.ListStdioTools()
                 }),
                 "tools/call" => await HandleToolsCallAsync(idNode, @params, cancellation).ConfigureAwait(false),
                 _ => SerializeError(idNode, -32601, $"Method not found: {method}"),
@@ -240,7 +239,7 @@ internal static class McpServerMode
         return SerializeResult(idNode, result);
     }
 
-    private static async Task<string> HandleToolsCallAsync(
+    private async Task<string> HandleToolsCallAsync(
         JsonNode? idNode,
         JsonObject? @params,
         CancellationToken cancellation)
@@ -270,7 +269,7 @@ internal static class McpServerMode
             arguments = new JsonObject();
         }
 
-        McpToolResult toolResult = await McpToolExecutor.ExecuteAsync(toolName, arguments, cancellation).ConfigureAwait(false);
+        McpToolResult toolResult = await tools.ExecuteAsync(toolName, arguments, cancellation).ConfigureAwait(false);
         string payloadText = toolResult.Payload.ToJsonString(CompactJson);
 
         var resultObj = new JsonObject

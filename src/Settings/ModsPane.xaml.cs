@@ -21,6 +21,17 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class ModsPane : UserControl
 {
+    private Engine.LauncherPortOperation _deployment = null!;
+    private WindowSettings _access = null!;
+    private Engine.LauncherUpdateCoordinator _updateTracker = null!;
+    internal void AttachServices(Engine.LauncherUpdateCoordinator updates, Engine.LauncherPortOperation deployment, WindowSettings access)
+    {
+        _configLifetime++;
+        _deployment = deployment;
+        _updateTracker = updates;
+        _access = access;
+    }
+
     private readonly List<Button> _dynamicButtons = [];
     private readonly List<Button> _localModButtons = [];
     private readonly List<ToggleSwitch> _localModToggles = [];
@@ -53,6 +64,7 @@ public sealed partial class ModsPane : UserControl
         Loaded += (_, _) => { GameSettingsSession.Changed += ShowSessionMode; ShowSessionMode(); };
         Unloaded += (_, _) =>
         {
+            _configLifetime++;
             GameSettingsSession.Changed -= ShowSessionMode;
             _refreshGeneration++;
             InventoryProgress.Visibility = Visibility.Collapsed;
@@ -237,7 +249,7 @@ public sealed partial class ModsPane : UserControl
         if (WorkshopModsHost.Children.Count == 0) _ = ShowPendingInventoryAsync(generation);
         try
         {
-            string? gameDir = LauncherRuntime.Settings.GameDir;
+            string? gameDir = _access.Current.GameDir;
             bool needPreview = _catalog.Count == 0 && _displayCatalog is null;
             var data = await Task.Run(() =>
             {
@@ -245,7 +257,7 @@ public sealed partial class ModsPane : UserControl
                 var available = builds.Where(b => !string.IsNullOrWhiteSpace(b.Directory) && Directory.Exists(b.Directory)).ToArray();
                 var records = LauncherWorkshopRegistry.Default().Load();
                 var mods = records.Where(r => string.Equals(r.Kind, "mod", StringComparison.OrdinalIgnoreCase)).ToList();
-                var menus = ModMenu.ResolveRows(mods);
+                var configurable = ModConfigSession.ConfigurableRows(mods);
                 var extras = ModMenu.ExtraMenus(builds).ToArray();
                 var health = new Dictionary<WorkshopInstalledRecord, ModHealth>();
                 foreach (var mod in mods) health[mod] = LauncherWorkshopStore.GetModHealth(mod);
@@ -254,7 +266,7 @@ public sealed partial class ModsPane : UserControl
                         .DistinctBy(i => i.Id, StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase)
                     : null;
-                return (available, records, mods, menus, extras, health, preview, game: Directory.Exists(gameDir) ? gameDir : null);
+                return (available, records, mods, configurable, extras, health, preview, game: Directory.Exists(gameDir) ? gameDir : null);
             });
             if (!Current()) return;
             _displayCatalog ??= data.preview;
@@ -262,7 +274,7 @@ public sealed partial class ModsPane : UserControl
             _inventory = data.mods;
             ReadInstalledPlugins(data.records);
             ResolveCompanionHints();
-            _menusByInstall = data.menus;
+            _configurableRows = data.configurable;
             _extras = data.extras;
             _health.Clear();
             foreach (var pair in data.health) _health[pair.Key] = pair.Value;
@@ -307,7 +319,7 @@ public sealed partial class ModsPane : UserControl
     private void RenderRememberedExtras()
     {
         ExtrasHost.Children.Clear();
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
 
         var remembered = settings.Ui.LaunchProfiles
             .Where(entry => entry.Value.TryGetValue(RepositoryExtras.RememberKey, out string? flag)
@@ -321,14 +333,7 @@ public sealed partial class ModsPane : UserControl
             string title = WorkshopTitle(id, legacyTitle);
             var button = CreateActionButton($"{title} · {T("modsMenu", "菜单")}",
                 "ModsExtraMenu_" + id);
-            button.Click += async (_, _) =>
-            {
-                if (_modActionBusy) return;
-                _modActionBusy = true;
-                try { await ShowMenuAsync(menu, title); }
-                catch (Exception) { StatusText.Text = T("modsActionFailed", "无法完成操作，请检查模组文件后重试。"); }
-                finally { _modActionBusy = false; }
-            };
+            button.Click += async (_, _) => await RunModActionAsync("Menu", () => ShowExtraMenuAsync(menu, title));
             ExtrasHost.Children.Add(button);
         }
         ExtrasSectionTitle.Visibility = ExtrasCard.Visibility = remembered.Count == 0 && ExtrasHost.Children.Count == 0
@@ -362,7 +367,7 @@ public sealed partial class ModsPane : UserControl
 
     private void RestoreExtraPrompt(string repo)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         if (repo.Length == 0)
             return;
 
@@ -372,7 +377,7 @@ public sealed partial class ModsPane : UserControl
                             && !string.Equals(entry.Key, RepositoryExtras.UnchosenKey, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         settings.SaveLaunchProfile(repo, kept);
-        LauncherRuntime.Save();
+        _access.Save();
         SoundRequested?.Invoke(this, "click");
         RenderResults();
     }
@@ -413,7 +418,7 @@ public sealed partial class ModsPane : UserControl
             _folders.Add(new ModFolderOption(T("modsFallbackFolder", "通用工坊 Mod 目录"), fallbackDir));
 
         _folders.Add(new ModFolderOption(T("modsAllBuilds", "全部仓库"), ""));
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _access.Current.Ui;
         _syncingCombo = true;
         try
         {
@@ -530,7 +535,7 @@ public sealed partial class ModsPane : UserControl
                         ? T("modsSelectRegular", "全选普通 Mod ({0}/{1})") : null);
                 host.Children.Add(batch.Tools);
                 foreach (var mod in split[dependencies])
-                    host.Children.Add(BuildModCard(batch, mod, _menusByInstall.GetValueOrDefault(mod),
+                    host.Children.Add(BuildModCard(batch, mod,
                         dependencies ? DependentCount(mod, allMods) : null));
                 AddBatchTools(batch);
             }
@@ -561,8 +566,7 @@ public sealed partial class ModsPane : UserControl
         mod.Id.Equals(LauncherWorkshopCatalogParser.ViseRuntimeId, StringComparison.OrdinalIgnoreCase) ||
         mod.Id.Equals("community.vise-luau", StringComparison.OrdinalIgnoreCase) || DependentCount(mod, allMods) > 0;
 
-    private Border BuildModCard(PackageSelection<WorkshopInstalledRecord> batch, WorkshopInstalledRecord mod,
-        ModMenu? menu, int? dependentCount)
+    private Border BuildModCard(PackageSelection<WorkshopInstalledRecord> batch, WorkshopInstalledRecord mod, int? dependentCount)
     {
         string safeKey = LauncherPaths.SafeSegment($"{mod.Id}_{mod.TargetRepo}_{mod.TargetVersion}_{mod.TargetBuildId}");
         bool isLocal = string.Equals(mod.SourceType, "local", StringComparison.OrdinalIgnoreCase);
@@ -631,7 +635,7 @@ public sealed partial class ModsPane : UserControl
         string files = string.Format(CultureInfo.CurrentCulture, T("modsFileCountFormat", "{0} 个文件"), mod.Files.Count);
         ToolTipService.SetToolTip(head, $"{source} · {files}\n{mod.InstalledPath}");
 
-        var actions = BuildModActions(safeKey, mod, health, menu, out var updateButton, out var more);
+        var actions = BuildModActions(safeKey, mod, health, out var updateButton, out var more);
         Action refreshAction = isPack
             ? () => RefreshPackButton(mod, updateButton)
             : BindUpdateProgress(mod, safeKey, head, updateButton);
@@ -1454,7 +1458,7 @@ public sealed partial class ModsPane : UserControl
         var theme = DialogTheme;
         string fileName = Path.GetFileName(filePath);
 
-        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(
+        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(_updateTracker,
             XamlRoot,
             theme,
             string.Format(CultureInfo.CurrentCulture, T("modsImportTargetTitle", "导入本地 Mod · {0}"), fileName),

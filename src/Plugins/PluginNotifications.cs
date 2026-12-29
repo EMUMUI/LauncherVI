@@ -8,6 +8,8 @@ internal sealed class PluginNotifications(PluginManifest manifest) : IPluginNoti
         IReadOnlyDictionary<string, string>? Names, IReadOnlyDictionary<string, string>? Descriptions);
     private static readonly Dictionary<string, Entry> Entries = new();
     internal static event Action? Changed;
+    private static void Notify() => PluginCallbacks.Publish(Changed, handler => handler(),
+        error => Engine.LauncherLog.Write("plugins", $"通知处理失败：{error.Message}"));
     internal static KeyValuePair<string, Entry>[] Snapshot()
     {
         lock (Entries) return Entries.ToArray();
@@ -23,7 +25,7 @@ internal sealed class PluginNotifications(PluginManifest manifest) : IPluginNoti
         var item = new Entry(manifest.Name, id, name, description, defaultEnabled,
             names?.ToDictionary(x => x.Key, x => x.Value), descriptions?.ToDictionary(x => x.Key, x => x.Value));
         lock (Entries) Entries[Key(id)] = item;
-        Changed?.Invoke();
+        Notify();
     }
 
     public void Show(string id, string title, string detail)
@@ -43,6 +45,6 @@ internal sealed class PluginNotifications(PluginManifest manifest) : IPluginNoti
         lock (Entries)
             foreach (string key in Entries.Keys.Where(k => k.StartsWith("plugin:" + pluginId + ".", StringComparison.Ordinal)
                 && k.LastIndexOf('.') == pluginId.Length + 7).ToArray()) Entries.Remove(key);
-        Changed?.Invoke();
+        Notify();
     }
 }

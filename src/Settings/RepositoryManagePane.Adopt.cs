@@ -36,8 +36,8 @@ public sealed partial class RepositoryManagePane
     private async Task ShowAdoptDialogAsync(XamlRoot root)
     {
         var theme = DialogTheme();
-        var catalog = _catalog ?? LauncherRuntime.RepositoryCatalog;
-        var settings = LauncherRuntime.Settings;
+        var catalog = _catalog ?? _repos.Current;
+        var settings = _access.Current;
 
         var repoOptions = (catalog?.Repositories ?? [])
             .OrderBy(r => r.Repo, StringComparer.OrdinalIgnoreCase)
@@ -368,8 +368,8 @@ public sealed partial class RepositoryManagePane
                     && string.Equals(match.Repo, repo, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(match.Version, version, StringComparison.OrdinalIgnoreCase)
                     ? match.BuildId : "adopt";
-                outcome = await Task.Run(() => LauncherPortAdoption.Adopt(repo, version, candidate.Directory,
-                    candidate.ExecutablePath, buildId, catalog, settings, candidate.Sha256));
+                outcome = await Task.Run(() => LauncherPortAdoption.Adopt(_deployment, _repos.AdapterFor, repo, version, candidate.Directory,
+                    candidate.ExecutablePath, buildId, catalog, settings, candidate.Sha256, _repos.SaveAdoption));
                 if (outcome.Ok)
                     args.Cancel = false;
                 else

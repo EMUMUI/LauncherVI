@@ -9,24 +9,6 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private static async Task ResolveNestedGameDirectoryAsync(LauncherJob? job = null)
-    {
-        var settings = LauncherRuntime.Settings;
-        string root = settings.GameDir;
-        string gameExe = settings.GameExe;
-        if (root.Length == 0 || (gameExe.Length > 0 && !string.Equals(gameExe,
-            LauncherGameAssets.ScarlettExecutable, StringComparison.OrdinalIgnoreCase)))
-            return;
-
-        string nested = await Task.Run(() => LauncherGameAssets.FindNestedGameDirectory(root)).ConfigureAwait(true);
-        if (nested.Length == 0 || settings.GameDir != root || settings.GameExe != gameExe)
-            return;
-
-        // Keep the existing deployment and shader cache roots and leave both game copies untouched.
-        LauncherRuntime.SelectGameDirectory(nested);
-        job?.Log($"启动前预检：已定位到含游戏程序和完整归档的子目录 {nested}");
-    }
-
     private Task PrepareLarpShaderHeapAsync(LaunchPlan plan, GpuAdapter? gpu, CancellationToken token,
         string? repo = null, LauncherJob? job = null, bool interactive = true) =>
         PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, gpu, token, repo, job, interactive);
@@ -66,7 +48,7 @@ public sealed partial class MainWindow
         LauncherLog.Write("launch", $"NVIDIA 着色器堆仍为驱动默认 512 MB（protocol={probe.Protocol}），应用需要管理员权限。");
         job?.Log("启动前预检：NVIDIA 驱动着色器堆仍为默认 512 MB，建议应用配置以减少 0x887A0005 设备重置崩溃");
 
-        if (!interactive || _closed || _errorDialogOpen || LauncherRuntime.Settings.Launch.DismissNvidiaProfilePrompt
+        if (!interactive || _closed || _errorDialogOpen || _settingsSession.Current.Launch.DismissNvidiaProfilePrompt
             || Root.XamlRoot is not { } xamlRoot)
             return;
 
@@ -159,8 +141,11 @@ public sealed partial class MainWindow
         }
         else if (result == ContentDialogResult.None)
         {
-            LauncherRuntime.Settings.Launch.DismissNvidiaProfilePrompt = true;
-            LauncherRuntime.Save();
+            if (!_settingsSession.Edit(settings => settings.Launch.DismissNvidiaProfilePrompt = true))
+            {
+                LauncherLog.Write("launch", "无法保存 NVIDIA 提醒偏好");
+                return;
+            }
             LauncherLog.Write("launch", "用户选择不再提醒 NVIDIA 着色器缓存配置（仍可在设置→预编译中随时应用）");
         }
     }
@@ -168,6 +153,7 @@ public sealed partial class MainWindow
     private async Task<bool> TryRestartLarpAsync(LaunchPlan recovery, string repo, GpuAdapter? gpu, string? runPortDir,
         string? runVersion, RepositoryVersion? runContract)
     {
+        int generation = _launchFlowGeneration;
         var output = new LauncherLarpLaunch.Output();
         LaunchSessions.Attempt? attempt = null;
         try
@@ -175,8 +161,7 @@ public sealed partial class MainWindow
             LauncherLog.Write("launch", $"larp: restarting {repo} once with a lower streaming budget and frame generation off");
             attempt = await BeginPluginLaunchAsync(recovery, repo, string.Empty,
                 note => LauncherLog.Write("plugins", note), recovery: true, recoveryGpu: gpu);
-            if (!attempt.IsVisible || _closed || _exitRequested || _updateHandoffInProgress || _closingForExplicitUpdate ||
-                _lifetime.IsCancellationRequested || _forceStoppedByUser)
+            if (!attempt.IsVisible || !CanContinueGameExit(generation) || _forceStoppedByUser)
                 return false;
             var settingsRun = attempt.Settings;
             var dispatcher = DispatcherQueue;
@@ -187,19 +172,19 @@ public sealed partial class MainWindow
                         dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun));
                     output.Observe(line);
                     LauncherLog.WriteGameOutput("larp", line);
-                }, LauncherRuntime.Settings.Ui.LogMode);
+                }, _settingsSession.Current.Ui.LogMode);
             attempt.AttachGame(process, process.Id);
-            UpdateForceStopButton();
-            SetLaunchHint(_text.Get("launchLarpRecovery"));
-            _ = WatchGameExitAsync(attempt, recovery, repo, output, gpu, larpRetried: true,
-                runVersion: runVersion, runContract: runContract, runPortDir: runPortDir);
+            _modules.GameLaunch.TryRun("game.larp-stop", UpdateForceStopButton);
+            _modules.GameLaunch.TryRun("game.larp-hint", () => SetLaunchHint(_text.Get("launchLarpRecovery")));
+            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, recovery, repo, output, gpu,
+                retried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir));
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                       or ArgumentException or Win32Exception)
         {
             LauncherLog.Write("launch", $"larp: recovery launch failed: {error.Message}");
-            return false;
+            return attempt?.HasStartedGame == true;
         }
         finally
         {

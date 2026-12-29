@@ -74,7 +74,7 @@ public partial class App : Application
                 var extraPrivateRoots = new List<string>();
                 try
                 {
-                    var settings = Engine.LauncherRuntime.Settings;
+                    var settings = Program.Runtime.Settings;
                     selectedRepo = settings.Ui.SelectedRepo;
                     if (!string.IsNullOrWhiteSpace(settings.Ui.Language))
                         locale = settings.Ui.Language;
@@ -208,7 +208,7 @@ public partial class App : Application
 
     private void LaunchWindow(LaunchActivatedEventArgs args)
     {
-        Engine.LauncherRuntime.Start();
+        Program.Runtime.Start();
         // 设置收根 · 步 2：把旧位置的 UI 设置（外观 / 连接 / 卡片 / 托盘）搬进数据目录。
         // 幂等：状态文件读到 settingsLayout=2 就直接返回；失败不写状态，下次启动重试。
         Engine.SettingsLayoutMigrator.EnsureCurrentLayout();
@@ -219,16 +219,36 @@ public partial class App : Application
         // 启动观察期检查：跳过自更新首次 --launchervi-health-v1 探测本身，
         // 仅在后续正常启动发现前几次未达稳定观察期便退出/崩溃超限时立即触发自动回退。
         Updates.PendingUpdateRecord? attempt = null;
-        if (!MainWindow.IsUpdateHealthProbeActive() && TryHandlePendingBootCrashLimit(out attempt))
+        if (!UpdateHealth.IsUpdateHealthProbeActive() && TryHandlePendingBootCrashLimit(out attempt))
         {
             Exit();
             return;
         }
 
         LauncherProtocol.EnsureCurrentUserRegistration();
-        if (!MainWindow.IsUpdateHealthProbeActive())
+        if (!UpdateHealth.IsUpdateHealthProbeActive())
             App.RecoverWorkshop();
-        var window = new MainWindow();
+        var window = new MainWindow(
+            new(() => Program.Runtime.Settings, Program.Runtime.Save, Engine.LauncherSettingsStore.Reload,
+                Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
+                () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
+            ManagedSettings.Create(), new LaunchRecovery(WorkshopRunInventory.Read),
+            new(Engine.LauncherSettingsChanges.MarkPipelineWarmed, Engine.LauncherSettingsChanges.PersistPrecompile,
+                Engine.LauncherSettingsStore.TryRecordLaunch,
+                Engine.LauncherSettingsStore.RecordLaunchedDirectory, Engine.LauncherSettingsChanges.SaveCustomRepository,
+                Engine.LauncherSettingsChanges.EditExtras),
+            new(Engine.LauncherSettingsChanges.SetUpdateMode, Engine.LauncherSettingsChanges.SetUpdateSource,
+                Engine.LauncherSettingsChanges.SkipLauncherVersion),
+            new(Engine.LauncherSettingsStore.RetryScoutWithdrawal, Engine.LauncherSettingsStore.CommitScoutChoice,
+                Engine.LauncherSettingsChanges.EditScoutSync),
+            new(Program.Runtime.GameExePath, Program.Runtime.SelectGameDirectory),
+            new(Program.Runtime.Repositories,
+                () => Program.Runtime.Catalog, Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort,
+                port => Engine.LauncherSettingsStore.SaveInstallation(port),
+                new(Program.Runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, () => Program.Runtime.Settings,
+                    Engine.LauncherSettingsStore.InstalledVersionsForUpdate, Engine.LauncherSettingsStore.TryCommit,
+                    Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort)),
+            Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs);
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

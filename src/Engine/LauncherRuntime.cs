@@ -10,15 +10,15 @@ namespace LauncherVI.Engine;
 /// re-parsing JSON on each navigation. All state lives under
 /// <see cref="LauncherPaths.DataDir"/>; nothing here touches the game folder.
 /// </summary>
-internal static class LauncherRuntime
+internal sealed class LauncherRuntime(Func<LauncherSettings> read, Func<LauncherSettings, bool> save)
 {
-    private static readonly object Gate = new();
+    private readonly object Gate = new();
 
-    internal static LauncherPortOperation PortOperation { get; } = new();
-    internal static LauncherUpdateCoordinator UpdateCoordinator { get; } = new();
+    internal LauncherPortOperation PortOperation { get; } = new();
+    internal LauncherUpdateCoordinator UpdateCoordinator { get; } = new(() => read().Updates.MaxConcurrency);
 
     // Keep the launch settings in sync with the build registered in launcher-builds.json.
-    internal static InstalledPort RegisterInstalledPort(LauncherSettings settings, string repo,
+    internal InstalledPort RegisterInstalledPort(LauncherSettings settings, string repo,
         InstalledBuild build, LauncherAdapter? adapter)
     {
         var port = new InstalledPort
@@ -40,20 +40,20 @@ internal static class LauncherRuntime
         return port;
     }
 
-    private static LauncherAdapterRegistry? _adapters;
-    private static LauncherCatalog? _catalog;
-    private static LauncherProfileStore? _profiles;
-    private static LauncherJobManager? _jobs;
-    private static bool _started;
+    private LauncherAdapterRegistry? _adapters;
+    private LauncherCatalog? _catalog;
+    private LauncherProfileStore? _profiles;
+    private LauncherJobManager? _jobs;
+    private bool _started;
 
     /// <summary>最近一次拉取的在线仓库目录，供启动、预编译与启动参数预览共享。</summary>
-    internal static RepositoryCatalog? RepositoryCatalog { get; set; }
+    internal PublishedSnapshot<RepositoryCatalog> Repositories { get; } = new();
 
-    internal static LauncherSettings Settings => LauncherSettingsStore.Current;
+    internal LauncherSettings Settings => read();
 
-    internal static bool Save() => LauncherSettingsStore.Save(LauncherSettingsStore.Current);
+    internal bool Save() => save(read());
 
-    internal static LauncherAdapterRegistry Adapters
+    internal LauncherAdapterRegistry Adapters
     {
         get
         {
@@ -65,19 +65,19 @@ internal static class LauncherRuntime
         }
     }
 
-    internal static LauncherCatalog Catalog
+    internal LauncherCatalog Catalog
     {
         get
         {
             lock (Gate)
             {
-                _catalog ??= new LauncherCatalog(Adapters);
+                _catalog ??= new LauncherCatalog(Adapters, () => Settings);
                 return _catalog;
             }
         }
     }
 
-    internal static LauncherProfileStore Profiles
+    internal LauncherProfileStore Profiles
     {
         get
         {
@@ -89,7 +89,7 @@ internal static class LauncherRuntime
         }
     }
 
-    internal static LauncherJobManager Jobs
+    internal LauncherJobManager Jobs
     {
         get
         {
@@ -102,44 +102,39 @@ internal static class LauncherRuntime
     }
 
     /// <summary>Load the settings document and make sure the data directories exist.</summary>
-    internal static void Start()
+    internal void Start()
     {
         lock (Gate)
         {
-            if (_started)
-                return;
-            _started = true;
-        }
-        LauncherWorkshopStore.AcquireRepoWriteLock = UpdateCoordinator.AcquireRepoWriteLockAsync;
-        LauncherWorkshopStore.IsModVersionSkipped = (id, version) => Settings.Updates.IsModVersionSkipped(id, version);
-        LauncherWorkshopStore.CaptureRollbackSnapshot = LauncherModRollback.CaptureBeforeUpdate;
-
-        try
-        {
-            LauncherPaths.EnsureDir(LauncherPaths.DataDir);
-            LauncherPaths.EnsureDir(LauncherPaths.LogDir);
-            LauncherPaths.EnsureDir(LauncherPaths.CacheDir);
-            LauncherPaths.EnsureDir(LauncherPaths.IconCacheDir);
-            LauncherPaths.EnsureDir(LauncherPaths.DownloadDir);
-            LauncherPaths.EnsureDir(LauncherPaths.SaveBackupDir);
-            LauncherPaths.EnsureDir(LauncherPaths.DefaultPortsDir);
-            LauncherLog.Write("runtime", $"启动器数据目录：{LauncherPaths.DataDir}");
-            var settings = LauncherSettingsStore.Current;
-            LauncherLog.Write("runtime",
-                $"设置已载入：已安装 {settings.Installed.Count} 个端口，游戏目录 {(settings.GameDir.Length > 0 ? settings.GameDir : "未设置")}");
-            // 两个存储位置都只从游戏目录推出来：没选游戏目录时是「未定」，不是某个数据目录下的
-            // 默认路径（以前会回落到 %LOCALAPPDATA%\LauncherVI\ports / cache）。
-            LauncherLog.Write("runtime",
-                $"存储位置：仓库 {Describe(settings.EffectivePortsDir)}；着色器 {Describe(settings.EffectiveShaderDir)}");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            LauncherLog.Write("runtime", $"初始化数据目录失败：{error.Message}");
+            if (_started) return;
+            try
+            {
+                LauncherPaths.EnsureDir(LauncherPaths.DataDir);
+                LauncherPaths.EnsureDir(LauncherPaths.LogDir);
+                LauncherPaths.EnsureDir(LauncherPaths.CacheDir);
+                LauncherPaths.EnsureDir(LauncherPaths.IconCacheDir);
+                LauncherPaths.EnsureDir(LauncherPaths.DownloadDir);
+                LauncherPaths.EnsureDir(LauncherPaths.SaveBackupDir);
+                LauncherPaths.EnsureDir(LauncherPaths.DefaultPortsDir);
+                LauncherLog.Write("runtime", $"启动器数据目录：{LauncherPaths.DataDir}");
+                var settings = read();
+                LauncherLog.Write("runtime",
+                    $"设置已载入：已安装 {settings.Installed.Count} 个端口，游戏目录 {(settings.GameDir.Length > 0 ? settings.GameDir : "未设置")}");
+                // 两个存储位置都只从游戏目录推出来：没选游戏目录时是「未定」，不是某个数据目录下的
+                // 默认路径（以前会回落到 %LOCALAPPDATA%\LauncherVI\ports / cache）。
+                LauncherLog.Write("runtime",
+                    $"存储位置：仓库 {Describe(settings.EffectivePortsDir)}；着色器 {Describe(settings.EffectiveShaderDir)}");
+                _started = true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                LauncherLog.Write("runtime", $"初始化数据目录失败：{error.Message}");
+            }
         }
     }
 
     /// <summary>The adapter for a repo, with any probed launch profile folded in.</summary>
-    internal static LauncherAdapter? AdapterFor(string? repo)
+    internal LauncherAdapter? AdapterFor(string? repo)
     {
         var adapter = Adapters.Get(repo);
         if (adapter is null)
@@ -149,40 +144,27 @@ internal static class LauncherRuntime
     }
 
     /// <summary>The installed port for the selected repo, if any.</summary>
-    internal static InstalledPort? InstalledFor(string? repo) => Settings.FindInstalled(repo);
+    internal InstalledPort? InstalledFor(string? repo) => Settings.FindInstalled(repo);
 
     /// <summary>Absolute path of the game executable, or empty when unset.</summary>
-    internal static string GameExePath()
-    {
-        var settings = Settings;
-        if (settings.GameDir.Length == 0)
-            return string.Empty;
-        if (settings.GameExe.Length > 0)
-        {
-            string explicitPath = Path.Combine(settings.GameDir, settings.GameExe.Replace('/', '\\'));
-            if (File.Exists(explicitPath))
-                return explicitPath;
-        }
-        string conventional = Path.Combine(settings.GameDir, LauncherScan.GameExeName);
-        return File.Exists(conventional) ? conventional : string.Empty;
-    }
+    internal string GameExePath() => LauncherLaunch.GameExePath(Settings);
 
     /// <summary>True when a game directory is set and still contains the title.</summary>
-    internal static bool GameReady() => GameExePath().Length > 0;
+    internal bool GameReady() => GameExePath().Length > 0;
 
     /// <summary>
     /// 选过游戏目录了吗（只判「有没有选」，不判目录里有没有游戏程序）。
     /// 设置页「着色器位置 / 仓库位置」的禁用态、主界面启动按钮的三态都只读这一个判断，
     /// 别在各处自己拼 <c>string.IsNullOrWhiteSpace(settings.GameDir)</c>。
     /// </summary>
-    internal static bool HasGameDirectory => Settings.HasGameDirectory;
+    internal bool HasGameDirectory => Settings.HasGameDirectory;
 
     /// <summary>
     /// 选定游戏目录（设置页与主界面「选择游戏目录」共用）：
     /// 写进设置 → 没设过的仓库/着色器位置回填成游戏目录下的默认位置 → 落盘 → 记一行日志。
     /// 没选目录时两个位置都没有默认值，不回落到数据目录，所以日志里是「未定」而不是某个盘符。
     /// </summary>
-    internal static void SelectGameDirectory(string? gameDir)
+    internal void SelectGameDirectory(string? gameDir)
     {
         Settings.SetGameDirectory(gameDir);
         Save();
@@ -194,5 +176,5 @@ internal static class LauncherRuntime
     }
 
     /// <summary>日志/界面上代替空串的说法：还没有路径，是因为还没选游戏目录。</summary>
-    internal static string Describe(string path) => path.Length > 0 ? path : "未定（尚未选择游戏目录）";
+    internal string Describe(string path) => path.Length > 0 ? path : "未定（尚未选择游戏目录）";
 }

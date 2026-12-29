@@ -44,6 +44,25 @@ public sealed partial class LauncherRepositoryPane : UserControl
     private Brush _onAccentSoftBrush = null!;
     private Brush _dangerBrush = null!;
 
+    private SaveAccess _saveAccess = null!;
+    private WindowSettings _access = null!;
+    private RepositoryAccess _repositoryAccess = null!;
+    private LauncherJobManager _jobManager = null!;
+    private LauncherUpdateCoordinator _transfers = null!;
+    private LauncherPortOperation _deployment = null!;
+
+    internal void AttachServices(WindowSettings settings, RepositoryAccess repositories, LauncherJobManager jobs,
+        LauncherUpdateCoordinator transfers, LauncherPortOperation deployment)
+    {
+        _access = settings;
+        _saveAccess = new(deployment, settings.Read);
+        _repositoryAccess = repositories;
+        _jobManager = jobs;
+        _transfers = transfers;
+        _deployment = deployment;
+        UpdateSaveWorkButtons();
+    }
+
     public LauncherRepositoryPane()
     {
         InitializeComponent();
@@ -680,7 +699,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         try
         {
             var catalog = await _downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
-            LauncherRuntime.RepositoryCatalog = catalog;
+            _repositoryAccess.Current = catalog;
             _apiRepositories = catalog.Repositories;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
@@ -718,7 +737,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             row.DemoStatus.Visibility = Visibility.Visible;
             return;
         }
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
+        using var operation = _deployment.TryEnter();
         if (operation is null || _job is not null || PortInUse?.Invoke() == true)
         {
             ShowActionNotice("shaderCleanupBusy");
@@ -727,14 +746,14 @@ public sealed partial class LauncherRepositoryPane : UserControl
         var download = new RepositoryDownloadTrace(version.Name) { TargetBuild = build.Id, AssetId = build.Asset.AssetId };
         if (version.Retired || !build.Asset.IsUsable)
         {
-            MainWindow.ReportLaunchFailure("deploy-install", repo: repository.Repo, operation: "NoBuild", download: download);
+            OperationReports.ReportLaunchFailure("deploy-install", repo: repository.Repo, operation: "NoBuild", download: download);
             ShowActionNotice("repositoryActionUnavailable");
             return;
         }
 
         _downloader ??= new RepositoryDownloader(LauncherHttpAccess.Client);
 
-        var job = LauncherRuntime.Jobs.Start("download", repository.Repo, $"{repository.Repo} {version.Name} {build.Id}");
+        var job = _jobManager.Start("download", repository.Repo, $"{repository.Repo} {version.Name} {build.Id}");
         var token = job.Token;
         _job = job;
         DemoProgressCard.Visibility = Visibility.Visible;
@@ -773,12 +792,12 @@ public sealed partial class LauncherRepositoryPane : UserControl
         void ReportInstallFailure(Exception error, string failureOperation)
         {
             if (!installed && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled && ReferenceEquals(_job, job))
-                MainWindow.ReportLaunchFailure(stage, error: error, repo: repository.Repo, operation: failureOperation,
+                OperationReports.ReportLaunchFailure(stage, error: error, repo: repository.Repo, operation: failureOperation,
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
         }
 
         string repoLabel = repository.Repo.Contains('/') ? repository.Repo.Split('/')[^1] : repository.Repo;
-        using var coordTask = LauncherRuntime.UpdateCoordinator.Track("repo", repoLabel, version.Name, repository.Repo, isUpdate: false, parent: token);
+        using var coordTask = _transfers.Track("repo", repoLabel, version.Name, repository.Repo, isUpdate: false, parent: token);
         using var downloadScope = LauncherDownloadGate.Bind(coordTask.Id);
         coordTask.ReportStatus(Get("workshopDownloading"));
         using var coordCts = CancellationTokenSource.CreateLinkedTokenSource(token, coordTask.Token);
@@ -792,14 +811,16 @@ public sealed partial class LauncherRepositoryPane : UserControl
         {
             stage = "deploy-download";
             string installing = Get("updatesInstalling");
-            var result = await LauncherRepositoryInstall.InstallSelectedAsync(repository, version, build,
-                LauncherRuntime.Settings, _downloader, AccessToken(), coordProgress, coordCts.Token,
+            var result = await LauncherRepositoryInstall.InstallSelectedAsync(
+                _access.Read, _transfers.AcquireRepoWriteLockAsync, repository, version, build,
+                _access.Current, _downloader, AccessToken(), coordProgress, coordCts.Token,
                 download, deferMods: false, acquireWriteLock: () =>
                 {
                     coordTask.ReportStatus(installing);
-                    return LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(repository.Repo, coordCts.Token);
-                }, commitSettings: record => LauncherRepositoryRegistration.Commit(record,
-                    select: ReferenceEquals(_job, job), selectionCancellation: coordCts.Token))
+                    return _transfers.AcquireRepoWriteLockAsync(repository.Repo, coordCts.Token);
+                }, commitSettings: record => _repositoryAccess.Registration.Commit(record,
+                    select: ReferenceEquals(_job, job), selectionCancellation: coordCts.Token),
+                migrate: RepositoryMigration.MigrateDefaultMods)
                 .ConfigureAwait(true);
             if (result.Stage != RepositoryInstallStage.Download) stage = "deploy-install";
             if (!result.Ok || result.Build is not { } installedRecord)
@@ -852,7 +873,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             if (ReferenceEquals(_cancelledByButton, job) && download is { MirrorTransferFailed: true, Fallback: "cancelled" })
             {
                 download.CancelledFallbackByUser = true;
-                MainWindow.ReportLaunchFailure("deploy-download", repo: repository.Repo, operation: "Network",
+                OperationReports.ReportLaunchFailure("deploy-download", repo: repository.Repo, operation: "Network",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
             }
             row.DemoStatus.Text = Get("repositoryDemoStepStopped");
@@ -927,7 +948,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         UpdateSaveWorkButtons();
         try
         {
-            var live = LauncherRuntime.Settings;
+            var live = _access.Current;
             var snapshot = SaveSnapshot(live);
             string repo = snapshot.Ui.SelectedRepo;
             string active = LauncherSaves.ActiveSlotFor(live, repo);
@@ -943,15 +964,15 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 // refresh may recover pending replacements, with explicit profiles
                 // recovering only their active root before the scan.
                 if (recover && !discover)
-                    LauncherSaves.EnsureReplacementsRecovered(currentSavesDir);
+                    LauncherSaves.EnsureReplacementsRecovered(_saveAccess, currentSavesDir);
                 var list = LauncherSaves.ReadSlotChoices(settings, repo, profileLabel, active, pending,
-                    recover: recover && discover);
+                    recovery: recover && discover ? _saveAccess : null);
                 return (list, LauncherSaves.OccupiedManualSlots(currentSavesDir));
             });
             if (!SavePageVisible) return;
             if (generation != _saveViewGeneration) _refreshSlotsAgain = true;
             if (!SameSaveContext(snapshot) || active != ActiveSlotForCurrentRepo()
-                || pending != LauncherSaves.PendingSlotSourceFor(LauncherRuntime.Settings, repo))
+                || pending != LauncherSaves.PendingSlotSourceFor(_access.Current, repo))
                 _refreshSlotsAgain = true;
             if (_refreshSlotsAgain) return;
             ApplySaveRows(snapshot, rows, occupied);

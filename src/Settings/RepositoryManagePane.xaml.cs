@@ -32,6 +32,18 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class RepositoryManagePane : UserControl
 {
+    private Engine.LauncherPortOperation _deployment = null!;
+    private Engine.LauncherUpdateCoordinator _transfers = null!;
+    private RepositoryAccess _repos = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(Engine.LauncherPortOperation deployment, Engine.LauncherUpdateCoordinator transfers, RepositoryAccess repos, WindowSettings access)
+    {
+        _deployment = deployment;
+        _transfers = transfers;
+        _repos = repos;
+        _access = access;
+    }
+
     /// <summary>一个已装小版本（同一版本名下的多个构建合在一起）。</summary>
     private sealed class LocalVersion
     {
@@ -297,7 +309,7 @@ public sealed partial class RepositoryManagePane : UserControl
 
     internal void Activate(bool reduceMotion)
     {
-        _catalog = LauncherRuntime.RepositoryCatalog ?? _catalog;
+        _catalog = _repos.Current ?? _catalog;
         _active = true;
         _reduceMotion = reduceMotion;
         ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources(), rebuild: false);
@@ -373,10 +385,10 @@ public sealed partial class RepositoryManagePane : UserControl
         if (!_ready)
             return;
 
-        _catalog ??= LauncherRuntime.RepositoryCatalog;
+        _catalog ??= _repos.Current;
         var previousRepos = _repositories.ToDictionary(entry => entry.Repo, StringComparer.OrdinalIgnoreCase);
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         bool perPort = settings.Precompile.CacheMode == "perPort";
         var builds = LauncherInstalledBuilds.Load();
         _repositories.Clear();
@@ -823,7 +835,7 @@ public sealed partial class RepositoryManagePane : UserControl
             return;
         }
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         bool perPort = settings.Precompile.CacheMode == "perPort";
 
         // 仓库身份头
@@ -910,9 +922,9 @@ public sealed partial class RepositoryManagePane : UserControl
         var mutedBrush = (Brush)Resources["RepoMutedBrush"];
         var accentBrush = (Brush)Resources["RepoAccentBrush"];
 
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         var port = settings.FindInstalled(repository.Repo);
-        var record = (LauncherRuntime.RepositoryCatalog ?? _catalog)?.Find(repository.Repo);
+        var record = (_repos.Current ?? _catalog)?.Find(repository.Repo);
         foreach (var (version, _) in ordered)
         {
             var card = new Border
@@ -1689,7 +1701,7 @@ public sealed partial class RepositoryManagePane : UserControl
     {
         if (!_active || _catalogFetch is not null || _catalog is not null)
             return;
-        _catalog ??= LauncherRuntime.RepositoryCatalog;
+        _catalog ??= _repos.Current;
         if (_catalog is not null)
             return;
         using var request = _catalogFetch = new CancellationTokenSource();
@@ -1699,7 +1711,7 @@ public sealed partial class RepositoryManagePane : UserControl
             var catalog = await downloader.FetchCatalogAsync(request.Token).ConfigureAwait(true);
             if (request.IsCancellationRequested || !_active) return;
             _catalog = catalog;
-            LauncherRuntime.RepositoryCatalog = catalog;
+            _repos.Current = catalog;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException

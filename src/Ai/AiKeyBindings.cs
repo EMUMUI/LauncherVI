@@ -11,7 +11,7 @@ internal static partial class AiKeyBindings
     private static (bool, string, string) Fail(string reason) =>
         (false, JsonSerializer.Serialize(new { error = reason, page = "settings/launch-params" }), reason);
 
-    internal static (bool, string, string) Read(JsonObject args)
+    internal static (bool, string, string) Read(JsonObject args, LauncherSettings settings, RepositoryCatalog? catalog)
     {
         string? query = "";
         int offset = 0;
@@ -22,11 +22,10 @@ internal static partial class AiKeyBindings
             return Fail("invalid_arguments");
         try
         {
-            var settings = LauncherRuntime.Settings;
             string repo = settings.Ui.SelectedRepo;
             if (!LauncherProtocol.IsSafeRepoId(repo)) return Fail("select_repository");
             var installed = settings.FindInstalled(repo);
-            var record = LauncherRuntime.RepositoryCatalog?.Find(repo);
+            var record = catalog?.Find(repo);
             string selected = settings.Ui.SelectedVersion;
             if (selected.Length == 0) selected = installed?.Version ?? "";
             var version = selected.Length == 0 ? record?.LatestCompatible :

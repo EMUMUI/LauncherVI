@@ -5,9 +5,6 @@ namespace LauncherVI.Ai;
 /// <summary>Read the same immutable publication as the home widget without running a second poller.</summary>
 internal static partial class AiV2Actions
 {
-    private static WeakReference<PortWatchClient>? _source;
-    internal static void Attach(PortWatchClient client) => Volatile.Write(ref _source, new(client));
-
     internal static void Advertise(JsonArray tools)
     {
         AiStorageTools.Advertise(tools);
@@ -38,15 +35,14 @@ internal static partial class AiV2Actions
         }
     });
 
-    internal static Task<(bool, string, string)> ExecuteAsync(string toolName, JsonObject args, CancellationToken ct)
+    internal static Task<(bool, string, string)> ExecuteAsync(string toolName, JsonObject args,
+        Func<JsonObject, (bool, string, string)> readKeys, Func<PortWatchSnapshot?> ranking, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (toolName is "get_storage_summary" or "preview_data_migration")
             return AiStorageTools.ExecuteAsync(toolName, args, ct);
         if (toolName == "get_key_bindings")
-            return Task.Run(() => AiKeyBindings.Read(args), ct);
-        var snapshot = Volatile.Read(ref _source) is { } source && source.TryGetTarget(out var client)
-            ? client.Current : null;
-        return Task.FromResult(ProjectRanking(toolName, args, snapshot));
+            return Task.Run(() => readKeys(args), ct);
+        return Task.FromResult(ProjectRanking(toolName, args, ranking()));
     }
 }

@@ -1,0 +1,53 @@
+using System.Net.Http;
+using LauncherVI.Engine;
+using LauncherVI.Updates;
+
+namespace LauncherVI;
+
+// Only silent transfers accept task-center cancellation. The explicit install dialog
+// supplies its own token. Neither path can publish a cancelled transfer as verified.
+internal sealed class UpdatePackageTransfer(LauncherUpdateCoordinator coordinator, Func<string, string> text)
+{
+    internal async Task<string> DownloadAsync(UpdateFeedClient feed, UpdateRelease release,
+        string staging, CancellationToken token, Action<long, long> progress, bool background)
+    {
+        var network = OnlineOperation.SessionToken;
+        using var task = coordinator.Track("launcher", text("taskCenterLauncher"), release.Version, canCancel: background);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, task.Token, network);
+        using var online = new OnlineOperation(OnlineFeature.Updates, linked.Token);
+        string? package = null;
+        try
+        {
+            // Keep feed verification, hashing and file writes off the window dispatcher.
+            package = await Task.Run(() => feed.DownloadVerifiedAsync(release, staging, linked.Token, (received, total) =>
+            {
+                task.ReportBytes(received, total, restart: received == 0);
+                progress(received, total);
+            }), linked.Token);
+            // The last stream read is earlier than this UI continuation. Neither an
+            // old network session nor a dismissed transfer can hand off its ZIP.
+            network.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
+            linked.Token.ThrowIfCancellationRequested();
+            online.Complete(true);
+            task.Complete(true, text("taskCenterVerified"));
+            string verified = package;
+            package = null;
+            return verified;
+        }
+        catch (HttpRequestException error) when (network.IsCancellationRequested)
+        {
+            task.Cancelled(text("consoleStateCancelled"));
+            throw new OperationCanceledException(null, error, network);
+        }
+        catch (OperationCanceledException)
+        {
+            task.Cancelled(text("consoleStateCancelled"));
+            throw;
+        }
+        finally
+        {
+            if (package is not null) UpdatePackageCleanup.Release(staging, package);
+        }
+    }
+}

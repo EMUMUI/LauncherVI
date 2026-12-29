@@ -74,20 +74,20 @@ Reject(() => other.Publish(Path.Combine(dir, "settings.json"), null));
 Reject(() => other.Publish("invalid.lviconfig", null));
 Reject(() => PortableConfiguration.ReadFile("invalid.lviconfig"));
 current.Notifications.Volume = 44;
-Check(!other.TryApply(settings) && current.Notifications.Volume == 44, "stale preview rejected");
+Check(!other.TryApply(settings, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && current.Notifications.Volume == 44, "stale preview rejected");
 current.Notifications.Volume = 50;
 LauncherPaths.DenyDirectory = true;
-Check(!other.TryApply(settings) && current.Notifications.Volume == 50, "failed write is not published");
+Check(!other.TryApply(settings, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && current.Notifications.Volume == 50, "failed write is not published");
 LauncherPaths.DenyDirectory = false;
 var saved = File.ReadAllText(LauncherPaths.SettingsFile);
 LauncherPaths.Denied = true;
-Check(!other.TryApply(settings) && File.ReadAllText(LauncherPaths.SettingsFile) == saved, "file access denied");
+Check(!other.TryApply(settings, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && File.ReadAllText(LauncherPaths.SettingsFile) == saved, "file access denied");
 LauncherPaths.Denied = false;
 LauncherPaths.BeforeReplace = () => throw new IOException("interrupted commit");
-Check(!other.TryApply(settings) && current.Notifications.Volume == 50 &&
+Check(!other.TryApply(settings, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && current.Notifications.Volume == 50 &&
     File.ReadAllText(LauncherPaths.SettingsFile) == saved, "interrupted atomic save leaves settings intact");
 LauncherPaths.BeforeReplace = null;
-Check(other.TryApply(settings) && current.Notifications.Volume == 45, "only selected settings published");
+Check(other.TryApply(settings, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && current.Notifications.Volume == 45, "only selected settings published");
 Check(current.Params.OverrideGameSettings && current.Params.ExtraArgs.Single() == "PRIVATE", "kept local overrides");
 var graphics = PortableConfiguration.Capture(current, PortableConfiguration.Graphics);
 var changed = PortableConfiguration.Decode(graphics.Encode());
@@ -98,18 +98,18 @@ foreach (var unsupported in new[] { "1", "5", "6" })
     Reject(() => changed.Encode());
 }
 changed.Values["framegen"] = "2";
-Check(changed.TryApply(graphics) && current.Params.Fps == 60 && current.Notifications.Volume == 45, "graphics applied");
+Check(changed.TryApply(graphics, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && current.Params.Fps == 60 && current.Notifications.Volume == 45, "graphics applied");
 Check(current.Params.FramegenReady && current.Params.Framegen == 2, "frame generation enabled consistently");
 Check(current.Ui.LaunchProfiles[installed.Repo]["fps"] == "60" &&
       current.Ui.LaunchProfiles[installed.Repo]["framegen"] == "3" &&
       LauncherSettingsStore.Load(false).Ui.LaunchProfiles[installed.Repo]["fps"] == "60", "only following fields updated");
-Check(graphics.TryApply(changed) && !current.Params.FramegenReady, "frame generation disabled consistently");
-Check(!other.TryApply(graphics), "mixed scopes rejected");
+Check(graphics.TryApply(changed, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit) && !current.Params.FramegenReady, "frame generation disabled consistently");
+Check(!other.TryApply(graphics, () => LauncherSettingsStore.Current, LauncherSettingsStore.TryCommit), "mixed scopes rejected");
 Check(LauncherSettingsStore.Load(false).Installed[installed.Repo].Version == installed.Version,
     "local installation preserved");
-Check(PortableConfiguration.IsLocalRevisionCurrent(), "local revision matches disk");
+Check(PortableConfiguration.IsLocalRevisionCurrent(LauncherSettingsStore.Load(false).DiskRevision, LauncherSettingsStore.Current), "local revision matches disk");
 File.AppendAllText(LauncherPaths.SettingsFile, "\n");
-Check(!PortableConfiguration.IsLocalRevisionCurrent(), "another instance saved before sync");
+Check(!PortableConfiguration.IsLocalRevisionCurrent(LauncherSettingsStore.Load(false).DiskRevision, LauncherSettingsStore.Current), "another instance saved before sync");
 Console.WriteLine($"Passed {count} transfer checks");
 
 namespace LauncherVI.Engine

@@ -64,11 +64,7 @@ public sealed partial class SettingsPane
 
     internal void RefreshWorkshopState() => WorkshopControl.OnOpened();
 
-    internal event Action<int> ModUpdateCountChanged
-    {
-        add => WorkshopControl.ModUpdateCountChanged += value;
-        remove => WorkshopControl.ModUpdateCountChanged -= value;
-    }
+    internal IModuleNotifications<IWorkshopUpdateCounts> WorkshopUpdateCounts => WorkshopControl.UpdatesChecked;
 
     internal async Task CheckModUpdatesAsync(CancellationToken cancellation)
     {

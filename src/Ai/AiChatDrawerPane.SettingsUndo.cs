@@ -16,7 +16,8 @@ public sealed partial class AiChatDrawerPane
         if (appearance && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR")))
             throw new InvalidDataException();
         string file = appearance ? "appearance.json" : "settings.json";
-        return ReadManagedJson(backup ? LauncherSettingsPaths.Backup(file) : LauncherSettingsPaths.Current(file), !appearance);
+        return ReadManagedJson(backup ? LauncherSettingsPaths.Backup(file) : LauncherSettingsPaths.Current(file),
+            appearance ? "appearance" : "settings");
     }
 
     private Task<string> ConfirmSettingsUndoAsync(AiSettingsUndo.Plan plan, CancellationToken ct)
@@ -139,7 +140,7 @@ public sealed partial class AiChatDrawerPane
                 AiManagedAction.Allowed(_settings) && AiManagedAction.Allowed(persisted);
         }
         bool Running() => _orchestrator.CaptureLauncherContext?.Invoke()?.TrackedGameRunning == true ||
-            McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running;
+            McpToolHelpers.DetectRunningGameProcesses(_windowSettings.Current).Running;
         if (!Active() || XamlRoot is not { } root) return "cancelled";
         if (Running()) return "game_running";
         if (!plan.Matches(ReadUndoSettings(plan.Appearance, false))) return "target_changed";
@@ -163,13 +164,13 @@ public sealed partial class AiChatDrawerPane
             if (!Active() || await ShowAiDialogAsync(dialog) != ContentDialogResult.Primary || !Active()) return "cancelled";
         if (Running()) return "game_running";
         bool Commit() => ReplaceUndoSettings(plan, Active);
-        bool saved = plan.Appearance ? Commit() : LauncherSettingsStore.TryReplaceSettings(Commit);
+        bool saved = plan.Appearance ? Commit() : _managed.Replace(Commit);
         if (!saved) return "target_changed";
         return AiSettingsUndo.Fingerprint(ReadUndoSettings(plan.Appearance, false)) == plan.Original &&
             plan.Matches(ReadUndoSettings(plan.Appearance, true)) ? "completed" : "restore_failed";
     }
 
-    private static bool ReplaceUndoSettings(AiSettingsUndo.Plan plan, Func<bool> active)
+    private bool ReplaceUndoSettings(AiSettingsUndo.Plan plan, Func<bool> active)
     {
         if (plan.Restore(ReadUndoSettings(plan.Appearance, false)) is not { } restored) return false;
         string file = plan.Appearance ? "appearance.json" : "settings.json";
@@ -188,7 +189,7 @@ public sealed partial class AiChatDrawerPane
             }
             // Backup and replacement are one operation. Never overwrite directly if either fails.
             if (AiSettingsUndo.Fingerprint(ReadUndoSettings(plan.Appearance, true)) != plan.Original ||
-                !plan.Appearance && (JsonSerializer.SerializeToNode(LauncherRuntime.Settings,
+                !plan.Appearance && (JsonSerializer.SerializeToNode(_windowSettings.Current,
                     WebMaxDepth32Json) is not JsonObject current ||
                     !plan.Matches(current)) ||
                 !active() || !plan.Matches(ReadUndoSettings(plan.Appearance, false))) return false;

@@ -438,7 +438,7 @@ public sealed partial class LaunchParamsPane
     {
         if (_activeProfile is null || _optionCountLabel is null || _searchableEmptyCard is null) return;
         string[] tokens = _advancedSearchQuery.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         bool filtering = tokens.Length > 0 || _advancedModifiedOnly;
         int visible = 0, modifiedCount = 0;
 

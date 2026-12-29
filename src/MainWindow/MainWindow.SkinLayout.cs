@@ -436,7 +436,7 @@ public sealed partial class MainWindow
                         "workshop" => ShellPage.Workshop, "settings" => ShellPage.Settings,
                         _ => (ShellPage?)null
                     };
-                    if (target is { } page) _ = StartupStepAsync("skin-navigation", NavigateToAsync(page));
+                    if (target is { } page) _ = _modules.Theme.RunAsync("skin-navigation", () => NavigateToAsync(page));
                 };
                 item = button;
             }

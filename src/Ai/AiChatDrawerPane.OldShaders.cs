@@ -5,9 +5,6 @@ using LauncherVI.Mcp;
 
 namespace LauncherVI;
 
-internal sealed record OldShaderRequest(string Session, string Repo, string? Version, string? PreviewId,
-    bool Writable, Func<bool> Allowed, CancellationToken Cancellation);
-
 public sealed partial class AiChatDrawerPane
 {
     internal Func<OldShaderRequest, Task<(bool Ok, string ResultJson, string Summary)>>? ManageOldShaderCache { get; set; }

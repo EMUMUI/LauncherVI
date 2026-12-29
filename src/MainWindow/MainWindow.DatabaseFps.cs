@@ -183,7 +183,7 @@ public sealed partial class MainWindow
         {
             if (gpu.Text != query.Gpu) Edit(query with { Gpu = gpu.Text });
             if (_estimateRequest is not null || !Ready()) return;
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
             _estimateRequest = request;
             _estimateResult = null;
             _estimateStatus = "EstimateBusy";

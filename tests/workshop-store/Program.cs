@@ -306,6 +306,11 @@ try
         Check("VISE entry conflicts, local Luau and legacy dependencies", () => WorkshopAlphaReadinessChecks.Run(testRoot));
         if (args is ["--dependencies"]) return failed == 0 ? 0 : 1;
     }
+    if (args.Length == 0 || args is ["--mod-menu"] or ["--mod-config-session"])
+    {
+        Check("Mod configuration session rechecks grouped installations before writing", () => ModConfigSessionChecks.Run(testRoot));
+        if (args is ["--mod-config-session"]) return failed == 0 ? 0 : 1;
+    }
     if (args.Length == 0 || args is ["--mod-menu"])
     {
         Check("Mod menu native configuration profiles, conflict detection and lifecycle", () => ModBindingChecks.Run(testRoot));
@@ -1214,6 +1219,18 @@ try
         Check("Mod change lease order and acquisition failure", () => ModPublicationChecks.ChangeOrder(testRoot));
         Check("PandaMart same-version layout snapshot and restore", () => ModPublicationChecks.Layout(testRoot));
         if (args.Length != 0) return failed == 0 ? 0 : 1;
+    }
+    if (args.Length == 0 || args is ["--mod-updates"] or ["--install-notifications"])
+    {
+        Check("Workshop installation preserves completion, separate receivers and native event cleanup",
+            SettingsPane.CheckWorkshopInstallNotifications);
+        if (args is ["--install-notifications"]) return failed == 0 ? 0 : 1;
+    }
+    if (args.Length == 0 || args is ["--mod-updates"] or ["--update-notifications"])
+    {
+        Check("Workshop check keeps observer failures out of results and closes subscriptions",
+            () => WorkshopUpdateNotificationChecks.RunAsync().GetAwaiter().GetResult());
+        if (args is ["--update-notifications"]) return failed == 0 ? 0 : 1;
     }
     if (args.Length == 0 || args is ["--mod-updates"])
     {

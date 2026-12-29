@@ -11,11 +11,13 @@ public sealed partial class WorkshopPane
     // The pane survives navigation. Keep the transfer lifetime independent of filtered/recreated rows.
     private readonly List<Transfer> _transfers = [];
     private WorkshopTransferCard? _transferCard;
-    internal event Action<Transfer?>? TransferChanged;
+    private readonly ModuleEvent<Transfer?> _transferChanged = new();
+    internal IModuleNotifications<Transfer?> TransferChanged => _transferChanged;
     internal Func<bool>? CanShowSummary { get; set; }
 
     private string? _pendingTransferResult;
-    internal event Action<string>? TransferResult;
+    private readonly ModuleEvent<string> _transferResult = new();
+    internal IModuleNotifications<string> TransferResult => _transferResult;
 
     private bool PresentTransferResult(string result)
     {
@@ -23,7 +25,7 @@ public sealed partial class WorkshopPane
         bool visible = CanShowSummary?.Invoke() == true;
         _pendingTransferResult = visible ? null : result;
         StatusText.Text = result;
-        if (visible) TransferResult?.Invoke(result);
+        if (visible) _transferResult.Publish(result);
         return visible;
     }
 
@@ -47,7 +49,7 @@ public sealed partial class WorkshopPane
         }
         var current = _transfers.LastOrDefault();
         _transferCard.Show(current, _animateDetails, _rounded);
-        TransferChanged?.Invoke(current);
+        _transferChanged.Publish(current);
     }
 
     internal sealed class Transfer(WorkshopPane owner, CancellationTokenSource action) : IDisposable

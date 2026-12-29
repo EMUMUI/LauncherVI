@@ -11,18 +11,8 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private sealed record ContinueSaveContext(string Repo, string GameDir, int Profile, string Configured,
-        string Active, string Pending)
-    {
-        internal static ContinueSaveContext Capture(LauncherSettings settings, string repo) => new(
-            repo, settings.GameDir, settings.Saves.Profile, settings.Saves.Dir,
-            LauncherSaves.ActiveSlotFor(settings, repo), LauncherSaves.PendingSlotSourceFor(settings, repo));
-    }
-
-    private readonly List<LauncherSaves.SlotChoice> _continueSaveOptions = [];
-    private LauncherSaves.SlotChoice? _featuredContinueSave;
-    private int _continueSaveScanVersion;
-    private ContinueSaveContext? _continueSaveContext;
+    private readonly ContinueSave _continueSave = new();
+    private LauncherSaves.SlotChoice? _featuredContinueSave => _continueSave.Options.FirstOrDefault();
     private double ContinueSaveHeight => ContinueSaveCard.Visibility == Visibility.Visible
         ? ContinueSaveCard.ActualHeight + ContinueSaveCard.Margin.Bottom : 0;
 
@@ -38,39 +28,14 @@ public sealed partial class MainWindow
         if (_closed || ContinueSaveCard is null)
             return;
 
-        int scanVersion = ++_continueSaveScanVersion;
-        string? repo = SelectedRepository;
-        var context = CanShowContinueSaveNow() && !string.IsNullOrWhiteSpace(repo)
-            ? ContinueSaveContext.Capture(LauncherRuntime.Settings, repo) : null;
-        if (context is null || context != _continueSaveContext)
-        {
-            _continueSaveOptions.Clear();
-            _featuredContinueSave = null;
-            _continueSaveContext = context;
-            ContinueSaveCard.Visibility = Visibility.Collapsed;
-            _spatialCentersValid = false;
-        }
-        if (context is null) return;
-        string label = context.Profile == 0 ? _text.Get("savesOriginal") :
-            string.Format(_text.Get("savesProfile"), context.Profile);
-        _ = Task.Run(() => ScanContinueSaveSlots(context, label))
-            .ContinueWith(task =>
+        _ = _modules.Save.RunAsync("saves.continue", () => _continueSave.RefreshAsync(_settingsSession,
+            () => !_closed && CanShowContinueSaveNow() ? SelectedRepository : null,
+            profile => profile == 0 ? _text.Get("savesOriginal") : string.Format(_text.Get("savesProfile"), profile),
+            () =>
             {
-                if (_closed || task.IsFaulted || task.IsCanceled)
-                    return;
-                var results = task.Result;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_closed || scanVersion != _continueSaveScanVersion ||
-                        SelectedRepository != context.Repo ||
-                        ContinueSaveContext.Capture(LauncherRuntime.Settings, context.Repo) != context)
-                        return;
-                    _continueSaveOptions.Clear();
-                    _continueSaveOptions.AddRange(results);
-                    _featuredContinueSave = results.FirstOrDefault();
-                    UpdateContinueSaveVisuals();
-                });
-            }, TaskScheduler.Default);
+                ContinueSaveCard.Visibility = Visibility.Collapsed;
+                _spatialCentersValid = false;
+            }, UpdateContinueSaveVisuals, _modules.Token));
     }
 
     private bool CanShowContinueSaveNow()
@@ -82,34 +47,13 @@ public sealed partial class MainWindow
         string? repo = SelectedRepository;
         if (string.IsNullOrWhiteSpace(repo) || repo == CustomRepositoryId)
             return false;
-        var installed = LauncherRuntime.InstalledFor(repo);
+        var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;
         return BlockedLaunchVersion(repo, wanted) is null && RepositoryInstallAction(installed, wanted) is null;
     }
 
-    private static List<LauncherSaves.SlotChoice> ScanContinueSaveSlots(ContinueSaveContext context, string label)
-    {
-        try
-        {
-            var snapshot = new LauncherSettings
-            {
-                GameDir = context.GameDir, Ui = { SelectedRepo = context.Repo },
-                Saves = { Profile = context.Profile, Dir = context.Configured },
-            };
-            // Other locations are recovery sources on the saves page. Never nominate one for Continue.
-            return LauncherSaves.ReadSlotChoices(snapshot, context.Repo, label, context.Active, context.Pending,
-                    discover: static () => [])
-                .Slots.Where(s => !s.Ambiguous && s.Slot.SlotNumber is >= 0 and <= LauncherSaves.ManualSlotCount)
-                .OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Slot.Modified).ToList();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            return [];
-        }
-    }
-
     private string ContinueSourceLabel(LauncherSaves.SlotChoice choice) =>
-        _continueSaveOptions.Any(other => !ReferenceEquals(choice, other) &&
+        _continueSave.Options.Any(other => !ReferenceEquals(choice, other) &&
             string.Equals(other.Slot.Id, choice.Slot.Id, StringComparison.OrdinalIgnoreCase))
             ? $" · {choice.Label} · {choice.Slot.Provider}/{choice.Slot.User}" : string.Empty;
 
@@ -197,25 +141,13 @@ public sealed partial class MainWindow
         if (_closed || MainInteractionBlocked || !CanShowContinueSaveNow() || string.IsNullOrWhiteSpace(repo))
             return;
 
-        var settings = LauncherRuntime.Settings;
-        if (_continueSaveContext != ContinueSaveContext.Capture(settings, repo) ||
-            !_continueSaveOptions.Contains(option) || !LauncherSaves.IsCurrentChoice(option))
+        var result = _continueSave.Select(_settingsSession, repo, option);
+        if (result != ContinueSave.Selection.Ready)
         {
             RefreshContinueSaveCard();
-            ShowLauncherNotice("saves.changed", _text.Get("savesHeading"), _text.Get("savesFolderChanged"));
+            if (result == ContinueSave.Selection.Stale)
+                ShowLauncherNotice("saves.changed", _text.Get("savesHeading"), _text.Get("savesFolderChanged"));
             return;
-        }
-        if (!option.IsActive)
-        {
-            bool marked = LauncherSaves.TryMarkActiveSlot(
-                settings, repo, option.RootDir, option.Slot.Id, () => LauncherRuntime.Save());
-            if (!marked)
-            {
-                RefreshContinueSaveCard();
-                return;
-            }
-            // Do not invent an active row that does not belong to this scan.
-            // The next refresh reads the persisted source and current group.
         }
 
         LaunchButton_Click(ContinueSaveButton, new RoutedEventArgs());

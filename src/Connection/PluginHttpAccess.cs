@@ -73,7 +73,7 @@ internal sealed class DanmakuHttpAccess : PluginHttpAccess, IObservable<Cancella
     private readonly object _gate = new();
     private bool _disposed;
 
-    public IDisposable Subscribe(IObserver<CancellationToken> observer) => new SessionSubscription(observer);
+    public IDisposable Subscribe(IObserver<CancellationToken> observer) => LauncherOnlineStatus.Subscribe(observer);
 
     public void Report((CancellationToken Session, bool Connected) result)
     {
@@ -92,31 +92,6 @@ internal sealed class DanmakuHttpAccess : PluginHttpAccess, IObservable<Cancella
             if (_disposed) return;
             _disposed = true;
             LauncherOnlineStatus.Clear(OnlineFeature.Danmaku);
-        }
-    }
-
-    private sealed class SessionSubscription : IDisposable
-    {
-        private readonly IObserver<CancellationToken> _observer;
-        internal SessionSubscription(IObserver<CancellationToken> observer)
-        {
-            _observer = observer;
-            LauncherOnlineStatus.Changed += Notify;
-            Notify();
-        }
-        private readonly object _gate = new();
-        private bool _disposed;
-        private void Notify()
-        {
-            lock (_gate)
-            {
-                if (!_disposed) _observer.OnNext(LauncherOnlineStatus.NetworkToken);
-            }
-        }
-        public void Dispose()
-        {
-            lock (_gate) _disposed = true;
-            LauncherOnlineStatus.Changed -= Notify;
         }
     }
 }

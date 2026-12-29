@@ -16,6 +16,33 @@ namespace LauncherVI;
 
 public sealed partial class SettingsPane : UserControl
 {
+    private Engine.LauncherUpdateCoordinator _transfers = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(Engine.LauncherUpdateCoordinator transfers, WindowSettings access)
+    {
+        _transfers = transfers;
+        _access = access;
+    }
+    private Engine.LauncherPresets _presetService = null!;
+    internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
+        Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
+        Ai.AiProtocolClient.RenewSession renew, WorkshopReceivers receivers)
+    {
+        AiIntegrationControl.Renew = renew;
+        _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
+        ConnectionSettingsControl.AttachServices(settings);
+        _bindSaves = pane => pane.AttachServices(settings, repositories, jobs, updates, ports);
+        GameDirectoryControl.AttachServices(ports, paths, settings);
+        LaunchParamsControl.AttachServices(paths, repositories, settings);
+        ModsControl.AttachServices(updates, ports, settings);
+        PluginsControl.AttachServices(jobs, ports);
+        WorkshopControl.AttachServices(ports, updates, repositories, settings);
+        BindWorkshopNotifications(receivers);
+        PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);
+        _bindManage = pane => pane.AttachServices(ports, updates, repositories, settings);
+        AttachServices(updates, settings);
+    }
+
     /// <summary>转交插件宿主给「插件」页与「小组件」页。</summary>
     internal void AttachPluginHost(LauncherPluginHost host)
     {
@@ -25,23 +52,6 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.CompanionWorkshop = WorkshopControl;
         ModsControl.PluginHost = host;
         RebuildPluginWidgetsList();
-    }
-
-    /// <summary>把「插件」页的状态变化冒泡给主窗口。</summary>
-    internal event EventHandler? PluginsChanged
-    {
-        add
-        {
-            PluginsControl.PluginsChanged += value;
-            WorkshopControl.PluginsChanged += value;
-            DanmakuWidgetChanged += value;
-        }
-        remove
-        {
-            PluginsControl.PluginsChanged -= value;
-            WorkshopControl.PluginsChanged -= value;
-            DanmakuWidgetChanged -= value;
-        }
     }
 
     /// <summary>各设置子页的音效请求，由主窗口统一播。</summary>
@@ -143,6 +153,8 @@ public sealed partial class SettingsPane : UserControl
     // 两页只在各自首次使用时挂载，切换页面后保留选择、进度和取消逻辑。
     // 游戏运行检查由外壳提供，卸载仓库时无须先创建存档页。
     private Func<bool>? _portInUse;
+    private Action<LauncherRepositoryPane> _bindSaves = null!;
+    private Action<RepositoryManagePane> _bindManage = null!;
     private LauncherRepositoryPane? _savesPane;
     private RepositoryManagePane? _repositoryManagePane;
 
@@ -155,6 +167,7 @@ public sealed partial class SettingsPane : UserControl
             Visibility = Visibility.Collapsed,
             PortInUse = _portInUse
         };
+        _bindSaves(pane);
         pane.ShareSaveRequested += (root, directory) =>
         {
             OpenWorkshopCategoryFiltered("save");
@@ -178,6 +191,7 @@ public sealed partial class SettingsPane : UserControl
         pane.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         pane.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
         pane.GameDirectorySettingsRequested += (_, _) => SelectGameDirectoryCategory();
+        _bindManage(pane);
         pane.LauncherUpdateRequested += (_, _) => SelectUpdatesCategory();
         pane.BackRequested += (_, _) => BackNavigationRequested?.Invoke(this, EventArgs.Empty);
         pane.ForwardRequested += (_, _) => EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
@@ -250,20 +264,12 @@ public sealed partial class SettingsPane : UserControl
         };
         InitializeUpdateCenter();
         PluginsControl.BrowsePluginsRequested += () => OpenWorkshopCategoryFiltered("plugin");
-        PluginsControl.PluginsChanged += (_, _) => WorkshopControl.RefreshLocalStateIfLoaded();
-        WorkshopControl.PluginsChanged += (_, _) => PluginsControl.Refresh();
-        PluginsControl.PluginsChanged += (_, _) => RebuildPluginWidgetsList();
-        WorkshopControl.PluginsChanged += (_, _) => RebuildPluginWidgetsList();
-        PluginsControl.PluginsChanged += (_, _) => ModsControl.RefreshCompanions();
-        WorkshopControl.PluginsChanged += (_, _) => ModsControl.RefreshCompanions();
-        WorkshopControl.ThemePackInstalled += (_, _) => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
         WorkshopControl.ThemeSetActiveRequested += ThemeStoreSetActiveRequested;
         WorkshopControl.ThemeRemoveRequested += RequestThemeRemoval;
         WorkshopControl.BrowseThemesRequested += () => OpenWorkshopCategoryFiltered("theme");
         WorkshopControl.ImportThemeRequested += () => ThemePackInstallRequested?.Invoke(this, EventArgs.Empty);
         WorkshopControl.OpenPluginsRequested += (_, _) => SelectPluginsCategory();
         WorkshopControl.OpenRepositoryPickerRequested += repo => WorkshopRepositoryPickerRequested?.Invoke(repo);
-        WorkshopControl.ModsChanged += (_, _) => ModsControl.Refresh();
         LaunchParamsControl.IsPageActive = () => IsOpenAndActive && LaunchParamsControl.Visibility == Visibility.Visible;
         WorkshopControl.PresetApplied += (_, _) => LaunchParamsControl.Refresh();
         LaunchParamsControl.SharePresetRequested += async (_, _) =>
@@ -277,12 +283,7 @@ public sealed partial class SettingsPane : UserControl
         WorkshopControl.CardMotionAllowed = () => !SuppressSettingsMotion;
         ModsControl.CanShowSync = () => IsOpenAndActive && ModsControl.Visibility == Visibility.Visible;
         ModsControl.StartTransfer = WorkshopControl.StartTransfer;
-        WorkshopControl.CatalogChecked += ModsControl.SetCatalog;
-        WorkshopControl.ModUpdateProgressChanged += ModsControl.ShowUpdateProgress;
         ModsControl.RefreshUpdatesAsync = WorkshopControl.RefreshUpdatesAsync;
-        WorkshopControl.TransferChanged += ModsControl.ShowTransfer;
-        WorkshopControl.TransferResult += ModsControl.ShowTransferResult;
-        WorkshopControl.TransferChanged += activity => WorkshopTransferChanged?.Invoke(activity);
         Func<bool> CaptureModsPage()
         {
             int page = _pageTransitionGeneration, scope = ModsControl.ScopeGeneration;
@@ -300,7 +301,6 @@ public sealed partial class SettingsPane : UserControl
         ModsControl.OpenWorkshopRequested += (_, _) => OpenWorkshopCategoryFiltered("mod");
         ModsControl.OpenCompanionAsync = id => FocusWorkshopItemAsync("plugin", id);
         ModsControl.OpenRepositoryPickerRequested += repo => WorkshopRepositoryPickerRequested?.Invoke(repo);
-        ModsControl.ModsChanged += (_, _) => WorkshopControl.RefreshLocalStateIfLoaded();
         AiIntegrationControl.AccountLoginRequested += (_, _) => SelectAccountCategory();
         // Keep stable identifiers for protocols and deep links. Keyboard order
         // follows the visible navigation groups, not this compatibility table.
@@ -446,7 +446,7 @@ public sealed partial class SettingsPane : UserControl
 
     /// <summary>「仓库」页空状态里的「前往选择仓库」：外壳收起本面板并打开首页仓库面板。</summary>
     internal event EventHandler? RepositoryPickerRequested;
-    internal event Action<WorkshopPane.Transfer?>? WorkshopTransferChanged;
+    internal IModuleNotifications<WorkshopPane.Transfer?> WorkshopTransferChanged => WorkshopControl.TransferChanged;
     public bool IsOpen => _isOpen;
 
     /// <summary>
@@ -798,7 +798,6 @@ public sealed partial class SettingsPane : UserControl
 
     internal void SetAppearanceSaveFailed(bool failed)
     {
-        _preferenceAppearanceSaveFailed = failed;
         AppearanceSaveStatus.Text = _text("appearanceSaveUnavailable");
         _saveStatusStoryboard?.Stop();
         _saveStatusStoryboard = null;
@@ -1259,19 +1258,19 @@ public sealed partial class SettingsPane : UserControl
 
     private void MemoryCleanupToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (!_appearanceReady || MemoryCleanupToggle.IsOn == LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame)
+        if (!_appearanceReady || MemoryCleanupToggle.IsOn == _access.Current.Launch.CleanMemoryBeforeGame)
             return;
-        LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame = MemoryCleanupToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Current.Launch.CleanMemoryBeforeGame = MemoryCleanupToggle.IsOn;
+        _access.Save();
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
     private void OneClickLaunchToggle_Toggled(object sender, RoutedEventArgs args)
     {
-        if (!_appearanceReady || OneClickLaunchToggle.IsOn == LauncherRuntime.Settings.Launch.OneClickLaunch)
+        if (!_appearanceReady || OneClickLaunchToggle.IsOn == _access.Current.Launch.OneClickLaunch)
             return;
-        LauncherRuntime.Settings.Launch.OneClickLaunch = OneClickLaunchToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Current.Launch.OneClickLaunch = OneClickLaunchToggle.IsOn;
+        _access.Save();
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
@@ -1330,8 +1329,8 @@ public sealed partial class SettingsPane : UserControl
             _ => 0,
         };
         RememberWindowBoundsToggle.IsOn = _appearance.RememberWindowBounds;
-        MemoryCleanupToggle.IsOn = LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame;
-        OneClickLaunchToggle.IsOn = LauncherRuntime.Settings.Launch.OneClickLaunch;
+        MemoryCleanupToggle.IsOn = _access.Current.Launch.CleanMemoryBeforeGame;
+        OneClickLaunchToggle.IsOn = _access.Current.Launch.OneClickLaunch;
         SyncTrayCloseToggle();
         UiScaleModeComboBox.SelectedIndex = _appearance.ScaleMode switch
         {
@@ -2003,8 +2002,8 @@ public sealed partial class SettingsPane : UserControl
         _selectedIndex = _lastCategoryIndex = index;
         SyncNavigationSection();
         if (_categories[index] == PersonalizationButton &&
-            LauncherRuntime.Settings.WelcomeSeen.Add("theme"))
-            LauncherRuntime.Save();
+            _access.Current.WelcomeSeen.Add("theme"))
+            _access.Save();
         if (focusDetail)
             EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         CategoryHeading.Text = NavigationLabel(index);
@@ -3266,12 +3265,20 @@ public sealed partial class SettingsPane : UserControl
     private static int ReadScale(double value) => (int)Math.Round(Math.Clamp(value,
         LauncherAppearanceSettings.MinimumUiScale, LauncherAppearanceSettings.MaximumUiScale), MidpointRounding.AwayFromZero);
     private static string? GetTag(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Tag as string;
-    private void Commit(LauncherAppearanceSettings settings)
+    internal void InvalidatePendingWallpaperImport() => WallpaperImportGeneration++;
+
+    internal Func<LauncherAppearanceSettings, LauncherAppearanceSettings, bool, bool>? SaveAppearance { private get; set; }
+
+    private bool Commit(LauncherAppearanceSettings settings, bool reset = false)
     {
         if (settings == _appearance)
-            return;
-        _appearance = settings;
-        AppearanceChanged?.Invoke(this, settings);
+            return true;
+        var previous = _appearance;
+        bool saved = SaveAppearance?.Invoke(previous, settings, reset) == true;
+        // The window synchronously applies the accepted value or the session-only preview.
+        if (_appearance != previous)
+            AppearanceChanged?.Invoke(this, _appearance);
+        return saved;
     }
 
     private void RequestDismiss(bool shellTransition = false)

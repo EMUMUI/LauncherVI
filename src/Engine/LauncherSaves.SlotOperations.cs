@@ -68,9 +68,9 @@ internal static partial class LauncherSaves
 
     // Same-root copies may only *create* a manual slot. Do not weaken the
     // overlapping-root guard on imports or use a replace operation here.
-    internal static Task<SaveOperationResult> CopyToEmptySlotAsync(LauncherSettings settings, string root,
+    internal static Task<SaveOperationResult> CopyToEmptySlotAsync(SaveAccess access, LauncherSettings settings, string root,
         SaveSlot source, int targetSlot, CancellationToken ct = default) =>
-        RunFolderMutationAsync(() =>
+        RunFolderMutationAsync(access, () =>
         {
             ct.ThrowIfCancellationRequested();
             if (McpToolHelpers.DetectRunningGameProcesses(settings).Running) return FolderBusy();

@@ -39,7 +39,7 @@ public sealed partial class WorkshopPane
         AutomationProperties.SetAutomationId(dialog, "WorkshopModUpdateDialog");
 
         CompanionSelectionSection? companionSection = null;
-        var preview = new WorkshopInstallPreview(theme, T, _language, s => SoundRequested?.Invoke(this, s),
+        var preview = new WorkshopInstallPreview(_updateTracker, theme, T, _language, s => SoundRequested?.Invoke(this, s),
             () => !_lifetime.IsCancellationRequested && !WorkshopOffline && ReferenceEquals(catalog, _modUpdateCatalog));
         WorkshopModUpdate[] Selected() => choices.Where(c => c.Box.IsEnabled && c.Box.IsChecked == true).Select(c => c.Update).ToArray();
         void RefreshSelection()

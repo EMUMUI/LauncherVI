@@ -185,7 +185,7 @@ void TestShaderCleanup()
     Directory.CreateDirectory(victimDir);
     File.WriteAllText(Path.Combine(victimDir, "keep.txt"), "x");
 
-    SaveOperationResult DeleteGuardSlot(string id) => LauncherSaves.DeleteSelectedSlot(
+    SaveOperationResult DeleteGuardSlot(string id) => LauncherSaves.DeleteSelectedSlot(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings),
         new LauncherSettings(), "owner/guard", saveGuardRoot, saveGuardRoot, id, () => true);
     var badSlot = DeleteGuardSlot("../../victim-dir");
     Check(!badSlot.Ok, "DeleteSelectedSlot rejects a slotId containing '..'");
@@ -345,12 +345,12 @@ async Task TestSaveBackupsAsync()
     config.Saves.KeepBackups = 1;
     foreach (var invalid in new[] { empty, broken, profile, damaged, stale })
     {
-        var rejected = await LauncherSaves.RestoreBackupAsync(config, invalid, source, null, CancellationToken.None);
+        var rejected = await LauncherSaves.RestoreBackupAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), config, invalid, source, null, CancellationToken.None);
         Check(!rejected.Ok && File.ReadAllText(blob) == "bbb" && Directory.GetFiles(dir, "saves-*.zip").Length == 4,
             $"rejecting {Path.GetFileName(invalid)} leaves current progress and backup rotation untouched");
     }
     File.WriteAllText(blob, "ccc");
-    var restored = await LauncherSaves.RestoreBackupAsync(config, first.File, source, null, CancellationToken.None);
+    var restored = await LauncherSaves.RestoreBackupAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), config, first.File, source, null, CancellationToken.None);
     Check(restored.Ok && File.ReadAllText(blob) == "aaa" && File.Exists(first.File) &&
           Directory.GetFiles(dir, "*before-restore.zip").Length == 1, "restore protects both the selected and safety backups");
     Check(File.Exists(profile) && File.Exists(broken) && !Directory.GetFiles(dir, "*.tmp").Any(),
@@ -391,7 +391,7 @@ async Task TestSaveArchiveWorkerAsync()
     config.Saves.BackupDir = Path.Combine(dir, "history");
     config.Saves.KeepBackups = 2;
     Task<SaveOperationResult> Compete() =>
-        LauncherSaves.RunArchiveAsync(() => throw new Exception("Busy worker must skip the write"));
+        LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => throw new Exception("Busy worker must skip the write"));
     using (LauncherRuntime.PortOperation.TryEnter())
         Check((await Compete()).FailureOperation == "SaveBusy", "a launcher operation blocks a queued archive");
 
@@ -399,7 +399,7 @@ async Task TestSaveArchiveWorkerAsync()
     using var release = new ManualResetEventSlim();
     int caller = Environment.CurrentManagedThreadId;
     int worker = -1;
-    var backup = LauncherSaves.RunArchiveAsync(() =>
+    var backup = LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () =>
     {
         worker = Environment.CurrentManagedThreadId;
         entered.Set();
@@ -422,7 +422,7 @@ async Task TestSaveArchiveWorkerAsync()
     Check(result.Ok && !LauncherRuntime.PortOperation.IsBusy && LauncherSaves.InspectBackup(result.File).SlotCount == 1,
         "a completed worker publishes a verified backup and releases its lease");
 
-    var failure = await LauncherSaves.RunArchiveAsync(() => throw new IOException("disk full"));
+    var failure = await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => throw new IOException("disk full"));
     Check(failure.FailureOperation == "SaveArchive" && !LauncherRuntime.PortOperation.IsBusy && File.ReadAllText(payload) == "progress",
         "an archive I/O failure is reported and a following operation can run");
 
@@ -430,7 +430,7 @@ async Task TestSaveArchiveWorkerAsync()
     int history = Directory.GetFiles(config.Saves.BackupDir, "*.zip").Length;
     try
     {
-        await LauncherSaves.RunArchiveAsync(() => LauncherSaves.Backup(config, source, beforePublish: () =>
+        await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => LauncherSaves.Backup(config, source, beforePublish: () =>
         {
             canceled.Cancel();
             canceled.Token.ThrowIfCancellationRequested();
@@ -446,15 +446,15 @@ async Task TestSaveArchiveWorkerAsync()
 
     SaveFixture(source, "SARC0002~2222222222222222", "progress 2");
     string all = Path.Combine(dir, "all.zip");
-    var full = await LauncherSaves.RunArchiveAsync(() => LauncherSaves.Export(config, source, all));
+    var full = await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => LauncherSaves.Export(config, source, all));
     Check(full.Ok && full.Imported == 2 && LauncherSaves.InspectBackup(all).SlotCount == 2,
         "a worker export includes all requested slots");
     string single = Path.Combine(dir, "single.zip");
-    var one = await LauncherSaves.RunArchiveAsync(() => LauncherSaves.Export(config, source, single, [slot], selected));
+    var one = await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => LauncherSaves.Export(config, source, single, [slot], selected));
     Check(one.Ok && one.Imported == 1 && LauncherSaves.InspectBackup(single).SlotCount == 1,
         "a selected worker export keeps the captured player and slot");
     byte[] previous = File.ReadAllBytes(single);
-    var missing = await LauncherSaves.RunArchiveAsync(() =>
+    var missing = await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () =>
         LauncherSaves.Export(config, source, single, [slot], selected + "-missing"));
     Check(!missing.Ok && File.ReadAllBytes(single).SequenceEqual(previous) && !LauncherRuntime.PortOperation.IsBusy &&
         !Directory.EnumerateFiles(dir, "*.tmp", SearchOption.AllDirectories).Any(),
@@ -473,7 +473,7 @@ async Task TestRestoreSafetyAsync(string archive)
     bool HistoryIntact() => Directory.GetFileSystemEntries(config.Saves.BackupDir).SequenceEqual([prior]) &&
         File.ReadAllBytes(prior).SequenceEqual(File.ReadAllBytes(archive));
     Task<SaveOperationResult> Restore(string target, Action<string>? progress = null) =>
-        LauncherSaves.RestoreBackupAsync(config, archive, target, progress, CancellationToken.None);
+        LauncherSaves.RestoreBackupAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), config, archive, target, progress, CancellationToken.None);
 
     string damaged = Path.Combine(dir, "damaged");
     string healthy = SaveFixture(damaged, id, "recoverable");
@@ -510,7 +510,7 @@ async Task TestRestoreSafetyAsync(string archive)
     {
         Check(acquired.Wait(TimeSpan.FromSeconds(10)) && (await Restore(target)).FailureOperation == "SaveBusy" &&
             Untouched(), "a different thread holding the shared save mutex blocks restore");
-        var blocked = await LauncherSaves.RunArchiveAsync(() => throw new Exception("Must skip write"));
+        var blocked = await LauncherSaves.RunArchiveAsync(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), () => throw new Exception("Must skip write"));
         Check(blocked.FailureOperation == "SaveBusy" && !LauncherRuntime.PortOperation.IsBusy && Untouched(),
             "a different thread holding the shared save mutex blocks archive writes");
     }
@@ -754,14 +754,14 @@ try
           "profile activates and backs up separately");
     File.WriteAllText(Path.Combine(profileHome, "name.txt"), "第二周目");
     Check(LauncherSaves.ProfileName(profileHome, "default") == "第二周目", "profile name follows the portable directory");
-    Check(!LauncherSaves.RemoveProfile(settings, root, () => false).Ok && Directory.Exists(profileDir)
+    Check(!LauncherSaves.RemoveProfile(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, () => false).Ok && Directory.Exists(profileDir)
           && settings.Saves.Profile == 1 && settings.Saves.ActiveSlots.ContainsKey(profileKey),
           "failed profile removal restores both directory and selection");
-    Check(LauncherSaves.RemoveProfile(settings, root, () => true).Ok && settings.Saves.Profile == 0
+    Check(LauncherSaves.RemoveProfile(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, () => true).Ok && settings.Saves.Profile == 0
           && !settings.Saves.ActiveSlots.ContainsKey(profileKey) && File.Exists(profileBackup.File)
           && Directory.Exists(Path.Combine(root, "deleted-1")) && LauncherSaves.NextProfile(root) == 2,
           "removed profile leaves backup and recoverable data without reusing the identifier");
-    Check(!LauncherSaves.RemoveProfile(settings, root, () => true).Ok, "default profile remains available");
+    Check(!LauncherSaves.RemoveProfile(new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), settings, root, () => true).Ok, "default profile remains available");
     Check(LauncherSaves.SelectedSlot(settings.Saves, repo) == chosenSlot && File.ReadAllText(runtimeFile) == "game progressed",
           "switching back preserves original selection and progress");
 

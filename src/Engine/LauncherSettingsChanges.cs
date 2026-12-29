@@ -55,14 +55,82 @@ internal static class LauncherSettingsChanges
             return true;
         }, (live, draft) => live.Saves.ReservedManualSlots = draft.Saves.ReservedManualSlots);
 
-    internal static bool EditParameters(LaunchParameterTarget target, Func<LaunchParamsSettings, bool> edit) =>
+    internal static bool PersistPrecompile(LauncherSettings expected, string repo, bool completion) =>
         LauncherSettingsStore.TryCommit(draft =>
         {
-            if (draft.HasRepoParamsOverride(target.Repo) != target.Independent ||
-                !edit(draft.EffectiveParamsFor(target.Repo))) return false;
-            draft.SyncParamsToLaunchProfile(target.Repo);
+            if (!ReferenceEquals(expected, LauncherSettingsStore.Current) || repo.Length == 0) return false;
+            if (!completion)
+            {
+                if (expected.Precompile.Unsupported.TryGetValue(repo, out string? unsupported))
+                    draft.Precompile.Unsupported[repo] = unsupported;
+                else
+                    draft.Precompile.Unsupported.Remove(repo);
+                return true;
+            }
+            if (!expected.Precompile.Compiled.TryGetValue(repo, out string? compiled)) return false;
+            draft.Precompile.Compiled[repo] = compiled;
+            if (expected.Precompile.PipelineWarm.TryGetValue(repo, out string? warm))
+                draft.Precompile.PipelineWarm[repo] = warm;
+            draft.Stats.LastPrecompileAt = expected.Stats.LastPrecompileAt;
             return true;
-        }, (live, draft) => PublishParameters(live, draft, target.Repo));
+        }, static (_, _) => { });
+
+    internal static bool MarkPipelineWarmed(LauncherSettings expected, string repo, string version, string directory) =>
+        LauncherSettingsStore.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(expected, LauncherSettingsStore.Current) || repo.Length == 0 || version.Length == 0)
+                return false;
+            draft.MarkPipelineWarmed(repo, version, directory);
+            return true;
+        }, (live, saved) => live.Precompile.PipelineWarm[repo] = saved.Precompile.PipelineWarm[repo]);
+
+    // The save engine already stages the selection and rolls it back if persistence fails.
+    internal static bool PersistSaveSelection(LauncherSettings expected, bool directoryOnly) =>
+        LauncherSettingsStore.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(expected, LauncherSettingsStore.Current)) return false;
+            var selection = expected.Saves;
+            if (directoryOnly)
+            {
+                draft.Saves.Dir = selection.Dir;
+                return true;
+            }
+            draft.Saves.Profile = selection.Profile;
+            draft.Saves.ActiveSlot = selection.ActiveSlot;
+            draft.Saves.ActiveSlots = new(selection.ActiveSlots, StringComparer.OrdinalIgnoreCase);
+            draft.Saves.PendingSlotSources = new(selection.PendingSlotSources, StringComparer.OrdinalIgnoreCase);
+            draft.Saves.PendingSlotActivations = new(selection.PendingSlotActivations, StringComparer.OrdinalIgnoreCase);
+            return true;
+        }, static (_, _) => { });
+
+    private static bool EditUpdatePreference(Action<UpdateSettings> apply) =>
+        LauncherSettingsStore.TryCommit(draft =>
+        {
+            apply(draft.Updates);
+            return true;
+        }, (live, _) => apply(live.Updates));
+
+    internal static bool SetUpdateMode(string mode) => EditUpdatePreference(updates =>
+    {
+        updates.Mode = UpdateSettings.NormalizeMode(mode);
+        updates.IndependentMode = true;
+    });
+
+    internal static bool SetUpdateSource(bool autoProbe, string source) => EditUpdatePreference(updates =>
+    {
+        updates.AutoProbeSource = autoProbe;
+        updates.PreferredSource = UpdateSettings.NormalizePreferredSource(source);
+    });
+
+    internal static bool SkipLauncherVersion(string version) =>
+        EditUpdatePreference(updates => updates.SkippedTag = version.Trim());
+
+    internal static bool SkipModVersion(string id, string version) =>
+        LauncherSettingsStore.TryCommit(draft =>
+        {
+            draft.Updates.SkippedModVersions[id] = version;
+            return true;
+        }, (live, _) => live.Updates.SkippedModVersions[id] = version);
 
     internal static bool SaveCustomRepository(string repo, string version, string? executable,
         string[] arguments, bool passThrough, Dictionary<string, string> environment) =>
@@ -98,15 +166,37 @@ internal static class LauncherSettingsChanges
             return true;
         }, (live, draft) => live.SaveLaunchProfile(repo, draft.LaunchProfileFor(repo)));
 
-    internal static bool SetOverride(string repo, bool enabled) =>
+    internal static bool EditScoutSync(TelemetrySettings expected, Action<TelemetrySettings> edit) =>
         LauncherSettingsStore.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(LauncherSettingsStore.Current.Telemetry, expected) || draft.Telemetry != expected)
+                return false;
+            edit(draft.Telemetry);
+            return true;
+        }, (live, draft) => live.Telemetry = draft.Telemetry);
+}
+
+internal sealed class LaunchProfileChanges(
+    Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> commit)
+{
+    internal bool EditParameters(LaunchParameterTarget target, Func<LaunchParamsSettings, bool> edit) =>
+        commit(draft =>
+        {
+            if (draft.HasRepoParamsOverride(target.Repo) != target.Independent ||
+                !edit(draft.EffectiveParamsFor(target.Repo))) return false;
+            draft.SyncParamsToLaunchProfile(target.Repo);
+            return true;
+        }, (live, draft) => PublishParameters(live, draft, target.Repo));
+
+    internal bool SetOverride(string repo, bool enabled) =>
+        commit(draft =>
         {
             draft.SetRepoParamsOverride(repo, enabled);
             return draft.HasRepoParamsOverride(repo) == enabled && draft.RepoParams.Count <= 64;
         }, (live, draft) => PublishParameters(live, draft, repo));
 
-    internal static bool SaveLaunchProfile(string repo, IReadOnlyDictionary<string, string> values) =>
-        LauncherSettingsStore.TryCommit(draft =>
+    internal bool SaveLaunchProfile(string repo, IReadOnlyDictionary<string, string> values) =>
+        commit(draft =>
         {
             var merged = new Dictionary<string, string>(values, StringComparer.OrdinalIgnoreCase);
             foreach (var entry in draft.LaunchProfileFor(repo))
@@ -129,9 +219,9 @@ internal static class LauncherSettingsChanges
         live.SaveLaunchProfile(repo, draft.LaunchProfileFor(repo));
     }
 
-    internal static bool EditProfile(string repo, Action<LauncherSettings> edit, bool markPrompted = false,
+    internal bool EditProfile(string repo, Action<LauncherSettings> edit, bool markPrompted = false,
         bool? overrideSource = null) =>
-        LauncherSettingsStore.TryCommit(draft =>
+        commit(draft =>
         {
             if (overrideSource.HasValue && draft.HasRepoParamsOverride(repo) != overrideSource.Value) return false;
             edit(draft);
@@ -152,15 +242,6 @@ internal static class LauncherSettingsChanges
             }
         });
 
-    internal static bool SetProfileValue(string repo, string key, string? value) =>
+    internal bool SetProfileValue(string repo, string key, string? value) =>
         EditProfile(repo, draft => draft.SetPortProfileValue(repo, key, value));
-
-    internal static bool EditScoutSync(TelemetrySettings expected, Action<TelemetrySettings> edit) =>
-        LauncherSettingsStore.TryCommit(draft =>
-        {
-            if (!ReferenceEquals(LauncherSettingsStore.Current.Telemetry, expected) || draft.Telemetry != expected)
-                return false;
-            edit(draft.Telemetry);
-            return true;
-        }, (live, draft) => live.Telemetry = draft.Telemetry);
 }

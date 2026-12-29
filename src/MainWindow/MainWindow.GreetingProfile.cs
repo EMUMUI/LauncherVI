@@ -28,7 +28,7 @@ public sealed partial class MainWindow
         void RasterizationChanged(XamlRoot root, XamlRootChangedEventArgs change) => RequestAccountAvatarResample();
         xamlRoot.Changed += RasterizationChanged;
         ScaledContent.SizeChanged += (_, _) => RequestAccountAvatarResample();
-        Closed += (_, _) => xamlRoot.Changed -= RasterizationChanged;
+        _modules.Account.OnClose("GreetingProfile", () => xamlRoot.Changed -= RasterizationChanged);
         RequestAccountAvatarResample();
     }
 
@@ -113,7 +113,7 @@ public sealed partial class MainWindow
             return;
         }
 #endif
-        await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_lifetime.Token, force: true);
+        await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_modules.Token, force: true);
         if (_closed || LauncherOnlineStatus.Current.Mode == OnlineMode.Offline) return;
         // Never replay a download, message or AI prompt just to test connectivity.
         RefreshAccountPreferences(force: true);
@@ -147,7 +147,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, network);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, network);
                     timeout.CancelAfter(TimeSpan.FromSeconds(6));
                     using var heartbeat = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/traffic"))
                     {
@@ -179,7 +179,7 @@ public sealed partial class MainWindow
                         return;
                     }
                 }
-                catch (Exception) when (_lifetime.IsCancellationRequested || network.IsCancellationRequested)
+                catch (Exception) when (_modules.Token.IsCancellationRequested || network.IsCancellationRequested)
                 {
                     return;
                 }
@@ -198,7 +198,7 @@ public sealed partial class MainWindow
                 if (!alreadyProbed && LauncherOnlineStatus.Current.Mode == OnlineMode.Normal &&
                     LauncherSiteRoutes.IsOfficialSiteHost(primary.Host) &&
                     ReferenceEquals(probeAtStart, LauncherConnectionRuntime.LastSiteProbeResults))
-                    await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_lifetime.Token, force: true);
+                    await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_modules.Token, force: true);
             }
         }
         finally { _greetingPresenceInFlight = false; }

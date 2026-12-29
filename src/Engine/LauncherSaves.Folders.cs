@@ -228,9 +228,6 @@ internal static partial class LauncherSaves
         return found.OrderByDescending(f => f.Slots[0].Modified).ThenBy(f => f.Root, SavePathComparer).ToList();
     }
 
-    internal static bool IsValidSaveTarget(string target) =>
-        IsValidSaveTarget(target, LauncherRuntime.Settings);
-
     internal static bool IsValidSaveTarget(string target, LauncherSettings settings) =>
         TrySaveTarget(target, settings, out _, out _);
 
@@ -623,21 +620,21 @@ internal static partial class LauncherSaves
         }
     }
 
-    internal static Task<SaveOperationResult> ImportSaveFoldersAsync(LauncherSettings settings, string target,
+    internal static Task<SaveOperationResult> ImportSaveFoldersAsync(SaveAccess access, LauncherSettings settings, string target,
         IReadOnlyList<SaveFolderSelection> selected, CancellationToken ct = default, string? preserveArchive = null)
     {
         if (selected.Count is < 1 or > MaxFolderSelections)
             return Task.FromResult(SaveOperationResult.Fail("请选择 1 至 128 个存档槽。", "SaveInvalid"));
         var snapshot = selected.ToArray();
-        return RunFolderMutationAsync(() => ImportFolderBatch(settings, target, snapshot, ct, preserveArchive), ct);
+        return RunFolderMutationAsync(access, () => ImportFolderBatch(settings, target, snapshot, ct, preserveArchive), ct);
     }
 
-    private static Task<SaveOperationResult> RunFolderMutationAsync(Func<SaveOperationResult> operation, CancellationToken ct) =>
+    private static Task<SaveOperationResult> RunFolderMutationAsync(SaveAccess access, Func<SaveOperationResult> operation, CancellationToken ct) =>
         Task.Run(() =>
         {
             // A named mutex is thread-affine. Keep the whole transaction on this
             // worker thread, including rollback, for both the desktop and MCP.
-            using var lease = LauncherRuntime.PortOperation.TryEnter();
+            using var lease = access.Operations.TryEnter();
             if (lease is null) return FolderBusy();
             try
             {
@@ -669,7 +666,7 @@ internal static partial class LauncherSaves
 
     // ReplaceDirectory leaves its old copy beside the slot under provider/user.
     // Never guess between two copies, replace an existing path or remove a backup.
-    private static void RecoverSaveSlots(string root)
+    private static void RecoverSaveSlots(SaveAccess access, string root)
     {
         const string marker = ".rollback-";
         var budget = new FolderBudget(default);
@@ -688,7 +685,7 @@ internal static partial class LauncherSaves
                 var copy = group.First();
                 if (!SafeSaveEntry(copy) || Path.Exists(target) || ReadFolderSlot(copy, budget) is null) continue;
                 ValidateBackupTree(copy, budget);
-                if (McpToolHelpers.DetectRunningGameProcesses(LauncherRuntime.Settings).Running) return;
+                if (McpToolHelpers.DetectRunningGameProcesses(access.ReadSettings()).Running) return;
                 Directory.Move(copy.FullName, target);
                 LauncherLog.Write("saves", $"已恢复中断的存档槽：{group.Key}");
             }

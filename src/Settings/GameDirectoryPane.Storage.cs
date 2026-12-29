@@ -119,7 +119,7 @@ public sealed partial class GameDirectoryPane
         var oldContent = StorageAnalysisButton.Content;
         _analyzing = true;
         StorageAnalysisButton.IsEnabled = false;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         var theme = StorageDialogTheme();
         string title = _loc("gameDirAnalysis");
         using var cancel = new CancellationTokenSource();
@@ -223,21 +223,21 @@ public sealed partial class GameDirectoryPane
 
             int done = 0;
             bool busy;
-            using (var lease = LauncherRuntime.PortOperation.TryEnter())
+            using (var lease = _deployment.TryEnter())
             {
                 busy = lease == null || StorageInUse?.Invoke() != false || _cacheClearing || _managingDownloads ||
-                    _managingCrashDumps || settings != LauncherRuntime.Settings;
+                    _managingCrashDumps || settings != _access.Current;
                 if (!busy)
                 {
                     IsEnabled = false;
                     StorageAnalysisButton.Content = _loc("diskWorking");
                     // A version may be the only remaining reference to its isolated shader cache.
                     var caches = selected.Where(i => i.Kind != StorageKind.Repository).ToArray();
-                    if (caches.Length != 0 && StorageInUse?.Invoke() == false && settings == LauncherRuntime.Settings)
-                        done += (await Task.Run(() => LauncherStorage.Clean(settings, caches))).Count;
+                    if (caches.Length != 0 && StorageInUse?.Invoke() == false && settings == _access.Current)
+                        done += (await Task.Run(() => LauncherStorage.Clean(settings, caches, _access.Edit))).Count;
                     foreach (var version in selected.Where(i => i.Kind == StorageKind.Repository))
                     {
-                        if (StorageInUse?.Invoke() != false || settings != LauncherRuntime.Settings) break;
+                        if (StorageInUse?.Invoke() != false || settings != _access.Current) break;
                         if (UninstallStorageVersion != null && await UninstallStorageVersion(version)) done++;
                     }
                 }

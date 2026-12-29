@@ -2,6 +2,9 @@ using System.Text.Json;
 using LauncherVI;
 using LauncherVI.Engine;
 
+PreferenceChecks.RunAsync().GetAwaiter().GetResult();
+if (args.Contains("--preferences-only")) return 0;
+RenewalChecks.RunAsync().GetAwaiter().GetResult();
 int passed = 0;
 int failed = 0;
 

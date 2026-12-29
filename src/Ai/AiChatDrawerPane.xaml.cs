@@ -21,7 +21,8 @@ public sealed partial class AiChatDrawerPane : UserControl
     private const double DefaultPaneWidth = 400;
     private double _paneWidth = DefaultPaneWidth;
 
-    private readonly AiChatOrchestrator _orchestrator = new();
+    private AiChatOrchestrator _orchestrator = null!;
+    private Mcp.McpToolExecutor _tools = null!;
     private LauncherAiSettings _settings = LauncherAiSettings.Defaults;
     private AiQuotaStatus? _lastQuota;
     private CancellationTokenSource? _quotaRequest;
@@ -112,6 +113,27 @@ public sealed partial class AiChatDrawerPane : UserControl
         FollowUpAttentionChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private ManagedSettings _managed = null!;
+    private WindowSettings _windowSettings = null!;
+    private Engine.LauncherJobManager _jobManager = null!;
+    private Engine.LauncherPortOperation _deployment = null!;
+
+    internal void AttachServices(WindowSettings settings, ManagedSettings managed, Engine.LauncherJobManager jobs, Engine.LauncherPortOperation deployment,
+        RepositoryAccess repositories, GameDirectoryAccess game, Func<PortWatchSnapshot?> ranking, AiProtocolClient.RenewSession renew)
+    {
+        _managed = managed;
+        _tools = new(new Engine.SaveAccess(deployment, settings.Read), jobs, repositories.Catalog, game.GameReady, managed);
+        _orchestrator = new(_tools, (name, args, token) => AiV2Actions.ExecuteAsync(name, args,
+            input => AiKeyBindings.Read(input, settings.Current, repositories.Current), ranking, token))
+        {
+            Renew = renew,
+            FileApproval = RequestFileApprovalAsync
+        };
+        _windowSettings = settings;
+        _jobManager = jobs;
+        _deployment = deployment;
+    }
+
     public AiChatDrawerPane()
     {
         InitializeComponent();
@@ -132,7 +154,6 @@ public sealed partial class AiChatDrawerPane : UserControl
         InputBox.LostFocus += (_, _) => _inputImeComposing = false;
         InitializeConversationSessions(ConversationSessionsButton);
         InitializeComposerStatus();
-        _orchestrator.FileApproval = RequestFileApprovalAsync;
         ChatScrollViewer.ViewChanged += (_, _) =>
         {
             if (!_isResettingConversation)
@@ -717,7 +738,7 @@ public sealed partial class AiChatDrawerPane : UserControl
         using var cts = _quotaRequest = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            var q = await AiProtocolClient.GetOfficialQuotaAsync(cts.Token).ConfigureAwait(true);
+            var q = await AiProtocolClient.GetOfficialQuotaAsync(cts.Token, _orchestrator.Renew).ConfigureAwait(true);
             if (generation != _quotaGeneration || OfficialPaused || _settings.Mode != AiServiceMode.Official) return;
             _lastQuota = q;
             UpdateHeaderBadges();
@@ -1687,7 +1708,7 @@ public sealed partial class AiChatDrawerPane : UserControl
     {
         try
         {
-            if (!LauncherRuntime.Settings.Notifications.Allows(LauncherInfoWindowClient.AiReplyId) ||
+            if (!_windowSettings.Current.Notifications.Allows(LauncherInfoWindowClient.AiReplyId) ||
                 ConversationScopeChanged(LauncherAiSettingsStore.Load())) return;
             // Use only the final answer, with the same tool/log and key filtering as saved conversations.
             var turn = AiConversationStore.ProjectTurn(_orchestrator.History, turnStart,

@@ -123,7 +123,7 @@ public sealed partial class AiChatDrawerPane
                 string name = AiComposerAttachments.SafeDisplayName(path);
                 var preview = new TextBox
                 {
-                    Text = AiComposerAttachments.LogPreview(LauncherDiagnostics.SanitizeText(log, LauncherRuntime.Settings.GameDir)),
+                    Text = AiComposerAttachments.LogPreview(LauncherDiagnostics.SanitizeText(log, _windowSettings.Current.GameDir)),
                     MaxLength = AiComposerAttachments.MaxLogChars,
                     AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 210,
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12

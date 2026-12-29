@@ -1,0 +1,108 @@
+using LauncherVI;
+
+internal static class StartupChecks
+{
+    internal static async Task RunAsync(Action<bool, string> assert)
+    {
+        using var ports = new PortUpdateOperations();
+        var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduled = ports.ScheduleWorkshopAsync(delay.Task, () => throw new Exception("duplicate startup check"));
+        var workshop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = ports.CheckWorkshopAsync(() => workshop.Task);
+        await ports.CheckWorkshopAsync(() => throw new Exception("duplicate workshop check"));
+        bool checkedPort = false;
+        await ports.ScheduleAsync(TimeSpan.Zero, default, () => Task.FromResult(checkedPort = true));
+        assert(checkedPort && !waiting.IsCompleted, "port check completes while workshop waits");
+        workshop.SetResult();
+        await waiting;
+        delay.SetResult();
+        await scheduled;
+        assert(waiting.IsCompletedSuccessfully, "manual check supersedes delayed workshop startup");
+        using var applyA = new CancellationTokenSource();
+        using var applyB = new CancellationTokenSource();
+        ports.Begin(applyA, checking: false);
+        ports.Begin(applyB, checking: false);
+        ports.End(applyB);
+        ports.CancelCurrent();
+        assert(applyA.IsCancellationRequested && !applyB.IsCancellationRequested, "previous update remains cancellable");
+        ports.End(applyA);
+        using var check = new CancellationTokenSource();
+        using var fault = check.Token.Register(() => throw new IOException());
+        ports.Begin(check, checking: true);
+        ports.Begin(applyB, checking: false);
+        ports.Dispose();
+        await ports.ScheduleAsync(TimeSpan.Zero, default, () => throw new Exception("late update"));
+        assert(check.IsCancellationRequested && applyB.IsCancellationRequested, "all updates cancelled despite failing callback");
+
+        var background = new UpdateOperation();
+        using var oldDownload = new CancellationTokenSource();
+        using var nextDownload = new CancellationTokenSource();
+        using var unblock = new ManualResetEventSlim();
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var downloadRegistration = oldDownload.Token.Register(() =>
+        {
+            cancelling.SetResult();
+            unblock.Wait(TimeSpan.FromSeconds(5));
+        });
+        background.TryBegin(oldDownload, automatic: true);
+        background.Stop();
+        await cancelling.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try
+        {
+            assert(background.TryBegin(nextDownload) && !background.End(oldDownload) &&
+                background.Owns(nextDownload), "blocked old download cannot release new ownership");
+        }
+        finally { unblock.Set(); }
+        background.End(nextDownload);
+
+        var operation = new UpdateOperation();
+        using var first = new CancellationTokenSource();
+        using var second = new CancellationTokenSource();
+        assert(operation.TryBegin(first, automatic: true) && !operation.TryBegin(second), "exclusive update ownership");
+        operation.CancelAutomatic();
+        assert(first.IsCancellationRequested && operation.End(first), "cancel automatic check");
+        assert(operation.TryBegin(second) && !operation.End(first) && operation.Owns(second), "late release cannot end another update");
+        operation.CancelAutomatic();
+        assert(!second.IsCancellationRequested, "manual update survives mode change");
+        using var registration = second.Token.Register(() => throw new IOException());
+        try { operation.Stop(); }
+        catch (AggregateException) { }
+        assert(!operation.Busy && second.IsCancellationRequested, "release before throwing cancellation callback");
+
+        var start = new StartupUpdateCheck();
+        var state = new StartupUpdateCheck.State(new object(), false, false, false, false, false);
+        List<bool> calls = [];
+        int resumes = 0, failures = 0;
+        using var modules = new ModuleManager(_ => failures++);
+        using var stop = new CancellationTokenSource();
+        Task Run(Func<Task<bool>> restore) => modules.Update.RunAsync("updates", () =>
+            start.RunAsync(TimeSpan.Zero, stop.Token, restore, () => state,
+                manual => { calls.Add(manual); return Task.CompletedTask; }, () => resumes++, () => { }));
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Run(() => gate.Task);
+        assert(start.DeferDuringRestore(true) && start.DeferDuringRestore(true), "manual checks deferred");
+        gate.SetResult(true);
+        await pending;
+        assert(calls.SequenceEqual([true]) && resumes == 1 && !start.Restoring, "one manual check preserves staged release");
+        await Run(() => throw new IOException());
+        assert(failures == 1 && !start.Restoring, "restore exception contained");
+        state = state with { GameActive = true };
+        var idle = Run(() => Task.FromResult(false));
+        assert(start.Waiting && calls.Count == 1, "startup check waits for game");
+        state = state with { GameActive = false };
+        start.Wake();
+        await idle.WaitAsync(TimeSpan.FromSeconds(3));
+        assert(calls.SequenceEqual([true, false]), "automatic check after game ends");
+        state = state with { Preparing = true };
+        idle = Run(() => Task.FromResult(false));
+        state = state with { Preparing = false, Release = new object() };
+        start.Wake();
+        await idle.WaitAsync(TimeSpan.FromSeconds(3));
+        assert(calls.Count == 2, "stale automatic check skipped");
+        state = state with { GameActive = true };
+        idle = Run(() => Task.FromResult(false));
+        stop.Cancel();
+        await idle.WaitAsync(TimeSpan.FromSeconds(3));
+        assert(!start.Waiting && failures == 1 && calls.Count == 2, "shutdown cancels idle check");
+    }
+}

@@ -491,7 +491,8 @@ if (args is ["--download-cache"])
         var lateSettings = new LauncherSettings();
         var lateFile = Path.Combine(lateSettings.RepoDirFor("test/late", "v1", "default"), "late.exe");
         var onPublish = new InlineProgress<(long, long)>(_ => { if (File.Exists(lateFile)) late.Cancel(); });
-        var lateResult = await LauncherRepositoryInstall.InstallAsync(lateCatalog, lateSettings,
+        var lateResult = await LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, lateCatalog, lateSettings,
             new RepositoryDownloader(lateClient, "http://127.0.0.1:1"), "test/late", "v1", null, onPublish, late.Token);
         Check(late.IsCancellationRequested && lateResult.Build != null && File.Exists(lateFile) &&
             LauncherInstalledBuilds.IsVersionInstalled("test/late", "v1"),
@@ -5119,12 +5120,14 @@ async Task CheckRepositoryContractsAsync()
     }));
     var installer = new RepositoryDownloader(installClient, "https://fixture.test", "https://fixture.test/catalog");
     var fresh = await installer.FetchCatalogAsync(CancellationToken.None, allowOffline: false);
-    var deniedPreview = await LauncherRepositoryInstall.InstallAsync(fresh, new LauncherSettings(), installer,
+    var deniedPreview = await LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, fresh, new LauncherSettings(), installer,
         "stellarrstudio/kelvaroq", null, null, null, CancellationToken.None);
     Check(fresh.Previews.Count == 1 && deniedPreview.Failure == RepositoryInstallFailure.NoRepository && downloads == 0,
         "首次拉取保留预告，直接指定预告仓库不能自动选版或下载");
     Task<RepositoryInstallResult> Install(RepositoryCatalog catalog, string version) =>
-        LauncherRepositoryInstall.InstallAsync(catalog, new LauncherSettings(), installer, "owner/first", version,
+        LauncherRepositoryInstall.InstallAsync(
+                () => LauncherRuntime.Settings, LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync, catalog, new LauncherSettings(), installer, "owner/first", version,
             null, null, CancellationToken.None);
     Check((await Install(fresh, "v3")).Failure == RepositoryInstallFailure.NoVersion && downloads == 0,
         "显式选择已消失的版本不发下载请求");

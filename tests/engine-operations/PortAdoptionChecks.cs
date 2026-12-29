@@ -90,7 +90,7 @@ internal static class PortAdoptionChecks
 
         InstalledPort? savedPort = null;
         var settings = new LauncherSettings();
-        var outcome = LauncherPortAdoption.Adopt(
+        var outcome = LauncherPortAdoption.Adopt(LauncherRuntime.PortOperation, LauncherRuntime.AdapterFor,
             "skuza-oss/vodka",
             "custom-v1",
             externalDir,
@@ -114,7 +114,7 @@ internal static class PortAdoptionChecks
         const string repo = "skuza-oss/vodka";
         string snapshot = File.ReadAllText(LauncherInstalledBuilds.StoreFile);
         PortAdoptOutcome Attempt(string dir, string version, string exe, string? hash = null) =>
-            LauncherPortAdoption.Adopt(repo, version, dir, exe, "adopt", catalog, settings, hash,
+            LauncherPortAdoption.Adopt(LauncherRuntime.PortOperation, LauncherRuntime.AdapterFor, repo, version, dir, exe, "adopt", catalog, settings, hash,
                 _ => throw new IOException("simulated settings failure"));
         check(Attempt(externalDir, "custom-v1", "game.exe").Error == "simulated settings failure"
             && Attempt(externalDir, "other", "game.exe").Error == "simulated settings failure"
@@ -140,12 +140,12 @@ internal static class PortAdoptionChecks
             && LauncherPortAdoption.InspectDirectory(deep, catalog, "missing.exe") is null,
             "explicit selection is re-inspected and cannot inherit an official match");
 
-        var badRoot = LauncherPortAdoption.Adopt("skuza-oss/vodka", "v1", Path.GetPathRoot(root)!, null, null, catalog, settings, null, _ => { });
+        var badRoot = LauncherPortAdoption.Adopt(LauncherRuntime.PortOperation, LauncherRuntime.AdapterFor, "skuza-oss/vodka", "v1", Path.GetPathRoot(root)!, null, null, catalog, settings, null, _ => { });
         check(!badRoot.Ok, "Adopt rejects root drive directories");
 
         string emptyDir = Path.Combine(adoptRoot, "no-exe");
         Directory.CreateDirectory(emptyDir);
-        var noExe = LauncherPortAdoption.Adopt("skuza-oss/vodka", "v1", emptyDir, null, null, catalog, settings, null, _ => { });
+        var noExe = LauncherPortAdoption.Adopt(LauncherRuntime.PortOperation, LauncherRuntime.AdapterFor, "skuza-oss/vodka", "v1", emptyDir, null, null, catalog, settings, null, _ => { });
         check(!noExe.Ok, "Adopt rejects directories without any executable");
     }
 }

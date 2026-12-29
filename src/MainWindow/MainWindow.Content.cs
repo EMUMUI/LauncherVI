@@ -93,12 +93,12 @@ public sealed partial class MainWindow
     {
         try
         {
-            var result = await LauncherRuntime.Catalog.RefreshAsync(force, _lifetime.Token);
+            var result = await _repositories.Local().RefreshAsync(force, _modules.Token);
             if (_closed || !result.Ok || result.Cached) return;
             _repositoryRefreshPending = true;
             ApplyPendingRepositoryRefresh();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
         catch (Exception error)
         {
             LauncherLog.Write("catalog", $"刷新云档案失败：{error.Message}");

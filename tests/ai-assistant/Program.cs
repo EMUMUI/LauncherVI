@@ -278,7 +278,7 @@ if (args.Contains("--recovery-only"))
         LauncherAiSettingsStore.Save(LauncherAiSettings.Defaults with { AllowLauncherTools = false });
         try
         {
-            await AiIssueEvidence.CollectAsync(LauncherAiSettings.Defaults, default);
+            await AiIssueEvidence.CollectAsync(new LauncherVI.Mcp.McpToolExecutor(), LauncherAiSettings.Defaults, default);
             Check(false, "A draft cannot collect evidence on an old grant");
         }
         catch (UnauthorizedAccessException) { Check(true, "Issue evidence rechecks permission before reading"); }
@@ -633,17 +633,17 @@ Check(!AiOfficialOriginPolicy.IsAllowed(new Uri("ftp://localhost")), "Official o
         "403 ai_machine_banned parsed distinctly with Banned=true");
 
     // #37 & #60: Login-locked Official model policy & LauncherAuth.TokenProvider wiring
-    LauncherAuth.TokenProvider = static () => null;
+    LauncherAuth.TestToken = null;
     Check(!LauncherAuth.IsSignedIn && AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn),
         "Official model is locked when LauncherAuth.TokenProvider returns null");
     Check(!AiOfficialAccessPolicy.CanSendOfficialRequest(isSignedIn: false, quota: null), "Official chat send blocked when logged out");
 
-    LauncherAuth.TokenProvider = static () => "live-bearer-token-uid1";
+    LauncherAuth.TestToken = "live-bearer-token-uid1";
     Check(LauncherAuth.IsSignedIn && LauncherAuth.AccessToken == "live-bearer-token-uid1",
         "LauncherAuth.TokenProvider wiring unlocks IsSignedIn and AccessToken");
     Check(!AiOfficialAccessPolicy.IsOfficialModelLocked(LauncherAuth.IsSignedIn),
         "Official model unlocks immediately when LauncherAuth.IsSignedIn is true");
-    LauncherAuth.TokenProvider = static () => null;
+    LauncherAuth.TestToken = null;
 
     var coCreatorQuota = AiProtocolParsers.ParseQuotaJson("""
     {
@@ -799,6 +799,7 @@ if (args.Length > 0 && File.Exists(args[0]))
             ["customProtocol"] = "openAi",
             ["customBaseUrl"] = "https://api.deepseek.com",
             ["customApiKeyProtected"] = cipher,
+            ["fileAccessMode"] = "readOnly",
             ["customModel"] = "deepseek-chat",
             ["showHomeQuickButton"] = true,
             ["allowLauncherTools"] = true,
@@ -824,11 +825,21 @@ if (args.Length > 0 && File.Exists(args[0]))
         proc.Start();
         proc.StandardInput.WriteLine("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ai-test","version":"1"}}}""");
         proc.StandardInput.WriteLine("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_all_settings","arguments":{}}}""");
+        proc.StandardInput.WriteLine("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_settings","arguments":{}}}""");
+        proc.StandardInput.WriteLine("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_active_context","arguments":{}}}""");
         proc.StandardInput.Flush();
         proc.StandardInput.Close();
 
         string? initLine = proc.StandardOutput.ReadLine();
         string? settingsLine = proc.StandardOutput.ReadLine();
+        var denied = JsonNode.Parse(proc.StandardOutput.ReadLine()!)!;
+        var context = JsonNode.Parse(proc.StandardOutput.ReadLine()!)!;
+        Check(denied["id"]?.GetValue<int>() == 3 && denied["result"]?["isError"]?.GetValue<bool>() == true &&
+            denied["result"]?["content"]?[0]?["text"]?.GetValue<string>().Contains("read_only", StringComparison.Ordinal) == true,
+            "LauncherVI --mcp rejects settings changes in read-only mode");
+        Check(context["id"]?.GetValue<int>() == 4 && context["result"]?["isError"] is null &&
+            context["result"]?["content"]?[0]?["text"] is not null,
+            "LauncherVI --mcp reads active context after rejected change");
         proc.WaitForExit(5000);
 
         Check(!string.IsNullOrWhiteSpace(initLine), "LauncherVI --mcp initialize succeeded");

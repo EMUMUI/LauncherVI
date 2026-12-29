@@ -85,13 +85,13 @@ internal static class LauncherIcons
     }
 
     /// <summary>Download a missing icon; returns the local path or empty.</summary>
-    internal static async Task<string> EnsureAsync(string repo, string logo, CancellationToken cancellation)
+    internal static async Task<string> EnsureAsync(string repo, string logo, string dashboardUrl, CancellationToken cancellation)
     {
         string existing = Resolve(repo, logo);
         if (existing.Length > 0 && IsFresh(existing))
             return existing;
 
-        string? url = IconUrl(repo, logo);
+        string? url = IconUrl(repo, logo, dashboardUrl);
         if (url is null)
             return existing;
 
@@ -168,9 +168,9 @@ internal static class LauncherIcons
         return ".png";
     }
 
-    private static string? IconUrl(string repo, string logo)
+    private static string? IconUrl(string repo, string logo, string dashboardUrl)
     {
-        string origin = SiteOrigin(LauncherSettingsStore.Current.Cloud.DashboardUrl);
+        string origin = SiteOrigin(dashboardUrl);
         if (!string.IsNullOrWhiteSpace(logo))
         {
             // 目录里的 icon 是完整 URL：只取路径部分，再按白名单校验。

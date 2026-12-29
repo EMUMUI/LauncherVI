@@ -1,7 +1,6 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using LauncherVI.Ai;
 using LauncherVI.Engine;
 using LauncherVI.Mcp;
@@ -18,12 +17,19 @@ public sealed partial class AiChatDrawerPane
         return result;
     }
 
-    private static JsonObject ReadManagedJson(string path, bool settings)
+    private static JsonObject ReadManagedJson(string path, string scope)
     {
         if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) ||
             LauncherPaths.HasReparsePoint(Path.GetPathRoot(path)!, path)) throw new InvalidDataException();
         using var stream = File.OpenRead(path);
-        if (stream.Length > (settings ? 4 * 1024 * 1024 : 4096)) throw new InvalidDataException();
+        int maximumBytes = scope switch
+        {
+            "settings" => 4 * 1024 * 1024,
+            "appearance" => LauncherAppearanceFile.MaximumBytes,
+            "connection" => LauncherConnectionFile.MaximumBytes,
+            _ => throw new InvalidDataException()
+        };
+        if (stream.Length > maximumBytes) throw new InvalidDataException();
         return JsonNode.Parse(stream, documentOptions: new JsonDocumentOptions { MaxDepth = 32 }) as JsonObject
             ?? throw new InvalidDataException();
     }
@@ -40,8 +46,8 @@ public sealed partial class AiChatDrawerPane
                 _ => throw new InvalidDataException()
             };
             if (McpToolHelpers.ExistingBackup(file, variable) is not { } path) return null;
-            var live = ReadManagedJson(LauncherSettingsPaths.Current(file), scope == "settings");
-            var backup = ReadManagedJson(path, scope == "settings");
+            var live = ReadManagedJson(LauncherSettingsPaths.Current(file), scope);
+            var backup = ReadManagedJson(path, scope);
             if (scope == "appearance") LauncherAppearanceFile.NormalizeBackupBackground(backup);
             return new AiSettingsBackup(scope, live, backup);
         }
@@ -49,16 +55,16 @@ public sealed partial class AiChatDrawerPane
             or InvalidDataException or ArgumentException or InvalidOperationException) { return null; }
     }
 
-    private static bool RestoreManagedBackup(AiSettingsBackup plan)
+    private bool RestoreManagedBackup(AiSettingsBackup plan)
     {
         // Reject any live file that the normal loader would migrate, replace with defaults, or
         // silently discard fields from. The backup is never deserialized into a settings object.
-        var options = WebMaxDepth32Json;
         var patch = plan.Changes;
         if (plan.Scope == "settings")
         {
-            var live = LauncherSettingsStore.Load(persistMigration: false);
-            if (!JsonNode.DeepEquals(ReadManagedJson(LauncherPaths.SettingsFile, true), JsonSerializer.SerializeToNode(live, options))) return false;
+            var live = _managed.Read();
+            if (!JsonNode.DeepEquals(ReadManagedJson(LauncherPaths.SettingsFile, "settings"),
+                JsonSerializer.SerializeToNode(live, WebMaxDepth32Json))) return false;
             var p = live.Params;
             p.Res = patch["res"]?.GetValue<string>() ?? p.Res;
             p.Dlss = patch["dlss"]?.GetValue<string>() ?? p.Dlss;
@@ -66,13 +72,12 @@ public sealed partial class AiChatDrawerPane
             p.RayTracing = patch["rayTracing"]?.GetValue<string>() ?? p.RayTracing;
             p.TextureQuality = patch["textureQuality"]?.GetValue<string>() ?? p.TextureQuality;
             p.VSync = patch["vSync"]?.GetValue<string>() ?? p.VSync;
-            return McpToolHelpers.SaveSettingsWithBackup(live);
+            return _managed.Save(live);
         }
         if (plan.Scope != "appearance") return false;
-        options.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false, namingPolicy: null));
         var current = LauncherAppearanceFile.Load();
-        if (!JsonNode.DeepEquals(ReadManagedJson(LauncherSettingsPaths.Current("appearance.json"), false),
-            JsonSerializer.SerializeToNode(current, options))) return false;
+        if (!JsonNode.DeepEquals(ReadManagedJson(LauncherSettingsPaths.Current("appearance.json"), "appearance"),
+            LauncherAppearanceFile.ToDocument(current))) return false;
         TEnum Read<TEnum>(string key, TEnum fallback) where TEnum : struct, Enum =>
             patch[key] is { } node ? Enum.Parse<TEnum>(node.GetValue<string>()) : fallback;
         if (patch["wallpaperMode"] is { } mode)
@@ -81,7 +86,7 @@ public sealed partial class AiChatDrawerPane
             current = current.WithLauncherBackground(mode.GetValue<string>() == "material"
                 ? Read("material", current.Material) : null);
         }
-        return McpToolHelpers.SaveAppearanceVerified(current with
+        return LauncherAppearanceFile.SaveVerified(current with
         {
             Theme = Read("theme", current.Theme), WindowStyle = Read("windowStyle", current.WindowStyle),
             Material = Read("material", current.Material), MotionEffects = Read("motionEffects", current.MotionEffects)

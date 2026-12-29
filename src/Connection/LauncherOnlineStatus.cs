@@ -39,6 +39,8 @@ internal static class LauncherOnlineStatus
         }
     }
     internal static CancellationToken NetworkToken => Tracker.NetworkToken;
+    internal static IDisposable Subscribe(IObserver<CancellationToken> observer) =>
+        new NetworkSessionSubscription(Tracker, observer);
     internal static event Action? Changed
     {
         add => Tracker.Changed += value;
@@ -96,13 +98,30 @@ internal sealed class OnlineStatusTracker(TimeProvider clock)
             Refresh();
         }
         // Cancellation can call user code synchronously, including code that reads status.
-        if (previous is not null)
+        if (previous is not null) _ = RetireAsync(previous);
+        Notify();
+    }
+
+    private static async Task RetireAsync(CancellationTokenSource previous)
+    {
+        // CancelAsync marks the token immediately. Drain user callbacks away from the UI.
+        try { await previous.CancelAsync().ConfigureAwait(false); }
+        catch (AggregateException) { /* A bad callback cannot roll back the switch. */ }
+        finally { previous.Dispose(); }
+    }
+
+    private void Notify()
+    {
+        if (Changed is not { } listeners) return;
+        foreach (Action listener in listeners.GetInvocationList())
         {
-            try { previous.Cancel(); }
-            catch (AggregateException) { /* A failed cancellation callback must not roll back the switch. */ }
-            finally { previous.Dispose(); }
+            try { listener(); }
+            catch (Exception error)
+            {
+                try { System.Diagnostics.Trace.TraceWarning("Network status listener: {0}", error.GetType().Name); }
+                catch (Exception) { /* Continue delivering even if diagnostics failed. */ }
+            }
         }
-        Changed?.Invoke();
     }
 
     internal void Report(OnlineFeature feature, bool failed, CancellationToken? networkToken = null)
@@ -118,7 +137,7 @@ internal sealed class OnlineStatusTracker(TimeProvider clock)
                 _faults[feature] = (clock.GetTimestamp(), false);
             if (!Refresh()) return;
         }
-        Changed?.Invoke();
+        Notify();
     }
 
     internal void Observe(IReadOnlyDictionary<LauncherSiteSource, LauncherProbeResult>? results, bool? directIp = null)
@@ -140,7 +159,7 @@ internal sealed class OnlineStatusTracker(TimeProvider clock)
             }
             if (!Refresh()) return;
         }
-        Changed?.Invoke();
+        Notify();
     }
 
     // Count from entry into limited/automatic offline mode or the last attempt. Do not
@@ -163,7 +182,7 @@ internal sealed class OnlineStatusTracker(TimeProvider clock)
         {
             if (!Refresh()) return;
         }
-        Changed?.Invoke();
+        Notify();
     }
 
     // Called under _gate. Elapsed time is monotonic and independent from wall clock corrections.

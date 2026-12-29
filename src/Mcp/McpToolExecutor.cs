@@ -8,18 +8,20 @@ using LauncherVI.Updates;
 
 namespace LauncherVI.Mcp;
 
-internal static partial class McpToolExecutor
+internal sealed partial class McpToolExecutor(SaveAccess saves, LauncherJobManager jobManager,
+    PublishedSnapshot<RepositoryCatalog> repositories, Func<bool> gameReady, ManagedSettings managed)
 {
-    private static readonly LocalHardwareReader HardwareReader = new(LauncherBuildInfo.DisplayVersion, LauncherBuildInfo.Version);
-    private static readonly McpFileSession StdioFileSession = new(McpFileAccessMode.Ask, approveSave: McpStdioSaveApproval.ConfirmAsync);
-    private static readonly McpFileSession StdioReadOnlySession = new(McpFileAccessMode.ReadOnly);
+    private readonly LocalHardwareReader HardwareReader = new(LauncherBuildInfo.DisplayVersion, LauncherBuildInfo.Version);
+    private readonly McpFileSession StdioFileSession = new(McpFileAccessMode.Ask, approveSave: (request, token) =>
+        McpStdioSaveApproval.ConfirmAsync(request, token, managed.Read));
+    private readonly McpFileSession StdioReadOnlySession = new(McpFileAccessMode.ReadOnly);
 
     // A running external client must honor a downgrade, but never inherit FullAccess
     // or a grant from an in-app conversation.
-    private static McpFileSession CurrentStdioSession =>
+    private McpFileSession CurrentStdioSession =>
         LauncherAiSettingsStore.Load().FileAccessMode == McpFileAccessMode.ReadOnly ? StdioReadOnlySession : StdioFileSession;
 
-    internal static JsonArray ListStdioTools()
+    internal JsonArray ListStdioTools()
     {
         var tools = McpToolDefinitions.BuildToolsArray();
         if (CurrentStdioSession.Mode == McpFileAccessMode.ReadOnly)
@@ -27,10 +29,10 @@ internal static partial class McpToolExecutor
         return tools;
     }
 
-    internal static Task<McpToolResult> ExecuteAsync(string toolName, JsonObject args, CancellationToken cancellation) =>
+    internal Task<McpToolResult> ExecuteAsync(string toolName, JsonObject args, CancellationToken cancellation) =>
         ExecuteAsync(toolName, args, CurrentStdioSession, cancellation);
 
-    internal static async Task<McpToolResult> ExecuteAsync(
+    internal async Task<McpToolResult> ExecuteAsync(
         string toolName,
         JsonObject args,
         McpFileSession fileSession,
@@ -51,20 +53,20 @@ internal static partial class McpToolExecutor
             "get_crash_evidence" or "compare_game_runs" or "get_recent_changes" =>
                 EvidenceResult(McpRunEvidence.Inspect(toolName, args, cancellation)),
             "inspect_game_directory" or "inspect_mod_environment" or "verify_game_files" =>
-                EvidenceResult(McpEnvironmentDiagnostics.Inspect(toolName, args, cancellation)),
+                EvidenceResult(McpEnvironmentDiagnostics.Inspect(toolName, args, cancellation, repositories.Current)),
             "get_all_settings" => GetAllSettings(),
             "list_repositories" => await ListRepositoriesAsync(args, cancellation).ConfigureAwait(false),
             "get_diagnostics" => GetDiagnostics(args, cancellation),
             "list_saves_and_mods" => ListSavesAndMods(cancellation),
             "inspect_workshop_installation" => McpWorkshopDiagnostics.Inspect(args, cancellation),
             "scan_saves_directory" => McpSaveTools.Scan(args, cancellation),
-            "import_saves_from_directory" => await McpSaveTools.ImportAsync(args, fileSession, cancellation).ConfigureAwait(false),
+            "import_saves_from_directory" => await McpSaveTools.ImportAsync(args, fileSession, saves, cancellation).ConfigureAwait(false),
             "check_updates" => await CheckUpdatesAsync(args, cancellation).ConfigureAwait(false),
             // Older MCP clients may still send the retired source-build group. Reject the whole request.
             "update_settings" when args.ContainsKey("build")
                 => McpToolResult.Fail("unsupported_build_settings", "Source builds are no longer supported. Remove the build group and retry."),
             "update_settings" when args["directories"] is JsonObject dirs && dirs.ContainsKey("savesDir")
-                => await McpSaveTools.ChangeDirectoryAsync(args, fileSession, cancellation).ConfigureAwait(false),
+                => await McpSaveTools.ChangeDirectoryAsync(args, fileSession, managed.Save, cancellation).ConfigureAwait(false),
             "update_settings" => UpdateSettings(args),
             "update_repo_config" => UpdateRepoConfig(args),
             "manage_shader_cache" => ManageShaderCache(args),
@@ -78,7 +80,7 @@ internal static partial class McpToolExecutor
 
     // ── 1. get_launcher_status ────────────────────────────────────────────
 
-    private static async Task<JsonObject> GetLocalHardwareAsync(CancellationToken cancellation)
+    private async Task<JsonObject> GetLocalHardwareAsync(CancellationToken cancellation)
     {
         var load = McpMachineLoad.ReadAsync(cancellation);
         var hardware = await HardwareReader.ReadAsync(cancellation).ConfigureAwait(false);
@@ -104,10 +106,10 @@ internal static partial class McpToolExecutor
         }
     }
 
-    private static async Task<McpToolResult> GetLauncherStatusAsync(CancellationToken cancellation)
+    private async Task<McpToolResult> GetLauncherStatusAsync(CancellationToken cancellation)
     {
         var hardware = await GetLocalHardwareAsync(cancellation).ConfigureAwait(false);
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         string activeSavesDir = McpSaveTools.ActiveRoot(settings);
         var (gameRunning, gameProcs) = McpToolHelpers.DetectRunningGameProcesses(settings);
         var activeInstalled = settings.FindInstalled(settings.Ui.SelectedRepo);
@@ -160,7 +162,7 @@ internal static partial class McpToolExecutor
                 ["shaderRoot"] = settings.ShaderRoot,
                 ["effectiveShaderDir"] = settings.EffectiveShaderDir,
                 ["gameDir"] = settings.GameDir,
-                ["gameReady"] = LauncherRuntime.GameReady(),
+                ["gameReady"] = gameReady(),
                 ["savesDir"] = activeSavesDir,
                 ["effectiveSavesDir"] = activeSavesDir,
                 ["effectiveSaveBackupDir"] = LauncherSaves.BackupDirOf(settings),
@@ -182,9 +184,9 @@ internal static partial class McpToolExecutor
 
     // ── 2. get_all_settings ───────────────────────────────────────────────
 
-    private static McpToolResult GetAllSettings()
+    private McpToolResult GetAllSettings()
     {
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         var appearance = LauncherAppearanceFile.Load();
         var connection = LauncherConnectionFile.Load();
         var activeParams = settings.EffectiveParamsFor(settings.Ui.SelectedRepo);
@@ -346,7 +348,7 @@ internal static partial class McpToolExecutor
 
     // ── 3. list_repositories ──────────────────────────────────────────────
 
-    private static async Task<McpToolResult> ListRepositoriesAsync(JsonObject args, CancellationToken cancellation)
+    private async Task<McpToolResult> ListRepositoriesAsync(JsonObject args, CancellationToken cancellation)
     {
         TryGetString(args, "repoId", out string filter);
         filter = filter.Trim();
@@ -357,13 +359,13 @@ internal static partial class McpToolExecutor
             args.ContainsKey("versionLimit") && (!TryGetInt(args, "versionLimit", out limit) || limit is < 1 or > 50))
             return McpToolResult.Fail("invalid_arguments", "Expected includeAllBrands boolean, versionOffset 0–100000, versionLimit 1–50.");
         bool performance = TryGetBool(args, "includePerformance", out bool include) && include;
-        var refresh = await McpRepositoryCatalog.RefreshAsync(cancellation).ConfigureAwait(false);
+        var refresh = await McpRepositoryCatalog.RefreshAsync(repositories, cancellation).ConfigureAwait(false);
         var hardware = performance
             ? await HardwareReader.ReadAsync(cancellation).ConfigureAwait(false)
             : null;
         cancellation.ThrowIfCancellationRequested();
 
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         var builds = LauncherInstalledBuilds.Load();
 
         var buildsByRepo = builds
@@ -423,17 +425,17 @@ internal static partial class McpToolExecutor
 
     // The official assistant needs a count, never artifact names, log text, or a scan
     // of every shader cache. Keep this separate from the public get_diagnostics contract.
-    internal static JsonObject CrashEvidence(JsonObject args, CancellationToken cancellation)
+    internal JsonObject CrashEvidence(JsonObject args, CancellationToken cancellation)
     {
         if (!McpDiagnosticLog.TryParse(args, out var query) || query.Keyword.Length == 0)
             throw new ArgumentException("Expected a crash log filter.", nameof(args));
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         query.Read(LauncherPaths.LogFile, 0, line => LauncherDiagnostics.SanitizeText(line, settings.GameDir),
             out var page, cancellation);
         return new JsonObject { ["launcherPage"] = page, ["runtimeHealth"] = McpToolHelpers.CheckRuntimeHealth() };
     }
 
-    private static McpToolResult GetDiagnostics(JsonObject args, CancellationToken cancellation)
+    private McpToolResult GetDiagnostics(JsonObject args, CancellationToken cancellation)
     {
         if (args.ContainsKey("gameAssetsOnly"))
         {
@@ -442,11 +444,11 @@ internal static partial class McpToolExecutor
             if (only)
             {
                 cancellation.ThrowIfCancellationRequested();
-                var current = LauncherSettingsStore.Load(persistMigration: false);
+                var current = managed.Read();
                 string repo = current.Ui.SelectedRepo;
                 string selected = string.IsNullOrWhiteSpace(current.Ui.SelectedVersion)
                     ? current.FindInstalled(repo)?.Version ?? "" : current.Ui.SelectedVersion;
-                var contract = LauncherRuntime.RepositoryCatalog?.Find(repo)?.Versions.FirstOrDefault(v =>
+                var contract = repositories.Current?.Find(repo)?.Versions.FirstOrDefault(v =>
                     string.Equals(v.Name, selected, StringComparison.OrdinalIgnoreCase));
                 bool? needsGame = repo == LauncherLocalRepository.Id ? false :
                     contract is null ? null : LauncherVersionContract.NeedsGamePath(contract);
@@ -463,7 +465,7 @@ internal static partial class McpToolExecutor
         if (TryGetInt(args, "logLines", out int requestedLines))
             logLines = Math.Clamp(requestedLines, 1, 500);
 
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         string Sanitize(string line) => LauncherDiagnostics.SanitizeText(line, settings.GameDir);
 
         if (!McpDiagnosticLog.TryParse(args, out var query))
@@ -551,7 +553,7 @@ internal static partial class McpToolExecutor
 
     // ── 5. list_saves_and_mods ────────────────────────────────────────────
 
-    private static McpToolResult ListSavesAndMods(CancellationToken cancellation)
+    private McpToolResult ListSavesAndMods(CancellationToken cancellation)
     {
         LauncherSettings settings;
         try { settings = McpSaveTools.ReadSettings(); }
@@ -617,13 +619,13 @@ internal static partial class McpToolExecutor
 
     // ── 6. check_updates ──────────────────────────────────────────────────
 
-    private static async Task<McpToolResult> CheckUpdatesAsync(JsonObject args, CancellationToken cancellation)
+    private async Task<McpToolResult> CheckUpdatesAsync(JsonObject args, CancellationToken cancellation)
     {
         int timeoutSeconds = 15;
         if (TryGetInt(args, "timeoutSeconds", out int reqTimeout))
             timeoutSeconds = Math.Clamp(reqTimeout, 3, 30);
 
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
@@ -692,7 +694,7 @@ internal static partial class McpToolExecutor
 
             // A stale or retired-only snapshot cannot establish that a build is up to date.
             var refresh = installedByRepo.Count > 0
-                ? await McpRepositoryCatalog.RefreshAsync(cts.Token).ConfigureAwait(false)
+                ? await McpRepositoryCatalog.RefreshAsync(repositories, cts.Token).ConfigureAwait(false)
                 : default;
             if (refresh.UsedFallback)
                 repoCheckError = "catalog_unavailable";
@@ -751,13 +753,13 @@ internal static partial class McpToolExecutor
 
     // ── 7. update_settings ────────────────────────────────────────────────
 
-    private static McpToolResult UpdateSettings(JsonObject args)
+    private McpToolResult UpdateSettings(JsonObject args)
     {
         if (args.ContainsKey("telemetry"))
             return McpToolResult.Fail("user_consent_required", "Only the user can change telemetry consent in Launcher account settings.");
 
         // Validate on an unpublished copy. Reload() would expose partial changes to the GUI.
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         var appearance = LauncherAppearanceFile.Load();
         var connection = LauncherConnectionFile.Load();
 
@@ -1256,12 +1258,12 @@ internal static partial class McpToolExecutor
             new JsonObject { ["unverifiedFile"] = file, ["verifiedFiles"] = verifiedFiles });
         if (settingsChanged)
         {
-            if (!McpToolHelpers.SaveSettingsWithBackup(settings)) return SaveFailed("settings.json");
+            if (!managed.Save(settings)) return SaveFailed("settings.json");
             verifiedFiles.Add("settings.json");
         }
         if (appearanceChanged)
         {
-            if (!McpToolHelpers.SaveAppearanceVerified(appearance)) return SaveFailed("appearance.json");
+            if (!LauncherAppearanceFile.SaveVerified(appearance)) return SaveFailed("appearance.json");
             // Raw JSON can match even when the appearance reader discards a preset.
             if (args["appearance"] is JsonObject patch && (patch.ContainsKey("launcherAccentId") || patch.ContainsKey("accentMode")))
             {
@@ -1273,7 +1275,7 @@ internal static partial class McpToolExecutor
         }
         if (connectionChanged)
         {
-            if (!McpToolHelpers.SaveConnectionVerified(connection)) return SaveFailed("connection.json");
+            if (!LauncherConnectionRuntime.ApplyVerified(connection)) return SaveFailed("connection.json");
             verifiedFiles.Add("connection.json");
         }
 
@@ -1295,9 +1297,9 @@ internal static partial class McpToolExecutor
 
     // ── 8. update_repo_config ─────────────────────────────────────────────
 
-    private static McpToolResult UpdateRepoConfig(JsonObject args)
+    private McpToolResult UpdateRepoConfig(JsonObject args)
     {
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         bool changed = false;
 
         string targetRepo = settings.Ui.SelectedRepo;
@@ -1447,7 +1449,7 @@ internal static partial class McpToolExecutor
         if (!changed)
             return McpToolResult.Fail("no_changes", "No recognized repository config fields were provided.");
 
-        if (!McpToolHelpers.SaveSettingsWithBackup(settings))
+        if (!managed.Save(settings))
             return McpToolResult.Fail("save_failed", "Could not save and verify repository settings.");
 
         bool guiNotified = McpToolHelpers.NotifyRunningGuiReloadSettings();
@@ -1469,7 +1471,7 @@ internal static partial class McpToolExecutor
 
     // ── 9. manage_shader_cache ────────────────────────────────────────────
 
-    private static McpToolResult ManageShaderCache(JsonObject args)
+    private McpToolResult ManageShaderCache(JsonObject args)
     {
         if (!TryGetString(args, "action", out string? actionRaw) || string.IsNullOrWhiteSpace(actionRaw))
             return McpToolResult.Fail("missing_action", "'action' is required (inspect | prune_old | clear_repo | clear_all).");
@@ -1479,7 +1481,7 @@ internal static partial class McpToolExecutor
             return McpToolResult.Fail("invalid_action", $"Unsupported action '{action}'. Allowed: inspect, prune_old, clear_repo, clear_all.");
 
         bool dryRun = McpToolDefinitions.IsShaderCachePreview(args);
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
 
         if (action != "inspect" && !dryRun)
         {
@@ -1701,11 +1703,11 @@ internal static partial class McpToolExecutor
         }, failedRoots > 0, settings);
     }
 
-    private static McpToolResult CleanupResult(JsonObject result, bool incomplete, LauncherSettings? settings = null)
+    private McpToolResult CleanupResult(JsonObject result, bool incomplete, LauncherSettings? settings = null)
     {
         if (settings is not null)
         {
-            bool saved = McpToolHelpers.SaveSettingsWithBackup(settings);
+            bool saved = managed.Save(settings);
             result["persistedVerified"] = saved;
             result["guiReloadNotified"] = saved && McpToolHelpers.NotifyRunningGuiReloadSettings();
             if (!saved)
@@ -1719,11 +1721,11 @@ internal static partial class McpToolExecutor
 
     // ── 10. backup_saves ──────────────────────────────────────────────────
 
-    private static async Task<McpToolResult> BackupSavesAsync(JsonObject args, CancellationToken cancellation)
+    private async Task<McpToolResult> BackupSavesAsync(JsonObject args, CancellationToken cancellation)
     {
         // The archive worker must not share a mutable save profile with the settings page.
         cancellation.ThrowIfCancellationRequested();
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         var (gameRunning, gameProcs) = McpToolHelpers.DetectRunningGameProcesses(settings);
         if (gameRunning)
         {
@@ -1749,7 +1751,7 @@ internal static partial class McpToolExecutor
             savesDir = LauncherSaves.ResolveSavesDirFor(settings, repoId.Trim());
         }
 
-        var backup = await LauncherSaves.RunArchiveAsync(() =>
+        var backup = await LauncherSaves.RunArchiveAsync(saves, () =>
         {
             cancellation.ThrowIfCancellationRequested();
             return LauncherSaves.Backup(settings, savesDir, label, beforePublish: () =>
@@ -1790,7 +1792,7 @@ internal static partial class McpToolExecutor
 
     // ── 11. download_repository ───────────────────────────────────────────
 
-    private static McpToolResult DownloadRepository(JsonObject args)
+    private McpToolResult DownloadRepository(JsonObject args)
     {
         if (!TryGetString(args, "repoId", out string? repoRaw) || string.IsNullOrWhiteSpace(repoRaw))
             return McpToolResult.Fail("missing_repo_id", "'repoId' is required.");
@@ -1832,7 +1834,7 @@ internal static partial class McpToolExecutor
 
     // ── 12. delete_repository (STRICT USER-CONFIRMATION GATE) ─────────────
 
-    private static McpToolResult DeleteRepository(JsonObject args)
+    private McpToolResult DeleteRepository(JsonObject args)
     {
         if (!TryGetString(args, "repoId", out string? repoRaw) || string.IsNullOrWhiteSpace(repoRaw))
             return McpToolResult.Fail("missing_repo_id", "'repoId' is required.");
@@ -1841,7 +1843,7 @@ internal static partial class McpToolExecutor
         if (!LauncherProtocol.IsSafeRepoId(repoId))
             return McpToolResult.Fail("invalid_repo_id", $"Invalid repoId '{repoId}'. Expected 'owner/name'.");
 
-        var settings = LauncherSettingsStore.Load(persistMigration: false);
+        var settings = managed.Read();
         var installedPort = settings.FindInstalled(repoId);
         var installedBuilds = LauncherInstalledBuilds.Load()
             .Where(b => string.Equals(b.Repo, repoId, StringComparison.OrdinalIgnoreCase))

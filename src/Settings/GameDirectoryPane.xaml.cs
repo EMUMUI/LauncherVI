@@ -19,6 +19,16 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class GameDirectoryPane : UserControl
 {
+    private Engine.LauncherPortOperation _deployment = null!;
+    private GameDirectoryAccess _directoryAccess = null!;
+    private WindowSettings _access = null!;
+    internal void AttachServices(Engine.LauncherPortOperation deployment, GameDirectoryAccess directoryAccess, WindowSettings access)
+    {
+        _deployment = deployment;
+        _directoryAccess = directoryAccess;
+        _access = access;
+    }
+
     private Storyboard? _entranceStoryboard;
 
     private Func<string, string> _loc = key => key;
@@ -310,7 +320,7 @@ public sealed partial class GameDirectoryPane : UserControl
 
     internal void Refresh()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         _loading = true;
         GameDirBox.Text = settings.GameDir;
         if (_scanCancellation is null)
@@ -356,9 +366,9 @@ public sealed partial class GameDirectoryPane : UserControl
     /// </summary>
     private void UpdateStorageAvailability()
     {
-        bool chosen = LauncherRuntime.HasGameDirectory;
+        bool chosen = _access.Current.HasGameDirectory;
         string unset = _loc("gameDirStatusUnset");
-        GameSummary.Text = chosen ? LauncherRuntime.Settings.GameDir : unset;
+        GameSummary.Text = chosen ? _access.Current.GameDir : unset;
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         DataSummary.Text = CompactPath(LauncherPaths.DataDir, local, "%LOCALAPPDATA%");
         ToolTipService.SetToolTip(GameSummary, GameSummary.Text);
@@ -381,7 +391,7 @@ public sealed partial class GameDirectoryPane : UserControl
     /// </summary>
     private void UpdateCacheSize()
     {
-        string dir = LauncherPrecompile.ResolveCacheDir(LauncherRuntime.Settings);
+        string dir = LauncherPrecompile.ResolveCacheDir(_access.Current);
         int generation = ++_cacheSizeGeneration;
         ActiveShaderPath.Text = dir;
         CacheSizeValue.Text = "…";
@@ -418,14 +428,14 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_loading || CacheScope.SelectedIndex < 0)
             return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string mode = CacheScope.SelectedIndex == 1 ? "perPort" : "shared";
         if (mode == settings.Precompile.CacheMode)
             return;
         settings.Precompile.CacheMode = mode;
         UpdateAutoPruneUi((int)AutoPruneLimitBox.Value);
         settings.ResetCacheProgress();
-        LauncherRuntime.Save();
+        _access.Save();
         UpdateCacheSize();
     }
 
@@ -505,7 +515,7 @@ public sealed partial class GameDirectoryPane : UserControl
     private async void DownloadsMove_Click(object sender, RoutedEventArgs args)
     {
         if (await PickFolderAsync() is not { } folder) return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         if (!DownloadPackageCache.CanChoose(folder, settings.EffectivePortsDir, settings.EffectiveShaderDir))
         {
             DownloadsMessage("gameDirDownloadsConflict");
@@ -573,7 +583,7 @@ public sealed partial class GameDirectoryPane : UserControl
         CrashDumpsStatus.Visibility = Visibility.Collapsed;
         CrashDumpsBytes.Text = "…";
         CrashDumpsClear.IsEnabled = false;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string archiveDir = LauncherCrashDumpCleanup.ArchiveRootDir(LauncherPaths.LogDir);
         string? systemDir = LauncherCrashDumpCleanup.ResolveSystemCrashDumpsDir();
         CrashDumpsOpenArchive.IsEnabled = Directory.Exists(archiveDir);
@@ -603,7 +613,7 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_managingCrashDumps || _managingDownloads || _cacheClearing || _analyzing || XamlRoot is not { } root)
             return;
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string? systemDir = LauncherCrashDumpCleanup.ResolveSystemCrashDumpsDir();
         string[] portExes = CollectCrashDumpPortExecutables(settings);
         var usage = await Task.Run(() => LauncherCrashDumpCleanup.Measure(
@@ -664,9 +674,9 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_loading)
             return;
-        var dumps = LauncherRuntime.Settings.CrashDumps;
+        var dumps = _access.Current.CrashDumps;
         dumps.AutoClean = AutoCleanCrashDumpsToggle.IsOn;
-        LauncherRuntime.Save();
+        _access.Save();
         UpdateCrashDumpsPolicyUi(dumps.RetentionDays, dumps.MaxTotalMb);
     }
 
@@ -674,7 +684,7 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_loading)
             return;
-        var dumps = LauncherRuntime.Settings.CrashDumps;
+        var dumps = _access.Current.CrashDumps;
         if (double.IsNaN(args.NewValue) || !double.IsFinite(args.NewValue))
         {
             int fallback = Math.Clamp(dumps.RetentionDays, LauncherCrashDumpCleanup.MinRetentionDays, LauncherCrashDumpCleanup.MaxRetentionDays);
@@ -695,7 +705,7 @@ public sealed partial class GameDirectoryPane : UserControl
         if (dumps.RetentionDays != clamped)
         {
             dumps.RetentionDays = clamped;
-            LauncherRuntime.Save();
+            _access.Save();
         }
         UpdateCrashDumpsPolicyUi(clamped, dumps.MaxTotalMb);
     }
@@ -704,7 +714,7 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_loading)
             return;
-        var dumps = LauncherRuntime.Settings.CrashDumps;
+        var dumps = _access.Current.CrashDumps;
         if (double.IsNaN(args.NewValue) || !double.IsFinite(args.NewValue))
         {
             int fallback = Math.Clamp(dumps.MaxTotalMb, LauncherCrashDumpCleanup.MinMaxTotalMb, LauncherCrashDumpCleanup.MaxMaxTotalMb);
@@ -725,7 +735,7 @@ public sealed partial class GameDirectoryPane : UserControl
         if (dumps.MaxTotalMb != clamped)
         {
             dumps.MaxTotalMb = clamped;
-            LauncherRuntime.Save();
+            _access.Save();
         }
         UpdateCrashDumpsPolicyUi(dumps.RetentionDays, clamped);
     }
@@ -751,11 +761,11 @@ public sealed partial class GameDirectoryPane : UserControl
     {
         if (_loading)
             return;
-        var precompile = LauncherRuntime.Settings.Precompile;
+        var precompile = _access.Current.Precompile;
         precompile.AutoPruneCache = AutoPruneShadersToggle.IsOn;
         int limitGb = Math.Clamp(precompile.AutoPruneMaxGb <= 0 ? 10 : precompile.AutoPruneMaxGb, 1, 200);
         precompile.AutoPruneMaxGb = limitGb;
-        LauncherRuntime.Save();
+        _access.Save();
         UpdateAutoPruneUi(limitGb);
     }
 
@@ -765,7 +775,7 @@ public sealed partial class GameDirectoryPane : UserControl
             return;
         if (double.IsNaN(args.NewValue) || !double.IsFinite(args.NewValue))
         {
-            int fallback = Math.Clamp(LauncherRuntime.Settings.Precompile.AutoPruneMaxGb <= 0 ? 10 : LauncherRuntime.Settings.Precompile.AutoPruneMaxGb, 1, 200);
+            int fallback = Math.Clamp(_access.Current.Precompile.AutoPruneMaxGb <= 0 ? 10 : _access.Current.Precompile.AutoPruneMaxGb, 1, 200);
             _loading = true;
             AutoPruneLimitBox.Value = fallback;
             _loading = false;
@@ -779,11 +789,11 @@ public sealed partial class GameDirectoryPane : UserControl
             AutoPruneLimitBox.Value = clamped;
             _loading = false;
         }
-        var precompile = LauncherRuntime.Settings.Precompile;
+        var precompile = _access.Current.Precompile;
         if (precompile.AutoPruneMaxGb != clamped)
         {
             precompile.AutoPruneMaxGb = clamped;
-            LauncherRuntime.Save();
+            _access.Save();
         }
         UpdateAutoPruneUi(clamped);
     }
@@ -805,7 +815,7 @@ public sealed partial class GameDirectoryPane : UserControl
     private void UpdateDetected()
     {
         InstalledList.Children.Clear();
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         string repo = settings.Ui.SelectedRepo;
         string version = settings.Ui.SelectedVersion;
         settings.Installed.TryGetValue(repo, out var active);
@@ -918,7 +928,7 @@ public sealed partial class GameDirectoryPane : UserControl
     /// <item>哪儿都没有 → 不落盘，提示去检查 <c>game_scarlett_master.exe</c> 是否存在。</item>
     /// </list>
     /// 探测放后台（网络盘 / 层级很深的目录不至于卡住界面），代次号保证只采用最后一次结果。
-    /// 落盘 + 回填默认存储位置仍然只走 <see cref="LauncherRuntime.SelectGameDirectory"/> 一个入口。
+    /// 落盘 + 回填默认存储位置仍然只走 <see cref="_directoryAccess.SelectGameDirectory"/> 一个入口。
     /// </summary>
     private async Task ApplyGameDirAsync(string value)
     {
@@ -929,7 +939,7 @@ public sealed partial class GameDirectoryPane : UserControl
         if (cleaned.Length == 0)
         {
             // 清空选择：目录本身清掉，已经填过的存储位置沿用老规则（不清空）。
-            LauncherRuntime.SelectGameDirectory(string.Empty);
+            _directoryAccess.SelectGameDirectory(string.Empty);
             SetScanStatus(string.Empty);
             RefreshAfterGameDirChange();
             return;
@@ -977,7 +987,7 @@ public sealed partial class GameDirectoryPane : UserControl
 
             case GameDirectoryState.Nested:
                 LauncherLog.Write("settings", $"游戏目录检查：{cleaned} 里没有 {exe}，已切到子目录 {probe.NestedDirectory}");
-                LauncherRuntime.SelectGameDirectory(probe.NestedDirectory);
+                _directoryAccess.SelectGameDirectory(probe.NestedDirectory);
                 RefreshAfterGameDirChange();
                 SetScanStatus(ComposeDirectoryStatus(string.Format(CultureInfo.CurrentCulture,
                         _loc("gameDirCheckNested"), Path.GetFileName(probe.Executable), probe.NestedDirectory), probe),
@@ -985,7 +995,7 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
 
             case GameDirectoryState.Ready:
-                LauncherRuntime.SelectGameDirectory(cleaned);
+                _directoryAccess.SelectGameDirectory(cleaned);
                 RefreshAfterGameDirChange();
                 SetScanStatus(ComposeDirectoryStatus(string.Format(CultureInfo.CurrentCulture,
                         _loc("gameDirCheckReady"), Path.GetFileName(probe.Executable)), probe),
@@ -1018,7 +1028,7 @@ public sealed partial class GameDirectoryPane : UserControl
     private async Task CheckSavedGameDirAsync()
     {
         int generation = ++_gameDirGeneration;
-        string saved = LauncherRuntime.Settings.GameDir.Trim();
+        string saved = _access.Current.GameDir.Trim();
         if (saved.Length == 0)
         {
             SetScanStatus(string.Empty);
@@ -1120,7 +1130,7 @@ public sealed partial class GameDirectoryPane : UserControl
     private void PortsDirBox_LostFocus(object sender, RoutedEventArgs args)
     {
         // 没选游戏目录时这一项是禁用的：值本来就是空，别去建目录、也别报错。
-        if (_loading || !LauncherRuntime.HasGameDirectory)
+        if (_loading || !_access.Current.HasGameDirectory)
             return;
         string cleaned = (PortsDirBox.Text ?? string.Empty).Trim();
         if (Path.IsPathFullyQualified(cleaned) && DownloadPackageCache.Overlaps(cleaned))
@@ -1141,8 +1151,8 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
             }
         }
-        LauncherRuntime.Settings.DeployRoot = cleaned;
-        LauncherRuntime.Save();
+        _access.Current.DeployRoot = cleaned;
+        _access.Save();
         UpdateStorageAvailability();
         UpdateDetected();
     }
@@ -1167,7 +1177,7 @@ public sealed partial class GameDirectoryPane : UserControl
     private void ShaderDirBox_LostFocus(object sender, RoutedEventArgs args)
     {
         // 同上：没选游戏目录时这一项是禁用的，空值是正常状态，不建目录也不报错。
-        if (_loading || !LauncherRuntime.HasGameDirectory)
+        if (_loading || !_access.Current.HasGameDirectory)
             return;
         string cleaned = (ShaderDirBox.Text ?? string.Empty).Trim();
         if (Path.IsPathFullyQualified(cleaned) && DownloadPackageCache.Overlaps(cleaned))
@@ -1188,11 +1198,11 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
             }
         }
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         if (!string.Equals(settings.ShaderRoot, cleaned, StringComparison.OrdinalIgnoreCase))
             settings.ResetCacheProgress();
         settings.ShaderRoot = cleaned;
-        LauncherRuntime.Save();
+        _access.Save();
         UpdateStorageAvailability();
         UpdateCacheSize();
     }
@@ -1224,9 +1234,9 @@ public sealed partial class GameDirectoryPane : UserControl
         string value = _loc(key);
         if (!string.Equals(value, key, StringComparison.Ordinal))
             return value;
-        string lang = string.IsNullOrWhiteSpace(LauncherRuntime.Settings.Ui.Language)
+        string lang = string.IsNullOrWhiteSpace(_access.Current.Ui.Language)
             ? CultureInfo.CurrentUICulture.Name
-            : LauncherRuntime.Settings.Ui.Language;
+            : _access.Current.Ui.Language;
         if (lang.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return en;
         if (lang.StartsWith("ja", StringComparison.OrdinalIgnoreCase)) return ja;
         if (lang.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase)
@@ -1296,7 +1306,7 @@ public sealed partial class GameDirectoryPane : UserControl
             if (choice != ContentDialogResult.Primary)
                 return;
 
-            using var lease = LauncherRuntime.PortOperation.TryEnter();
+            using var lease = _deployment.TryEnter();
             if (lease is null || StorageInUse?.Invoke() == true)
             {
                 DataDirHint.Text = _loc("shaderCleanupBusy");
@@ -1341,7 +1351,7 @@ public sealed partial class GameDirectoryPane : UserControl
     }
     private void Reveal_Click(object sender, RoutedEventArgs args)
     {
-        string dir = LauncherRuntime.Settings.GameDir;
+        string dir = _access.Current.GameDir;
         if (dir.Length > 0 && Directory.Exists(dir))
             LauncherPaths.RevealInExplorer(dir);
     }

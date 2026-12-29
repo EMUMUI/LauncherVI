@@ -23,8 +23,7 @@ public sealed partial class MainWindow
 {
     private const int PortUpdateStartupDelayMs = 4000;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _portUpdateTimer;
-    private CancellationTokenSource? _portUpdateAction;
-    private bool _portUpdateRunning;
+    private readonly PortUpdateOperations _portUpdates = new();
     private bool _portUpdateDialogOpen;
 
     private void InitializePortUpdates()
@@ -36,39 +35,44 @@ public sealed partial class MainWindow
         PreferencesPane.PortAutoApplyChanged += PortAutoApplyChanged;
         PreferencesPane.PortIntervalChanged += PortIntervalChanged;
         PreferencesPane.PortMaxConcurrencyChanged += PortMaxConcurrencyChanged;
-        PreferencesPane.PortPreferencesReset += () =>
-        {
-            ArmPortUpdateTimer();
-            RefreshPortUpdatePanel();
-        };
-
-        RefreshPortUpdatePanel();
-        ArmPortUpdateTimer();
+        PreferencesPane.PortPreferencesReset += ResetPortUpdates;
+        ResetPortUpdates();
 
         // The first automatic check waits so startup never competes with network I/O.
-        if (LauncherRuntime.Settings.Updates.AutoCheck && LauncherUpdates.ShouldCheck(LauncherRuntime.Settings))
+        if (_settingsSession.Current.Updates.AutoCheck && LauncherUpdates.ShouldCheck(_settingsSession.Current))
         {
-            _ = Task.Delay(PortUpdateStartupDelayMs, _lifetime.Token).ContinueWith(_ =>
-            {
-                if (_closed)
-                    return;
-                DispatcherQueue.TryEnqueue(() => _ = RunPortUpdateCheckAsync(automatic: true));
-            }, TaskContinuationOptions.OnlyOnRanToCompletion);
+            _ = _modules.Repository.RunAsync("ports.startup", () => _portUpdates.ScheduleAsync(
+                TimeSpan.FromMilliseconds(PortUpdateStartupDelayMs), _modules.Token,
+                () => RunPortUpdateCheckAsync(automatic: true)));
         }
-        else if (LauncherRuntime.Settings.Updates.AutoCheck)
-            _ = CheckWorkshopUpdatesAsync(startup: true);
+        else if (_settingsSession.Current.Updates.AutoCheck)
+            _ = _modules.Workshop.RunAsync("workshop.startup", () =>
+                _portUpdates.ScheduleWorkshopAsync(Task.Delay(TimeSpan.FromSeconds(10), _modules.Token),
+                    () => CheckWorkshopUpdatesAsync(startup: true)));
+    }
+
+    private void ResetPortUpdates()
+    {
+        ArmPortUpdateTimer();
+        RefreshPortUpdatePanel();
     }
 
     private void DisposePortUpdates()
     {
+        PreferencesPane.PortUpdateCheckRequested -= PortUpdateCheckRequested;
+        PreferencesPane.PortUpdateApplyAllRequested -= PortUpdateApplyAllRequested;
+        PreferencesPane.PortUpdateApplyRequested -= PortUpdateApplyOne;
+        PreferencesPane.PortAutoCheckChanged -= PortAutoCheckChanged;
+        PreferencesPane.PortAutoApplyChanged -= PortAutoApplyChanged;
+        PreferencesPane.PortIntervalChanged -= PortIntervalChanged;
+        PreferencesPane.PortMaxConcurrencyChanged -= PortMaxConcurrencyChanged;
+        PreferencesPane.PortPreferencesReset -= ResetPortUpdates;
         if (_portUpdateTimer is not null)
         {
             _portUpdateTimer.Stop();
             _portUpdateTimer = null;
         }
-        _portUpdateAction?.Cancel();
-        _portUpdateAction?.Dispose();
-        _portUpdateAction = null;
+        _portUpdates.Dispose();
     }
 
     /// <summary>Re-arm the periodic timer whenever the interval or the switch changes.</summary>
@@ -77,7 +81,7 @@ public sealed partial class MainWindow
         _portUpdateTimer?.Stop();
         _portUpdateTimer = null;
 
-        var settings = LauncherRuntime.Settings.Updates;
+        var settings = _settingsSession.Current.Updates;
         if (!settings.AutoCheck)
         {
             _gameBackground.Clear();
@@ -90,7 +94,7 @@ public sealed partial class MainWindow
         timer.IsRepeating = true;
         timer.Tick += (_, _) =>
         {
-            if (_closed || _portUpdateRunning || !LauncherUpdates.ShouldCheck(LauncherRuntime.Settings))
+            if (_closed || _portUpdates.Running || !LauncherUpdates.ShouldCheck(_settingsSession.Current))
                 return;
             _ = RunPortUpdateCheckAsync(automatic: true);
         };
@@ -100,8 +104,8 @@ public sealed partial class MainWindow
 
     private void RefreshPortUpdatePanel()
     {
-        var settings = LauncherRuntime.Settings.Updates;
-        PreferencesPane.SetPortUpdateState(settings.LastResult, settings, _portUpdateRunning, null, null);
+        var settings = _settingsSession.Current.Updates;
+        PreferencesPane.SetPortUpdateState(settings.LastResult, settings, _portUpdates.Running, null, null);
         UpdatePortUpdateChip(settings.LastResult);
     }
 
@@ -114,7 +118,7 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (_closed || _exitRequested || _updateHandoffInProgress) return;
-            switch (_gameBackground.Take(GameOrLaunchActive, LauncherRuntime.Settings.Updates.AutoCheck))
+            switch (_gameBackground.Take(GameOrLaunchActive, _settingsSession.Current.Updates.AutoCheck))
             {
                 case ContentCheck.All:
                     _ = RunPortUpdateCheckAsync(automatic: true);
@@ -128,16 +132,16 @@ public sealed partial class MainWindow
 
     private async Task RunPortUpdateCheckAsync(bool automatic)
     {
-        if (_closed || (automatic && !LauncherRuntime.Settings.Updates.AutoCheck)) return;
+        if (_closed || (automatic && !_settingsSession.Current.Updates.AutoCheck)) return;
         if (automatic && GameOrLaunchActive)
         {
             _gameBackground.Defer(ContentCheck.All);
             return;
         }
-        if (_portUpdateRunning || _portUpdateDialogOpen)
+        if (_portUpdates.Running || _portUpdateDialogOpen)
         {
             if (!automatic)
-                PreferencesPane.ShowContentCheckStatus(_text.Get(_portUpdateChecking ? "contentChecking" : "updatesInProgress"));
+                PreferencesPane.ShowContentCheckStatus(_text.Get(_portUpdates.Checking ? "contentChecking" : "updatesInProgress"));
             return;
         }
         if (!automatic && LauncherOnlineStatus.ManualOffline)
@@ -147,20 +151,17 @@ public sealed partial class MainWindow
         }
 
         _gameBackground.Clear();
-        _portUpdateChecking = true;
-        _portUpdateRunning = true;
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _portUpdateAction = action;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
+        _portUpdates.Begin(action, checking: true);
         try
         {
-            PreferencesPane.SetPortUpdateState(LauncherRuntime.Settings.Updates.LastResult,
-                LauncherRuntime.Settings.Updates, true, _text.Get("portUpdateChecking"), null);
+            PreferencesPane.SetPortUpdateState(_settingsSession.Current.Updates.LastResult,
+                _settingsSession.Current.Updates, true, _text.Get("portUpdateChecking"), null);
             if (!automatic) PreferencesPane.ShowContentCheckStatus(_text.Get("contentChecking"));
 
-            var workshop = automatic ? CheckWorkshopUpdatesAsync() : PreferencesPane.CheckModUpdatesAsync(action.Token);
-            var repositories = LauncherUpdates.CheckAsync(action.Token, LogPortUpdate);
-            await Task.WhenAll(repositories, workshop).ConfigureAwait(true);
-            var result = await repositories.ConfigureAwait(true);
+            _ = _modules.Workshop.RunAsync("workshop.check", () =>
+                _portUpdates.CheckWorkshopAsync(() => CheckWorkshopUpdatesAsync()));
+            var result = await LauncherUpdates.CheckAsync(_repositories.Registration, action.Token, LogPortUpdate).ConfigureAwait(true);
             if (_closed || action.IsCancellationRequested)
                 return;
 
@@ -170,7 +171,7 @@ public sealed partial class MainWindow
             // for a version the background worker may already be installing.
             if (!automatic) RefreshPortUpdateNotice(result);
 
-            if (automatic && LauncherRuntime.Settings.Updates is { AutoCheck: true, AutoApply: true } && result.Updates.Count > 0)
+            if (automatic && _settingsSession.Current.Updates is { AutoCheck: true, AutoApply: true } && result.Updates.Count > 0)
                 await ApplyPortUpdatesCoreAsync(result.Updates.Select(update => update.Repo).ToList(), silent: true,
                     cancellation: action.Token, checkedResult: result).ConfigureAwait(true);
         }
@@ -189,11 +190,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (ReferenceEquals(_portUpdateAction, action))
-                _portUpdateAction = null;
-            _portUpdateChecking = false;
-            if (_portUpdateApplyCount <= 0)
-                _portUpdateRunning = false;
+            _portUpdates.End(action);
             if (!_closed)
                 RefreshPortUpdatePanel();
         }
@@ -203,7 +200,7 @@ public sealed partial class MainWindow
     {
         const string id = "ports.available";
         var unnotified = LauncherUpdates.FilterUnnotifiedUpdates(
-            result.Updates, LauncherRuntime.Settings.Updates.NotifiedRepoVersions);
+            result.Updates, _settingsSession.Current.Updates.NotifiedRepoVersions);
         if (pendingOnly || unnotified.Count == 0)
         {
             // After installation only refresh an already deferred notice, never create a second one.
@@ -212,14 +209,15 @@ public sealed partial class MainWindow
         var summary = new UpdateCheckResult { Updates = unnotified };
         _infoWindowClient.Enqueue(id, _text.Get("portUpdateList"), summary.FormatSummary(_text.Get), () =>
         {
-            if (LauncherUpdates.MarkUpdatesNotified(LauncherRuntime.Settings.Updates.NotifiedRepoVersions, unnotified))
-                LauncherRuntime.Save();
+            _settingsSession.TryCommit(
+                draft => LauncherUpdates.MarkUpdatesNotified(draft.Updates.NotifiedRepoVersions, unnotified),
+                (live, _) => LauncherUpdates.MarkUpdatesNotified(live.Updates.NotifiedRepoVersions, unnotified));
         });
     }
 
     private void PortUpdateApplyAllRequested(object? sender, EventArgs args)
     {
-        var pending = LauncherRuntime.Settings.Updates.LastResult?.Updates.Select(update => update.Repo).ToList()
+        var pending = _settingsSession.Current.Updates.LastResult?.Updates.Select(update => update.Repo).ToList()
                       ?? [];
         if (pending.Count == 0)
             return;
@@ -229,8 +227,6 @@ public sealed partial class MainWindow
     private void PortUpdateApplyOne(string repo) => _ = ApplyPortUpdatesAsync([repo], silent: false);
 
     // Multiple manual batches may overlap a check or other batches.
-    private int _portUpdateApplyCount;
-    private bool _portUpdateChecking;
 
     private async Task ApplyPortUpdatesAsync(IReadOnlyList<string> repos, bool silent,
         UpdateCheckResult? checkedResult = null)
@@ -238,10 +234,8 @@ public sealed partial class MainWindow
         if (_closed || _portUpdateDialogOpen || repos.Count == 0)
             return;
 
-        Interlocked.Increment(ref _portUpdateApplyCount);
-        _portUpdateRunning = true;
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _portUpdateAction = action;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
+        _portUpdates.Begin(action, checking: false);
         try
         {
             RefreshPortUpdatePanel();
@@ -260,10 +254,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (ReferenceEquals(_portUpdateAction, action))
-                _portUpdateAction = null;
-            if (Interlocked.Decrement(ref _portUpdateApplyCount) <= 0 && !_portUpdateChecking)
-                _portUpdateRunning = false;
+            _portUpdates.End(action);
             if (!_closed)
                 RefreshPortUpdatePanel();
         }
@@ -273,7 +264,7 @@ public sealed partial class MainWindow
         UpdateCheckResult? checkedResult = null)
     {
         cancellation.ThrowIfCancellationRequested();
-        using var updateLease = LauncherRuntime.PortOperation.TryEnterUpdate();
+        using var updateLease = _portOperation.TryEnterUpdate();
         if (updateLease is null || _clearingShaders || _closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive)
         {
             if (!silent && !_closed)
@@ -282,15 +273,15 @@ public sealed partial class MainWindow
         }
 
         // Snapshot all targets before the first await, including later rows of Apply All.
-        var pending = (checkedResult ?? LauncherRuntime.Settings.Updates.LastResult)?.Updates;
+        var pending = (checkedResult ?? _settingsSession.Current.Updates.LastResult)?.Updates;
         var targets = repos.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(repo => !LauncherRuntime.UpdateCoordinator.IsRepoUpdating(repo))
+            .Where(repo => !_updateCoordinator.IsRepoUpdating(repo))
             .Select(repo => (Repo: repo, Version:
             pending?.FirstOrDefault(item => LauncherRepositoryInstall.Same(item.Repo, repo))?.LatestVersion)).ToArray();
         if (targets.Length == 0) return;
         string? skippedReason = null;
         int done = 0;
-        var coordinator = LauncherRuntime.UpdateCoordinator;
+        var coordinator = _updateCoordinator;
         using var cacheBatch = DownloadPackageCache.BeginBatch();
 
         var tasks = targets.Select(async target =>
@@ -312,17 +303,17 @@ public sealed partial class MainWindow
                 slot = await coordinator.AcquireSlotAsync(taskCts.Token).ConfigureAwait(true);
                 taskCts.Token.ThrowIfCancellationRequested();
                 if (_closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive
-                    || (silent && LauncherRuntime.Settings.Updates is not { AutoCheck: true, AutoApply: true }))
+                    || (silent && _settingsSession.Current.Updates is not { AutoCheck: true, AutoApply: true }))
                 {
                     taskHandle.Cancelled(_text.Get("consoleStateCancelled"));
                     return;
                 }
 
-                job = LauncherRuntime.Jobs.Start("update", repo, repo);
+                job = _jobs.Start("update", repo, repo);
                 taskHandle.ReportStatus(_text.Get("workshopDownloading"));
                 var progress = new Progress<(long Received, long Total)>(p => taskHandle.ReportBytes(p.Received, p.Total));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(taskCts.Token, job.Token);
-                outcome = await LauncherUpdates.ApplyAsync(
+                outcome = await LauncherUpdates.ApplyAsync(_repositories.Registration,
                     job, repo, targetVersion, linked.Token, download, deferMods: !silent,
                     reportMigration: summary => ReportModTransfers(job, repo, [summary], silent),
                     progress: progress,
@@ -360,7 +351,7 @@ public sealed partial class MainWindow
                     if (outcome.Skipped)
                         Interlocked.CompareExchange(ref skippedReason, outcome.Error, null);
                     else if (!_closed)
-                        ReportLaunchFailure("deploy-update", outcome.Error, repo: repo,
+                        OperationReports.ReportLaunchFailure("deploy-update", outcome.Error, repo: repo,
                             operation: silent ? "Automatic" : "Manual", elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
                 }
             }
@@ -374,7 +365,7 @@ public sealed partial class MainWindow
                 failure = error.Message;
                 taskHandle.Complete(false, error.Message);
                 if (!_closed && !cancellation.IsCancellationRequested && job?.Token.IsCancellationRequested != true)
-                    ReportLaunchFailure("deploy-update", error: error, repo: repo,
+                    OperationReports.ReportLaunchFailure("deploy-update", error: error, repo: repo,
                         operation: error is OperationCanceledException ? "Timeout" : silent ? "Automatic" : "Manual",
                         elapsedSeconds: job is null ? 0 : (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
                 LogPortUpdate($"{repo} 更新失败：{error.Message}");
@@ -385,7 +376,7 @@ public sealed partial class MainWindow
                 slot?.Dispose();
                 int finished = Interlocked.Increment(ref done);
                 string note = string.Format(_text.Get("portUpdateWorking"), finished, targets.Length, repo);
-                if (!_closed && _portUpdateRunning)
+                if (!_closed && _portUpdates.Running)
                     PreferencesPane.SetPortUpdateProgress(targets.Length, finished, note);
             }
         }).ToArray();
@@ -396,7 +387,7 @@ public sealed partial class MainWindow
             return;
 
         // Re-check so the list reflects what actually changed.
-        var result = await LauncherUpdates.CheckAsync(cancellation, LogPortUpdate)
+        var result = await LauncherUpdates.CheckAsync(_repositories.Registration, cancellation, LogPortUpdate)
             .ConfigureAwait(true);
         if (_closed || cancellation.IsCancellationRequested) return;
         UpdatePortUpdateChip(result);
@@ -426,29 +417,41 @@ public sealed partial class MainWindow
 
     private void PortAutoCheckChanged(bool enabled)
     {
-        LauncherRuntime.Settings.Updates.AutoCheck = enabled;
-        LauncherRuntime.Save();
+        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.AutoCheck = enabled)))
+        {
+            RefreshPortUpdatePanel();
+            return;
+        }
         ArmPortUpdateTimer();
     }
 
     private void PortAutoApplyChanged(bool enabled)
     {
-        LauncherRuntime.Settings.Updates.AutoApply = enabled;
-        LauncherRuntime.Save();
+        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.AutoApply = enabled)))
+        {
+            RefreshPortUpdatePanel();
+            return;
+        }
     }
 
     private void PortIntervalChanged(int minutes)
     {
-        LauncherRuntime.Settings.Updates.IntervalMinutes = Math.Max(5, minutes);
-        LauncherRuntime.Save();
+        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.IntervalMinutes = Math.Max(5, minutes))))
+        {
+            RefreshPortUpdatePanel();
+            return;
+        }
         ArmPortUpdateTimer();
     }
 
     private void PortMaxConcurrencyChanged(int count)
     {
-        LauncherRuntime.Settings.Updates.MaxConcurrency = UpdateSettings.NormalizeMaxConcurrency(count);
-        LauncherRuntime.Save();
-        LauncherRuntime.UpdateCoordinator.NotifyConcurrencyChanged();
+        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.MaxConcurrency = UpdateSettings.NormalizeMaxConcurrency(count))))
+        {
+            RefreshPortUpdatePanel();
+            return;
+        }
+        _updateCoordinator.NotifyConcurrencyChanged();
     }
 
     private void LogPortUpdate(string message) => Engine.LauncherLog.Write("updates", message);
@@ -462,12 +465,12 @@ public sealed partial class MainWindow
         if (_closed || _portUpdateDialogOpen || PreferencesPane.IsOpen || _launchLoadingScreenOpen ||
             Root.XamlRoot is not { } root)
             return;
-        if (_portUpdateChecking)
+        if (_portUpdates.Checking)
         {
             ShowLauncherNotice("ports.check", _text.Get("portUpdateList"), _text.Get("portUpdateChecking"));
             return;
         }
-        var snapshot = LauncherRuntime.Settings.Updates.LastResult;
+        var snapshot = _settingsSession.Current.Updates.LastResult;
         if (snapshot is not { Updates.Count: > 0 })
         {
             UpdatePortUpdateChip(snapshot);
@@ -506,7 +509,7 @@ public sealed partial class MainWindow
 
         foreach (var update in snapshot.Updates)
         {
-            bool busy = LauncherRuntime.UpdateCoordinator.IsRepoUpdating(update.Repo);
+            bool busy = _updateCoordinator.IsRepoUpdating(update.Repo);
             string versions = string.Format(_text.Get("portUpdateVersionFormat"),
                 string.IsNullOrWhiteSpace(update.CurrentLabel) ? update.CurrentVersion : update.CurrentLabel,
                 string.IsNullOrWhiteSpace(update.LatestLabel) ? update.LatestVersion : update.LatestLabel);
@@ -551,13 +554,13 @@ public sealed partial class MainWindow
         {
             _portUpdateDialogOpen = false;
         }
-        if (_closed || _launchLoadingScreenOpen || _lifetime.IsCancellationRequested)
+        if (_closed || _launchLoadingScreenOpen || _modules.Token.IsCancellationRequested)
             return;
 
         var selected = choices.Where(item => item.Box.IsChecked == true).ToArray();
         if (selected.Length == 0)
             return;
-        var current = LauncherRuntime.Settings.Updates.LastResult;
+        var current = _settingsSession.Current.Updates.LastResult;
         if (current is null || selected.Any(item =>
                 current.Updates.FirstOrDefault(update => LauncherRepositoryInstall.Same(update.Repo, item.Repo))
                     is not { } live || live.CurrentVersion != item.Current || live.LatestVersion != item.Latest))

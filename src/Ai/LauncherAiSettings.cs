@@ -206,8 +206,18 @@ internal static class LauncherAiSettingsStore
             File.Move(tmpPath, path, overwrite: true);
         }
 
-        if (overridePath is null)
-            SettingsChanged?.Invoke(null, normalized);
+        // The file is committed. A failing listener must not turn success into a failed save.
+        if (overridePath is null && SettingsChanged is { } listeners)
+        {
+            foreach (EventHandler<LauncherAiSettings> listener in listeners.GetInvocationList())
+            {
+                try { listener(null, normalized); }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.TraceWarning("AI settings listener failed: {0}", error.GetType().Name);
+                }
+            }
+        }
         return normalized;
     }
 }

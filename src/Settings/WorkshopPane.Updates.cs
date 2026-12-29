@@ -10,18 +10,16 @@ public sealed partial class WorkshopPane
     private int _modCheckGeneration;
     private bool _showingModUpdates;
 
-    internal event Action<int>? ModUpdateCountChanged;
-    internal event Action<string>? WorkshopCheckFailed;
-    internal event Action<IReadOnlyList<WorkshopPluginUpdate>>? PluginUpdatesChanged;
-    internal event Action<WorkshopModUpdate, ModUpdatePhase, double, string>? ModUpdateProgressChanged;
+    private readonly WorkshopUpdateNotifications _updateNotifications = new();
+    internal IModuleNotifications<WorkshopUpdateSnapshot> UpdatesChecked => _updateNotifications.Checked;
+    internal IModuleNotifications<string> WorkshopCheckFailed => _updateNotifications.Failed;
+    internal IModuleNotifications<WorkshopModProgress> ModUpdateProgressChanged => _updateNotifications.Progress;
 
     private void ReportUpdate(WorkshopModUpdate update, ModUpdatePhase phase, double ratio = 0, string message = "")
     {
         if (!_lifetime.IsCancellationRequested)
-            ModUpdateProgressChanged?.Invoke(update, phase, ratio, message);
+            _updateNotifications.ReportProgress(new(update, phase, ratio, message));
     }
-
-    internal event Action<IReadOnlyList<WorkshopItem>, IReadOnlyList<WorkshopModUpdate>>? CatalogChecked;
 
     internal Task CheckModUpdatesAsync(CancellationToken cancellation) =>
         RecountModUpdatesAsync(refresh: true, cancellation);
@@ -40,16 +38,19 @@ public sealed partial class WorkshopPane
     private async Task<IReadOnlyList<WorkshopModUpdate>> RecountModUpdatesAsync(
         bool refresh = false, CancellationToken cancellation = default, bool interactive = false)
     {
+        if (cancellation.IsCancellationRequested || _lifetime.IsCancellationRequested) return [];
         if (WorkshopOffline)
         {
             if (interactive) throw new System.Net.Http.HttpRequestException(CatalogReadOnlyMessage);
-            if (refresh) WorkshopCheckFailed?.Invoke(CatalogReadOnlyMessage);
+            if (refresh) _updateNotifications.ReportFailure(CatalogReadOnlyMessage);
             return [];
         }
         if (!refresh && _modUpdateCatalog is null) return [];
         var catalog = _modUpdateCatalog ?? [];
         int generation = ++_modCheckGeneration;
-        try
+        bool redraw = false;
+        bool Current() => generation == _modCheckGeneration && !cancellation.IsCancellationRequested && !_lifetime.IsCancellationRequested;
+        async Task<WorkshopUpdateSnapshot?> ReadAsync()
         {
             var records = await Task.Run(ReadUpdateInventory, cancellation);
             IReadOnlyList<WorkshopModUpdate> updates = [];
@@ -68,10 +69,9 @@ public sealed partial class WorkshopPane
                     return (deployed, LauncherWorkshopStore.FindModUpdates(catalog, records, deployed));
                 }, cancellation);
             }
-            if (generation != _modCheckGeneration || cancellation.IsCancellationRequested || _lifetime.IsCancellationRequested)
-                return [];
+            if (!Current()) return null;
+            var snapshot = new WorkshopUpdateSnapshot(catalog, updates, FindPluginUpdates(catalog, records));
             _modUpdateCatalog = catalog;
-            var plugins = FindPluginUpdates(catalog, records);
             if (fetch && _loadedOnce && !_loading)
             {
                 // Keep the workshop buttons on the same package as the update center.
@@ -81,26 +81,19 @@ public sealed partial class WorkshopPane
                 _inventoryGeneration++;
                 _installedRecords = records;
                 _packBuilds = builds;
-                RenderList();
+                redraw = true;
             }
-            CatalogChecked?.Invoke(catalog, updates);
-            PluginUpdatesChanged?.Invoke(plugins);
-            ModUpdateCountChanged?.Invoke(WorkshopModUpdate.ModCount(updates));
-            return updates;
+            return snapshot;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested || _lifetime.IsCancellationRequested)
+
+        var result = await _updateNotifications.CheckAsync(ReadAsync, Current, interactive,
+            () => T("workshopExtensionsLoadFailed", "无法加载 Mod 和插件目录，请检查网络或代理设置后重试。"));
+        if (redraw && Current())
         {
-            return [];
+            try { RenderList(); }
+            catch (Exception error) { LauncherLog.Write("workshop", $"Workshop list refresh failed: {error.GetType().Name}"); }
         }
-        catch (Exception error)
-        {
-            LauncherLog.Write("workshop", $"Workshop update check failed: {error.Message}");
-            if (generation != _modCheckGeneration || cancellation.IsCancellationRequested || _lifetime.IsCancellationRequested)
-                return [];
-            WorkshopCheckFailed?.Invoke(T("workshopExtensionsLoadFailed", "无法加载 Mod 和插件目录，请检查网络或代理设置后重试。"));
-            if (interactive) throw;
-            return [];
-        }
+        return result;
     }
 
     private async Task<bool> ConfirmMissingSnapshotAsync(XamlRoot root, LauncherDialogTheme theme,
@@ -180,7 +173,7 @@ public sealed partial class WorkshopPane
                 await Notice(T("workshopModUpdateChanged", "安装状态已改变，请重新检查更新。"));
                 return;
             }
-            using var updateLease = LauncherRuntime.PortOperation.TryEnterUpdate();
+            using var updateLease = _deployment.TryEnterUpdate();
             if (updateLease is null)
             {
                 await Notice(T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"));
@@ -189,7 +182,7 @@ public sealed partial class WorkshopPane
             // Run mod updates without blocking or being blocked by repository updates.
             // Shared concurrency slots and per-repo write locks prevent conflicts.
             using var cacheBatch = DownloadPackageCache.BeginBatch();
-            var coordinator = LauncherRuntime.UpdateCoordinator;
+            var coordinator = _updateTracker;
             string summary;
             bool complete;
             var withoutRollback = new HashSet<WorkshopModUpdate>();

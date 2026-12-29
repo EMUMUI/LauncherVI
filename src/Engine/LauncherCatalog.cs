@@ -84,9 +84,12 @@ internal sealed class LauncherCatalog
     private IReadOnlyDictionary<string, string> _typeLabels = TypeLabels;
     private IReadOnlyDictionary<string, string> _statusLabels = StatusLabels;
 
-    internal LauncherCatalog(LauncherAdapterRegistry registry)
+    private readonly Func<LauncherSettings> _read;
+
+    internal LauncherCatalog(LauncherAdapterRegistry registry, Func<LauncherSettings> read)
     {
         _registry = registry;
+        _read = read;
         LoadSeed();
         LoadCached();
     }
@@ -143,7 +146,7 @@ internal sealed class LauncherCatalog
     /// </summary>
     internal async Task<CatalogRefresh> RefreshAsync(bool force, CancellationToken cancellation)
     {
-        var settings = LauncherSettingsStore.Current;
+        var settings = _read();
         string url = settings.Cloud.DashboardUrl;
         if (!LauncherNet.IsHttpsUrl(url))
             return new CatalogRefresh(false, true, false, "云档案地址必须是 HTTPS");
@@ -202,7 +205,7 @@ internal sealed class LauncherCatalog
     /// <summary>Every runner project, joined with the adapter registry and deploy state.</summary>
     internal IReadOnlyList<CatalogProject> Projects()
     {
-        var settings = LauncherSettingsStore.Current;
+        var settings = _read();
         var adapters = _registry.List();
         var byRepo = new Dictionary<string, LauncherAdapter>(StringComparer.OrdinalIgnoreCase);
         foreach (var adapter in adapters)

@@ -25,18 +25,18 @@ public sealed partial class MainWindow
         var localOnly = _reports.Runs.Select(run => run.Repo).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(repo => repo != CustomRepositoryId &&
                 !published.Any(item => item.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)))
-            .Select(repo => (Repo: repo, Installed: LauncherRuntime.InstalledFor(repo)))
+            .Select(repo => (Repo: repo, Installed: _settingsSession.Current.FindInstalled(repo)))
             .Where(x => x.Installed is { Version.Length: > 0 })
             .Select(x => new ScoutRecommendations.Evidence(x.Repo, LocalMeasuredFps(x.Repo, x.Installed!.Version),
                 0, null, null, null, 0, null));
         var choices = ScoutRecommendations.Rank(published
             .Where(r => r.Repo != CustomRepositoryId &&
                 (available is null || available.Find(r.Repo)?.LatestCompatible != null ||
-                 LauncherRuntime.InstalledFor(r.Repo) != null))
+                 _settingsSession.Current.FindInstalled(r.Repo) != null))
             .Select(r =>
             {
                 var gpu = r.Gpus.FirstOrDefault(m => ScoutRecommendations.SameGpu(m.Name, _localGpu));
-                var installed = LauncherRuntime.InstalledFor(r.Repo);
+                var installed = _settingsSession.Current.FindInstalled(r.Repo);
                 double? local = installed is { Version.Length: > 0 } ? LocalMeasuredFps(r.Repo, installed.Version) : null;
                 return new ScoutRecommendations.Evidence(r.Repo, local, gpu?.Samples ?? 0, gpu?.AvgFps,
                     gpu?.RefFps, gpu?.Low1Fps, r.Outcomes, r.CrashRate);

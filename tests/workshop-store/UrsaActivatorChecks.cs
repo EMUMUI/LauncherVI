@@ -97,7 +97,7 @@ internal static class UrsaActivatorChecks
             string? token = null;
             int forcedExit = int.MinValue;
             string forcedOutput = "";
-            UrsaActivatorCli.Runner = (file, args, timeout, workdir, cancellation) =>
+            UrsaActivatorCli.ProcessRunner runner = (file, args, timeout, workdir, cancellation) =>
             {
                 if (!string.Equals(file, activator, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(workdir, temp, StringComparison.OrdinalIgnoreCase))
@@ -118,49 +118,49 @@ internal static class UrsaActivatorChecks
                 });
             };
 
-            var status = await UrsaActivatorCli.CheckStatusAsync(activator, temp);
+            var status = await UrsaActivatorCli.CheckStatusAsync(activator, temp, runner: runner);
             if (status.Status != UrsaActivatorCli.State.NotActivated || mode != "--status")
                 throw new InvalidOperationException("Status CLI was not parsed");
-            var rescue = await UrsaActivatorCli.PrintRescueCodeAsync(activator, temp);
+            var rescue = await UrsaActivatorCli.PrintRescueCodeAsync(activator, temp, runner: runner);
             if (!UrsaActivatorCli.ValidRescueCode(rescue.RescueCode) || mode != "--print-rescue-code")
                 throw new InvalidOperationException("Rescue-code CLI was not parsed");
             var active = await UrsaActivatorCli.ActivateAsync(activator, temp,
-                "URSATOK-ABCDEFGHIJKLMNOP");
+                "URSATOK-ABCDEFGHIJKLMNOP", runner: runner);
             if (active.Status != UrsaActivatorCli.State.Activated || !active.Activated ||
                 !active.CacheSaved || token != "URSATOK-ABCDEFGHIJKLMNOP")
                 throw new InvalidOperationException("Token activation CLI was not parsed");
 
-            var invalid = await UrsaActivatorCli.ActivateAsync(activator, temp, "card-key");
+            var invalid = await UrsaActivatorCli.ActivateAsync(activator, temp, "card-key", runner: runner);
             if (invalid.Status != UrsaActivatorCli.State.InvalidArguments || mode != "--activate")
                 throw new InvalidOperationException("Invalid token reached the helper");
             forcedExit = 3;
             forcedOutput = "{\"ok\":false,\"error_code\":\"ERR_NETWORK\"}";
-            var network = await UrsaActivatorCli.CheckStatusAsync(activator, temp);
+            var network = await UrsaActivatorCli.CheckStatusAsync(activator, temp, runner: runner);
             if (network.Status != UrsaActivatorCli.State.NetworkUnavailable)
                 throw new InvalidOperationException("Network exit code was not mapped");
             forcedExit = 4;
             forcedOutput = "{\"ok\":false,\"error_code\":\"ERR_PROVIDER\"}";
             var rejected = await UrsaActivatorCli.ActivateAsync(activator, temp,
-                "URSATOK-ABCDEFGHIJKLMNOP");
+                "URSATOK-ABCDEFGHIJKLMNOP", runner: runner);
             if (rejected.Status != UrsaActivatorCli.State.BusinessRejected)
                 throw new InvalidOperationException("Business exit code was not mapped");
             forcedExit = 5;
             forcedOutput = "{\"ok\":false,\"error_code\":\"ERR_WRITE\"}";
             var writeFailed = await UrsaActivatorCli.ActivateAsync(activator, temp,
-                "URSATOK-ABCDEFGHIJKLMNOP");
+                "URSATOK-ABCDEFGHIJKLMNOP", runner: runner);
             if (writeFailed.Status != UrsaActivatorCli.State.WriteFailed)
                 throw new InvalidOperationException("Write exit code was not mapped");
             forcedExit = int.MinValue;
             forcedOutput = "";
             var wrongName = Path.Combine(temp, "evilUrsa_卡密激活器.exe");
             File.WriteAllBytes(wrongName, [0]);
-            var wrongTarget = await UrsaActivatorCli.CheckStatusAsync(wrongName, temp);
+            var wrongTarget = await UrsaActivatorCli.CheckStatusAsync(wrongName, temp, runner: runner);
             if (wrongTarget.Status != UrsaActivatorCli.State.InvalidArguments)
                 throw new InvalidOperationException("Unexpected helper filename was accepted");
             File.Delete(wrongName);
             var original = Path.Combine(temp, "game_scarlett_master.exe");
             File.WriteAllBytes(original, [0]);
-            var blocked = await UrsaActivatorCli.CheckStatusAsync(activator, temp);
+            var blocked = await UrsaActivatorCli.CheckStatusAsync(activator, temp, runner: runner);
             if (blocked.Status != UrsaActivatorCli.State.InvalidArguments)
                 throw new InvalidOperationException("Original game directory was accepted");
             File.Delete(original);
@@ -168,7 +168,6 @@ internal static class UrsaActivatorChecks
         }
         finally
         {
-            UrsaActivatorCli.Runner = null;
             try { Directory.Delete(temp, true); } catch { }
         }
     }

@@ -23,14 +23,14 @@ namespace LauncherVI.Mcp
     internal static class McpFileTools { internal const int MaxTextBytes = 64 * 1024; }
     internal static class McpLocalPath { internal const int MaxLength = 1024; }
     internal sealed record McpToolResult(JsonObject Payload, bool IsError = false);
-    internal static class McpToolExecutor
+    internal sealed class McpToolExecutor
     {
-        internal static JsonObject CrashEvidence(JsonObject args, CancellationToken cancellation) =>
+        internal JsonObject CrashEvidence(JsonObject args, CancellationToken cancellation) =>
             throw new InvalidOperationException("Unexpected real crash diagnostics in an AI snapshot test.");
         internal static Func<JsonObject, McpToolResult>? ImportSaveTest { get; set; }
         internal static Func<JsonObject, McpToolResult>? ScanSaveTest { get; set; }
         internal static Func<McpToolResult>? SaveInventoryTest { get; set; }
-        internal static Task<McpToolResult> ExecuteAsync(string name, JsonObject args, McpFileSession session, CancellationToken ct)
+        internal Task<McpToolResult> ExecuteAsync(string name, JsonObject args, McpFileSession session, CancellationToken ct)
         {
             if (name == "list_saves_and_mods" && SaveInventoryTest is { } inventory) return Task.FromResult(inventory());
             if (name == "scan_saves_directory" && ScanSaveTest is { } scan) return Task.FromResult(scan(args));
@@ -57,6 +57,11 @@ namespace LauncherVI.Ai
             ["name"] = "configure_game_option", ["description"] = "test", ["inputSchema"] = new JsonObject { ["type"] = "object" }
         });
     }
+    internal sealed partial class AiChatOrchestrator
+    {
+        internal AiChatOrchestrator() : this(new LauncherVI.Mcp.McpToolExecutor(),
+            AiV2Actions.ExecuteAsync) { }
+    }
     internal static class AiV2Actions
     {
         internal static void Advertise(JsonArray tools) => tools.Add(new JsonObject
@@ -78,8 +83,9 @@ namespace LauncherVI.Ai
         internal static JsonObject? SentContext { get; private set; }
         internal static string? SentEffort { get; private set; }
         internal static string? SentPrompt { get; private set; }
+        internal delegate Task<bool> RenewSession(object login, CancellationToken token);
         internal static async Task StreamOfficialChatAsync(IReadOnlyList<AiChatMessage> messages, JsonArray? tools,
-            JsonObject? context, string? sessionId, Action<AiStreamEvent> callback, CancellationToken ct, string? reasoningEffort = null)
+            JsonObject? context, string? sessionId, Action<AiStreamEvent> callback, CancellationToken ct, string? reasoningEffort, RenewSession? renew)
         {
             SentEffort = reasoningEffort;
             SentContext = context;

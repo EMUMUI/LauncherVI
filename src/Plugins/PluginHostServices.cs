@@ -142,14 +142,8 @@ internal sealed class PluginThemeService : IThemeService
 
     internal void RaiseChanged()
     {
-        try
-        {
-            Changed?.Invoke(this, new ThemeChangedEventArgs(Current));
-        }
-        catch (Exception error)
-        {
-            _owner.LogFor(_manifest.Id).Error("主题变更处理失败", error);
-        }
+        PluginCallbacks.Publish(Changed, handler => handler(this, new ThemeChangedEventArgs(Current)),
+            error => _owner.LogFor(_manifest.Id).Error("主题变更处理失败", error));
     }
 
     public IReadOnlyList<ThemePackInfo> Packs => _bridge.ThemePacks();
@@ -438,36 +432,4 @@ internal sealed class PluginSystemService : ISystemService
     public string OsVersion => Environment.OSVersion.Version.ToString();
 
     public MachineLoad ReadLoad() => _load();
-}
-
-/// <summary>One bus per launcher window; every plugin subscribes to the same events.</summary>
-internal sealed class PluginEventBus : ILauncherEvents
-{
-    public event EventHandler<LanguageChangedEventArgs>? LanguageChanged;
-
-    public event EventHandler<RepositoryChangedEventArgs>? RepositoryChanged;
-
-    internal void RaiseLanguageChanged(string language)
-    {
-        try
-        {
-            LanguageChanged?.Invoke(this, new LanguageChangedEventArgs(language));
-        }
-        catch (Exception error)
-        {
-            LauncherLog.Write("plugins", $"语言事件处理失败：{error.Message}");
-        }
-    }
-
-    internal void RaiseRepositoryChanged(string repositoryId, string repositoryName)
-    {
-        try
-        {
-            RepositoryChanged?.Invoke(this, new RepositoryChangedEventArgs(repositoryId, repositoryName));
-        }
-        catch (Exception error)
-        {
-            LauncherLog.Write("plugins", $"仓库事件处理失败：{error.Message}");
-        }
-    }
 }

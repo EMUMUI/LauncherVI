@@ -150,6 +150,7 @@ internal static class LauncherRepositoryInstall
     /// 百分比由界面按自己的分段换算（部署段只占按钮进度的前 20%）。
     /// </summary>
     internal static async Task<RepositoryInstallResult> InstallAsync(
+        Func<LauncherSettings> readSettings, Func<string, CancellationToken, Task<IDisposable>> acquireRepoLock,
         RepositoryCatalog catalog,
         LauncherSettings settings,
         RepositoryDownloader downloader,
@@ -158,7 +159,8 @@ internal static class LauncherRepositoryInstall
         string? accessToken,
         IProgress<(long Received, long Total)>? progress,
         CancellationToken cancellation, RepositoryDownloadTrace? trace = null, bool deferMods = false,
-        Func<Task<IDisposable>>? acquireWriteLock = null, Action<InstalledBuild>? commitSettings = null)
+        Func<Task<IDisposable>>? acquireWriteLock = null, Action<InstalledBuild>? commitSettings = null,
+        Func<InstalledBuild, string?, IReadOnlySet<string>?, IReadOnlySet<string>?, ModMigrationSummary>? migrate = null)
     {
         if (repo.Length == 0 || catalog.Repositories.Count == 0)
             return new RepositoryInstallResult(RepositoryInstallFailure.NoRepository,
@@ -187,17 +189,20 @@ internal static class LauncherRepositoryInstall
         if (build is null)
             return new RepositoryInstallResult(RepositoryInstallFailure.NoBuild, reason);
 
-        return await InstallSelectedAsync(repository, version, build, settings, downloader, accessToken,
-            progress, cancellation, trace, deferMods, acquireWriteLock, commitSettings, reason).ConfigureAwait(false);
+        return await InstallSelectedAsync(readSettings, acquireRepoLock, repository, version, build, settings, downloader, accessToken,
+            progress, cancellation, trace, deferMods, acquireWriteLock, commitSettings, reason, migrate).ConfigureAwait(false);
     }
 
     // The manual picker passes its exact build. Automatic paths select once in InstallAsync.
     // commitSettings runs synchronously under the same lease and must throw on failed persistence.
-    internal static async Task<RepositoryInstallResult> InstallSelectedAsync(RepositoryRecord repository,
+    internal static async Task<RepositoryInstallResult> InstallSelectedAsync(
+        Func<LauncherSettings> readSettings, Func<string, CancellationToken, Task<IDisposable>> acquireRepoLock,
+        RepositoryRecord repository,
         RepositoryVersion version, RepositoryBuild build, LauncherSettings settings, RepositoryDownloader downloader,
         string? accessToken, IProgress<(long Received, long Total)>? progress, CancellationToken cancellation,
         RepositoryDownloadTrace? trace, bool deferMods, Func<Task<IDisposable>>? acquireWriteLock,
-        Action<InstalledBuild>? commitSettings, string reason = "")
+        Action<InstalledBuild>? commitSettings, string reason = "",
+        Func<InstalledBuild, string?, IReadOnlySet<string>?, IReadOnlySet<string>?, ModMigrationSummary>? migrate = null)
     {
         RepositoryDeployment? deployment = null;
         try
@@ -207,11 +212,11 @@ internal static class LauncherRepositoryInstall
             InstalledBuild record;
             ModMigrationSummary? migration = null;
             using (var writeLease = await (acquireWriteLock?.Invoke()
-                ?? LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(repository.Repo, cancellation))
+                ?? acquireRepoLock(repository.Repo, cancellation))
                 .ConfigureAwait(false))
             {
-                settings = LauncherRuntime.Settings;
-                record = await deployment.PublishAsync(settings, cancellation).ConfigureAwait(false);
+                settings = readSettings();
+                record = await deployment.PublishAsync(settings, readSettings, cancellation).ConfigureAwait(false);
                 try
                 {
                     commitSettings?.Invoke(record);
@@ -222,14 +227,14 @@ internal static class LauncherRepositoryInstall
                         $"构建已安装并登记，设置保存失败。请重试登记：{error.Message}", record)
                         { Cause = error, Stage = deployment.Stage };
                 }
-                if (!deferMods)
+                if (!deferMods && migrate is not null)
                 {
                     try
                     {
                         var profile = settings.LaunchProfileFor(repository.Repo);
                         var excluded = RepositoryExtras.MigrationExclusions(profile);
                         var chosen = excluded == null ? null : RepositoryExtras.ParseIdList(profile.GetValueOrDefault(RepositoryExtras.ChosenKey));
-                        migration = LauncherWorkshopStore.MigrateDefaultMods(record,
+                        migration = migrate(record,
                             settings.Stats.LastLaunchedDirectory(repository.Repo), excluded, chosen);
                         foreach (var warning in migration.Warnings) LauncherLog.Write("repository", warning);
                     }

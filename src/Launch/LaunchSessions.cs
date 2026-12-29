@@ -12,11 +12,23 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
 {
     private readonly List<Attempt> _live = [];
     private Attempt? _visible;
+    private Guid _lastGame;
     internal LaunchSessionInfo? Plugin => _visible?.Info;
     internal Attempt? Active => _live.LastOrDefault();
     internal Process? Current => Active?.Process;
     internal bool AnyRunning(Func<Process, bool> running) => _live.Any(run => running(run.Process!));
     internal GameSettingsSession.StopRequests Stops { get; } = new();
+
+    internal bool RequestClose(Process target, Func<Process, bool> send, long now)
+    {
+        if (!ReferenceEquals(Current, target)) return false;
+        // A fast exit can be observed as soon as WM_CLOSE is posted. Reserve the grace
+        // period before dispatch, without resurrecting a request cleared during dispatch.
+        Stops.Record(target, sent: true, now);
+        bool sent = send(target);
+        if (!sent && Stops.Requested(target)) Stops.Record(target, sent: false, now);
+        return sent;
+    }
 
     internal Attempt Begin(LaunchSessionInfo info, bool recovery = false)
     {
@@ -50,8 +62,13 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         internal Process? Process { get; private set; }
         internal bool Watching { get; private set; }
         internal bool Forced { get; set; }
+        internal bool CloseRequested => Process is { } process && owner.Stops.Requested(process);
         internal bool IsVisible => owner._visible == this;
-        internal bool CanHandleExit => owner.Active == this && (owner._visible is null || IsVisible) && _start.HasValue;
+        private bool LatestGame => owner._lastGame == Observation.AttemptId;
+        internal bool CanHandleExit => LatestGame && owner.Active == this && (owner._visible is null || IsVisible);
+        // A failed retry may briefly own the plugin handoff without starting a new game.
+        // Once another game starts, even a quick exit must not revive this run's dialog.
+        internal bool CanPresentExit => _finished && LatestGame && owner._visible is null && owner.Active is null;
 
         // Nerr remains the stop target until a verified child takes over.
         internal void AttachWrapper(Process process)
@@ -72,6 +89,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
                 owner._live.Add(this);
             Process = game;
             _start = owner.Now;
+            owner._lastGame = Observation.AttemptId;
             Settings.Started(game);
             // Losing the notification during shutdown must never prevent owning a live process.
             if (Observation.Stage == GameProcessStage.Launching)

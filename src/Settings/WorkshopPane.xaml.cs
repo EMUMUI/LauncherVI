@@ -17,6 +17,20 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class WorkshopPane : UserControl
 {
+    private Engine.LauncherPortOperation _deployment = null!;
+    private Engine.LauncherUpdateCoordinator _updateTracker = null!;
+    private RepositoryAccess _repos = null!;
+    private WindowSettings _access = null!;
+    private LauncherPresets _presetService = null!;
+    internal void AttachServices(Engine.LauncherPortOperation deployment, Engine.LauncherUpdateCoordinator transfers, RepositoryAccess repos, WindowSettings access)
+    {
+        _deployment = deployment;
+        _updateTracker = transfers;
+        _repos = repos;
+        _access = access;
+        _presetService = new(access.Read, repos.Read, deployment, access.TryCommit);
+    }
+
     private const long ProgressUpdateIntervalMs = 60;
 
     private readonly Dictionary<string, RowState> _states = new(StringComparer.OrdinalIgnoreCase);
@@ -135,9 +149,10 @@ public sealed partial class WorkshopPane : UserControl
         return dialog;
     }
 
-    internal event EventHandler? PluginsChanged;
-    internal event EventHandler? ModsChanged;
-    internal event EventHandler? ThemePackInstalled;
+    private readonly WorkshopInstallNotifications _installNotifications = new();
+    internal IModuleNotifications<EventArgs> PluginsChanged => _installNotifications.Plugins;
+    internal IModuleNotifications<EventArgs> ModsChanged => _installNotifications.Mods;
+    internal IModuleNotifications<EventArgs> ThemePackInstalled => _installNotifications.Themes;
     internal event Action<string>? ThemeSetActiveRequested;
     internal event EventHandler? OpenPluginsRequested;
     internal event EventHandler? OpenAccountSettingsRequested;
@@ -252,7 +267,7 @@ public sealed partial class WorkshopPane : UserControl
     private async Task<(bool Ok, string Message)> HandlePluginModRepairAsync(ModBridgeSnapshot expected, CancellationToken cancellation)
     {
         if (WorkshopOffline) return (false, CatalogReadOnlyMessage);
-        using var op = LauncherRuntime.PortOperation.TryEnter();
+        using var op = _deployment.TryEnter();
         if (op is null)
             return (false, T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"));
 
@@ -277,7 +292,7 @@ public sealed partial class WorkshopPane : UserControl
         {
             ReloadLocalState();
             if (_loadedOnce) RenderList();
-            ModsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.ModsChanged();
         }
         return res;
     }
@@ -1027,7 +1042,7 @@ public sealed partial class WorkshopPane : UserControl
                     else if (host.IsDisabled(pluginItem.Id))
                         result = result with { Message = $"{result.Message} · {T("pluginsDisabled", "已停用")}" };
                 }
-                PluginsChanged?.Invoke(this, EventArgs.Empty);
+                _installNotifications.PluginsChanged();
             }
             if (result.Ok)
                 _ = LauncherWorkshopClient.ReportDownloadAsync(pluginItem.Id, "plugin", CancellationToken.None);
@@ -1092,7 +1107,7 @@ public sealed partial class WorkshopPane : UserControl
 
         if (removedNames.Count > 0 || notices.Count > 0)
         {
-            PluginsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.PluginsChanged();
             RefreshLocalStateIfLoaded();
             if (removedNames.Count > 0)
                 notices.Insert(0, string.Format(CultureInfo.CurrentCulture,
@@ -1846,7 +1861,7 @@ public sealed partial class WorkshopPane : UserControl
                 item, catalog, records, BuiltInPluginIds(), LoadedPluginVersions())
             : [];
 
-        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(
+        var picker = await WorkshopModDialogs.ShowRepoPickerDialogAsync(_updateTracker,
             XamlRoot,
             dialogTheme,
             title,
@@ -1985,7 +2000,7 @@ public sealed partial class WorkshopPane : UserControl
         }
         // The user may return home and start a game while the download is running.
         // A batch update already holds the same lease for its entire queue.
-        using var operation = update == null ? LauncherRuntime.PortOperation.TryEnter() : null;
+        using var operation = update == null ? _deployment.TryEnter() : null;
         if (update == null && operation == null)
         {
             StatusText.Text = T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
@@ -2003,7 +2018,7 @@ public sealed partial class WorkshopPane : UserControl
 
         using var ownTransfer = update == null && picker.InstallTargets.Count > 0 ? StartTransfer() : null;
         using var ownCoordTask = update == null && picker.InstallTargets.Count > 0
-            ? LauncherRuntime.UpdateCoordinator.Track(
+            ? _updateTracker.Track(
                 "mod",
                 item.LocalizedTitle(_language),
                 string.Join(", ", picker.InstallTargets.Select(t => t.Repo).Distinct()),
@@ -2156,7 +2171,7 @@ public sealed partial class WorkshopPane : UserControl
                     }
                     _ = LauncherWorkshopClient.ReportDownloadAsync(dep.Id, "theme", CancellationToken.None);
                     ReloadLocalState();
-                    ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ThemesChanged();
                     continue;
                 }
 
@@ -2188,7 +2203,7 @@ public sealed partial class WorkshopPane : UserControl
                     state.IsError = true;
                     state.Message = string.Format(CultureInfo.CurrentCulture,
                         T("workshopDepFailed", "前置依赖「{0}」安装失败：{1}"), dep.LocalizedTitle(_language), depResult.Summary);
-                    ModsChanged?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ModsChanged();
                     return;
                 }
             }
@@ -2309,7 +2324,7 @@ public sealed partial class WorkshopPane : UserControl
                     if (!companionsToInstall.Any(p => p.Id.Equals(hint.PluginId, StringComparison.OrdinalIgnoreCase)))
                         state.Message += "\n" + hint.Message;
             }
-            ModsChanged?.Invoke(this, EventArgs.Empty);
+            _installNotifications.ModsChanged();
         }
         catch (OperationCanceledException)
         {
@@ -2439,7 +2454,7 @@ public sealed partial class WorkshopPane : UserControl
         if (InstallationBlock(item) is { } reason) return (false, reason);
         string key = ItemKey(item.Kind, item.Id);
         var state = _states.TryGetValue(key, out var existing) ? existing : new RowState();
-        using var operation = item.Kind == "plugin" ? LauncherRuntime.PortOperation.TryEnter() : null;
+        using var operation = item.Kind == "plugin" ? _deployment.TryEnter() : null;
         if (state.Busy || (_removingThemes && item.Kind == "theme") || (item.Kind == "plugin" && operation is null))
         {
             StatusText.Text = T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
@@ -2449,7 +2464,7 @@ public sealed partial class WorkshopPane : UserControl
         transfer.Stage(item.LocalizedTitle(_language));
         bool isUpdate = item.Kind == "theme" ? _installedThemeIds.Contains(item.Id) :
             _installedRecords.Any(r => r.Kind == item.Kind && r.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
-        using var task = LauncherRuntime.UpdateCoordinator.Track(item.Kind, item.LocalizedTitle(_language),
+        using var task = _updateTracker.Track(item.Kind, item.LocalizedTitle(_language),
             KindLabel(item.Kind), isUpdate: isUpdate);
         using var downloadScope = LauncherDownloadGate.Bind(task.Id);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, task.Token);
@@ -2509,7 +2524,7 @@ public sealed partial class WorkshopPane : UserControl
                 state.Progress = 1.0;
                 state.Message = T("workshopInstalledOk", "安装完成！");
                 ReloadLocalState();
-                ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                _installNotifications.ThemesChanged();
                 return (true, state.Message);
             }
 
@@ -2651,7 +2666,7 @@ public sealed partial class WorkshopPane : UserControl
                     state.Message = removed
                         ? T("workshopUninstalledOk", "已卸载。")
                         : T("themePackInvalidInstalled", "已安装主题包无法读取，请重新安装或移除损坏的主题包。");
-                    ThemePackInstalled?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.ThemesChanged();
                 }
             }
             else
@@ -2665,7 +2680,7 @@ public sealed partial class WorkshopPane : UserControl
                             DialogTheme, _text.Get, () => SoundRequested?.Invoke(this, "back")) ||
                         _lifetime.IsCancellationRequested)
                         return;
-                    using var operation = LauncherRuntime.PortOperation.TryEnter();
+                    using var operation = _deployment.TryEnter();
                     var current = LauncherWorkshopRegistry.Default().Find("plugin", item.Id);
                     if (selected is null || current is null || selected.InstalledAt != current.InstalledAt ||
                         selected.Sha256 != current.Sha256 ||
@@ -2680,7 +2695,7 @@ public sealed partial class WorkshopPane : UserControl
                         : RemoveWorkshopPlugin(item.Id, _language);
                     state.IsError = !ok;
                     state.Message = msg;
-                    PluginsChanged?.Invoke(this, EventArgs.Empty);
+                    _installNotifications.PluginsChanged();
                     await RecountModUpdatesAsync();
                 }
                 else

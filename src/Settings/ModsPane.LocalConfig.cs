@@ -1,5 +1,3 @@
-using System.IO;
-using System.Text.Json;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 
@@ -8,53 +6,82 @@ namespace LauncherVI;
 public sealed partial class ModsPane
 {
     internal Action<string>? InstalledConfigStatus { get; set; }
+    private int _configLifetime;
 
-    private sealed record InstalledConfig(XamlRoot Root, Func<bool> Current, string Id, string Snapshot);
-
-    // Called under the registry gate. Shared preferences can target multiple installations,
-    // so a changed sibling is as significant as a replacement of the selected release.
-    private static WorkshopInstalledRecord[] ConfigRecords(string id) =>
-        LauncherWorkshopRegistry.Default().ReadInventory().Where(record =>
-            record is { Kind: "mod", SourceType: "workshop" } && !IsPack(record) &&
-            string.Equals(record.Id, id, StringComparison.OrdinalIgnoreCase)).ToArray();
-
-    private string ConfigChanged => LauncherWorkshopStore.Loc(_language,
-        "安装记录已更改，请刷新后重新打开配置。", "安裝記錄已變更，請重新整理後再開啟設定。",
-        "The installation changed. Refresh and reopen settings.", "インストール情報が変更されました。更新して設定を開き直してください。");
-
-    // Never hold an operation lease while a dialog is queued or the player edits settings.
-    private string? UseInstalledConfig(InstalledConfig source, Action? apply = null)
+    private sealed record ConfigView(XamlRoot Root, ModConfigOwner Owner, Action<string> Notify)
     {
-        if (!source.Current()) return ConfigChanged;
-        using var operation = LauncherRuntime.PortOperation.TryEnter();
-        var gate = LauncherWorkshopRegistry.MutationGate;
-        if (operation is null || !Monitor.TryEnter(gate))
-            return T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
-        try
+        internal void Report(string message)
         {
-            if (JsonSerializer.Serialize(ConfigRecords(source.Id)) != source.Snapshot) return ConfigChanged;
-            apply?.Invoke();
-            return null;
+            if (Owner.Current()) Notify(message);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
-            InvalidDataException or InvalidOperationException or NotSupportedException or ArgumentException or AggregateException)
-        {
-            return T("modsConfigConflict", "无法安全读写配置。请退出游戏，检查配置后重新打开菜单。");
-        }
-        finally { Monitor.Exit(gate); }
+    }
+
+    private string? ConfigError(ModConfigStatus status) => status switch
+    {
+        ModConfigStatus.Ready => null,
+        ModConfigStatus.Busy => T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"),
+        ModConfigStatus.Changed => LauncherWorkshopStore.Loc(_language,
+            "安装记录已更改，请刷新后重新打开配置。", "安裝記錄已變更，請重新整理後再開啟設定。",
+            "The installation changed. Refresh and reopen settings.", "インストール情報が変更されました。更新して設定を開き直してください。"),
+        ModConfigStatus.DirectoryMissing => T("modsConfigMissing", "请先启动一次游戏生成配置，再退出游戏并重试。"),
+        ModConfigStatus.WriteFailed => T("modsMenuWriteFailed", "无法保存设置，请检查数据目录和文件权限。"),
+        _ => T("modsConfigConflict", "无法安全读写配置。请退出游戏，检查配置后重新打开菜单。")
+    };
+
+    private ConfigView? ManagementView()
+    {
+        if (XamlRoot is not { } root) return null;
+        int lifetime = _configLifetime, scope = ScopeGeneration;
+        bool Current() => lifetime == _configLifetime && scope == ScopeGeneration && IsLoaded &&
+            XamlRoot == root && IsModsPageActive;
+        return new(root, new(_deployment, Current, static () => GameSettingsSession.IsRunning),
+            message => StatusText.Text = message);
+    }
+
+    private async Task ShowManagedMenuAsync(WorkshopInstalledRecord mod)
+    {
+        if (ManagementView() is { } view)
+            await OpenInstalledConfigAsync(view, mod, ModTitle(mod), ModConfigEntry.Management);
+    }
+
+    private async Task ShowExtraMenuAsync(ModMenu menu, string title)
+    {
+        if (ManagementView() is not { } view) return;
+        using var session = ModConfigSession.OpenExtra(view.Owner, menu);
+        if (ConfigError(session.Check()) is { } error) view.Report(error);
+        else await ShowMenuAsync(view, session, title);
     }
 
     // False is reserved for an unchanged installation with neither a verified menu nor a
     // declared configuration directory. Other outcomes must not open the installation picker.
+    private async Task<bool> OpenInstalledConfigAsync(ConfigView view, WorkshopInstalledRecord requested,
+        string title, ModConfigEntry entry)
+    {
+        var (status, opened) = await ModConfigSession.OpenInstalledAsync(view.Owner, LauncherWorkshopRegistry.Default(), requested, entry);
+        using var session = opened;
+        if (session is null) view.Report(ConfigError(status)!);
+        else if (session.Menu is not null) await ShowMenuAsync(view, session, title);
+        else
+        {
+            var result = session.Check();
+            if (result == ModConfigStatus.NoConfig) return false;
+            if (ConfigError(result) is { } error) view.Report(error);
+            else if (session.ConfigDirectory is { } path) LauncherPaths.RevealInExplorer(path);
+        }
+        return true;
+    }
+
     internal async Task<bool> TryOpenInstalledConfigAsync(WorkshopInstalledRecord requested, Func<bool> current)
     {
         if (!current()) return true;
-        if (_modActionBusy || LauncherRuntime.PortOperation.IsBusy)
+        if (_modActionBusy)
         {
-            InstalledConfigStatus?.Invoke(T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。"));
+            InstalledConfigStatus?.Invoke(ConfigError(ModConfigStatus.Busy)!);
             return true;
         }
         _modActionBusy = true;
+        int lifetime = _configLifetime;
+        bool Current() => lifetime == _configLifetime && current();
         try
         {
             if ((CompanionWorkshop?.XamlRoot ?? XamlRoot) is not { } root)
@@ -62,50 +89,14 @@ public sealed partial class ModsPane
                 InstalledConfigStatus?.Invoke(T("modsCheckFailed", "无法核对模组状态，请稍后重试。"));
                 return true;
             }
-            string id = requested.Id, installedPath = requested.InstalledPath, expected = JsonSerializer.Serialize(requested);
-            var data = await Task.Run(() =>
-            {
-                WorkshopInstalledRecord[] records;
-                lock (LauncherWorkshopRegistry.MutationGate) records = ConfigRecords(id);
-                var matches = records.Where(r => LauncherWorkshopRegistry.SameNormalizedPath(r.InstalledPath, installedPath)).ToArray();
-                if (matches is not [var installed] || JsonSerializer.Serialize(installed) != expected ||
-                    !LauncherWorkshopStore.IsRecordPresentOnDisk(installed)) return null;
-                var menu = ModMenu.ResolveRows(records).GetValueOrDefault(installed);
-                if (menu is not null && LauncherWorkshopStore.GetModHealth(installed) != ModHealth.Ready)
-                    throw new InvalidDataException();
-                return new { Installed = installed, Menu = menu, Snapshot = JsonSerializer.Serialize(records) };
-            });
-            if (!current()) return true;
-            if (data is null)
-            {
-                InstalledConfigStatus?.Invoke(ConfigChanged);
-                return true;
-            }
-            var source = new InstalledConfig(root, current, id, data.Snapshot);
-            var record = data.Installed;
-            if (data.Menu is { } menu)
-            {
-                await ShowMenuAsync(menu, record.EffectiveDisplayName, source);
-                return true;
-            }
-            bool hasPath = !string.IsNullOrWhiteSpace(record.ConfigPath);
-            bool missing = false;
-            string? error = UseInstalledConfig(source, () =>
-            {
-                if (!hasPath) return;
-                if (!LauncherWorkshopCatalogParser.TryResolveSafeConfigPath(record.ConfigPath, record.InstalledPath, out var path))
-                    throw new InvalidDataException();
-                if (Directory.Exists(path)) LauncherPaths.RevealInExplorer(path);
-                else missing = true;
-            });
-            if (error is not null) InstalledConfigStatus?.Invoke(error);
-            else if (missing) InstalledConfigStatus?.Invoke(T("modsConfigMissing", "请先启动一次游戏生成配置，再退出游戏并重试。"));
-            return error is not null || hasPath;
+            var view = new ConfigView(root, new(_deployment, Current, static () => GameSettingsSession.IsRunning),
+                message => InstalledConfigStatus?.Invoke(message));
+            return await OpenInstalledConfigAsync(view, requested, requested.EffectiveDisplayName, ModConfigEntry.Discovery);
         }
         catch (Exception error)
         {
             LauncherLog.Write("mods", $"Installed configuration unavailable: {error.GetType().Name}");
-            if (current()) InstalledConfigStatus?.Invoke(T("modsCheckFailed", "无法核对模组状态，请稍后重试。"));
+            if (Current()) InstalledConfigStatus?.Invoke(T("modsCheckFailed", "无法核对模组状态，请稍后重试。"));
             return true;
         }
         finally { _modActionBusy = false; }

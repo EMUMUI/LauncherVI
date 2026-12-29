@@ -97,6 +97,18 @@ public sealed partial class LauncherConsolePane : UserControl
     private void AskAiConsoleButton_Click(object sender, RoutedEventArgs e) =>
         AskAiRequested?.Invoke(this, EventArgs.Empty);
 
+    private WindowSettings _windowSettings = null!;
+    private LauncherJobManager _jobManager = null!;
+
+    internal void AttachServices(WindowSettings settings, LauncherJobManager jobs)
+    {
+        _windowSettings = settings;
+        _jobManager = jobs;
+        LogModeCheck.IsChecked = settings.Current.Ui.LogMode;
+        LogModeCheck.Checked += (_, _) => SetLogMode(true);
+        LogModeCheck.Unchecked += (_, _) => SetLogMode(false);
+    }
+
     public LauncherConsolePane()
     {
         InitializeComponent();
@@ -110,9 +122,6 @@ public sealed partial class LauncherConsolePane : UserControl
                 ApplySurfaceEffects();
         });
         FollowCheck.IsChecked = true;
-        LogModeCheck.IsChecked = LauncherRuntime.Settings.Ui.LogMode;
-        LogModeCheck.Checked += (_, _) => SetLogMode(true);
-        LogModeCheck.Unchecked += (_, _) => SetLogMode(false);
         // 自动滚动是阅读偏好，只活在这个面板里：勾上就跟着末尾走，不写进设置文件。
         FollowCheck.Checked += (_, _) => ScrollToEnd();
         PaneTranslation.X = PaneWidthValue;
@@ -342,7 +351,7 @@ public sealed partial class LauncherConsolePane : UserControl
     /// <summary>打开日志页；若已打开则只把视图带到前台，不重放动画。</summary>
     internal void Open(Control? returnFocus, bool reduceMotion)
     {
-        LogModeCheck.IsChecked = LauncherRuntime.Settings.Ui.LogMode;
+        LogModeCheck.IsChecked = _windowSettings.Current.Ui.LogMode;
         _returnFocus = returnFocus;
         _reduceMotion = reduceMotion;
         AskAiConsoleButton.SetMotion(!reduceMotion);
@@ -731,7 +740,7 @@ public sealed partial class LauncherConsolePane : UserControl
     private void UpdateCancelState()
     {
         // 取消全部：只在真的有多个任务在跑时出现，平时不占地方。
-        CancelAllButton.Visibility = LauncherRuntime.Jobs.Active().Count > 1
+        CancelAllButton.Visibility = _jobManager.Active().Count > 1
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -852,7 +861,7 @@ public sealed partial class LauncherConsolePane : UserControl
 
     private void CancelAllButton_Click(object sender, RoutedEventArgs args)
     {
-        LauncherRuntime.Jobs.CancelAll();
+        _jobManager.CancelAll();
         UpdateCancelState();
     }
 
@@ -929,12 +938,12 @@ public sealed partial class LauncherConsolePane : UserControl
     }
 
     /// <summary>日志模式开关：写回设置（要落盘，下次启动仍生效）。</summary>
-    private static void SetLogMode(bool enabled)
+    private void SetLogMode(bool enabled)
     {
-        if (LauncherRuntime.Settings.Ui.LogMode == enabled)
+        if (_windowSettings.Current.Ui.LogMode == enabled)
             return;
 
-        LauncherRuntime.Settings.Ui.LogMode = enabled;
-        LauncherRuntime.Save();
+        _windowSettings.Current.Ui.LogMode = enabled;
+        _windowSettings.Save();
     }
 }

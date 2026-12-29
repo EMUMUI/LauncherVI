@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <UseAppHost>false</UseAppHost>
+    <OutputPath Condition="'$(GTAVI_TMP)' != ''">$(GTAVI_TMP)/plugin-host/bin/</OutputPath>
+    <LauncherBin>$(MSBuildThisFileDirectory)../../../bin/$(Configuration)/$(TargetFramework)/win-x64</LauncherBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Reference Include="LauncherVI.PluginApi" HintPath="$(LauncherBin)/LauncherVI.PluginApi.dll" />
+    <AssemblyMetadata Include="LauncherVIHost" Value="$(LauncherBin)/LauncherVI.dll" />
+  </ItemGroup>
+  <Target Name="CheckHostInputs" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(GTAVI_TMP)' == '' or !Exists('$(GTAVI_TMP)')" Text="Set GTAVI_TMP to an isolated test directory." />
+    <Error Condition="!Exists('$(LauncherBin)/LauncherVI.dll') or !Exists('$(LauncherBin)/LauncherVI.PluginApi.dll')"
+           Text="Build LauncherVI.csproj for $(Configuration) win-x64 before running this probe." />
+  </Target>
+</Project>

@@ -16,7 +16,7 @@ public sealed partial class LaunchParamsPane
     // and sync the existing controls without turning a disk refresh into edits.
     private void SyncRenderedRows(PortLaunchProfile profile)
     {
-        var stored = LauncherRuntime.Settings.PortProfileValuesFor(_activeRepo);
+        var stored = _access.Current.PortProfileValuesFor(_activeRepo);
         _profileLoading = true;
         try
         {
@@ -51,8 +51,8 @@ public sealed partial class LaunchParamsPane
     private void AppendProfileRows(IEnumerator<OptionBinding> rows, bool initial)
     {
         if (!ReferenceEquals(rows, _pendingProfileRows)) return;
-        if (Visibility != Visibility.Visible || _activeRepo != LauncherRuntime.Settings.Ui.SelectedRepo
-            || _renderedVersion != LauncherRuntime.Settings.Ui.SelectedVersion)
+        if (Visibility != Visibility.Visible || _activeRepo != _access.Current.Ui.SelectedRepo
+            || _renderedVersion != _access.Current.Ui.SelectedVersion)
         {
             CancelPendingProfileRows();
             return;

@@ -83,10 +83,9 @@ internal sealed record PortableConfiguration(string Scope, Dictionary<string, st
 
     // The current process can still hold a valid in-memory view after another process has saved settings.
     // Refuse to publish that view until the user reloads, even if the shared copy itself has not changed.
-    internal static bool IsLocalRevisionCurrent()
+    internal static bool IsLocalRevisionCurrent(string? saved, LauncherSettings current)
     {
-        var saved = LauncherSettingsStore.Load(persistMigration: false).DiskRevision;
-        return saved == LauncherSettingsStore.Current.DiskRevision &&
+        return saved == current.DiskRevision &&
             (saved is not null || !File.Exists(LauncherPaths.SettingsFile));
     }
 
@@ -105,15 +104,16 @@ internal sealed record PortableConfiguration(string Scope, Dictionary<string, st
             throw new InvalidDataException();
     }
 
-    internal bool TryApply(PortableConfiguration before)
+    internal bool TryApply(PortableConfiguration before, Func<LauncherSettings> read,
+        Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> commit)
     {
         Validate();
         if (before.Scope != Scope || Scope == Game) return false;
         var fields = Fields(Scope);
         var edits = fields.Where(f => before.Values[f.Key] != Values[f.Key]).ToArray();
-        return edits.Length > 0 && LauncherSettingsStore.TryCommit(draft =>
+        return edits.Length > 0 && commit(draft =>
         {
-            var live = LauncherSettingsStore.Current;
+            var live = read();
             if (fields.Any(f => f.Read(live) != before.Values[f.Key] || f.Read(draft) != before.Values[f.Key])) return false;
             var previous = Scope == Graphics ? draft.Params.Clone() : null;
             foreach (var field in edits) field.Write(draft, Values[field.Key]);

@@ -56,7 +56,7 @@ public sealed partial class MainWindow
 
     private void InitializeHomeCanvas()
     {
-        _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting);
+        _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
         _pluginServices.AttachLoadSampler(SampleMachineLoad);
         // Plugins get the window's own view of the theme, window state and machine load.
         _pluginServices.Bridge = this;
@@ -119,7 +119,6 @@ public sealed partial class MainWindow
                 _widgetsSurface?.RefreshPortWatch();
                 RefreshVisiblePreview();
             }));
-        Ai.AiV2Actions.Attach(_portWatchClient);
         _portWatchClient.SetPollingPaused(GameSettingsSession.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
         if (!LauncherSingleInstance.NotificationProbe)
             _portWatchClient.Start();
@@ -157,19 +156,16 @@ public sealed partial class MainWindow
 
         // A plugin can be enabled, disabled, installed or removed from settings; any of
         // those can change which surface is on screen.
-        PreferencesPane.PluginsChanged += (_, _) =>
-        {
-            ApplyPluginSurface();
-            ApplySurfaceShell();
-            ApplyPluginOverlays();
-            QueueModBridgeChanged();
-        };
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.home-surface", _ => ApplyPluginSurface());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Mod, "plugins.mod-bridge", _ => QueueModBridgeChanged());
         PreferencesPane.RepositoryStateChanged += (_, _) => QueueModBridgeChanged();
-        PreferencesPane.WorkshopTransferChanged += activity =>
+        PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Mod, "workshop.inventory", activity =>
         {
             if (activity is null)
                 QueueModBridgeChanged();
-        };
+        });
         PreferencesPane.Dismissed += (_, _) => QueueModBridgeChanged();
         StartWorkshopRegistryWatcher();
 
@@ -259,7 +255,7 @@ public sealed partial class MainWindow
 
         try
         {
-            var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting);
+            var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
             services.AttachLoadSampler(SampleMachineLoad);
             services.Bridge = this;
             var context = new PluginSurfaceContext(
@@ -412,7 +408,7 @@ public sealed partial class MainWindow
 
     private LauncherWidgetsSurface CreateBuiltInWidgetsSurface()
     {
-        var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting);
+        var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
         services.AttachLoadSampler(SampleMachineLoad);
         services.Bridge = this;
 
@@ -522,7 +518,7 @@ public sealed partial class MainWindow
                 catch { }
                 Volatile.Write(ref _modBridgeNotifyQueued, 0);
                 if (!_closed)
-                    _pluginHost?.NotifyModBridgeChanged();
+                    NotifyModBridgeChanged();
             }))
         {
             Volatile.Write(ref _modBridgeNotifyQueued, 0);

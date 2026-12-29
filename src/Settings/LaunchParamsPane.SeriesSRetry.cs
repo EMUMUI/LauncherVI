@@ -20,7 +20,7 @@ public sealed partial class LaunchParamsPane
     private void SyncSeriesSRetry()
     {
         _loading = true;
-        SeriesSRetryToggle.IsOn = LauncherRuntime.Settings.Launch.AutoRetrySeriesS;
+        SeriesSRetryToggle.IsOn = _access.Current.Launch.AutoRetrySeriesS;
         _loading = false;
     }
 
@@ -29,7 +29,7 @@ public sealed partial class LaunchParamsPane
         if (_loading)
             return;
         bool enabled = SeriesSRetryToggle.IsOn;
-        if (!LauncherSettingsStore.TryCommit(draft =>
+        if (!_access.TryCommit(draft =>
         {
             draft.Launch.AutoRetrySeriesS = enabled;
             return true;

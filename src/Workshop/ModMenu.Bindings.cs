@@ -61,6 +61,14 @@ internal sealed partial record ModMenu
     private Target[] Targets { get; init; } = [];
     private string? ConfigRoot { get; init; }
     private bool BuiltIn { get; init; }
+    internal string? ExtraSnapshot { get; private init; }
+
+    // A declaration or anchor can disappear even if the installation ledger is unchanged.
+    // Compare the verified destinations without replacing a form's original file snapshots.
+    internal bool HasSameTargets(ModMenu? other) => other is not null && Id == other.Id && BuiltIn == other.BuiltIn &&
+        ExtraSnapshot == other.ExtraSnapshot && Targets.Select(t => (t.Root, t.Build))
+            .SequenceEqual(other.Targets.Select(t => (t.Root, t.Build)));
+
     private static ModMenu? Combine(IEnumerable<ModMenu?> candidates)
     {
         var menus = candidates.OfType<ModMenu>().ToList();
@@ -145,7 +153,8 @@ internal sealed partial record ModMenu
 
     private static ModMenu? FromProfile(WorkshopInstalledRecord record, bool extra = false)
     {
-        if (record.Kind != "mod" || record.SourceType != (extra ? "extra" : "workshop")) return null;
+        if (record.Kind != "mod" || record.SourceType != (extra ? "extra" : "workshop") ||
+            record.PackComponents is not null || record.PackLayout is not null) return null;
         var profile = Profiles.Value.FirstOrDefault(p => (!extra || p.LegacyExtra) &&
             p.Id.Equals(record.Id, StringComparison.OrdinalIgnoreCase) &&
             MatchesRelease(p, record.Version, record.Sha256, allowCompatible: !extra));
@@ -233,8 +242,9 @@ internal sealed partial record ModMenu
         foreach (var p in Profiles.Value.Where(p => p.LegacyExtra))
         {
             var menus = new List<ModMenu?>();
+            var sources = new List<object>();
             foreach (var build in builds)
-            foreach (var manifest in build.Extras?.Values.AsEnumerable() ?? [])
+            foreach (var (key, manifest) in build.Extras?.AsEnumerable() ?? [])
             {
                 if (manifest?.Files == null || !p.Sha256.Equals(manifest.SourceSha256, StringComparison.OrdinalIgnoreCase)
                     || !Path.IsPathFullyQualified(manifest.Target ?? "") ||
@@ -244,9 +254,13 @@ internal sealed partial record ModMenu
                     Kind = "mod", SourceType = "extra", Id = p.Id, Version = p.Version, Sha256 = manifest.SourceSha256,
                     Files = manifest.Files.OfType<InstalledExtraFile>().Select(f => f.RelativePath).ToList(), InstalledPath = target,
                 }, true);
-                if (menu != null) menus.Add(menu with { Installation = new() { InstalledPath = build.Directory } });
+                if (menu is null) continue;
+                menus.Add(menu with { Installation = new() { InstalledPath = build.Directory } });
+                sources.Add(new { build.Repo, build.Version, build.BuildId, build.Directory, build.InstalledAt,
+                    build.FileName, build.SizeBytes, build.Sha256, key, manifest });
             }
-            if (Combine(menus) is { } combined) yield return (p.Id, p.Title ?? p.Id, combined);
+            if (Combine(menus) is { } combined)
+                yield return (p.Id, p.Title ?? p.Id, combined with { ExtraSnapshot = JsonSerializer.Serialize(sources) });
         }
     }
 
@@ -254,7 +268,8 @@ internal sealed partial record ModMenu
 
     // Keep the vendor digest in the ledger. Editing an option must not turn a player's file
     // into a new vendor default that can later be deleted by maintenance.
-    internal static HashSet<string> ModifiedConfigs(WorkshopInstalledRecord record)
+    internal static HashSet<string> ModifiedConfigs(WorkshopInstalledRecord record,
+        Func<string, Stream?>? openMissingPackMenu = null)
     {
         var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in record.PlayerConfigs ?? [])
@@ -262,7 +277,8 @@ internal sealed partial record ModMenu
                 LauncherPaths.TryResolveFileInside(record.InstalledPath, rel, out _) &&
                 Path.GetExtension(rel).ToLowerInvariant() is ".ini" or ".txt" or ".json" or ".toml")
                 keep.Add(rel);
-        var menu = Resolve([record]);
+        var menu = openMissingPackMenu is not null && record.PackComponents is { Count: > 0 }
+            ? FromPackage([record], openMissingPackMenu) : Resolve([record]);
         if (menu == null || !menu.HasBindings) return keep;
         foreach (var c in menu.Inputs.Select(f => f.Config).OfType<Binding>().DistinctBy(c => c.File))
         {

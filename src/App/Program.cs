@@ -24,6 +24,8 @@ namespace LauncherVI;
 /// </summary>
 public static class Program
 {
+    internal static LauncherRuntime Runtime { get; } = new(() => LauncherSettingsStore.Current, LauncherSettingsStore.Save);
+
     private const string RuntimeDownloadUrl =
         "https://aka.ms/windowsappsdk/1.8/1.8.260710003/windowsappruntimeinstall-x64.exe";
 
@@ -43,7 +45,9 @@ public static class Program
         // 纯 stdio JSON-RPC 2.0 MCP 服务分流：零端口、零 WinUI/XAML 初始化，
         // 让任何 MCP 客户端都能通过 LauncherVI.exe --mcp 直接交互。
         if (Mcp.McpServerMode.IsRequest(args))
-            return Mcp.McpServerMode.Run(args);
+            return Mcp.McpServerMode.Run(Program.Runtime.Start, () => new(
+                new SaveAccess(Program.Runtime.PortOperation, () => Program.Runtime.Settings),
+                Program.Runtime.Jobs, Program.Runtime.Repositories, Program.Runtime.GameReady, ManagedSettings.Create()));
 
         if (LauncherWindowStartup.Prepare(args, out bool healthProbe) is int exitCode)
             return exitCode;
@@ -165,7 +169,7 @@ public static class Program
         string language = System.Globalization.CultureInfo.CurrentUICulture.Name;
         try
         {
-            if (LauncherRuntime.Settings.Ui.Language is { Length: > 0 } selected)
+            if (Program.Runtime.Settings.Ui.Language is { Length: > 0 } selected)
                 language = selected;
         }
         catch

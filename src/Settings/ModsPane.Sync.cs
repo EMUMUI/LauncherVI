@@ -126,7 +126,7 @@ public sealed partial class ModsPane
 
                 IReadOnlyList<ModSyncResult> results;
                 bool cancelled;
-                using (var operation = LauncherRuntime.PortOperation.TryEnter())
+                using (var operation = _deployment.TryEnter())
                 {
                     if (operation == null)
                     {

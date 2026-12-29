@@ -1,0 +1,507 @@
+using LauncherVI.Plugins;
+using LauncherVI;
+using LauncherVI.Ai;
+using LauncherVI.Engine;
+
+if (args is ["--observe-game-event"])
+{
+    static void PublishReceipt(string path, string value)
+    {
+        var staging = path + ".tmp";
+        File.WriteAllText(staging, value);
+        File.Move(staging, path);
+    }
+
+    var message = System.Text.Json.JsonSerializer.Deserialize<GameProcessEvent>(Console.ReadLine()!)!;
+    if (message.RepositoryId == "shutdown")
+    {
+        PublishReceipt(message.Executable + ".pid", Environment.ProcessId.ToString());
+        await Task.Delay(TimeSpan.FromSeconds(30));
+    }
+    if (message.RepositoryId == "hang") await Task.Delay(TimeSpan.FromSeconds(30));
+    if (message.RepositoryId == "fail") Environment.ExitCode = 7;
+    if (message.RepositoryId == "good") PublishReceipt(message.Executable, "ok");
+    return;
+}
+
+{
+    using var life = new CancellationTokenSource();
+    using var view = new CancellationTokenSource();
+    var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    int loads = 0;
+    var icons = new RepositoryIcons((_, _, ct) =>
+    {
+        Interlocked.Increment(ref loads);
+        return result.Task.WaitAsync(ct);
+    }, life.Token);
+    var first = icons.LoadAsync("a", "", view.Token);
+    var second = icons.LoadAsync("A", "", default);
+    view.Cancel();
+    result.SetResult("ready");
+    Check(first.IsCanceled && await second == "ready" && loads == 1, "independent icon cancellation");
+    int attempts = 0;
+    var retry = new RepositoryIcons((_, _, _) => ++attempts == 1
+        ? throw new IOException() : Task.FromResult("retry"), life.Token);
+    Check(await retry.LoadAsync("a", "", default) == "" &&
+          await retry.LoadAsync("a", "", default) == "retry", "failed icon can retry");
+    for (int iteration = 0; iteration < 100; ++iteration)
+    {
+        using var shutdown = new CancellationTokenSource();
+        var six = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int started = 0;
+        var bounded = new RepositoryIcons(async (_, _, ct) =>
+        {
+            if (Interlocked.Increment(ref started) == 6) six.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return "";
+        }, shutdown.Token);
+        var requests = Enumerable.Range(1, 15).Select(n => bounded.LoadAsync(n.ToString(), "", default)).ToArray();
+        await six.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        shutdown.Cancel();
+        await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(5));
+        if (started != 6 || !bounded.LoadAsync("b", "", default).IsCanceled)
+            throw new InvalidOperationException($"Icon shutdown on iteration {iteration}, started {started}");
+    }
+    Check(true, "icon concurrency and shutdown x100");
+}
+
+Check(ShaderOutcome.Resolve(false, true, default) == PrecompileOutcome.Aborted, "required shader failure stops launch");
+Check(ShaderOutcome.Resolve(false, false, default) == PrecompileOutcome.Skipped, "optional shader failure allows launch");
+Check(ShaderOutcome.Resolve(true, true, default) == PrecompileOutcome.Succeeded, "required shader completion");
+Check(ShaderOutcome.Resolve(true, false, new CancellationToken(true)) == PrecompileOutcome.Aborted, "cancel supersedes compiler result");
+
+using (var attempt = new SignInAttempt(default, default))
+{
+    using var bad = attempt.Token.Register(() => throw new InvalidOperationException());
+    await attempt.CancelAsync();
+    Check(attempt.IsCancellationRequested && !attempt.TimedOut, "sign-in cancellation survives callback failure");
+}
+using (var expired = new SignInAttempt(default, default, TimeSpan.FromMilliseconds(10)))
+{
+    await Task.Delay(Timeout.Infinite, expired.Token).ContinueWith(_ => { }).WaitAsync(TimeSpan.FromSeconds(3));
+    Check(expired.TimedOut, "sign-in timeout distinguished from cancellation");
+}
+using (var network = new CancellationTokenSource())
+using (var next = new SignInAttempt(default, network.Token))
+{
+    Check(!next.IsCancellationRequested, "fresh attempt independent of prior cancellation");
+    network.Cancel();
+    Check(next.IsCancellationRequested && !next.TimedOut, "offline cancels sign-in");
+}
+
+var exitFailures = new List<string>();
+using (var exitHost = new ModuleManager(fault => exitFailures.Add(fault.Operation)))
+{
+    var exits = exitHost.GameLaunch;
+    bool captured = false;
+    await GameExitTasks.CompleteAsync(exits, true, () => throw new IOException(),
+        () => { captured = true; return Task.CompletedTask; }, Task.FromException(new IOException()));
+    Check(captured && exitFailures.SequenceEqual(["game.report", "game.metrics"]), "exit failures preserve recovery");
+    var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await GameExitTasks.CompleteAsync(exits, true, () => slow.Task, () => Task.CompletedTask, Task.CompletedTask)
+        .WaitAsync(TimeSpan.FromSeconds(3));
+    Check(!slow.Task.IsCompleted, "exit wait bounded despite pending report");
+    slow.SetResult();
+}
+
+static async Task<LaunchStep> ReplayStages(bool oneClick = false, bool trial = false, bool missing = false,
+    bool deploy = false, bool repair = false, bool extras = true, bool translated = false,
+    PrecompileOutcome outcome = PrecompileOutcome.Succeeded)
+{
+    var stages = new LaunchStages(oneClick, trial, deploy, "no trial deployment");
+    var events = new List<string>();
+    var result = await stages.PrepareAsync(() => missing, after =>
+        { events.Add(after ? "recheck" : "path"); return Task.FromResult(true); },
+        start =>
+        {
+            if (trial && (missing || deploy)) throw new Exception("trial entered deployment");
+            events.Add("install");
+            if (repair) start();
+            return Task.FromResult(true);
+        },
+        () => events.Add("deployed"),
+        () => { events.Add("cache"); return Task.FromResult(true); },
+        () => { events.Add("extras"); return Task.FromResult(extras); },
+        () => { events.Add("compile"); return Task.FromResult((outcome, translated)); }, default);
+    if (deploy && oneClick) Check(events.SequenceEqual(["install", "deployed", "recheck", "cache", "extras", "compile"]),
+        "deploy precedes game path, cache and extras precede compiler");
+    if (!extras) Check(!events.Contains("compile"), "no compilation after cancelled extras");
+    return result;
+}
+Check(await ReplayStages(missing: true) == LaunchStep.Deployed, "vanished installation never implicitly launches");
+Check(await ReplayStages(repair: true) == LaunchStep.Deployed, "repair stops in manual mode");
+Check(await ReplayStages(deploy: true, oneClick: true) == LaunchStep.Ready, "one-click continues after deployment");
+Check(await ReplayStages() == LaunchStep.Compiled, "manual compile stops before launch");
+Check(await ReplayStages(translated: true) == LaunchStep.Ready, "pipeline-only warmup continues");
+Check(await ReplayStages(outcome: PrecompileOutcome.Skipped) == LaunchStep.Ready, "optional failure continues");
+Check(await ReplayStages(extras: false) == LaunchStep.ExtrasCancelled, "extras cancellation");
+Check(await ReplayStages(trial: true) == LaunchStep.Ready, "trial uses installed port");
+try { await ReplayStages(trial: true, repair: true); throw new Exception("trial repair allowed"); }
+catch (InvalidOperationException error) when (error.Message == "no trial deployment") { Check(true, "trial blocks repair"); }
+foreach (bool initiallyMissing in new[] { true, false })
+{
+    try { await ReplayStages(trial: true, deploy: initiallyMissing, missing: !initiallyMissing); throw new Exception("trial installed missing port"); }
+    catch (InvalidOperationException error) when (error.Message == "no trial deployment")
+    {
+        Check(true, $"trial blocks deployment before installation, initially missing={initiallyMissing}");
+    }
+}
+
+var prefs = new PreferenceRequests();
+var oldRead = prefs.Begin(true, true, true)!;
+var saving = prefs.Begin(false, false, true)!;
+Check(!prefs.Current(oldRead) && !prefs.End(oldRead) && prefs.Current(saving), "old preferences cannot overwrite save");
+Check(prefs.Begin(true, true, true) is null && prefs.End(saving), "forced preferences refresh queued once");
+prefs.MarkFetched();
+Check(prefs.Begin(true, false, false) is null && prefs.Begin(true, true, false) is not null, "idle TTL and forced refresh");
+
+static void Check(bool ok, string name)
+{
+    if (!ok) throw new InvalidOperationException(name);
+    Console.WriteLine("PASS " + name);
+}
+
+await StartupChecks.RunAsync(Check);
+await CoreChecks.RunAsync(Check);
+await LaunchFlowChecks.RunAsync(Check);
+using var rootBus = new PluginEventBus();
+using var abandoned = new PluginEventBus(rootBus);
+using var sibling = new PluginEventBus(rootBus);
+int retiredCalls = 0, activeCalls = 0;
+abandoned.LanguageChanged += (_, _) => throw new IOException();
+abandoned.LanguageChanged += (_, _) => retiredCalls++;
+abandoned.RepositoryChanged += (_, _) => retiredCalls++;
+sibling.LanguageChanged += (_, _) => activeCalls++;
+sibling.RepositoryChanged += (_, _) => activeCalls++;
+rootBus.RaiseLanguageChanged("en");
+Check(retiredCalls == 1 && activeCalls == 1, "language listener fault does not break either scope");
+abandoned.Dispose();
+rootBus.RaiseRepositoryChanged("repo", "name");
+rootBus.RaiseLanguageChanged("zh");
+Check(retiredCalls == 1 && activeCalls == 3, "unloaded plugin receives no further events");
+int delivered = 0;
+Action listeners = () => throw new InvalidOperationException();
+listeners += () => delivered++;
+void BrokenLog(Exception error) => throw new IOException();
+PluginCallbacks.Publish(listeners, listener => listener(), BrokenLog);
+Check(delivered == 1, "plugin refresh survives a failed subscriber and logger");
+PluginCallbacks.Run(() => throw new IOException(), BrokenLog);
+PluginCallbacks.Run(() => delivered++, BrokenLog);
+Check(delivered == 2, "cleanup continues after failed disposal and logging");
+
+var initial = new object();
+var snapshots = new PublishedSnapshot<object> { Current = initial };
+using (var ready = new Barrier(2))
+{
+    Task<bool> Refresh() => Task.Run(() =>
+    {
+        var prior = snapshots.Current;
+        if (!ready.SignalAndWait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+        return snapshots.TryPublish(prior, new object());
+    });
+    var results = await Task.WhenAll(Refresh(), Refresh());
+    Check(results.Count(ok => ok) == 1, "one concurrent catalog publisher wins");
+}
+var picker = snapshots.Current = new object();
+Check(!snapshots.TryPublish(initial, new object()) && !snapshots.TryPublish(null, initial)
+    && ReferenceEquals(picker, snapshots.Current), "late refresh and disk cache preserve picker");
+
+var root = new DirectoryInfo(AppContext.BaseDirectory);
+while (root != null && !File.Exists(Path.Combine(root.FullName, "LauncherVI.csproj"))) root = root.Parent;
+if (root == null) throw new InvalidOperationException("Missing checkout");
+var src = Path.Combine(root.FullName, "src");
+void Reject(string path, string forbidden)
+{
+    foreach (var line in File.ReadLines(path))
+    {
+        if (line.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
+        if (System.Text.RegularExpressions.Regex.IsMatch(line, forbidden))
+            throw new InvalidOperationException($"Dependency boundary: {path} {line}");
+    }
+}
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Engine"), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\b(MainWindow|LauncherWorkshopStore|LauncherRuntime(?=\s*\.)|Microsoft\.UI)\b");
+Reject(Path.Combine(src, "Plugins", "PluginLaunchCoordinator.cs"), @"\b(MainWindow|Microsoft\.UI|LauncherRuntime)\b");
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Core"), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\b(MainWindow|LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|Microsoft\.UI|LauncherVI\.)");
+foreach (var path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
+{
+    string relative = Path.GetRelativePath(src, path).Replace('\\', '/');
+    if (!relative.StartsWith("App/", StringComparison.Ordinal) && relative != "Engine/LauncherSettingsChanges.cs")
+        Reject(path, @"\bLauncherSettingsChanges\s*\.");
+    if (!relative.StartsWith("App/", StringComparison.Ordinal)) Reject(path, @"\bProgram\s*\.\s*Runtime\b");
+    if (relative is not ("App/App.xaml.cs" or "App/Program.cs" or "App/ManagedSettings.cs" or
+        "Engine/LauncherSettings.cs" or "Engine/LauncherSettingsChanges.cs"))
+        Reject(path, @"\bLauncherSettingsStore\s*\.");
+}
+Console.WriteLine("PASS host dependency checks");
+
+foreach (bool first in new[] { true, false })
+{
+    int calls = 0;
+    EventHandler<LauncherAiSettings> bad = (_, _) => throw new InvalidOperationException("A");
+    EventHandler<LauncherAiSettings> good = (_, _) => calls++;
+    LauncherAiSettingsStore.SettingsChanged += first ? bad : good;
+    LauncherAiSettingsStore.SettingsChanged += first ? good : bad;
+    var settings = LauncherAiSettings.Defaults with { AllowLauncherTools = !LauncherAiSettings.Defaults.AllowLauncherTools };
+    var result = LauncherAiSettingsStore.Save(settings);
+    Check(calls == 1 && result.AllowLauncherTools == settings.AllowLauncherTools &&
+        LauncherAiSettingsStore.Load().AllowLauncherTools == settings.AllowLauncherTools, $"save, failing first={first}");
+    LauncherAiSettingsStore.SettingsChanged -= bad;
+    LauncherAiSettingsStore.SettingsChanged -= good;
+}
+var original = new LaunchSessionInfo { Arguments = new[] { "first" },
+    Environment = new Dictionary<string, string> { ["k"] = "original" } };
+var copy = PluginLaunchNotifications.Copy(original);
+((string[])copy.Arguments)[0] = "changed";
+((IDictionary<string, string>)copy.Environment)["k"] = "changed";
+Check(original.Arguments[0] == "first" && original.Environment["k"] == "original", "plugin snapshots");
+
+var healthy = new LegacyProbe(false);
+int loggingFaults = 0;
+foreach (var observer in new[] { new LegacyProbe(true), healthy })
+{
+    var notifications = new PluginLaunchNotifications(observer, (_, _) =>
+    {
+        loggingFaults++;
+        throw new IOException();
+    });
+    notifications.Launching(original);
+    notifications.Started(original);
+    notifications.Exited(new GameExitInfo());
+}
+Check(loggingFaults == 3 && healthy.Calls == 3 && original.Arguments[0] == "first",
+    "legacy notifications survive simultaneous observer and log faults");
+
+var receipt = Path.Combine(LauncherPaths.DataDir, "receipt");
+GameProcessEvent Message(string id) => new(Guid.NewGuid(), GameProcessStage.Launching, id, receipt, 0, null, 0);
+using (var stuck = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(2)))
+using (var failing = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(10)))
+using (var good = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(10)))
+{
+    stuck.OnGameProcessChanged(Message("hang"));
+    failing.OnGameProcessChanged(Message("fail"));
+    good.OnGameProcessChanged(Message("good"));
+    try { await failing.Completion.WaitAsync(TimeSpan.FromSeconds(12)); throw new Exception("missing worker error"); }
+    catch (InvalidOperationException error) when (error.Message.Contains("7")) { }
+    try { await stuck.Completion.WaitAsync(TimeSpan.FromSeconds(8)); throw new Exception("missing deadline"); }
+    catch (OperationCanceledException) { }
+    for (int i = 0; i < 100 && !File.Exists(receipt); i++) await Task.Delay(50);
+    Check(File.ReadAllText(receipt) == "ok", "healthy worker survives timeout and failure");
+    good.Dispose();
+    await good.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+}
+
+using (var active = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(25)))
+{
+    active.OnGameProcessChanged(Message("shutdown"));
+    var pidFile = receipt + ".pid";
+    for (var i = 0; i < 200 && !File.Exists(pidFile); i++) await Task.Delay(50);
+    using var child = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(pidFile)));
+    active.OnGameProcessChanged(Message("fail"));
+    await Task.WhenAll(Task.Run(active.Dispose), Task.Run(active.Dispose)).WaitAsync(TimeSpan.FromSeconds(2));
+    await active.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(child.HasExited, "shutdown waits for the active observer and drops queued work");
+    try { active.OnGameProcessChanged(Message("fail")); throw new Exception("accepted after stop"); }
+    catch (InvalidOperationException) { }
+}
+using (var replacement = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(10)))
+{
+    File.Delete(receipt);
+    replacement.OnGameProcessChanged(Message("good"));
+    for (var i = 0; i < 200 && !File.Exists(receipt); i++) await Task.Delay(50);
+    replacement.Dispose();
+    await replacement.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(File.ReadAllText(receipt) == "ok", "new observer works after failure and concurrent shutdown");
+}
+
+Directory.Delete(LauncherPaths.DataDir, true);
+
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow.*.cs"))
+{
+    Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges)\b");
+    Reject(path, @"_settingsSession\s*\.\s*Save\b");
+    Reject(path, @"\bTryClearRollbackState\s*\(");
+    if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");
+}
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Launch"), "*.cs"))
+    Reject(path, @"\b(MainWindow|LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|Microsoft\.UI)\b");
+
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Plugins"), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\b(LauncherRuntime|MainWindow)\b");
+
+foreach (var area in new[] { "Settings", "Repository", "Console", "Connection", "Shared", "Ai", "Mcp", "Workshop" })
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, area), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\bLauncherRuntime\b");
+
+foreach (var area in new[] { "Ai", "Mcp", "Settings", "Repository" })
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, area), "*.cs", SearchOption.AllDirectories))
+    Reject(path, @"\bLauncherSettingsStore\b");
+
+foreach (var file in new[] { "LauncherUpdates.cs", "LauncherRepositoryRegistration.cs", "LauncherDeploy.cs", "LauncherCatalog.cs", "LauncherClones.cs", "LauncherPortAdoption.cs", "ShaderCleanupPlan.cs", "LauncherIcons.cs", "LauncherStorage.cs", "LauncherPresets.Storage.cs", "PortableConfiguration.cs" })
+    Reject(Path.Combine(src, "Engine", file), @"\bLauncherSettingsStore\b");
+
+var failures = new List<string>();
+using var lifecycleHost = new ModuleManager(fault => failures.Add(fault.Operation));
+var lifecycle = lifecycleHost.Core;
+await lifecycle.RunAsync("sync", () => throw new InvalidOperationException());
+await lifecycle.RunAsync("async", async () => { await Task.Yield(); throw new InvalidOperationException(); });
+await lifecycle.RunAsync("next", () => Task.CompletedTask);
+lifecycleHost.Dispose();
+await lifecycle.RunAsync("closed", () => throw new Exception());
+lifecycle.OnClose("late", () => failures.Add("released"));
+Check(failures.SequenceEqual(["sync", "async", "released"]), "startup factories and late disposal");
+
+await lifecycle.ObserveAsync("game.exit", Task.FromException(new IOException()));
+Check(failures.Last() == "game.exit", "owned process failures observed after shutdown");
+
+using (var cleanupHost = new ModuleManager(_ => throw new IOException()))
+{
+    var cleanup = cleanupHost.GameLaunch;
+    bool completed = false;
+    cleanup.TryRun("prune", () => throw new IOException());
+    cleanup.TryRun("finish", () => completed = true);
+    cleanupHost.Dispose();
+    Check(completed && !cleanup.TryRun("late", () => completed = false), "maintenance failure permits independent cleanup");
+}
+
+var brokenSink = new BrokenTraceListener();
+System.Diagnostics.Trace.Listeners.Add(brokenSink);
+var jobs = new LauncherJobManager();
+int jobEvents = 0, localEvents = 0;
+jobs.Changed += _ => throw new InvalidOperationException();
+jobs.Changed += _ => jobEvents++;
+var job = jobs.Start("check", "check");
+job.Changed += _ => throw new InvalidOperationException();
+job.Changed += _ => localEvents++;
+job.SetProgress(40);
+job.Finish();
+Check(jobEvents == 3 && localEvents == 2 && !job.IsRunning, "job observers fail independently");
+
+var preparation = new LaunchPreparation();
+var firstJob = jobs.Start("launch", "first");
+var firstToken = preparation.Begin(default, firstJob);
+Check(preparation.TryReportFailure(firstJob) && !preparation.TryReportFailure(firstJob), "one failure per attempt");
+using var callbackEntered = new ManualResetEventSlim();
+using var releaseCallback = new ManualResetEventSlim();
+using var callbackHook = firstToken.Register(() =>
+{
+    callbackEntered.Set();
+    releaseCallback.Wait(TimeSpan.FromSeconds(10));
+    throw new InvalidOperationException();
+});
+using var badJobHook = firstJob.Token.Register(() => throw new InvalidOperationException());
+try
+{
+    await Task.Run(preparation.Cancel).WaitAsync(TimeSpan.FromSeconds(3));
+    Check(callbackEntered.Wait(TimeSpan.FromSeconds(3)) && firstJob.State == LauncherJobState.Cancelled &&
+        firstJob.Token.IsCancellationRequested, "blocked cancellation does not stall job cleanup");
+}
+finally { releaseCallback.Set(); }
+Check(firstToken.IsCancellationRequested, "launch cancellation");
+try { preparation.Finish(() => throw new IOException()); }
+catch (IOException) { }
+Check(!preparation.Active, "watcher failure releases preparation");
+var nextJob = jobs.Start("launch", "next");
+var nextToken = preparation.Begin(default, nextJob);
+Check(!preparation.TryReportFailure(firstJob) && !nextToken.IsCancellationRequested &&
+    preparation.TryReportFailure(nextJob), "stale callback cannot affect next launch");
+preparation.End();
+Check(!preparation.Active && preparation.Job == null, "preparation released");
+
+int activity = 0;
+void Broken() => throw new InvalidOperationException();
+void Count() => activity++;
+LauncherDownloadGate.ActivityChanged += Broken;
+LauncherDownloadGate.ActivityChanged += Count;
+using (LauncherDownloadGate.Bind("transfer"))
+using (var idle = new CancellationTokenSource())
+using (new LauncherDownloadGate.Body(idle, TimeSpan.FromSeconds(30)))
+    Check(LauncherDownloadGate.CanPause("transfer"), "download active despite observer");
+LauncherDownloadGate.ActivityChanged -= Broken;
+LauncherDownloadGate.ActivityChanged -= Count;
+Check(activity == 2 && !LauncherDownloadGate.CanPause("transfer"), "transfer released despite observer");
+
+System.Diagnostics.Trace.Listeners.Remove(brokenSink);
+Check(brokenSink.Calls > 0, "throwing diagnostic sink was exercised");
+var steps = new List<string>();
+using (var releaseStop = new ManualResetEventSlim())
+{
+    int stopped = 0, errors = 0;
+    var scope = new ModuleManager(_ => Interlocked.Increment(ref errors));
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var registration = scope.Token.Register(() =>
+    {
+        entered.SetResult();
+        releaseStop.Wait(TimeSpan.FromSeconds(5));
+        throw new IOException();
+    });
+    scope.Core.OnClose("cancel", scope.RequestStop);
+    scope.Account.OnClose("other", () => stopped++);
+    scope.RequestStop();
+    scope.Dispose();
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(stopped == 1 && scope.Token.IsCancellationRequested && !scope.Cancellation.IsCompleted,
+        "slow cancellation permits independent cleanup");
+    releaseStop.Set();
+    await scope.Cancellation.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(errors == 1 && scope.Token.IsCancellationRequested, "one cancellation failure and stable late token");
+}
+
+var modules = new ModuleManager(fault => { steps.Add(fault.Operation); throw new Exception("logger"); });
+modules.Theme.OnClose("A.stop", () => throw new InvalidOperationException());
+modules.Workshop.OnClose("B.stop", () => steps.Add("released"));
+Check(!modules.Theme.Start("A", () => throw new Exception()), "optional failure");
+Check(modules.Workshop.Start("B", () => steps.Add("ready")), "independent startup");
+modules.Dispose();
+modules.Dispose();
+Check(steps.SequenceEqual(["A", "ready", "A.stop", "released"]), "ordered cleanup despite failing logger");
+try { modules.Mod.Start("C", () => { }); throw new Exception("accepted after shutdown"); }
+catch (ObjectDisposedException) { }
+
+namespace LauncherVI.Engine
+{
+    internal static class LauncherLog
+    {
+        internal static void Write(string name, string line) { }
+        internal static void WriteGameOutput(string name, string line) { }
+    }
+    internal static class LauncherPaths
+    {
+        internal static readonly string DataDir = Path.Combine(Environment.GetEnvironmentVariable("GTAVI_TMP")
+            ?? Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+    }
+}
+namespace LauncherVI.Mcp { internal enum McpFileAccessMode { Ask } }
+namespace LauncherVI.Ai
+{
+    internal static class LauncherAiSecretStore
+    {
+        internal static string ProtectToBase64(string? value) => throw new NotSupportedException();
+        internal static string UnprotectFromBase64(string? value) => throw new NotSupportedException();
+    }
+}
+
+sealed class BrokenTraceListener : System.Diagnostics.TraceListener
+{
+    public int Calls { get; private set; }
+    public override void Write(string? message) { Calls++; throw new IOException(); }
+    public override void WriteLine(string? message) => Write(message);
+}
+
+sealed class LegacyProbe(bool fail) : ILaunchObserver
+{
+    internal int Calls { get; private set; }
+    private void Record()
+    {
+        if (fail) throw new InvalidOperationException();
+        Calls++;
+    }
+    public void OnGameLaunching(LaunchSessionInfo session)
+    {
+        if (fail) ((string[])session.Arguments)[0] = "changed";
+        if (session.Arguments[0] == "first" || fail) Record();
+    }
+    public void OnGameStarted(LaunchSessionInfo session) => Record();
+    public void OnGameExited(GameExitInfo session) => Record();
+}

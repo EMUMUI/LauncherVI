@@ -66,6 +66,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $projects = @(
+            'module-isolation/ModuleIsolationChecks.csproj'
+            'launch-actions/LaunchActionChecks.csproj'
+            'game-exit/GameExitChecks.csproj'
             'settings-search/SettingsSearchChecks.csproj'
             'appearance-accent/AppearanceAccentChecks.csproj'
             'settings-upgrade/SettingsUpgradeChecks.csproj'
@@ -81,7 +84,9 @@ jobs:
             'skin-web/SkinWebChecks.csproj'
           )
           foreach ($project in $projects) {
-            $scratch = Join-Path $env:RUNNER_TEMP "vi-session-$([Guid]::NewGuid().ToString('N'))"
+            # The launcher treats paths containing "session" as private. Use an ordinary
+            # data directory so the shader fixture can exercise the real file policy.
+            $scratch = Join-Path $env:RUNNER_TEMP "vi-check-$([Guid]::NewGuid().ToString('N'))"
             $env:GTAVI_TMP = (New-Item -ItemType Directory -Path $scratch).FullName
             dotnet run --project "tests/$project" -c Debug
           }
@@ -102,6 +107,7 @@ jobs:
           dotnet run --project tests/mcp-server/McpServerChecks.csproj -c Debug -- $tmp $launcher
           dotnet run --project tests/mcp-server/McpServerChecks.csproj -c Debug --no-build -- --evidence-only
           python -B -X utf8 tests/mcp-server/evidence_stdio.py $launcher $env:RUNNER_TEMP
+          python -B -X utf8 tests/mcp-server/context_checks.py $launcher $env:RUNNER_TEMP --ui-settings-only
           python -X utf8 tests/mcp-server/catalog_checks.py $launcher
           dotnet run --project tests/account-session/AccountSessionChecks.csproj -c Debug -- --callback-only
           python -X utf8 tests/ai-assistant/notice_reload_checks.py
@@ -140,6 +146,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet run --project tests/launch-progress/LaunchProgressChecks.csproj -c Debug
           dotnet run --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug
+          dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --repository-deployment
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --game-setting-pins
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --graphics-advice
           dotnet run --no-build --project tests/repository-builds/RepositoryBuildChecks.csproj -c Debug -- --catalog-routes
@@ -150,6 +157,9 @@ jobs:
           dotnet run --project tests/precompile-progress/PrecompileProgressChecks.csproj -c Debug
           dotnet run --project tests/storage/StorageChecks.csproj -c Debug
           dotnet run --project tests/plugin-manifest/PluginManifestChecks.csproj -c Debug
+          $env:GTAVI_TMP = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "vi-plugin-host-$([Guid]::NewGuid().ToString('N'))")).FullName
+          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug
+          Remove-Item Env:GTAVI_TMP
           dotnet run --project tests/themepack-store/ThemePackStoreChecks.csproj -c Debug
           $validator = (Resolve-Path 'tests/themepack-store/bin/Debug/net8.0/ThemePackStoreChecks.dll').Path
           foreach ($sample in Get-ChildItem 'docs/theme-examples' -Directory) {
@@ -157,6 +167,7 @@ jobs:
             ./tools/Build-LauncherSkin.ps1 -Source $sample.FullName -Output $package -Validator $validator
           }
           dotnet run --project tests/connection-smoke/ConnectionSmokeChecks.csproj -c Debug
+          dotnet run --project tests/connection-smoke/ConnectionSmokeChecks.csproj -c Debug --no-build -- --settings-commit
           dotnet run --project tests/version-display/VersionDisplayChecks.csproj -c Debug -- launcher-strings.json
           $tmp = Join-Path $env:RUNNER_TEMP "vi-engine-ops"
           dotnet run --project tests/engine-operations/EngineOperationsChecks.csproj -c Debug -- $tmp

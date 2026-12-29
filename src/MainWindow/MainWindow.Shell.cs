@@ -120,14 +120,14 @@ public sealed partial class MainWindow
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated) HideFramePreview();
         };
-        Closed += (_, _) =>
+        _modules.Core.OnClose("Shell", () =>
         {
             ++_navigationGeneration;
             HideFramePreview();
             FinishPageMotion();
             FinishHorizonTransition();
             if (_navMotion is { } moving) StopHomeStoryboard(moving);
-        };
+        });
     }
 
     private static VirtualKey ShellDirectionKey(VirtualKey key) => key switch

@@ -1,0 +1,82 @@
+using System.Globalization;
+using System.IO;
+using LauncherVI.Engine;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace LauncherVI;
+
+// An isolated data-only installation. The real flyout must reach the same verified
+// configuration dialog as a single Mod, without dispatching a component operation.
+public sealed partial class ModsPane
+{
+    internal static async Task CheckPackMenuAsync(Window window)
+    {
+        const string id = "community.vi-gangnamstyle";
+        const string declaration = "mods/vi_dance/community.vi-gangnamstyle.vi-menu.json";
+        const string config = "mods/vi_dance/config.ini";
+        string data = Path.Combine(Program.Root, "fixture");
+        if (LauncherPaths.DataDir != data || File.Exists(Path.Combine(data, "workshop-installed.json")))
+            throw new InvalidOperationException("Expected a fresh, isolated workshop registry.");
+        string root = Path.Combine(data, "build");
+        Directory.CreateDirectory(Path.Combine(root, "mods", "vi_dance"));
+        File.WriteAllText(Path.Combine(root, declaration), """
+            {"schema":1,"fields":[{"key":"active","type":"toggle","label":{"en":"Active"},"default":false,
+              "binding":{"format":"ini","file":"mods/vi_dance/config.ini","key":"flag","trueValue":"on","falseValue":"off"}}]}
+            """);
+        File.WriteAllText(Path.Combine(root, config), "flag=on");
+        var build = new InstalledBuild { Repo = "fixture/port", Version = "1", BuildId = "test", Directory = root };
+        string[] files = [declaration, config];
+        var registry = LauncherWorkshopRegistry.Default();
+        registry.Save([new WorkshopInstalledRecord
+        {
+            Id = id, Kind = "mod", SourceType = "workshop", Version = "1", Enabled = true,
+            InstalledPath = root, TargetRepo = build.Repo, TargetVersion = build.Version, TargetBuildId = build.BuildId,
+            PackLayout = "mods-dir", PackComponents = [new("core", "1", new string('a', 64), false, [.. files], "", [])],
+            Files = [.. files], FileHashes = files.ToDictionary(f => f,
+                f => LauncherWorkshopStore.ComputeFileSha256(Path.Combine(root, f)))
+        }]);
+        var mod = registry.ReadInventory().Single();
+        var palette = LauncherPalette.Create(new Windows.UI.ViewManagement.UISettings(), false, false);
+        var pane = new ModsPane
+        {
+            DialogTheme = LauncherDialogTheme.FromPalette(palette, true),
+            _deployment = new(),
+            _configurableRows = ModConfigSession.ConfigurableRows([mod]),
+            ManagePackAsync = (_, _) => throw new InvalidOperationException("Unexpected component action.")
+        };
+        var text = new LauncherText(CultureInfo.GetCultureInfo("en"), "en");
+        pane.ApplyLocalization(text);
+        pane._folders.Add(new("Test", Path.Combine(root, "mods"), build));
+        var actions = pane.BuildModActions("test", mod, pane.HealthOf(mod), out var manage, out var more);
+        pane.RefreshPackButton(mod, manage);
+        if (!manage.IsEnabled || AutomationProperties.GetAutomationId(manage) != "ModPackManage_test")
+            throw new InvalidOperationException("The component manager was displaced.");
+        var menu = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>()
+            .Single(item => AutomationProperties.GetAutomationId(item) == "ModMenu_test");
+        window.Content = new StackPanel { Children = { actions, pane } };
+        window.AppWindow.IsShownInSwitchers = false;
+        window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(-30000, -30000, 1040, 760));
+        window.AppWindow.Show(false);
+        await AiChatDrawerPane.Until(() => pane.IsLoaded && more.IsLoaded, "Mod pack actions loaded");
+        AiChatDrawerPane.Press(more);
+        await AiChatDrawerPane.Until(() => menu.IsLoaded && menu.IsEnabled && menu.Text == text.Get("modsMenu"),
+            "More offers the verified pack menu");
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(menu);
+        if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+            throw new InvalidOperationException("The menu item cannot be invoked.");
+        invoke.Invoke();
+        ContentDialog? Dialog() => VisualTreeHelper.GetOpenPopupsForXamlRoot(pane.XamlRoot)
+            .Where(p => p.IsOpen).Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault();
+        await AiChatDrawerPane.Until(() => Dialog() is { IsLoaded: true } d &&
+            AutomationProperties.GetAutomationId(d) == "ModSettingsDialog", "pack opens the installed Mod settings");
+        await AiChatDrawerPane.ClickDialogAsync(Dialog()!, false);
+        await AiChatDrawerPane.Until(() => !pane._modActionBusy && Dialog() is null, "pack menu released its action");
+        if (File.ReadAllText(Path.Combine(root, config)) != "flag=on")
+            throw new InvalidOperationException("Cancel changed the configuration.");
+    }
+}

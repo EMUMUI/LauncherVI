@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            var catalog = LauncherRuntime.Catalog;
+            var catalog = _repositories.Local();
             var projects = catalog.Projects();
             if (projects.Count == 0)
                 return null;
@@ -71,7 +71,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            return LauncherDashboardFreshness.IsStale(LauncherRuntime.Catalog.GeneratedAt);
+            return LauncherDashboardFreshness.IsStale(_repositories.Local().GeneratedAt, _settingsSession.Current.Cloud.ManifestTtlMinutes);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
                                           or FormatException or InvalidOperationException)

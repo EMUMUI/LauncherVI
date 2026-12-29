@@ -213,13 +213,13 @@ internal static class LauncherDeploy
     }
 
     /// <summary>Deploy one adapter into the deploy root. Runs on a job thread.</summary>
-    internal static async Task<DeployOutcome> DeployAsync(LauncherJob job, LauncherAdapter adapter, LauncherCatalog catalog,
+    internal static async Task<DeployOutcome> DeployAsync(LauncherSettings settings, Action<InstalledPort, string?> saveInstallation,
+        LauncherJob job, LauncherAdapter adapter, LauncherCatalog catalog,
         bool preferGithub, CancellationToken cancellation)
     {
         if (!adapter.Deployable)
             return new DeployOutcome { Error = adapter.SkipReason, Skipped = true };
 
-        var settings = LauncherSettingsStore.Current;
         string repo = adapter.Repo;
         job.SetProgress(2, "解析发布信息", repo);
         job.Log($"仓库：{repo}");
@@ -386,7 +386,7 @@ internal static class LauncherDeploy
             job.SetProgress(97, "登记安装信息");
             cancellation.ThrowIfCancellationRequested();
             job.ThrowIfCancelled();
-            LauncherSettingsStore.SaveInstallation(entry, sourceRoot);
+            saveInstallation(entry, sourceRoot);
             job.SetProgress(100, "部署完成", $"{entry.SizeBytes / 1048576.0:0} MB");
             job.Log($"部署完成：{relative}（{entry.SizeBytes / 1048576.0:0} MB）");
             return new DeployOutcome { Port = entry };
@@ -402,7 +402,8 @@ internal static class LauncherDeploy
     }
 
     /// <summary>Register a folder the user already extracted by hand.</summary>
-    internal static DeployOutcome Adopt(string repo, string dir, string? exePath = null)
+    internal static DeployOutcome Adopt(LauncherSettings settings, Action<InstalledPort, string?> saveInstallation,
+        string repo, string dir, string? exePath = null)
     {
         if (!Path.IsPathFullyQualified(dir) || !Directory.Exists(dir))
             return new DeployOutcome { Error = "目录不存在" };
@@ -413,7 +414,6 @@ internal static class LauncherDeploy
         if (exe.Length == 0 || !LauncherPaths.TryResolveFileInside(dir, exe, out exe))
             return new DeployOutcome { Error = "该目录内没有找到可执行文件" };
 
-        var settings = LauncherSettingsStore.Current;
         var entry = new InstalledPort
         {
             Repo = repo,
@@ -427,7 +427,7 @@ internal static class LauncherDeploy
         };
         try
         {
-            LauncherSettingsStore.SaveInstallation(entry);
+            saveInstallation(entry, null);
             return new DeployOutcome { Port = entry };
         }
         catch (IOException error)

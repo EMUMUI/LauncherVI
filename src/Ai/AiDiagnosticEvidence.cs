@@ -92,7 +92,7 @@ internal static class AiDiagnosticEvidence
     };
 
     internal static Task<string> CollectAsync(AiErrorContext context, LauncherAiSettings settings,
-        AiLocalCapabilitiesSnapshot local, CancellationToken ct, Action<string, JsonObject>? observe = null,
+        AiLocalCapabilitiesSnapshot local, McpToolExecutor executor, CancellationToken ct, Action<string, JsonObject>? observe = null,
         bool scopedWebsiteLookup = false)
     {
         var readOnly = new McpFileSession(McpFileAccessMode.ReadOnly);
@@ -107,9 +107,9 @@ internal static class AiDiagnosticEvidence
                 else if (name == "read_local_skill")
                     result = local.ExecuteSkillTool(name, args).ResultJson;
                 else if (name == "get_diagnostics")
-                    result = McpToolExecutor.CrashEvidence(args, token).ToJsonString();
+                    result = executor.CrashEvidence(args, token).ToJsonString();
                 else
-                    result = (await McpToolExecutor.ExecuteAsync(name, args, readOnly, token).ConfigureAwait(false)).Payload.ToJsonString();
+                    result = (await executor.ExecuteAsync(name, args, readOnly, token).ConfigureAwait(false)).Payload.ToJsonString();
                 if (!Allowed()) throw new UnauthorizedAccessException();
                 return result;
             }, ct, observe, scopedWebsiteLookup);

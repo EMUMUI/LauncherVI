@@ -62,11 +62,11 @@ public sealed partial class MainWindow
 
     private void InitializeJobSounds()
     {
-        var jobs = LauncherRuntime.Jobs;
+        var jobs = _jobs;
         var dispatcher = DispatcherQueue;
         var heard = new ConditionalWeakTable<LauncherJob, object>();
         jobs.Changed += OnJobChanged;
-        Closed += (_, _) => jobs.Changed -= OnJobChanged;
+        _modules.Theme.OnClose("SkinMotion", () => jobs.Changed -= OnJobChanged);
 
         void OnJobChanged(LauncherJob job)
         {

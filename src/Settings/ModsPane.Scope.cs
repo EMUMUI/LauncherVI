@@ -11,7 +11,7 @@ public sealed partial class ModsPane
     private readonly bool ModMotionEnabled = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
     private readonly Dictionary<WorkshopInstalledRecord, ModHealth> _health = [];
     private List<WorkshopInstalledRecord> _inventory = [];
-    private Dictionary<WorkshopInstalledRecord, ModMenu> _menusByInstall = [];
+    private HashSet<WorkshopInstalledRecord> _configurableRows = [];
     private Action? _refreshModTitles;
     private WorkshopInstalledRecord[] _scope = [];
     private WorkshopInstalledRecord[] _visibleMods = [];

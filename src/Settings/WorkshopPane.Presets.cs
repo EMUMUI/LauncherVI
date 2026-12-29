@@ -151,7 +151,7 @@ public sealed partial class WorkshopPane
             if (!append)
             {
                 _presetTarget = null;
-                try { _presetTarget = LauncherPresets.Capture(); }
+                try { _presetTarget = _presetService.Capture(); }
                 catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                     or System.IO.InvalidDataException or System.Text.DecoderFallbackException)
                 {
@@ -203,7 +203,7 @@ public sealed partial class WorkshopPane
     };
 
     private string PresetCompatibility(PresetData data) => _presetTarget is { } target
-        ? LauncherPresets.Compatibility(data, target) : "incompatible";
+        ? _presetService.Compatibility(data, target) : "incompatible";
 
     private bool HasPresetFilters => _searchQuery.Trim().Length != 0 ||
         CurrentPresetFilter != new PresetFilter("", "", "", null, false);

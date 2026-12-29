@@ -97,7 +97,7 @@ static LauncherInfoWindowClient NewClient(Func<Process> factory, int connectTime
     LauncherRuntime.Settings.Notifications.DisabledIds.Clear();
     FullscreenApp.IsActive = false;
 
-    var client = new LauncherInfoWindowClient
+    var client = new LauncherInfoWindowClient(() => LauncherRuntime.Settings.Notifications)
     {
         HostFactory = factory,
         ConnectTimeoutMs = connectTimeoutMs,

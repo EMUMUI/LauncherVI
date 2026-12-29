@@ -32,8 +32,7 @@ public sealed partial class MainWindow : Window
     private bool _spatialCentersValid;
     private readonly LauncherFocusFrost _mainFocusFrost = new();
     // 语言 = 设置里的覆盖（空串跟随系统）交给 LauncherText 解析；它按系统区域收敛到四张词表之一。
-    private readonly LauncherText _text = new(CultureInfo.CurrentUICulture, LauncherRuntime.Settings.Ui.Language);
-    private readonly CancellationTokenSource _lifetime = new();
+    private readonly LauncherText _text;
     private readonly DispatcherQueueTimer _greetingTimer;
     private readonly DispatcherQueueTimer _onlineStatusTimer;
     private bool _greetingTimerEnabled;
@@ -44,7 +43,7 @@ public sealed partial class MainWindow : Window
     private LauncherConfiguration _configuration = LauncherConfiguration.BuiltIn();
     private LauncherAccount? _account;
     private ImageSource? _accountAvatar;
-    private CancellationTokenSource? _signIn;
+    private SignInAttempt? _signIn;
     private string? _accountStatus;
     private bool _reduceMotion = !new UISettings().AnimationsEnabled;
     private bool _compactLayout;
@@ -58,299 +57,385 @@ public sealed partial class MainWindow : Window
 
     private readonly LauncherRepositoryPickerPanel RepositoryPickerPanel;
 
-    public MainWindow()
+    private readonly ModuleManager _modules = new(fault =>
+        LauncherLog.Write("modules", $"{fault.Operation} failed ({fault.ExceptionType}, {fault.Module?.ToString() ?? "Core"})"));
+
+    private readonly UpdateStaging _staging;
+    private readonly WindowSettings _settingsSession;
+    private readonly GameDirectoryAccess _gamePaths;
+    private readonly RepositoryAccess _repositories;
+    private readonly LauncherPortOperation _portOperation;
+    private readonly LauncherUpdateCoordinator _updateCoordinator;
+    private readonly LauncherJobManager _jobs;
+
+    private readonly LaunchRecovery _recovery;
+    private readonly GamePreflight _gamePreflight;
+    private readonly ShaderPreflight _shaderPreflight;
+    private readonly LaunchSettingsWrites _launchWrites;
+    private readonly UpdateSettingsWrites _updateWrites;
+    private readonly ScoutSettingsWrites _scoutWrites;
+
+    internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery,
+        LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
+        GameDirectoryAccess gamePaths, RepositoryAccess repositories,
+        LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs)
     {
+        _settingsSession = settings;
+        _infoWindowClient = new(() => settings.Current.Notifications);
+        _updateWrites = updateWrites;
+        _scoutWrites = scoutWrites;
+        _recovery = recovery;
+        _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
+            settings.Current.Cloud.DashboardUrl, token), _modules.Token);
+        _renewal = new(() => _account, () => LauncherAccountClient.CurrentSession,
+            () => _closed || LauncherOnlineStatus.AccountsDisabled || LauncherOnlineStatus.ManualOffline,
+            LauncherAccountClient.RenewWithOutcomeAsync, PublishRenewal, _modules.Token, TimeProvider.System);
+        _launchWrites = launchWrites;
+        _extraChoices = new(launchWrites.EditExtras);
+        _staging = new(settings.Read);
+        _text = new(CultureInfo.CurrentUICulture, _settingsSession.Current.Ui.Language);
+        _gamePaths = gamePaths;
+        _repositories = repositories;
+        _gamePreflight = new(settings.Read, gamePaths.GameExePath, gamePaths.SelectGameDirectory, _text.Get);
+        _shaderPreflight = new(VersionFor, launchWrites.MarkPipelineWarmed);
+        _portOperation = portOperation;
+        _updateCoordinator = updateCoordinator;
+        _jobs = jobs;
         LauncherCrashContext.StartWindow();
-        var initialThemeScan = BeginThemeScan();
-        InitializeComponent();
-        LoopingMotion.Register(Root, _hostWindowState);
-        _infoWindowClient.Attach(DispatcherQueue, _text, NoticeStyle, () => _account?.Uid ?? 0);
-        Root.GotFocus += (_, e) => LauncherCrashContext.Record(LauncherCrashContext.Action.Focus, e.OriginalSource?.GetType().Name);
-        Root.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
-            LauncherCrashContext.Record(LauncherCrashContext.Action.Tap, e.OriginalSource?.GetType().Name)), true);
-        Activated += (_, e) => LauncherCrashContext.Record(e.WindowActivationState == WindowActivationState.Deactivated
-            ? LauncherCrashContext.Action.Deactivated : LauncherCrashContext.Action.Activated);
-        SmoothVisualEdges(Root);
-        Title = $"Launcher VI · v{LauncherBuildInfo.DisplayVersion}";
-        VersionBadgeText.Text = "v" + LauncherBuildInfo.DisplayVersion;
-        InitializeTitleUpdates();
-        // Load this optional XBF outside MainWindow's XAML factory. A failed child
-        // must not invalidate the entire shell or hide the underlying exception.
-        RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(IsUpdateHealthProbeActive());
-        RepositoryPickerPanel.Name = nameof(RepositoryPickerPanel);
-        Canvas.SetZIndex(RepositoryPickerPanel, 8);
-        ScaledContent.Children.Insert(ScaledContent.Children.IndexOf(ParamsFlyout), RepositoryPickerPanel);
-        ConfigureNativeTitleBar();
-        ConfigureSpatialNavigation();
-        InitializeOnlineStatusUi();
-        _onlineStatusTimer = DispatcherQueue.CreateTimer();
-        _onlineStatusTimer.Interval = TimeSpan.FromSeconds(5);
-        _onlineStatusTimer.Tick += (_, _) =>
+        Task<ThemeInventory>? initialThemeScan = null;
+        try
         {
-            LauncherOnlineStatus.Tick();
-            if (!_closed && !_onlineRechecking && LauncherOnlineStatus.TryBeginReconnect())
-                _ = RefreshOnlineStatusAsync();
-        };
-        _onlineStatusTimer.Start();
-        InitializeLabels();
-        RepositoryPicker.AttachPanel(RepositoryPickerPanel);
-        RepositoryPicker.OpenRequested += (_, _) => OpenCatalogFromPicker();
-        // 面板里的进入/返回走主题音效，和键盘导航保持一致。
-        RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
-        // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
-        ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
-        LauncherAuth.TokenProvider = static () => LauncherAccountClient.CurrentAccessToken;
-        Ai.AiProtocolClient.TryRenewTokenAsync = TryRenewTokenForAiAsync;
-        ConsolePane.AskAiRequested += (_, _) =>
-        {
-            ConsolePane.Dismiss();
-            var ctx = new Ai.AiErrorContext(
-                Title: "运行日志异常排查",
-                Summary: "请分析当前运行日志中最近的警告或报错并给出修复建议。",
-                Stage: "console_log",
-                RepoId: SelectedRepository);
-            _ = AiChatDrawer.OpenWithErrorContextAsync(ctx, ConsoleButton, _reduceMotion);
-        };
-        ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
-        AiChatDrawer.SoundRequested += (_, id) => PlayThemeSound(id);
-        AiChatDrawer.BindProtocolDispatch(HandleProtocolRequest);
-        AiChatDrawer.DeepSettingsPane = PreferencesPane;
-        AiChatDrawer.BindLauncherContext(CaptureAiLauncherContext);
-        AiChatDrawer.BindLiveState(ReadAiUiState);
-        AiChatDrawer.CheckUpdateRequested = () => CheckForUpdatesAsync(interactive: true);
-        AiChatDrawer.RefreshRepositoriesRequested = () => RefreshCloudArchiveAsync(force: true);
-        AiChatDrawer.ConfirmShaderCleanup = ConfirmAiShaderCleanupAsync;
-        AiChatDrawer.ManageOldShaderCache = ManageAiOldShaderCacheAsync;
-        AiChatDrawer.ListInstallableExtras = ListAiInstallableExtras;
-        AiChatDrawer.ConfirmExtraInstall = ConfirmAiExtraInstallAsync;
-        AiChatDrawer.BackgroundReplyReady += (_, preview) =>
-        {
-            if (!_closed) ShowLauncherNotice(LauncherInfoWindowClient.AiReplyId, _text.Get("aiResponseAvailable"), preview);
-        };
-        AiChatDrawer.ConversationReset += (_, _) => _infoWindowClient.ClearAiReply();
-        AiChatDrawer.Opened += (_, _) =>
-        {
-            _infoWindowClient.ClearAiReply();
-            SetMainInteractive(false);
-        };
-        AiChatDrawer.BusyChanged += (_, _) => UpdateAiEntrySweep();
-        AiTitleButton.Loaded += (_, _) => UpdateAiEntrySweep();
-        AiChatDrawer.OpenAiSettingsRequested += (_, _) =>
-            OpenSettingsCategory(PreferencesPane.SelectAiIntegrationCategory, AiTitleButton, initialCategory: "aiIntegration");
-        AiChatDrawer.OpenAccountSettingsRequested += (_, _) => OpenAccountSettings(AiTitleButton);
-        ApplyAiQuickButtonVisibility(Ai.LauncherAiSettingsStore.Load().ShowHomeQuickButton);
-        var uiQueue = DispatcherQueue;
-        void OnAiSettingsChanged(object? sender, Ai.LauncherAiSettings settings)
-        {
-            bool visible = settings.ShowHomeQuickButton;
-            uiQueue.TryEnqueue(() =>
+            _modules.Theme.Start("themes.scan", () => initialThemeScan = BeginThemeScan());
+            InitializeComponent();
+            RegisterShutdown();
+            BindAccountConsumers();
+            LoopingMotion.Register(Root, _hostWindowState);
+            ConsolePane.AttachServices(settings, jobs);
+            AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
+                () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForAiAsync);
+            PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
+                _renewal.ForAiAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets));
+            ParamsFlyout.AttachServices(repositories, settings);
+            _infoWindowClient.Attach(DispatcherQueue, _text, NoticeStyle, () => _account?.Uid ?? 0);
+            Root.GotFocus += (_, e) => LauncherCrashContext.Record(LauncherCrashContext.Action.Focus, e.OriginalSource?.GetType().Name);
+            Root.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
+                LauncherCrashContext.Record(LauncherCrashContext.Action.Tap, e.OriginalSource?.GetType().Name)), true);
+            Activated += (_, e) => LauncherCrashContext.Record(e.WindowActivationState == WindowActivationState.Deactivated
+                ? LauncherCrashContext.Action.Deactivated : LauncherCrashContext.Action.Activated);
+            SmoothVisualEdges(Root);
+            Title = $"Launcher VI · v{LauncherBuildInfo.DisplayVersion}";
+            VersionBadgeText.Text = "v" + LauncherBuildInfo.DisplayVersion;
+            _modules.Update.Start("InitializeTitleUpdates", () => InitializeTitleUpdates());
+            // Load this optional XBF outside MainWindow's XAML factory. A failed child
+            // must not invalidate the entire shell or hide the underlying exception.
+            RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(UpdateHealth.IsUpdateHealthProbeActive(),
+                repositories.Publish, _icons, _modules.Repository.Token);
+            _modules.Repository.OnClose("repository.picker", RepositoryPickerPanel.Shutdown);
+            RepositoryPickerPanel.Name = nameof(RepositoryPickerPanel);
+            Canvas.SetZIndex(RepositoryPickerPanel, 8);
+            ScaledContent.Children.Insert(ScaledContent.Children.IndexOf(ParamsFlyout), RepositoryPickerPanel);
+            ConfigureNativeTitleBar();
+            ConfigureSpatialNavigation();
+            _modules.Connection.Start("InitializeOnlineStatusUi", () => InitializeOnlineStatusUi());
+            _onlineStatusTimer = DispatcherQueue.CreateTimer();
+            _onlineStatusTimer.Interval = TimeSpan.FromSeconds(5);
+            _onlineStatusTimer.Tick += (_, _) =>
             {
-                if (!_closed)
-                    ApplyAiQuickButtonVisibility(visible);
-            });
-        }
-        Ai.LauncherAiSettingsStore.SettingsChanged += OnAiSettingsChanged;
-        // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
-        RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
-        // The selected version can stay in the catalog while its launch requirements change.
-        RepositoryPickerPanel.LaunchRequirementsChanged += (_, _) =>
-        {
-            if (!_closed) UpdateLaunchAvailability();
-        };
-        RepositoryPickerPanel.LauncherUpdateRequested += (_, _) =>
-            OpenSettingsCategory(PreferencesPane.SelectUpdatesCategory, initialCategory: "updates");
-        RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
-        RepositoryPickerPanel.RetiredVersionUninstallRequested += async (repo, version) =>
-            await PreferencesPane.RequestRetiredVersionUninstallAsync(repo, version,
-                message => ShowLauncherNotice("repository.uninstall", _text.Get("repoManageConfirmVersionTitle"), message));
-        RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
-        // 面板与按钮的过渡都尊重系统“减少动画”设置。
-        RepositoryPicker.ReduceMotion = _reduceMotion;
-        RepositoryPickerPanel.ReduceMotion = _reduceMotion;
-        InitializeAvatarMenu();
-        ShowGreetingPresence(null, loading: true);
-        InitializeAppearance();
-        InitializeThemeSystem(initialThemeScan);
-        ApplyConfiguration(_configuration, deferPanelLoad: true);
-        // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
-        // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
-        UpdateAccountDisplay();
-        InitializeTelemetryUi();
-        PreferencesPane.AccountActionRequested += AccountActionRequested;
-        PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
-        PreferencesPane.AccountPreferencesSaveRequested += AccountPreferencesSaveRequested;
-        PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
-        PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
-        PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
-        PreferencesPane.UpdateSourcePreferenceChanged += UpdateSourcePreferenceChanged;
-        PreferencesPane.UpdateModeChanged += UpdateModeChanged;
-        // 设置 → 通用 → 语言：文案是各处现取 LauncherText 得来的，这里统一负责换词表与重刷。
-        PreferencesPane.LanguageChangeRequested += LanguageChangeRequested;
-        // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
-        // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
-        // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
-        PreferencesPane.RepositoryStateChanged += (_, _) =>
-        {
-            if (RepositoryPicker.IsOpen)
+                LauncherOnlineStatus.Tick();
+                if (!_closed && !_onlineRechecking && LauncherOnlineStatus.TryBeginReconnect())
+                    _ = RefreshOnlineStatusAsync();
+            };
+            _modules.Connection.Start("onlineStatusTimer", _onlineStatusTimer.Start);
+            InitializeLabels();
+            RepositoryPicker.AttachPanel(RepositoryPickerPanel);
+            RepositoryPicker.OpenRequested += (_, _) => OpenCatalogFromPicker();
+            // 面板里的进入/返回走主题音效，和键盘导航保持一致。
+            RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
+            // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
+            ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
+            ConsolePane.AskAiRequested += (_, _) =>
             {
-                // 在版本页直接卸载时保留当前层级、筛选和已展开的更新日志。
-                RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
-                RepositoryPickerPanel.RefreshInstalledVersions();
+                ConsolePane.Dismiss();
+                var ctx = new Ai.AiErrorContext(
+                    Title: "运行日志异常排查",
+                    Summary: "请分析当前运行日志中最近的警告或报错并给出修复建议。",
+                    Stage: "console_log",
+                    RepoId: SelectedRepository);
+                _ = AiChatDrawer.OpenWithErrorContextAsync(ctx, ConsoleButton, _reduceMotion);
+            };
+            ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
+            AiChatDrawer.SoundRequested += (_, id) => PlayThemeSound(id);
+            AiChatDrawer.BindProtocolDispatch(HandleProtocolRequest);
+            AiChatDrawer.DeepSettingsPane = PreferencesPane;
+            AiChatDrawer.BindLauncherContext(CaptureAiLauncherContext);
+            AiChatDrawer.BindLiveState(ReadAiUiState);
+            AiChatDrawer.CheckUpdateRequested = () => CheckForUpdatesAsync(interactive: true);
+            AiChatDrawer.RefreshRepositoriesRequested = () => RefreshCloudArchiveAsync(force: true);
+            AiChatDrawer.ConfirmShaderCleanup = ConfirmAiShaderCleanupAsync;
+            AiChatDrawer.ManageOldShaderCache = ManageAiOldShaderCacheAsync;
+            AiChatDrawer.ListInstallableExtras = ListAiInstallableExtras;
+            AiChatDrawer.ConfirmExtraInstall = ConfirmAiExtraInstallAsync;
+            AiChatDrawer.BackgroundReplyReady += (_, preview) =>
+            {
+                if (!_closed) ShowLauncherNotice(LauncherInfoWindowClient.AiReplyId, _text.Get("aiResponseAvailable"), preview);
+            };
+            AiChatDrawer.ConversationReset += (_, _) => _infoWindowClient.ClearAiReply();
+            AiChatDrawer.Opened += (_, _) =>
+            {
+                _infoWindowClient.ClearAiReply();
+                SetMainInteractive(false);
+            };
+            AiChatDrawer.BusyChanged += (_, _) => UpdateAiEntrySweep();
+            AiTitleButton.Loaded += (_, _) => UpdateAiEntrySweep();
+            AiChatDrawer.OpenAiSettingsRequested += (_, _) =>
+                OpenSettingsCategory(PreferencesPane.SelectAiIntegrationCategory, AiTitleButton, initialCategory: "aiIntegration");
+            AiChatDrawer.OpenAccountSettingsRequested += (_, _) => OpenAccountSettings(AiTitleButton);
+            ApplyAiQuickButtonVisibility(Ai.LauncherAiSettingsStore.Load().ShowHomeQuickButton);
+            var uiQueue = DispatcherQueue;
+            void OnAiSettingsChanged(object? sender, Ai.LauncherAiSettings settings)
+            {
+                bool visible = settings.ShowHomeQuickButton;
+                uiQueue.TryEnqueue(() =>
+                {
+                    if (!_closed)
+                        ApplyAiQuickButtonVisibility(visible);
+                });
             }
-            else
+            _modules.AI.OnClose("ai.settings", () => Ai.LauncherAiSettingsStore.SettingsChanged -= OnAiSettingsChanged);
+            Ai.LauncherAiSettingsStore.SettingsChanged += OnAiSettingsChanged;
+            // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
+            RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
+            // The selected version can stay in the catalog while its launch requirements change.
+            RepositoryPickerPanel.LaunchRequirementsChanged += (_, _) =>
             {
-                RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
+                if (!_closed) UpdateLaunchAvailability();
+            };
+            RepositoryPickerPanel.LauncherUpdateRequested += (_, _) =>
+                OpenSettingsCategory(PreferencesPane.SelectUpdatesCategory, initialCategory: "updates");
+            RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
+            RepositoryPickerPanel.RetiredVersionUninstallRequested += async (repo, version) =>
+                await PreferencesPane.RequestRetiredVersionUninstallAsync(repo, version,
+                    message => ShowLauncherNotice("repository.uninstall", _text.Get("repoManageConfirmVersionTitle"), message));
+            RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
+            // 面板与按钮的过渡都尊重系统“减少动画”设置。
+            RepositoryPicker.ReduceMotion = _reduceMotion;
+            RepositoryPickerPanel.ReduceMotion = _reduceMotion;
+            _modules.Account.Start("InitializeAvatarMenu", () => InitializeAvatarMenu());
+            ShowGreetingPresence(null, loading: true);
+            _modules.Theme.Start("appearance", InitializeAppearance);
+            if (initialThemeScan is { } scan)
+            {
+                if (!_modules.Theme.Start("themes", () => InitializeThemeSystem(scan)))
+                    _ = _modules.Theme.ObserveAsync("themes.scan", scan);
+                initialThemeScan = null;
             }
-        };
-        PreferencesPane.RepositoryPickerRequested += (_, _) => _ = OpenRepositoryPickerForAsync(null);
-        PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = OpenRepositoryPickerForAsync(repo);
-        InitializeWorkshopProgress();
-        Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
-        Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
-        PreferencesPane.Opened += (_, _) =>
-        {
-            SetMainInteractive(false);
-            UpdateFocusTargets();
-        };
-        // 每次打开设置面板都重读一份账号弹幕偏好：弹幕插件里的 🎨 面板可能刚改过颜色 / 标签，
-        // 两边改的是同一份数据，这里不能拿上次那份糊弄玩家。
-        PreferencesPane.Opened += (_, _) => RefreshAccountPreferences(force: true);
-        PreferencesPane.Dismissed += (_, _) =>
-        {
-            // 关闭整个设置面板时分类切换回调不会再跑，连接页的延迟探测必须在这里收尾，
-            // 否则它会继续跑并向已经隐藏的控件写状态。
-            PreferencesPane.CancelPendingConnectionProbe();
-            RefreshMainInteractive();
-            UpdateFocusTargets();
-            // Changes to installed builds already raise RepositoryStateChanged. The next
-            // Show loads the catalog. Preserve explicit version selection on an ordinary close.
-            RenderRepositorySelection();
-            UpdateLaunchHint();
-            UpdateLaunchAvailability();
-            ScheduleAutoPruneShaders("settings");
-            ScheduleAutoCleanCrashDumps("settings");
-        };
-        // 运行日志二级界面关闭后恢复主界面交互，与设置面板同一套语义。
-        void OnOverlayDismissed(object? sender, EventArgs args)
-        {
-            if (_closed) return;
-            RefreshMainInteractive();
-            UpdateFocusTargets();
-        }
-        ConsolePane.Dismissed += OnOverlayDismissed;
-        ParamsFlyout.Dismissed += OnOverlayDismissed;
-        AiChatDrawer.Dismissed += OnOverlayDismissed;
-        RepositoryPickerPanel.Dismissed += OnOverlayDismissed;
-        RepositoryPickerPanel.Dismissed += (_, _) => ApplyPendingRepositoryRefresh();
-        ParamsFlyout.ParamsChanged += (_, _) => UpdateLaunchHint();
-        ParamsFlyout.WorkshopRequested += publish =>
-        {
-            if (_closed || _launchLoadingScreenOpen) return;
-            OpenSettingsCategory(() => PreferencesPane.OpenPresetWorkshop(publish), ParamsButton, "workshopSection");
-        };
-        ParamsFlyout.FullSettingsRequested += pageId =>
-        {
-            if (_closed || _launchLoadingScreenOpen) return;
-            PreferencesPane.PrepareLaunchProfilePage(pageId);
-            OpenSettingsCategory(PreferencesPane.SelectLaunchParamsCategory, ParamsButton, "launchParams");
-        };
-        PreferencesPane.QuickSettingsRequested += async pageId =>
-        {
-            if (!PreferencesPane.IsOpenAndActive || !await PreferencesPane.DismissAsync()
-                || _closed || _launchLoadingScreenOpen || MainOverlayOpen) return;
-            PlayThemeSound("selected");
-            OpenQuickParams(pageId);
-        };
-        _greetingTimer = DispatcherQueue.CreateTimer();
-        _greetingTimer.Interval = TimeSpan.FromSeconds(30);
-        _greetingTimer.Tick += (_, _) =>
-        {
-            // Limited and offline modes retry every 60 seconds, independent of the greeting.
-            if (LauncherOnlineStatus.Current.Mode != OnlineMode.Normal) return;
-            _lastGreetingTickUtc = DateTimeOffset.UtcNow;
-            _ = RefreshGreetingPresenceAsync();
-            // 同一拍顺便把账号弹幕偏好拉齐（默认 ≥120 秒才真发请求，设置页开着时是 10 秒）：
-            // 插件里改了颜色 / 标签，启动器这边的账号色块与昵称徽章不用等到下次登录才跟上。
-            RefreshAccountPreferences(force: false);
-        };
-        _accountTimer = DispatcherQueue.CreateTimer();
-        _accountTimer.Interval = TimeSpan.FromMinutes(5);
-        _accountTimer.Tick += (_, _) => AccountRenewalTick();
-        _accountTimer.Start();
-        Closed += (_, _) =>
-        {
-            LauncherCrashContext.Record(LauncherCrashContext.Action.Closed);
-            _closed = true;
-            _windowEcoQoS.SetEnabled(false);
-            SkipWordmark();
-            ReleaseWordmark();
-            _greetingTimerEnabled = false;
-            StopLaunchProgressAnimation();
-            _onlineStatusTimer.Stop();
-            DisposeOnlineStatusUi();
-            Ai.LauncherAiSettingsStore.SettingsChanged -= OnAiSettingsChanged;
-            if (Ai.AiProtocolClient.TryRenewTokenAsync == TryRenewTokenForAiAsync)
-                Ai.AiProtocolClient.TryRenewTokenAsync = null;
-            PreferencesPane.CancelPendingDismissal();
-            // 关窗时游戏可能还在跑（或启动流程被杀在中间）：给插件一个明确的结束。
-            EndPluginSessionIfOpen();
-            // 先掐掉生命周期令牌：之后任何依赖它的等待都会走取消分支，
-            // 而不是在 _lifetime 已经 Dispose 之后还继续等下去。
-            _lifetime.Cancel();
-            // 关窗只取消部署、预编译等准备任务。结束游戏需要用户明确操作。
-            CancelLaunchPreparation();
-            PreferencesPane.CancelPendingConnectionProbe();
-            // 关窗口不再是退出登录：会话已加密落盘，下次启动续用（显式退出才 revoke）。
-            if (Root.XamlRoot is { } root)
-                root.Changed -= ContentRoot_Changed;
-            SaveCurrentWindowBounds();
-            FinishHorizonTransition();
-            StopLaunchExpansion();
-            ThemePlayback.HasStartupCover = null;
-            ThemePlayback.IntroFadingOut -= RevealHomeBehindIntro;
-            DisposeHomeCanvas();
-            DisposeAppearance();
-            _themePreviewCancellation?.Cancel();
-            _themePreviewCancellation = null;
-            _themeSoundPlayer.Dispose();
-            ThemePlayback.DisposePlayback();
-            TryLaunchStagedUpdateOnExit();
-            DisposeUpdateSupport();
-            DisposePortUpdates();
-            DisposeIconPrefetch();
-            _infoWindowClient.Dispose();
-            _greetingTimer.Stop();
-            _accountTimer.Stop();
-            _lifetime.Dispose();
-        };
-        ApplyWindowRatio();
-        Root.Loaded += Root_Loaded;
-        StartActivationListener();
-        ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
-        ParamsFlyout.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncHomePanelShade());
-        ConsolePane.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncHomePanelShade());
-        RepositoryPickerPanel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
-        {
-            SyncHomePanelShade();
-            bool open = RepositoryPickerPanel.Visibility == Visibility.Visible;
-            // 面板打开时底层触发卡片完全被盖住；隐藏之以避免焦点霜化 1.03x 放大时从浮窗右下角露边。
-            ContinueSaveCard.Opacity = RepositoryStatusRow.Opacity = open ? 0 : 1;
-            RepositoryStatusRow.IsHitTestVisible = !open;
-            if (open)
+            ApplyConfiguration(_configuration, deferPanelLoad: true);
+            // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
+            // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
+            UpdateAccountDisplay();
+            _modules.Core.Start("telemetry", InitializeTelemetryUi);
+            PreferencesPane.AccountActionRequested += AccountActionRequested;
+            PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
+            PreferencesPane.AccountPreferencesSaveRequested += AccountPreferencesSaveRequested;
+            PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
+            PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
+            PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
+            PreferencesPane.UpdateSourcePreferenceChanged += UpdateSourcePreferenceChanged;
+            PreferencesPane.UpdateModeChanged += UpdateModeChanged;
+            // 设置 → 通用 → 语言：文案是各处现取 LauncherText 得来的，这里统一负责换词表与重刷。
+            PreferencesPane.LanguageChangeRequested += LanguageChangeRequested;
+            // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
+            // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
+            // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
+            PreferencesPane.RepositoryStateChanged += (_, _) =>
+            {
+                if (RepositoryPicker.IsOpen)
+                {
+                    // 在版本页直接卸载时保留当前层级、筛选和已展开的更新日志。
+                    RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
+                    RepositoryPickerPanel.RefreshInstalledVersions();
+                }
+                else
+                {
+                    RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
+                }
+            };
+            PreferencesPane.RepositoryPickerRequested += (_, _) => _ = OpenRepositoryPickerForAsync(null);
+            PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = OpenRepositoryPickerForAsync(repo);
+            _modules.Workshop.Start("workshop.progress", InitializeWorkshopProgress);
+            Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
+            Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
+            PreferencesPane.Opened += (_, _) =>
             {
                 SetMainInteractive(false);
-                SyncRepositoryPickerAnchor();
+                UpdateFocusTargets();
+            };
+            // 每次打开设置面板都重读一份账号弹幕偏好：弹幕插件里的 🎨 面板可能刚改过颜色 / 标签，
+            // 两边改的是同一份数据，这里不能拿上次那份糊弄玩家。
+            PreferencesPane.Opened += (_, _) => RefreshAccountPreferences(force: true);
+            PreferencesPane.Dismissed += (_, _) =>
+            {
+                // 关闭整个设置面板时分类切换回调不会再跑，连接页的延迟探测必须在这里收尾，
+                // 否则它会继续跑并向已经隐藏的控件写状态。
+                PreferencesPane.CancelPendingConnectionProbe();
+                RefreshMainInteractive();
+                UpdateFocusTargets();
+                // Changes to installed builds already raise RepositoryStateChanged. The next
+                // Show loads the catalog. Preserve explicit version selection on an ordinary close.
+                RenderRepositorySelection();
+                UpdateLaunchHint();
+                UpdateLaunchAvailability();
+                ScheduleAutoPruneShaders("settings");
+                ScheduleAutoCleanCrashDumps("settings");
+            };
+            // 运行日志二级界面关闭后恢复主界面交互，与设置面板同一套语义。
+            void OnOverlayDismissed(object? sender, EventArgs args)
+            {
+                if (_closed) return;
+                RefreshMainInteractive();
+                UpdateFocusTargets();
             }
+            ConsolePane.Dismissed += OnOverlayDismissed;
+            ParamsFlyout.Dismissed += OnOverlayDismissed;
+            AiChatDrawer.Dismissed += OnOverlayDismissed;
+            RepositoryPickerPanel.Dismissed += OnOverlayDismissed;
+            RepositoryPickerPanel.Dismissed += (_, _) => ApplyPendingRepositoryRefresh();
+            ParamsFlyout.ParamsChanged += (_, _) => UpdateLaunchHint();
+            ParamsFlyout.WorkshopRequested += publish =>
+            {
+                if (_closed || _launchLoadingScreenOpen) return;
+                OpenSettingsCategory(() => PreferencesPane.OpenPresetWorkshop(publish), ParamsButton, "workshopSection");
+            };
+            ParamsFlyout.FullSettingsRequested += pageId =>
+            {
+                if (_closed || _launchLoadingScreenOpen) return;
+                PreferencesPane.PrepareLaunchProfilePage(pageId);
+                OpenSettingsCategory(PreferencesPane.SelectLaunchParamsCategory, ParamsButton, "launchParams");
+            };
+            PreferencesPane.QuickSettingsRequested += async pageId =>
+            {
+                if (!PreferencesPane.IsOpenAndActive || !await PreferencesPane.DismissAsync()
+                    || _closed || _launchLoadingScreenOpen || MainOverlayOpen) return;
+                PlayThemeSound("selected");
+                OpenQuickParams(pageId);
+            };
+            _greetingTimer = DispatcherQueue.CreateTimer();
+            _greetingTimer.Interval = TimeSpan.FromSeconds(30);
+            _greetingTimer.Tick += (_, _) =>
+            {
+                // Limited and offline modes retry every 60 seconds, independent of the greeting.
+                if (LauncherOnlineStatus.Current.Mode != OnlineMode.Normal) return;
+                _lastGreetingTickUtc = DateTimeOffset.UtcNow;
+                _ = RefreshGreetingPresenceAsync();
+                // 同一拍顺便把账号弹幕偏好拉齐（默认 ≥120 秒才真发请求，设置页开着时是 10 秒）：
+                // 插件里改了颜色 / 标签，启动器这边的账号色块与昵称徽章不用等到下次登录才跟上。
+                RefreshAccountPreferences(force: false);
+            };
+            _accountTimer = DispatcherQueue.CreateTimer();
+            _accountTimer.Interval = TimeSpan.FromMinutes(5);
+            _accountTimer.Tick += (_, _) => AccountRenewalTick();
+            _modules.Account.Start("accountTimer", _accountTimer.Start);
+            ApplyWindowRatio();
+            Root.Loaded += Root_Loaded;
+            _modules.Core.Start("StartActivationListener", () => StartActivationListener());
+            ContentViewport.SizeChanged += (_, args) => ResizeScaledContent(args.NewSize.Width, args.NewSize.Height);
+            ParamsFlyout.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncHomePanelShade());
+            ConsolePane.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncHomePanelShade());
+            RepositoryPickerPanel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                SyncHomePanelShade();
+                bool open = RepositoryPickerPanel.Visibility == Visibility.Visible;
+                // 面板打开时底层触发卡片完全被盖住；隐藏之以避免焦点霜化 1.03x 放大时从浮窗右下角露边。
+                ContinueSaveCard.Opacity = RepositoryStatusRow.Opacity = open ? 0 : 1;
+                RepositoryStatusRow.IsHitTestVisible = !open;
+                if (open)
+                {
+                    SetMainInteractive(false);
+                    SyncRepositoryPickerAnchor();
+                }
+            });
+            ControlPanel.Loaded += (_, _) =>
+            {
+                UpdateFocusTargets();
+                SyncRepositoryPickerAnchor();
+            };
+            ControlPanel.SizeChanged += (_, _) =>
+            {
+                UpdateFocusTargets();
+                SyncRepositoryPickerAnchor();
+            };
+        }
+        catch
+        {
+            _closed = true;
+            if (initialThemeScan is not null) _ = _modules.Theme.ObserveAsync("themes.scan", initialThemeScan);
+            _modules.Dispose();
+            throw;
+        }
+    }
+
+    private void RegisterShutdown()
+    {
+        _modules.Core.OnClose("window", () => LauncherCrashContext.Record(LauncherCrashContext.Action.Closed));
+        _modules.GameLaunch.OnClose("launch.progress", StopLaunchProgressAnimation);
+        _modules.Connection.OnClose("online.timer", () => _onlineStatusTimer?.Stop());
+        _modules.Connection.OnClose("online.ui", DisposeOnlineStatusUi);
+        _modules.Core.OnClose("settings", PreferencesPane.CancelPendingDismissal);
+        // Detach from running games. Closing the window must never terminate the game.
+        _modules.Plugin.OnClose("plugins", EndPluginSessionIfOpen);
+        _modules.Core.OnClose("lifetime.cancel", _modules.RequestStop);
+        _modules.GameLaunch.OnClose("launch.cancel", _preparation.Cancel);
+        _modules.Connection.OnClose("connection", PreferencesPane.CancelPendingConnectionProbe);
+        _modules.Core.OnClose("window.root", () =>
+        {
+            if (Root.XamlRoot is { } root) root.Changed -= ContentRoot_Changed;
         });
-        ControlPanel.Loaded += (_, _) =>
+        _modules.Core.OnClose("window.bounds", () => SaveCurrentWindowBounds());
+        _modules.Core.OnClose("window.transition", () => FinishHorizonTransition());
+        _modules.GameLaunch.OnClose("launch.animation", StopLaunchExpansion);
+        _modules.Theme.OnClose("theme.cover", () => ThemePlayback.HasStartupCover = null);
+        _modules.Theme.OnClose("theme.intro", () => ThemePlayback.IntroFadingOut -= RevealHomeBehindIntro);
+        _modules.Core.OnClose("home", DisposeHomeCanvas);
+        _modules.Theme.OnClose("appearance", DisposeAppearance);
+        _modules.Theme.OnClose("theme.preview", () =>
         {
-            UpdateFocusTargets();
-            SyncRepositoryPickerAnchor();
-        };
-        ControlPanel.SizeChanged += (_, _) =>
+            var preview = _themePreviewCancellation;
+            _themePreviewCancellation = null;
+            preview?.Cancel();
+        });
+        _modules.Theme.OnClose("theme.sound", () => _themeSoundPlayer.Dispose());
+        _modules.Theme.OnClose("theme.playback", ThemePlayback.DisposePlayback);
+        _modules.Update.OnClose("updates.apply", () => TryLaunchStagedUpdateOnExit());
+        _modules.Core.OnClose("eco", () => _windowEcoQoS.SetEnabled(false));
+        _modules.Theme.OnClose("intro.skip", SkipWordmark);
+        _modules.Theme.OnClose("intro.release", ReleaseWordmark);
+        _modules.Update.OnClose("updates.game", () => GameSettingsSession.Changed -= OnUpdateGameStateChanged);
+        _modules.Update.OnClose("updates.preparation", InvalidatePreparedUpdate);
+        _modules.Update.OnClose("updates.background", CancelBackgroundDownload);
+        _modules.Update.OnClose("updates.notes", _updateNotesRequest.Stop);
+        _modules.Update.OnClose("updates", _updateOperation.Stop);
+        _modules.Update.OnClose("updates.feed", () =>
         {
-            UpdateFocusTargets();
-            SyncRepositoryPickerAnchor();
+            var feed = _updateFeed;
+            _updateFeed = null;
+            feed?.Dispose();
+        });
+        _modules.Repository.OnClose("port.updates", DisposePortUpdates);
+        _modules.Repository.OnClose("icons", DisposeIconPrefetch);
+        _modules.Core.OnClose("info", () => _infoWindowClient.Dispose());
+        _modules.Account.OnClose("greeting", () => _greetingTimer?.Stop());
+        _modules.Account.OnClose("account", () => _accountTimer?.Stop());
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _greetingTimerEnabled = false;
+            _modules.Dispose();
+            _modules.Core.Cleanup("health", () =>
+            {
+                foreach (var health in _modules.Snapshot().Append(_modules.Core.Health))
+                    if (health.Failures > 0)
+                        LauncherLog.Write("modules", $"health {health.Module?.ToString() ?? "Core"} starts={health.Started} faults={health.Failures}");
+            });
         };
     }
 
@@ -365,9 +450,13 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void LanguageChangeRequested(string language)
     {
-        var settings = LauncherRuntime.Settings;
-        settings.Ui.Language = LauncherText.NormalizeLanguage(language);
-        LauncherRuntime.Save();
+        var settings = _settingsSession.Current;
+        string normalized = LauncherText.NormalizeLanguage(language);
+        if (!_settingsSession.Edit(target => target.Ui.Language = normalized))
+        {
+            ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
+            return;
+        }
         if (!_text.SetLanguage(settings.Ui.Language))
             return;
 
@@ -767,12 +856,12 @@ public sealed partial class MainWindow : Window
         if (!_initialThemeLoad.IsCompleted && !_skinRecovery && !_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe)
         {
             _startupHomePending = true;
-            await Task.WhenAny(_initialThemeLoad, Task.Delay(1800, _lifetime.Token));
+            await Task.WhenAny(_initialThemeLoad, Task.Delay(1800, _modules.Token));
             if (_closed) return;
         }
         BeginHomeStartup();
         _greetingTimerEnabled = true;
-        _greetingTimer.Start();
+        _modules.Account.Start("greetingTimer", _greetingTimer.Start);
         SyncBackgroundTimers();
         UpdateFocusTargets();
         UpdateCaptionInset();
@@ -802,9 +891,9 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(async () =>
                 {
                     if (Root.XamlRoot is { } root && LauncherPortProfiles.FindById("revictory") is { } profile)
-                        await PortProfileFirstLaunchDialog.ShowAsync(root, "ReVIctory", profile, LauncherRuntime.Settings, _text,
+                        await PortProfileFirstLaunchDialog.ShowAsync(_settingsSession, root, "ReVIctory", profile, _settingsSession.Current, _text,
                             LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11),
-                            DispatcherQueue, _lifetime.Token, build: "test", reduceMotion: _reduceMotion);
+                            DispatcherQueue, _modules.Token, build: "test", reduceMotion: _reduceMotion);
                 });
                 return;
             }
@@ -824,9 +913,9 @@ public sealed partial class MainWindow : Window
         }
 
         // 非首屏所需的网络/更新检查与图标预热放到首帧绘制之后，避免抢占启动首屏渲染。
-        bool healthProbeActive = IsUpdateHealthProbeActive();
+        bool healthProbeActive = UpdateHealth.IsUpdateHealthProbeActive();
         Task? healthProbeTask = healthProbeActive
-            ? StartupStepAsync("health", ReportUpdateHealthIfRequestedAsync())
+            ? _modules.Update.RunAsync("health", () => UpdateHealth.ReportUpdateHealthIfRequestedAsync(_modules.Token, App.RecoverWorkshop))
             : null;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
@@ -838,7 +927,7 @@ public sealed partial class MainWindow : Window
             {
                 try
                 {
-                    await Task.WhenAny(healthProbeTask, Task.Delay(TimeSpan.FromSeconds(3), _lifetime.Token)).ConfigureAwait(true);
+                    await Task.WhenAny(healthProbeTask, Task.Delay(TimeSpan.FromSeconds(3), _modules.Token)).ConfigureAwait(true);
                 }
                 catch (OperationCanceledException)
                 {
@@ -846,53 +935,34 @@ public sealed partial class MainWindow : Window
                 }
                 if (_closed)
                     return;
-                PreloadThemeSoundPlayers();
+                StartThemeSoundPreload();
             }
             // Start decoding the intro before any nonessential catalog/plugin work.
             // First-run onboarding still needs the services initialized below.
             bool startIntro = _startupHomePending && !_preparingHome && WelcomeHost.Visibility != Visibility.Visible;
-            if (startIntro) _ = StartupStepAsync("home", CompleteHomeStartupAsync());
-            RefreshRepositoryList();
-            InitializeUpdateSupport();
-            InitializeLauncherNotices();
-            StartPendingUpdatePromotionWatchdog(healthProbeActive);
-            LauncherUninstallRegistry.SyncDisplayVersion();
-            InitializePortUpdates();
-            InitializeHomeCanvas();
-            StartIconPrefetch();
-            _ = StartupStepAsync("crash-report", FlushPendingCrashReportsAsync());
-            _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
-            var accountRestore = StartupStepAsync("account-session", RestoreAccountAsync());
-            _ = StartupStepAsync("ai-issue-followups", RefreshAiIssueFollowUpsAsync());
-            _ = StartupStepAsync("catalog", RefreshCloudArchiveAsync(force: false));
-            _ = StartupStepAsync("configuration", RefreshConfigurationAsync(_lifetime.Token));
-            _ = StartupStepAsync("telemetry-install", LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _lifetime.Token));
-            _ = StartupStepAsync("dashboard-cards", RefreshDashboardCardsAsync());
-            if (!startIntro) _ = StartupStepAsync("home", CompleteHomeStartupAsync(accountRestore));
-            ScheduleAutoPruneShaders("startup");
-            ScheduleAutoCleanCrashDumps("startup");
-            RunUiProbe();
+            if (startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync());
+            _modules.Repository.Start("RefreshRepositoryList", () => RefreshRepositoryList());
+            _modules.Update.Start("InitializeUpdateSupport", () => InitializeUpdateSupport());
+            _modules.Core.Start("InitializeLauncherNotices", () => InitializeLauncherNotices());
+            _modules.Update.Start("StartPendingUpdatePromotionWatchdog", () => StartPendingUpdatePromotionWatchdog(healthProbeActive));
+            _modules.Update.Start("LauncherUninstallRegistry.SyncDisplayVersion", () => LauncherUninstallRegistry.SyncDisplayVersion());
+            _modules.Repository.Start("InitializePortUpdates", () => InitializePortUpdates());
+            _modules.Core.Start("InitializeHomeCanvas", () => InitializeHomeCanvas());
+            _modules.Repository.Start("StartIconPrefetch", () => StartIconPrefetch());
+            _ = _modules.Core.RunAsync("crash-report", () => UpdateMaintenance.FlushPendingCrashReportsAsync(_modules.Token));
+            _ = _modules.Core.RunAsync("operation-report", () => OperationReports.FlushOperationReportsAsync(_modules.Token));
+            _ = _modules.Account.RunAsync("greeting", () => RefreshGreetingPresenceAsync());
+            var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
+            _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
+            _ = _modules.Core.RunAsync("configuration", () => RefreshConfigurationAsync(_modules.Token));
+            _ = _modules.Core.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
+            _ = _modules.Core.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
+            if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));
+            _modules.GameLaunch.Start("ScheduleAutoPruneShaders", () => ScheduleAutoPruneShaders("startup"));
+            _modules.GameLaunch.Start("ScheduleAutoCleanCrashDumps", () => ScheduleAutoCleanCrashDumps("startup"));
+            _ = _modules.AI.RunAsync("ai-issue-followups", RefreshAiIssueFollowUpsAsync);
+            _modules.Core.Start("RunUiProbe", () => RunUiProbe());
         });
-    }
-
-    /// <summary>
-    /// Awaits a startup task and logs a failure. Startup work is fire-and-forget, so
-    /// without this an exception inside one of these tasks disappears silently.
-    /// </summary>
-    private static async Task StartupStepAsync(string name, Task work)
-    {
-        try
-        {
-            await work.ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            // Window closed or superseded while the step was running.
-        }
-        catch (Exception error)
-        {
-            Engine.LauncherLog.Write("startup", $"{name} 失败：{error.GetType().Name}: {error.Message}");
-        }
     }
 
     /// <summary>
@@ -929,7 +999,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3), _lifetime.Token).ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromSeconds(3), _modules.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -951,7 +1021,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), _lifetime.Token).ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromSeconds(2), _modules.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -1141,7 +1211,7 @@ public sealed partial class MainWindow : Window
             RepositoryPicker.FocusTargetButton, InstallWarningButton, LaunchButton, ForceStopButton,
             ParamsButton, AiTitleButton, ConsoleButton
         });
-        _spatialControls.AddRange(_titleUpdates.Buttons);
+        _spatialControls.AddRange(_titleUpdates?.Buttons ?? []);
         foreach (var item in HomeMenu.Children.OfType<Button>())
             _mainFocusFrost.Attach(item);
         _mainFocusFrost.Attach(GreetingAvatarButton);
@@ -1158,7 +1228,7 @@ public sealed partial class MainWindow : Window
         _mainFocusFrost.Attach(ParamsButton);
         // Caption commands use the same rectangular states as the native window controls.
         _mainFocusFrost.Attach(DatabaseRefresh);
-        foreach (var button in _titleUpdates.Buttons)
+        foreach (var button in _titleUpdates?.Buttons ?? [])
             _mainFocusFrost.Attach(button);
         Root.PreviewKeyDown += SpatialControl_PreviewKeyDown;
         HookRepositoryKeyboardDiagnostics();
@@ -1498,16 +1568,25 @@ public sealed partial class MainWindow : Window
         if (repo.Length == 0)
             return;
         string version = RepositoryPickerPanel.SelectedVersion;
-        var ui = LauncherRuntime.Settings.Ui;
+        var ui = _settingsSession.Current.Ui;
         if (string.Equals(ui.SelectedRepo, repo, StringComparison.Ordinal)
             && string.Equals(ui.SelectedVersion, version, StringComparison.Ordinal))
             return;
-        ui.SelectedRepo = repo;
-        ui.SelectedVersion = version;
-        LauncherRuntime.Save();
-        _pluginHost?.NotifyModBridgeChanged();
-        _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
+        if (!_settingsSession.Edit(target =>
+            {
+                target.Ui.SelectedRepo = repo;
+                target.Ui.SelectedVersion = version;
+            }))
+        {
+            ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
+            return;
+        }
+        NotifyModBridgeChanged();
+        _modules.Plugin.TryRun("repository.changed", () => _pluginHost?.Events.RaiseRepositoryChanged(repo, repo));
     }
+
+    private void NotifyModBridgeChanged() =>
+        _modules.Mod.TryRun("mod.bridge", () => _pluginHost?.NotifyModBridgeChanged());
 
     private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args) => RefreshSelectionAfterCatalog();
 

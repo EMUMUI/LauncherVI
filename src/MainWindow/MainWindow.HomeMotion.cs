@@ -141,23 +141,28 @@ public sealed partial class MainWindow
     private bool WelcomeShowScout => _welcome.Scout;
     private bool WelcomeShowDirectory => _welcome.Directory;
 
-    private static void MarkWelcomePageSeen(string page)
+    private void PersistWelcome()
     {
-        if (LauncherRuntime.Settings.WelcomeSeen.Add(page))
-            LauncherRuntime.Save();
+        if (!_settingsSession.SaveWelcome()) Engine.LauncherLog.Write("welcome", "无法保存欢迎页进度");
+    }
+
+    private void MarkWelcomePageSeen(string page)
+    {
+        if (_settingsSession.Current.WelcomeSeen.Add(page))
+            PersistWelcome();
     }
 
     private void CompleteWelcomePages()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         _welcome.Complete(settings.WelcomeSeen);
         settings.WelcomePending = false;
-        LauncherRuntime.Save();
+        PersistWelcome();
     }
 
     private void PlanWelcome()
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _settingsSession.Current;
         var seen = settings.WelcomeSeen;
         int before = seen.Count;
         bool themeUsed = !seen.Contains("theme") && (
@@ -170,7 +175,7 @@ public sealed partial class MainWindow
         if (!_welcome.Any && settings.WelcomePending)
             CompleteWelcomePages();
         else if (before != seen.Count)
-            LauncherRuntime.Save();
+            PersistWelcome();
     }
 
     private void BeginHomeStartup()
@@ -221,7 +226,7 @@ public sealed partial class MainWindow
             bool detailsPending = !accountRestore.IsCompleted || !_selectedIconLoad.IsCompleted ||
                 RepositoryPicker.IsSelectionIconLoading || (_wordmarkSkip is not null && !_skinIconLoad.IsCompleted);
             if (!wallpaperPending && (!detailsPending || elapsed.ElapsedMilliseconds >= 1800)) break;
-            await Task.Delay(40, _lifetime.Token);
+            await Task.Delay(40, _modules.Token);
         }
 
         if (!_closed && !IsWindowMinimized() && _wordmarkSkip?.IsCancellationRequested != true)
@@ -233,7 +238,7 @@ public sealed partial class MainWindow
         bool welcome = WelcomeHost.Visibility == Visibility.Visible;
         try
         {
-            Task consent = StartupStepAsync("telemetry-consent", InitializeTelemetryConsentAsync());
+            Task consent = _modules.Core.RunAsync("telemetry-consent", () => InitializeTelemetryConsentAsync());
             // Only first-run choices affect which intro to play. Never wait on
             // the ordinary background Star Scout refresh to display the home UI.
             if (welcome)
@@ -257,7 +262,7 @@ public sealed partial class MainWindow
                     await ready;
             }
             else if (_startupHomePending && !_closed)
-                await StartupStepAsync("theme-intro", PlayStartupThemeIntroAsync());
+                await _modules.Theme.RunAsync("theme-intro", () => PlayStartupThemeIntroAsync());
         }
         finally
         {

@@ -1,0 +1,52 @@
+using LauncherVI.Engine;
+
+namespace LauncherVI;
+
+// One active preparation per window. The running game has its own lifetime.
+internal sealed class LaunchPreparation
+{
+    private CancellationTokenSource? _source;
+    private bool _reported;
+    internal LauncherJob? Job { get; private set; }
+    internal DateTime? StartedAt { get; private set; }
+    internal bool Active => _source != null;
+
+    internal CancellationToken Begin(CancellationToken lifetime, LauncherJob? job = null)
+    {
+        if (Active) throw new InvalidOperationException("Launch preparation already active");
+        _source = CancellationTokenSource.CreateLinkedTokenSource(lifetime, job?.Token ?? default);
+        Job = job;
+        StartedAt = job?.StartedAt ?? DateTime.UtcNow;
+        _reported = false;
+        return _source.Token;
+    }
+
+    internal bool TryReportFailure(LauncherJob job)
+    {
+        if (!ReferenceEquals(Job, job) || _reported || _source?.IsCancellationRequested != false ||
+            job.State == LauncherJobState.Cancelled) return false;
+        _reported = true;
+        return true;
+    }
+
+    internal void Cancel()
+    {
+        var job = Job;
+        if (_source is { } source) _ = LauncherJob.SignalCancellationAsync(source);
+        job?.Cancel();
+    }
+
+    internal void Finish(Action watch)
+    {
+        try { watch(); }
+        finally { End(); }
+    }
+
+    internal void End()
+    {
+        _source?.Dispose();
+        _source = null;
+        Job = null;
+        StartedAt = null;
+    }
+}

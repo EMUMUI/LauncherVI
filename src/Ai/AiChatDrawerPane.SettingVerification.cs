@@ -17,10 +17,10 @@ public sealed partial class AiChatDrawerPane
         return AiProfileFile.Read(file);
     }
 
-    private static IReadOnlyDictionary<string, string> ReadProfileValues(string repo)
+    private IReadOnlyDictionary<string, string> ReadProfileValues(string repo)
     {
-        var disk = ReadManagedJson(LauncherPaths.SettingsFile, true);
-        var loaded = LauncherSettingsStore.Load(persistMigration: false);
+        var disk = ReadManagedJson(LauncherPaths.SettingsFile, "settings");
+        var loaded = _managed.Read();
         // A pending telemetry preference or unrelated migration must not invalidate an INI read.
         if (!JsonNode.DeepEquals(disk["portProfileValues"],
             JsonSerializer.SerializeToNode(loaded.PortProfileValues, WebMaxDepth32Json)))
@@ -73,7 +73,7 @@ public sealed partial class AiChatDrawerPane
                 if (name is not ("inspect_effective_settings" or "verify_setting_effect") || !Verification.ValidArgs(args))
                 { Finish(new("invalid_arguments")); return; }
                 if (!Active()) { Finish(new("cancelled")); return; }
-                var current = LauncherRuntime.Settings;
+                var current = _windowSettings.Current;
                 string repo = current.Ui.SelectedRepo, selected = current.Ui.SelectedVersion;
                 if (!LauncherProtocol.IsSafeRepoId(repo) || current.FindInstalled(repo) is not { } installed ||
                     !McpLocalPath.SafeName(installed.Version) || !Directory.Exists(installed.PortDir) ||
@@ -86,7 +86,7 @@ public sealed partial class AiChatDrawerPane
                 { Finish(new("target_mismatch")); return; }
                 var outcome = await Task.Run(() => InspectSettings(name, args, profile, repo, version, installDir,
                     scope, conversationId, ct), ct);
-                var live = LauncherRuntime.Settings;
+                var live = _windowSettings.Current;
                 Finish(Active() && live.Ui.SelectedRepo == repo && live.Ui.SelectedVersion == selected &&
                     live.FindInstalled(repo) is { } target && target.Version == version && target.PortDir == installDir &&
                     DeepSettingsPane?.AiLaunchParams.AiSelectedProfile()?.Id == profile.Id ? outcome : new("target_changed"));
@@ -97,7 +97,7 @@ public sealed partial class AiChatDrawerPane
         return result.Task;
     }
 
-    private static AiDeepSettings.Result InspectSettings(string name, JsonObject args, PortLaunchProfile profile,
+    private AiDeepSettings.Result InspectSettings(string name, JsonObject args, PortLaunchProfile profile,
         string repo, string version, string installDir, string scope, Guid conversationId, CancellationToken ct)
     {
         Guid? selectedRun = null;

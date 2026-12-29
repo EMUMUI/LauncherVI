@@ -343,6 +343,7 @@ internal static class LauncherGraphicsTier
     }
 
     internal static (int SavedCount, string? Error) ApplyPortProfilePlan(
+        LaunchProfileChanges profiles, Func<LauncherSettings> readSettings,
         PortLaunchProfile profile,
         string repo,
         GraphicsTierPlan plan,
@@ -404,7 +405,7 @@ internal static class LauncherGraphicsTier
             if (candidate is not null && !candidate.TrySaveAtomic(path!, out string error))
                 return (0, error);
 
-            if (changes.Count > 0 && !LauncherSettingsChanges.EditProfile(repo, draft =>
+            if (changes.Count > 0 && !profiles.EditProfile(repo, draft =>
             {
                 foreach (var (key, value) in changes) draft.SetPortProfileValue(repo, key, value);
             }))
@@ -425,7 +426,7 @@ internal static class LauncherGraphicsTier
 
         if (sidecarDirty && !string.IsNullOrWhiteSpace(installDir))
         {
-            var current = LauncherRuntime.Settings;
+            var current = readSettings();
             LauncherPortProfiles.SyncSidecars(profile, current.PortProfileValuesFor(repo),
                 installDir, LauncherPaths.DataDir, current.GameDir);
         }
@@ -460,10 +461,10 @@ internal static class LauncherGraphicsTier
         return new GraphicsTierPlan(tier, new Dictionary<string, string>(), chips, changed, 0, ClassicMode: true);
     }
 
-    internal static bool ApplyClassicPlan(LaunchParameterTarget target, int tier, PrimaryGpuInfo gpu)
+    internal static bool ApplyClassicPlan(LaunchProfileChanges profiles, LaunchParameterTarget target, int tier, PrimaryGpuInfo gpu)
     {
         var next = ClassicValuesForTier(tier, gpu);
-        return LauncherSettingsChanges.EditParameters(target, p =>
+        return profiles.EditParameters(target, p =>
         {
             p.OverrideGameSettings = true;
             p.Res = next.Res;

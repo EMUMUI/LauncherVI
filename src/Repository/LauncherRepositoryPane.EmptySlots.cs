@@ -29,7 +29,7 @@ public sealed partial class LauncherRepositoryPane
             e.Handled = true;
             if (!Ready(e)) return;
             int generation = _saveViewGeneration;
-            var snapshot = SaveSnapshot(LauncherRuntime.Settings);
+            var snapshot = SaveSnapshot(_access.Current);
             var deferral = e.GetDeferral();
             string? path = null;
             bool archive = false;
@@ -51,15 +51,15 @@ public sealed partial class LauncherRepositoryPane
         };
     }
 
-    private static string NoteKey(LauncherSaves.SlotChoice choice)
+    private string NoteKey(LauncherSaves.SlotChoice choice)
     {
-        var settings = LauncherRuntime.Settings;
+        var settings = _access.Current;
         return LauncherSaves.ReservationScope(settings.Ui.SelectedRepo, settings.Saves.Profile, choice.Slot.Dir);
     }
 
     private string SlotTitleWithNote(LauncherSaves.SlotChoice choice, string title)
     {
-        string? note = LauncherRuntime.Settings.Saves.LocalSlotNotes.GetValueOrDefault(NoteKey(choice));
+        string? note = _access.Current.Saves.LocalSlotNotes.GetValueOrDefault(NoteKey(choice));
         return string.IsNullOrWhiteSpace(note) ? title : note;
     }
 
@@ -69,7 +69,7 @@ public sealed partial class LauncherRepositoryPane
         try
         {
             int generation = _saveViewGeneration;
-            var live = LauncherRuntime.Settings;
+            var live = _access.Current;
             string key = NoteKey(choice);
             string? previous = live.Saves.LocalSlotNotes.GetValueOrDefault(key);
             var input = new TextBox { Text = previous ?? "",
@@ -80,9 +80,9 @@ public sealed partial class LauncherRepositoryPane
             ApplySaveDialogPalette(dialog);
             dialog.Opened += (_, _) => { input.Focus(FocusState.Programmatic); input.SelectAll(); };
             if (await LauncherDialog.ShowSerializedAsync(dialog, "saves") != ContentDialogResult.Primary ||
-                !IsCurrentSaveView(generation) || !ReferenceEquals(live, LauncherRuntime.Settings) ||
+                !IsCurrentSaveView(generation) || !ReferenceEquals(live, _access.Current) ||
                 !SaveRowsCurrent || NoteKey(choice) != key) return;
-            if (!LauncherSettingsChanges.SetSlotNote(live, key, previous, input.Text.Trim()))
+            if (!_access.SetSlotNote(live, key, previous, input.Text.Trim()))
                 ShowSavesNotice("savesPreferenceFailed");
             RefreshSaves();
         }
@@ -92,7 +92,7 @@ public sealed partial class LauncherRepositoryPane
 
     private int ReservedSlotMask()
     {
-        var live = LauncherRuntime.Settings;
+        var live = _access.Current;
         var scope = LauncherSaves.ReservationScope(live.Ui.SelectedRepo, live.Saves.Profile, _currentSavesDir);
         return live.Saves.ReservedManualSlots.GetValueOrDefault(scope);
     }
@@ -110,10 +110,10 @@ public sealed partial class LauncherRepositoryPane
     {
         if (XamlRoot == null || !BeginSaveWork()) return;
         int generation = _saveViewGeneration;
-        var live = LauncherRuntime.Settings;
+        var live = _access.Current;
         var snapshot = SaveSnapshot(live);
         string root = _currentSavesDir;
-        bool Current() => IsCurrentSaveView(generation) && ReferenceEquals(live, LauncherRuntime.Settings) &&
+        bool Current() => IsCurrentSaveView(generation) && ReferenceEquals(live, _access.Current) &&
             SameSaveContext(snapshot) && string.Equals(root, SavesDirNow(), StringComparison.OrdinalIgnoreCase);
         bool Busy() => PortInUse?.Invoke() == true || McpToolHelpers.DetectRunningGameProcesses(live).Running;
         int importTarget = -1;
@@ -209,7 +209,7 @@ public sealed partial class LauncherRepositoryPane
             {
                 var result = await WithFolderProgressAsync("savesCopySlot", ct =>
                     Current() && !Busy()
-                        ? LauncherSaves.CopyToEmptySlotAsync(snapshot, root, source.Slot, slot, ct)
+                        ? LauncherSaves.CopyToEmptySlotAsync(_saveAccess, snapshot, root, source.Slot, slot, ct)
                         : Task.FromResult(SaveOperationResult.Fail("", "SaveChanged")));
                 if (!Current()) return;
                 ShowSavesNotice(result.Ok ? "savesCopyDone" : result.FailureOperation switch
@@ -226,7 +226,7 @@ public sealed partial class LauncherRepositoryPane
                 {
                     var result = await WithFolderProgressAsync("savesStartPrologue", async ct =>
                     {
-                        using var preview = await Task.Run(() => LauncherSaves.StagePrologueAsync(snapshot, ct), ct);
+                        using var preview = await Task.Run(() => LauncherSaves.StagePrologueAsync(_saveAccess, snapshot, ct), ct);
                         ct.ThrowIfCancellationRequested();
                         if (!Current() || preview.ReservationKey != scope)
                             return SaveOperationResult.Fail("", "SaveChanged");
@@ -239,7 +239,7 @@ public sealed partial class LauncherRepositoryPane
                     else
                     {
                         bool active = LauncherSaves.TryMarkActiveSlot(live, live.Ui.SelectedRepo, root,
-                            LauncherSaves.SaveFolderSlotId(slot), () => LauncherSettingsStore.Save(live));
+                            LauncherSaves.SaveFolderSlotId(slot), () => _access.PersistSaveSelection(live, false));
                         ShowSavesNoticeText(string.Format(Get(active ? "savesPrologueDone" : "savesPrologueInactive"),
                             LauncherSaves.ManualSlotLabel(slot)));
                     }
@@ -259,7 +259,7 @@ public sealed partial class LauncherRepositoryPane
                 int previous = ReservedSlotMask();
                 bool reserve = !IsReservedSlot(slot);
                 int mask = LauncherSaves.ReserveManualSlot(previous, slot, reserve, latest);
-                bool saved = LauncherSettingsChanges.SetReservedSlots(live, scope, previous, mask);
+                bool saved = _access.SetReservedSlots(live, scope, previous, mask);
                 ShowSavesNotice(!saved ? "savesPreferenceFailed" : reserve ? "savesReservedDone" : "savesReleasedDone");
                 RefreshSaves();
             }

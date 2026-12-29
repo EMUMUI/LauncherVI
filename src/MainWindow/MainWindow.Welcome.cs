@@ -131,7 +131,7 @@ public sealed partial class MainWindow
                 new TextBlock { Text = "VI", Margin = new Thickness(5, 0, 0, 0), FontSize = 19, FontFamily = wordmark, Foreground = new SolidColorBrush(theme.Accent) },
                 new TextBlock
                 {
-                    Text = "  ·  " + _text.Get(LauncherRuntime.Settings.WelcomePending ? "welcomeSetupLabel" : "welcomeUpgradeLabel"),
+                    Text = "  ·  " + _text.Get(_settingsSession.Current.WelcomePending ? "welcomeSetupLabel" : "welcomeUpgradeLabel"),
                     FontSize = 13, Foreground = new SolidColorBrush(theme.Muted), VerticalAlignment = VerticalAlignment.Center,
                 },
             },
@@ -346,7 +346,7 @@ public sealed partial class MainWindow
         if (motion)
             AnimateEntrance(content, TimeSpan.Zero);
         bool confirmed;
-        try { confirmed = await completion.Task.WaitAsync(_lifetime.Token); }
+        try { confirmed = await completion.Task.WaitAsync(_modules.Token); }
         finally { StopWelcomeThemePicker(); }
         transition?.Stop();
         if (_closed)
@@ -362,7 +362,7 @@ public sealed partial class MainWindow
             bool consent = scoutChoice.Accepted(confirmed);
             PreferencesPane.SetStarScoutConsent(consent);
             // This persists the welcome decision synchronously, before network requests start.
-            _ = StartupStepAsync("scout-choice", SetStarScoutChoiceAsync(consent, initialPrompt: true));
+            _ = _modules.Core.RunAsync("scout-choice", () => SetStarScoutChoiceAsync(consent, initialPrompt: true));
         }
         if (confirmed && visited.Contains("theme") && LauncherThemeSupport.IsSupported && !_themeStoreUnavailable)
             await InstallWelcomeThemesAsync();
@@ -378,7 +378,7 @@ public sealed partial class MainWindow
             Storyboard.SetTargetProperty(fade, "Opacity");
             var exit = new Storyboard { Children = { fade } };
             exit.Begin();
-            await Task.Delay(180, _lifetime.Token);
+            await Task.Delay(180, _modules.Token);
         }
     }
 
@@ -527,7 +527,7 @@ public sealed partial class MainWindow
                 closeButtonText: _text.Get("cancel"), defaultButton: ContentDialogButton.Close);
             AutomationProperties.SetAutomationId(dialog, "WelcomeThemeDownload");
             AttachDialogBackSound(dialog);
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
             bool completed = false;
             async Task DownloadAsync()
             {
