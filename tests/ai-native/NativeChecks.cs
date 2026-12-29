@@ -156,10 +156,12 @@ public partial class App : Application
         try {
             Program.Record(LauncherIntegrity.Describe());
             if (LauncherPaths.DataDir != Path.Combine(Program.Root, "fixture")) throw new Exception("Isolation check");
-            if (Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
+            bool packMenu = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_MOD_PACK_MENU_ONLY") == "1";
+            if (packMenu || Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
             {
                 _host = new Window();
-                await PluginsPane.CheckPluginModesAsync(_host);
+                if (packMenu) await ModsPane.CheckPackMenuAsync(_host);
+                else await PluginsPane.CheckPluginModesAsync(_host);
                 Program.Record("PASS native UI");
                 _host.Close();
                 Exit();
@@ -191,7 +193,7 @@ public partial class App : Application
 
 public sealed partial class AiChatDrawerPane
 {
-    private static async Task Until(Func<bool> condition, string name)
+    internal static async Task Until(Func<bool> condition, string name)
     {
         for (int i = 0; i < 120; i++)
         {
