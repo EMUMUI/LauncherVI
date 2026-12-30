@@ -5,7 +5,7 @@
 ### 隔离范围与验证
 
 - 默认由独立工作进程运行允许加载的 DLL，包含内置弹幕。声明式组件沿用宿主渲染。单插件旧版兼容授权需要确认风险并重启，允许进程内执行，无法保证该 DLL 卡死或崩溃时宿主存活。授权缺失或损坏不得开启进程内执行。
-- `9e6cf2a` 在本地通过 29 个 CI 分组项目和 30 个窗口故障注入场景。插件宿主 147 项、插件清单 312 项、模块隔离 279 项通过。远程覆盖层验证了卡死、崩溃、同伴响应、重启和重新挂载，端口批量更新验证了离线取消与写锁恢复。
+- `12ffc2a` 在本地通过 29 个 CI 分组项目和 31 个窗口故障注入场景。插件宿主 156 项（含原生选择器及 Better Radio）、插件清单 312 项、模块隔离 300 项通过。远程覆盖层验证了卡死、崩溃、同伴响应、重启和重新挂载，端口批量更新验证了离线取消与写锁恢复。
 - 未验收项包括可见窗口和系统输入法、插件兼容性、真实游戏选档与异常恢复、正式升级包和远端 CI。此前各批次通过的专项仅对应各自提交，候选发生变化时重新验证。
 
 ## 接手步骤
@@ -13,11 +13,11 @@
 在干净的 Windows 工作副本中执行。先按[开发验证说明](verification.md)准备桌面构建环境，给 `GTAVI_TMP` 分配本轮独占的测试目录。托管工作区由运行器提供。旧着色器用例会应用实际的隐私路径规则，请使用普通目录名，避免包含 `session` 等敏感关键字。
 
 ```powershell
-$candidate = git rev-parse --verify '9e6cf2a^{commit}'
+$candidate = git rev-parse --verify '12ffc2a^{commit}'
 if ($LASTEXITCODE) { throw '请先取得包含候选提交的工作副本' }
-git worktree add --detach ../LauncherVI-check-9e6cf2a $candidate
+git worktree add --detach ../LauncherVI-check-12ffc2a $candidate
 if ($LASTEXITCODE) { throw '无法建立独立验收目录' }
-Set-Location ../LauncherVI-check-9e6cf2a
+Set-Location ../LauncherVI-check-12ffc2a
 git log --oneline 099021f..HEAD
 git diff --check 099021f...HEAD
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstrap=true -warnaserror
@@ -43,7 +43,7 @@ dotnet run --project tests/game-settings-session
 dotnet run --project tests/shader-cleanup
 ```
 
-上述命令按改动选用。插件宿主探针需要先构建 Debug win-x64。上述启动器构建跳过原生引导，只覆盖托管桌面部分。需要复现窗口故障时，在独立测试目录执行以下命令。脚本会启动多个窗口，结束后重新构建普通版本。带注入开关的产物不得发布。
+上述命令按改动选用。插件宿主探针需要先构建 Debug win-x64。完整回放在运行插件宿主前设置 `$env:VI_PICKER_TEST="1"`，将 `$env:VI_RADIO_TEST_DLL` 指向本地 BetterRadio.Quick.dll。上述启动器构建跳过原生引导，只覆盖托管桌面部分。需要复现窗口故障时，在独立测试目录执行以下命令。脚本会启动多个窗口，结束后重新构建普通版本。带注入开关的产物不得发布。
 
 ```powershell
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherModuleFaultTests=true -p:LauncherSkipNativeBootstrap=true
