@@ -78,7 +78,7 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
 
     internal async Task<LauncherPrecompile.PrecompileRunResult> RunAsync(LauncherJob job, LauncherAdapter? adapter,
         LauncherSettings settings, InstalledPort installed, DateTime stageStartedAt, GameDirectoryAccess gamePaths,
-        LaunchSettingsWrites writes, IProgress<PrecompileProgress> progress, CancellationToken token)
+        LaunchSettingsWrites writes, IProgress<PrecompileProgress> progress, ShaderSession session, CancellationToken token)
     {
         string repo = installed.Repo;
         var contract = Contract;
@@ -87,6 +87,7 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
             ? contract.CacheDir
             : LauncherPrecompile.PortCacheDir(settings, repo);
         // 开跑前先打未完成标记：中途取消或崩溃会把它留在磁盘上，避免半成品被当成「已完成」。
+        session.Check();
         LauncherPipelineWarmup.MarkIncomplete(targetCacheDir,
             shaders: !settings.ShadersUsable(repo, installed.Version),
             pipelines: true);
@@ -96,7 +97,7 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
             ? await LauncherPrecompile.RunPlanAsync(job, contract, token, progress, showConsole).ConfigureAwait(true)
             : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
                 gamePaths.GameExePath(), token, progress, showConsole).ConfigureAwait(true);
-        token.ThrowIfCancellationRequested();
+        session.Check();
         string cacheDir = precompileResult.CacheDir;
         string exitText = precompileResult.ExitCode is { } code
             ? code.ToString(CultureInfo.InvariantCulture)
@@ -104,9 +105,11 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
         // 退出码写进日志：以前端口自己报错退出 0，我们当成功，界面上什么都不留。
         job.Log($"预编译进程退出码 {exitText}（缓存 {cacheDir}）", "info");
         if (!precompileResult.Ok) return precompileResult;
+        session.Check();
         LauncherPrecompile.RecordCompletion(precompileResult, settings, installed,
             cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
             (line, level) => job.Log(line, level), contract);
+        session.Check();
         if (!writes.PersistPrecompile(settings, repo, true))
             job.Log("无法保存预编译完成记录", "warn");
         return precompileResult;

@@ -54,8 +54,8 @@ public sealed partial class MainWindow
 
     /// <summary>按钮进度的分段：部署 0–20、校验落地 20–30、着色器 30–95、启动 95–100。</summary>
     private const double DeployBandEnd = 20;
-    private const double VerifyBandEnd = 30;
-    private const double ShaderBandEnd = 95;
+    private const double VerifyBandEnd = ShaderCompilation.VerifyBandEnd;
+    private const double ShaderBandEnd = ShaderCompilation.ShaderBandEnd;
 
     /// <summary>闪电（MDL2/Fluent 同码位，E945）：这一步包含着色器编译。</summary>
     private const string FlashGlyph = "\uE945";
@@ -1026,106 +1026,61 @@ public sealed partial class MainWindow
     private async Task<PrecompileOutcome> CompileShadersAsync(LauncherJob job, LauncherAdapter? adapter, LauncherSettings settings,
         InstalledPort installed, CancellationToken token)
     {
-        string repo = installed.Repo;
-        StartStage(_text.Get("launchPrecompiling"));
-        job.SetProgress(VerifyBandEnd, "编译着色器");
+        string title = _text.Get("launchPrecompiling");
+        StartStage(title);
+        int stage = _stageGeneration;
+        int generation = _launchFlowGeneration;
+        return await ShaderCompilation.RunAsync(job, adapter, settings, installed,
+            VersionFor(installed.Repo, installed.Version), _repositories.Current, _gamePaths, _launchWrites,
+            _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
+                && !_forceStoppedByUser && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
+            caption => UpdateStageCaption(caption), PresentShaderProgress,
+            (plan, gpu, cancellation) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, gpu, cancellation),
+            async result =>
+            {
+                ReportLaunchJobFailure(job, "precompile", result.Error, error: result.Cause,
+                    exitCode: result.ExitCode, operation: "Required");
+                await FailAsync(_text.Get("launchFailedTitle"), result.Error);
+            }, token);
+    }
 
-        var warmup = ShaderWarmup.Prepare(job, adapter, settings, installed, VersionFor(repo, installed.Version),
-            _repositories.Current, _gamePaths, _launchWrites, out string? caption);
-        if (warmup is null)
+    private string PresentShaderProgress(PrecompileProgress value)
+    {
+        // 着色器计数（N shaders in the cache）优先：它才是端口真正在推进的那个数。
+        // 管线阶段优先：着色器翻译完之后，才是这段几万条管线的活。
+        string text;
+        if (value.PipelineTotal > 0)
         {
-            if (caption is not null) UpdateStageCaption(caption);
-            return PrecompileOutcome.Skipped;
+            text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"),
+                value.Pipelines, value.PipelineTotal);
+            if (value.MinutesLeft is { } minutes)
+                text += " · " + string.Format(CultureInfo.CurrentCulture, _text.Get("launchMinutesLeft"), minutes);
         }
-        var contract = warmup.Contract;
-        double band = ShaderBandEnd - VerifyBandEnd;
-        var stageStartedAt = DateTime.UtcNow;
-        int shaderGeneration = _stageGeneration;
-        using var shaderTask = _updateCoordinator.Track("shader", _text.Get("launchPrecompiling"),
-            $"{repo} {installed.Version}", isUpdate: false, parent: token);
-        using var shaderCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, shaderTask.Token);
-        token = shaderCancellation.Token;
-        var progress = new Progress<PrecompileProgress>(value =>
+        else if (value.Shaders > 0)
         {
-            if (shaderGeneration != _stageGeneration || _closed || token.IsCancellationRequested ||
-                !ReferenceEquals(_preparation.Job, job) || job.State != LauncherJobState.Running)
-                return;
-            double percent = VerifyBandEnd + band * Math.Clamp(value.Percent, 0, 100) / 100;
-            // 着色器计数（N shaders in the cache）优先：它才是端口真正在推进的那个数。
-            // 管线阶段优先：着色器翻译完之后，才是这段几万条管线的活。
-            string text;
-            if (value.PipelineTotal > 0)
-            {
-                text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"),
-                    value.Pipelines, value.PipelineTotal);
-                if (value.MinutesLeft is { } minutes)
-                    text += " · " + string.Format(CultureInfo.CurrentCulture, _text.Get("launchMinutesLeft"), minutes);
-            }
-            else if (value.Shaders > 0)
-            {
-                text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderCountFormat"), value.Shaders);
-            }
-            else if (value.Total > 0)
-            {
-                text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), value.Current, value.Total);
-            }
-            else
-            {
-                text = value.Current > 0
-                    ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), value.Current, value.Current)
-                    : _text.Get("launchPrecompiling");
-            }
-            // 没有数字的行不能把已经显示的计数冲掉。
-            // 端口一分多钟才跳一次计数；没有数字的行（"Preloading shaders…" 之类）不能把已经显示的
-            // 「已完成 N」冲掉，否则看起来像退回了「正在启动预编译进程」。
-            if (value.PipelineTotal > 0 || value.Pipelines > 0 || value.Shaders > 0 || value.Total > 0 || value.Current > 0)
-            {
-                double? shown = value.PipelineTotal > 0
-                    ? LaunchProgressPresentation.StagePercent(value.Pipelines, value.PipelineTotal)
-                    : value.Shaders > 0 ? null : LaunchProgressPresentation.StagePercent(value.Current, value.Total);
-                UpdateStageCaption(text, shown);
-            }
-            shaderTask.ReportStatus(text, value.Percent);
-            job.SetProgress(percent, "编译着色器", text);
-
-        });
-
-        if (contract is not null && LauncherLarpLaunch.IsPackage(contract.Exe))
-        {
-            var larpGpu = LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect());
-            await PrepareLarpShaderHeapAsync(contract.Exe, contract.Args, contract.Workdir, larpGpu, token)
-                .ConfigureAwait(true);
+            text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderCountFormat"), value.Shaders);
         }
-
-        // 日志模式：预编译进程自己开命令行窗口，输出直接给它，不再拉到启动器面板里。
-        var precompileResult = await warmup.RunAsync(job, adapter, settings, installed, stageStartedAt,
-            _gamePaths, _launchWrites, progress, token).ConfigureAwait(true);
-        var outcome = ShaderOutcome.Resolve(precompileResult.Ok, contract?.RequireBeforeLaunch == true, token);
-        if (!precompileResult.Ok)
+        else if (value.Total > 0)
         {
-            string error = precompileResult.Error;
-            shaderTask.Complete(false, error);
-            if (token.IsCancellationRequested)
-                return PrecompileOutcome.Aborted;
-            // 预编译是优化而不是启动前置条件：默认记 warn 并继续启动游戏，不把「已预热」写进状态；
-            // 只有契约显式声明 requireBeforeLaunch=true 时才拦住启动。
-            if (outcome == PrecompileOutcome.Aborted)
-            {
-                ReportLaunchJobFailure(job, "precompile", error, error: precompileResult.Cause,
-                    exitCode: precompileResult.ExitCode, operation: "Required");
-                await FailAsync(_text.Get("launchFailedTitle"), error).ConfigureAwait(true);
-                return PrecompileOutcome.Aborted;
-            }
-            // An optional compiler failure does not consume a subsequent launch failure.
-            if (ReferenceEquals(_preparation.Job, job) && !_closed && !_forceStoppedByUser && job.State != LauncherJobState.Cancelled)
-                OperationReports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
-                    exitCode: precompileResult.ExitCode, repo: repo,
-                    operation: "Optional",
-                    elapsedSeconds: (DateTime.UtcNow - stageStartedAt).TotalSeconds);
-            job.Log($"预编译未完成（{error}），本次跳过预编译并继续启动游戏（下次启动会自动重试）", "warn");
+            text = string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), value.Current, value.Total);
         }
-        else shaderTask.Complete();
-        return outcome;
+        else
+        {
+            text = value.Current > 0
+                ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), value.Current, value.Current)
+                : _text.Get("launchPrecompiling");
+        }
+        // 没有数字的行不能把已经显示的计数冲掉。
+        // 端口一分多钟才跳一次计数；没有数字的行（"Preloading shaders…" 之类）不能把已经显示的
+        // 「已完成 N」冲掉，否则看起来像退回了「正在启动预编译进程」。
+        if (value.PipelineTotal > 0 || value.Pipelines > 0 || value.Shaders > 0 || value.Total > 0 || value.Current > 0)
+        {
+            double? shown = value.PipelineTotal > 0
+                ? LaunchProgressPresentation.StagePercent(value.Pipelines, value.PipelineTotal)
+                : value.Shaders > 0 ? null : LaunchProgressPresentation.StagePercent(value.Current, value.Total);
+            UpdateStageCaption(text, shown);
+        }
+        return text;
     }
 
     private RepositoryVersion? VersionFor(string repo, string version) =>

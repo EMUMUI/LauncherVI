@@ -65,6 +65,19 @@ if (args is ["--observe-game-event"])
     Check(true, "icon concurrency and shutdown x100");
 }
 
+bool shaderOwner = true;
+using (var otherShader = new ShaderSession(() => true, default))
+using (var staleShader = new ShaderSession(() => shaderOwner, default))
+using (var cancelledShader = new ShaderSession(() => true, new CancellationToken(true)))
+{
+    staleShader.Check();
+    shaderOwner = false;
+    try { staleShader.Check(); throw new Exception("stale shader commit"); }
+    catch (OperationCanceledException) { Check(otherShader.Active, "expired shader cannot write or stop a peer"); }
+    Check(!cancelledShader.Active, "cancel suppresses shader progress");
+    otherShader.Dispose();
+    Check(!otherShader.Active, "late progress after shader completion ignored");
+}
 Check(ShaderOutcome.Resolve(false, true, default) == PrecompileOutcome.Aborted, "required shader failure stops launch");
 Check(ShaderOutcome.Resolve(false, false, default) == PrecompileOutcome.Skipped, "optional shader failure allows launch");
 Check(ShaderOutcome.Resolve(true, true, default) == PrecompileOutcome.Succeeded, "required shader completion");
