@@ -171,10 +171,22 @@ foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
 var nativePlugin = Find("probe.native");
 var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
-    [{ Text: "1" }, { Value: 25 }] && nativeCards[0].CreateView is null, 5000), "native view snapshot");
+    [{ Text: "1" }, { Value: 25 }, { Text: "click" }, { Disabled: true }] && nativeCards[0].CreateView is null, 5000), "native view snapshot");
+var staleButton = nativeCards[0].Body!.Children[2];
 Call(Worker("probe.native"), "SettingsChanged");
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children.FirstOrDefault()?.Text == "2", 5000),
     "worker updates existing native view");
+void Press(UiNode node) => hostType.GetMethod("ExecuteCommand", Members,
+    [typeof(string), typeof(string), typeof(string)])!.Invoke(host, ["probe.native", node.Command, node.Argument]);
+Press(staleButton);
+Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "3", 5000)
+    && !File.Exists(Marker("probe.native.click")), "previous view command expires");
+Press(nativeCards[0].Body!.Children[3]);
+Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "4", 5000)
+    && !File.Exists(Marker("probe.native.click")), "disabled view command ignored");
+Press(nativeCards[0].Body!.Children[2]);
+Check(Ready("probe.native.click") && File.ReadAllText(Marker("probe.native.click")) == "x",
+    "native button click runs once on widget dispatcher");
 Check((bool)Call(host, "SetEnabled", "probe.native", false) && Ready("probe.native.disposed"), "native view disposed on its dispatcher");
 Check(Ready("probe.command"), "second healthy worker started");
 void Hang(string id)
@@ -809,6 +821,13 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
             var panel = new Microsoft.UI.Xaml.Controls.StackPanel();
             panel.Children.Add(_text);
             panel.Children.Add(new Microsoft.UI.Xaml.Controls.ProgressBar { Maximum = 4, Value = 1 });
+            foreach (bool enabled in new[] { true, false })
+            {
+                var button = new Microsoft.UI.Xaml.Controls.Button { Content = "click", IsEnabled = enabled };
+                button.Click += (_, _) => File.AppendAllText(path + ".click",
+                    _owner == Environment.CurrentManagedThreadId ? "x" : "wrong thread");
+                panel.Children.Add(button);
+            }
             Root = new Microsoft.UI.Xaml.Controls.Border { Child = panel };
         }
 

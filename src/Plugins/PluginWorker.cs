@@ -367,6 +367,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 while (true)
                 {
+                    native?.BeginSnapshot();
                     var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
                         w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
                         NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
@@ -395,7 +396,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
                     }
                     if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
-                    if (request.Op == "command" &&
+                    if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true &&
                         (instance as ICommandProviderV10)?.TryExecuteCommand(request.Id, request.Argument) != true)
                         commands.FirstOrDefault(c => c.Id == request.Id)?.Execute?.Invoke();
                 }

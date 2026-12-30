@@ -2,6 +2,8 @@ using LauncherVI.Plugins;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.Windows.ApplicationModel.DynamicDependency;
 
 namespace LauncherVI;
@@ -59,6 +61,32 @@ internal sealed partial class PluginWorker
             return result.Task.GetAwaiter().GetResult();
         }
 
+        private const string ClickCommand = "launcher.native.click";
+        private readonly Dictionary<string, Button> _buttons = [];
+
+        internal void BeginSnapshot() => _buttons.Clear();
+
+        private UiNode CaptureButton(Button button, string label)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            if (button.IsEnabled) _buttons.Add(id, button);
+            return new UiNode { Kind = UiNodeKindName.Button, Text = label, Command = ClickCommand,
+                Argument = id, Disabled = !button.IsEnabled };
+        }
+
+        internal bool TryClick(string command, string? id)
+        {
+            if (command != ClickCommand) return false;
+            if (id != null && _buttons.TryGetValue(id, out var button))
+                Invoke(() =>
+                {
+                    if (button.IsEnabled && button.Visibility == Visibility.Visible)
+                        ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+                    return true;
+                });
+            return true;
+        }
+
         internal UiNode Render(WidgetDescriptor widget, IWidgetContext context) => Invoke(() =>
         {
             if (!_views.TryGetValue(widget, out var view))
@@ -76,6 +104,7 @@ internal sealed partial class PluginWorker
                 if (element.Visibility == Visibility.Collapsed) return new UiNode();
                 return element switch
                 {
+                    Button { Content: string label } button => CaptureButton(button, label),
                     TextBlock text => new() { Kind = UiNodeKindName.Text, Text = text.Text },
                     Border { Child: { } child } => Snapshot(child, depth + 1),
                     StackPanel stack => new()
