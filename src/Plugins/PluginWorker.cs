@@ -59,6 +59,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     }
 
     internal void SettingsChanged() => Notify(new("settings"));
+#if MODULE_FAULT_TESTS
+    internal void ProbeDanmakuFault(string mode) => Notify(new("probe.danmaku", mode));
+#endif
     private sealed class ProcessObserver(PluginWorker worker) : IGameProcessObserver
     {
         public void OnGameProcessChanged(GameProcessEvent change)
@@ -461,6 +464,15 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     inputFrame = request.Surface;
                     OnViewThread(() =>
                     {
+#if MODULE_FAULT_TESTS
+                        if (request.Op == "probe.danmaku" && first.Danmaku && request.Id is "exit" or "hang" &&
+                            Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+                        {
+                            File.WriteAllText(Path.Combine(LauncherPaths.DataDir, "danmaku-" + request.Id), Environment.ProcessId.ToString());
+                            if (request.Id == "exit") Environment.Exit(71);
+                            Thread.Sleep(Timeout.Infinite);
+                        }
+#endif
                         host.Notify(request);
                         if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
                             processObserver.OnGameProcessChanged(change);

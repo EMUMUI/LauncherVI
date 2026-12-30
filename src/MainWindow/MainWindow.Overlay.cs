@@ -321,7 +321,8 @@ public sealed partial class MainWindow
             old.Context.SoundRequested != null || next.WantsHitTest == hit)
             throw new InvalidOperationException("Overlay remount failed");
         next.Context.SetHitTestVisible(hit);
-        if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+        bool probeDanmaku = Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1";
+        async Task CheckDanmakuAsync()
         {
             var worker = next.Plugin.Worker ?? throw new InvalidOperationException("Missing danmaku worker");
             worker.SettingsChanged();
@@ -332,6 +333,7 @@ public sealed partial class MainWindow
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
         }
+        if (probeDanmaku) await CheckDanmakuAsync();
         if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_REMOTE") == "1")
         {
             OverlayMount? Remote() => _overlayMounts.SingleOrDefault(m => m.Plugin.Manifest.Id == "probe.overlay");
@@ -378,6 +380,30 @@ public sealed partial class MainWindow
             var button = () => border.Child as Microsoft.UI.Xaml.Controls.Button;
             await WaitAsync(() => button()?.Content?.ToString()?.StartsWith("worker:") == true);
             remote.ProbeGeometry = true;
+            if (probeDanmaku)
+            {
+                string Marker(string name) => System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-" + name);
+                foreach (string fault in new[] { "exit", "hang" })
+                {
+                    var failed = next;
+                    failed.Plugin.Worker!.ProbeDanmakuFault(fault);
+                    await WaitAsync(() => System.IO.File.Exists(Marker(fault)));
+                    int width = fault == "exit" ? 401 : 402;
+                    remote.Context.UpdateGeometry(width, 200, 1, new Windows.Foundation.Rect(1, 2, 30, 40));
+                    await WaitAsync(() => button()?.Content?.ToString() == $"worker:{width}:30");
+                    if (fault == "hang" && !failed.Element.IsLoaded)
+                        throw new InvalidOperationException("Peer response missed hang interval");
+                    await WaitAsync(() => Current() == null && !failed.Element.IsLoaded);
+                    if (failed.Plugin.Enabled || failed.Plugin.Worker != null || failed.Plugin.OverlayProvider != null)
+                        throw new InvalidOperationException("Stale danmaku session");
+                    System.IO.File.Delete(Marker("worker"));
+                    System.IO.File.Delete(Marker("layout"));
+                    if (!_pluginHost!.SetDanmakuWidgetEnabled(true))
+                        throw new InvalidOperationException("Danmaku restart");
+                    next = await LoadedAsync();
+                    await CheckDanmakuAsync();
+                }
+            }
             for (int i = 1; i <= 100; i++)
                 remote.Context.UpdateGeometry(i, 200, 1, new Windows.Foundation.Rect(1, 2, 30, 40));
             await WaitAsync(() => button()?.Content?.ToString() == "worker:100:30");

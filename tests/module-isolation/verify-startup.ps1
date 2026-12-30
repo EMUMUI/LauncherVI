@@ -111,6 +111,17 @@ foreach ($module in $modules) {
                 if ($workerId -le 0 -or $workerId -eq $proc.Id -or (Get-Process -Id $workerId -ErrorAction SilentlyContinue)) {
                     throw "Invalid or surviving danmaku worker $workerId"
                 }
+                if ($RemoteOverlay) {
+                    $seen = @($workerId)
+                    foreach ($fault in 'exit','hang') {
+                        $retired = [int](Get-Content "$($data.FullName)/danmaku-$fault" -Raw)
+                        if ($retired -le 0 -or $retired -in $seen -or (Get-Process -Id $retired -ErrorAction SilentlyContinue)) {
+                            throw "Invalid or surviving danmaku $fault process $retired"
+                        }
+                        $seen += $retired
+                    }
+                    Write-Output "PASS danmaku exit, hang, peer response and restart ($seen)"
+                }
                 Write-Output "PASS native danmaku layout, settings and worker exit $workerId"
             }
             if ($RemoteOverlay) {
