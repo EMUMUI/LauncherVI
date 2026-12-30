@@ -6,6 +6,12 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
 {
     internal bool CanSkip => Failure?.FailureOperation is "SaveConflict" or "SaveSourceMissing" or "SaveInvalid";
 
+    internal static Func<bool> TrackSelection(LauncherSettings settings, string repo)
+    {
+        var expected = LauncherSaves.PendingSelectionFor(settings, repo);
+        return () => LauncherSaves.PendingSelectionFor(settings, repo) == expected;
+    }
+
     internal static Task<bool> PrepareAsync(LauncherSettings settings, string repo,
         Dictionary<string, string> environment, string executable, Func<bool> persist, Func<bool> current,
         Action<string> log, Action<string> warn, Action<string?> report,
@@ -58,8 +64,10 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
             ? "用户已跳过冲突的待同步存档并直接启动游戏（未覆盖任何存档文件）"
             : "用户选择跳过本次待同步存档直接启动（设置保存未完成，已按当前存档继续）");
         Check();
+        var unchanged = TrackSelection(settings, repo);
         await resume();
         Check();
+        if (!unchanged()) throw new OperationCanceledException(token);
         return true;
     }
 

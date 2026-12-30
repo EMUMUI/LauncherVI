@@ -24,8 +24,19 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
+        // Applying or skipping a queued save legitimately changes the pending selection.
+        // Pin the resulting state through memory preparation, plugin callbacks and Process.Start.
+        Func<bool>? unchanged = null;
+        var current = selected.Current;
+        selected = selected with { Current = () => current() && (unchanged?.Invoke() ?? true) };
+        async Task<bool> ApplySaveAsync()
+        {
+            if (!await save()) return false;
+            unchanged = LaunchSavePreparation.TrackSelection(selected.Prepared.Settings, repo);
+            return true;
+        }
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
-            save, memory, begin, registerAttempt, token);
+            ApplySaveAsync, memory, begin, registerAttempt, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
         var (view, reporting) = bind(run.Attempt);

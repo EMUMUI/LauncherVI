@@ -9,6 +9,25 @@ internal static class SaveActivationChecks
     {
         string work = Path.Combine(root, "activation");
         check(LauncherPaths.IsInside(root, LauncherPaths.DataDir), "activation checks stay inside the isolated data directory");
+        {
+            var selected = new LauncherSettings();
+            const string repoId = "test/port";
+            Func<bool> Pin() => LauncherVI.LaunchSavePreparation.TrackSelection(selected, repoId);
+            var original = Pin();
+            selected.Saves.ActiveSlots["other/port"] = Slot;
+            check(original(), "other repository selection does not revoke handoff");
+            selected.Saves.ActiveSlot = Slot;
+            check(!original(), "changed active slot revokes handoff");
+            var slotGuard = Pin();
+            selected.Saves.PendingSlotSources[""] = work;
+            check(!slotGuard(), "changed source revokes handoff");
+            var sourceGuard = Pin();
+            selected.Saves.PendingSlotActivations[""] = "pending";
+            check(!sourceGuard(), "changed activation revokes handoff");
+            var profileGuard = Pin();
+            selected.Saves.Profile = 1;
+            check(!profileGuard(), "changed profile revokes handoff");
+        }
         var environment = new Dictionary<string, string>();
         var cancelled = new LauncherSettings();
         cancelled.Saves.Profile = 1;
@@ -212,6 +231,19 @@ internal static class SaveActivationChecks
             Apply(() => true) is null,
             "ClearPendingSlot clears stuck pending activation without deleting active slot or save files");
         LauncherSaves.QueueSlotSource(test, key, from);
+        try
+        {
+            new LauncherVI.LaunchSavePreparation(false, interrupted).ContinueAsync(
+                test, "Other/Port", () => true, () => true, (_, allow) => Task.FromResult(allow),
+                () => { LauncherSaves.QueueSlotSource(test, key, from); return Task.CompletedTask; },
+                _ => { }, default).GetAwaiter().GetResult();
+            throw new InvalidOperationException("selection changed during resume accepted");
+        }
+        catch (OperationCanceledException)
+        {
+            check(test.Saves.PendingSlotSources[key] == from && File.ReadAllText(runtimeFile) == "original",
+                "reselection during resume cancels stale launch and preserves new intent");
+        }
         int commits = 0, restarts = 0;
         bool continued = new LauncherVI.LaunchSavePreparation(false, interrupted).ContinueAsync(
             test, "Other/Port", () => ++commits == 1, () => true,
