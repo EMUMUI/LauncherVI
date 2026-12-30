@@ -348,7 +348,7 @@ internal sealed class LauncherPluginHost
     {
         if (Closed) return;
         if (!value)
-            foreach (var plugin in _plugins) plugin.Worker?.RevokeMods();
+            foreach (var plugin in _plugins) plugin.RevokeMods();
         SetPreference(AllowModsKey, value);
     }
 
@@ -1346,7 +1346,7 @@ internal sealed class LauncherPluginHost
             !PluginCapabilityPolicyState.IsGated(capability))
             return new PluginCapabilityWriteResult(false, true, PluginCapabilityWriteProtection.Rejected);
         if (!granted && PluginCapabilityPolicyState.Canonical(capability) == PluginCapabilities.ModsLaunch)
-            plugin.Worker?.RevokeMods();
+            plugin.RevokeMods();
         PluginCapabilityWriteResult result = _capabilityPolicy.SetGrantWithResult(
             plugin.Manifest.Id, capability, granted, plugin.Identity);
         if (!granted && PluginCapabilityPolicyState.Canonical(capability) == PluginCapabilities.ThemeOverride)
@@ -1733,7 +1733,7 @@ internal sealed class LauncherPluginHost
 
         var candidates = _plugins.Where(p => p.Enabled && (p.ModProvider != null || p.WorkerMods != null)
             && CanLoadMods(p.Manifest, p.Identity, p, out _)).ToArray();
-        var versions = candidates.Select(p => p.Worker?.ModVersion).ToArray();
+        var versions = candidates.Select(p => p.ModVersion).ToArray();
         // Queue isolated work before any synchronous legacy callback. Store tasks by their
         // original index because merge precedence must not depend on the execution mode.
         var pending = new Task<(ModContribution? Payload, string? Error)>[candidates.Length];
@@ -1746,7 +1746,7 @@ internal sealed class LauncherPluginHost
         for (int i = 0; i < candidates.Length; i++)
         {
             var plugin = candidates[i];
-            if (!plugin.Enabled || plugin.Worker?.ModVersion != versions[i] ||
+            if (!plugin.Enabled || plugin.ModVersion != versions[i] ||
                 !CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _)) continue;
             var (contribution, error) = results[i];
             if (error != null)
@@ -1886,6 +1886,10 @@ internal sealed class LoadedPlugin
     internal string Folder { get; }
     internal string Identity { get; set; } = string.Empty;
     internal bool IsBuiltIn { get; }
+    private int _modVersion;
+    internal int ModVersion => Volatile.Read(ref _modVersion);
+    internal void RevokeMods() => Interlocked.Increment(ref _modVersion);
+
     internal PluginWorker? Worker { get; set; }
     internal bool NativeWidget => IsDanmakuWidget;
     internal bool IsDanmakuWidget =>

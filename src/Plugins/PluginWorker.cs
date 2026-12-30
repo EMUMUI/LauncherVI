@@ -70,15 +70,11 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         }
     }
 
-    private int _modVersion;
-    internal int ModVersion => Volatile.Read(ref _modVersion);
-    internal void RevokeMods() => Interlocked.Increment(ref _modVersion);
-
     internal async Task<ModContribution?> ContributeAsync(ModLaunchContext context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var completion = new TaskCompletionSource<ModContribution?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_queue.Writer.TryWrite(new("mods.launch", Mod: context, ModVersion: ModVersion, Contribution: completion)))
+        if (!_queue.Writer.TryWrite(new("mods.launch", Mod: context, ModVersion: _plugin.ModVersion, Contribution: completion)))
             throw new IOException("Plugin worker unavailable");
         using var stopped = _token.Register(() => completion.TrySetCanceled(_token));
         try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(3), token); }
@@ -229,7 +225,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         request = request with { Surface = Interlocked.Exchange(ref _pendingSurface, null) };
                     if (request.Op == "geometry")
                         request = request with { Geometry = Interlocked.Exchange(ref _pendingArea, null) };
-                    if (request.Contribution != null && request.ModVersion != ModVersion)
+                    if (request.Contribution != null && request.ModVersion != _plugin.ModVersion)
                     {
                         request.Contribution.TrySetCanceled();
                     }

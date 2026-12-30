@@ -650,6 +650,34 @@ try
         .GetAwaiter().GetResult();
     Check(File.ReadAllText(Marker("mixed.callback")) == thread.ToString(), "isolated Mod dispatched before legacy UI callback");
     Check(ArgsFor(mixedPlan).SequenceEqual(["--legacy", "--isolated"]), "mixed Mod merge keeps declaration order");
+    foreach (string target in new[] { quick, slow, "global" })
+    {
+        var plan = Plan();
+        string key = "hold-" + target;
+        var waiting = (Task<List<string>>)Call(host, "ApplyModsAsync", plan, key, "Repo", "1", CancellationToken.None);
+        try
+        {
+            Check(Ready(key) && !waiting.IsCompleted, $"mixed pending {target}");
+            if (target == "global")
+            {
+                Call(host, "SetAllowMods", false);
+                Call(host, "SetAllowMods", true);
+            }
+            else
+            {
+                GrantMod(target, false);
+                GrantMod(target, true);
+            }
+        }
+        finally { File.WriteAllText(Marker(key + ".resume"), "go"); }
+        waiting.GetAwaiter().GetResult();
+        string[] expected = target == quick ? ["--isolated"] : target == slow ? ["--legacy"] : [];
+        Check(ArgsFor(plan).SequenceEqual(expected), $"discard revoked mixed result {target}");
+    }
+    var freshPlan = Plan();
+    ((Task<List<string>>)Call(host, "ApplyModsAsync", freshPlan, "mixed", "Repo", "1", CancellationToken.None))
+        .GetAwaiter().GetResult();
+    Check(ArgsFor(freshPlan).SequenceEqual(["--legacy", "--isolated"]), "fresh mixed launch after regrant");
 }
 finally { Call(host, "Shutdown"); }
 File.WriteAllText(list, "null");
@@ -844,6 +872,17 @@ public sealed class ModFixture : PluginFixture, IModProvider
     public ModContribution? Contribute(ModLaunchContext context)
     {
         File.AppendAllText(_file + ".mod", context.RepositoryId + Environment.NewLine);
+        if (context.RepositoryId.StartsWith("hold-", StringComparison.Ordinal))
+        {
+            bool legacy = _file.EndsWith(".quick");
+            if (!legacy)
+            {
+                string signal = Path.Combine(Path.GetDirectoryName(_file)!, context.RepositoryId);
+                File.WriteAllText(signal, "waiting");
+                SpinWait.SpinUntil(() => File.Exists(signal + ".resume"), 4000);
+            }
+            return new ModContribution { Arguments = { legacy ? "--legacy" : "--isolated" } };
+        }
         if (context.RepositoryId == "mixed")
         {
             var directory = Path.GetDirectoryName(_file)!;
