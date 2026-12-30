@@ -385,12 +385,28 @@ using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualR
         using var selectionStop = CancellationTokenSource.CreateLinkedTokenSource(launchStop.Token, taskStop.Token);
         (cancelLaunch ? launchStop : taskStop).Cancel();
         string cancelledVersion = cancelLaunch ? "v3-launch" : "v3-task";
-        registration.Commit(manualBuild with { Version = cancelledVersion }, select: true,
+        Check(Store.TryCommit(draft =>
+        {
+            draft.SaveLaunchProfile(manualRepo, new Dictionary<string, string>
+            {
+                ["fps"] = "45", ["extra.remember"] = "1", ["extra.chosen"] = "a",
+                ["extra.unchosen"] = "b", ["extra.a"] = "done"
+            });
+            return true;
+        }, (state, draft) => state.SaveLaunchProfile(manualRepo, draft.LaunchProfileFor(manualRepo))),
+            $"seed extras before {cancelledVersion}");
+        registration.Commit(manualBuild with { Version = cancelledVersion }, select: true, resetExtras: true,
             selectionCancellation: selectionStop.Token, expectedSelection: (repo, "v2"));
         Check(new[] { Store.Current, Store.Load(false) }.All(state =>
             state.FindInstalled(manualRepo)?.Version == cancelledVersion &&
             (state.Ui.SelectedRepo, state.Ui.SelectedVersion) == (repo, "v2")),
             $"committed deployment keeps selection after {cancelledVersion}");
+        Check(new[] { Store.Current, Store.Load(false) }.All(state =>
+        {
+            var profile = state.LaunchProfileFor(manualRepo);
+            return profile["fps"] == "45" && profile["extra.remember"] == "1" &&
+                profile["extra.chosen"] == "a" && profile["extra.unchosen"] == "b" && !profile.ContainsKey("extra.a");
+        }), $"clear settlement while retaining extras preferences after {cancelledVersion}");
     }
     registration.Commit(manualBuild with { Version = "v3-late" }, select: true, expectedSelection: (repo, "v1"));
     Check(Store.Current.FindInstalled(manualRepo)?.Version == "v3-late" &&

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Engine/RepositoryExtras.Profile.cs" />
     <Compile Include="../../src/Launch/LaunchPreflightFailure.cs" />
     <Compile Include="../../src/Engine/LauncherSettings.cs" />
     <Compile Include="../../src/Engine/LauncherSettingsChanges.cs" />

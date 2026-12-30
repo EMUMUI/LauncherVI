@@ -8,6 +8,7 @@
   </PropertyGroup>
   <Import Project="../EngineShared.projitems" />
   <ItemGroup>
+    <Compile Include="../../src/Engine/RepositoryExtras.Profile.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="PresetChecks.cs" />
     <Compile Include="PresetClientChecks.cs" />
