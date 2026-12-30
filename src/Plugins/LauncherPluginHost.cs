@@ -939,8 +939,7 @@ internal sealed class LauncherPluginHost
                 });
                 loaded.CommandProviderV10 = loaded.Worker;
                 _plugins.Add(loaded);
-                RestoreBrushOverrides(manifest, SettingsFor(manifest.Id), loaded);
-                loaded.Worker.Start();
+                _ = StartWorkerAsync(loaded, loaded.Worker);
                 return;
             }
             var context = new PluginLoadContext(assemblyPath, hotReplace ? IsPluginFile : null);
@@ -1585,6 +1584,29 @@ internal sealed class LauncherPluginHost
             return;
         }
         PluginCallbacks.Publish(ThemeOverridesChanged, handler => handler(), ReportCallbackFailure);
+    }
+
+    private async Task StartWorkerAsync(LoadedPlugin plugin, PluginWorker worker)
+    {
+        var manifest = plugin.Manifest;
+        bool Current() => !worker.Lifetime.IsCancellationRequested && plugin.Enabled && plugin.Worker == worker;
+        try
+        {
+            if (CanThemeOverride(manifest, plugin.Identity, plugin, out _) &&
+                SettingsFor(manifest.Id) is PluginSettingsStore store)
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(worker.Lifetime);
+                wait.CancelAfter(TimeSpan.FromSeconds(3));
+                if (await store.LoadAsync(wait.Token).WaitAsync(wait.Token) && Current())
+                {
+                    RestoreBrushOverrides(manifest, store, plugin);
+                    RequestRepaint();
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { LauncherLog.Write("plugins", $"{manifest.Id} theme restore: {error.Message}"); }
+        if (Current()) worker.Start();
     }
 
     /// <summary>Reads the overrides a theme plugin stored last time, without waking the plugin.</summary>

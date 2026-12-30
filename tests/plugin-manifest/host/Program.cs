@@ -667,6 +667,33 @@ Check(Ready("probe.command.denied"), "ungranted theme override refused");
 Call(host, "SetPluginCapabilityWithResult", "probe.command", PluginCapabilities.ThemeOverride, true);
 Send("probe.command", "paint");
 Check(Ready("probe.command.painted"), "worker theme ARGB roundtrip");
+{
+    const string themeId = "probe.command";
+    var stores = (IDictionary<string, IPluginSettings>)hostType.GetField("_settings", Members)!.GetValue(host)!;
+    stores.Remove(themeId);
+    var coldTheme = Call(host, "SettingsFor", themeId);
+    var loading = (SemaphoreSlim)coldTheme.GetType().GetField("_loading", Members)!.GetValue(coldTheme)!;
+    Call(host, "DropRuntimeBrushes", themeId);
+    loading.Wait();
+    try
+    {
+        File.Delete(Marker(themeId));
+        Check((bool)Call(host, "Reload", themeId), "cold theme reload queued");
+        var waiting = Worker(themeId);
+        var revoked = (CancellationToken)waiting.GetType().GetProperty("Lifetime", Members)!.GetValue(waiting)!;
+        Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
+            .GetAwaiter().GetResult() && !File.Exists(Marker(themeId)), "peer active during theme restore");
+        Check((bool)Call(host, "Reload", themeId) && revoked.IsCancellationRequested, "pending theme worker revoked");
+        Check(Ready(themeId) && ((System.Collections.IDictionary)Call(host, "OverridesOf", themeId)).Count == 0,
+            "theme timeout starts worker without stale brushes");
+    }
+    finally { loading.Release(); }
+    Check((bool)Call(host, "Reload", themeId) &&
+        SpinWait.SpinUntil(() => ((System.Collections.IDictionary)Call(host, "OverridesOf", themeId)).Count > 0, 5000),
+        "subsequent theme reload restores saved brush");
+    Check(SpinWait.SpinUntil(() => ((List<PluginCommand>)Find(themeId).GetType().GetProperty("Commands", Members)!
+        .GetValue(Find(themeId))!).Any(c => c.Id == "ping"), 5000), "reloaded theme command ready");
+}
 Send("probe.process", "broadcast");
 Check(Ready("probe.command.received"), "worker bus publisher identity and payload");
 Hang("probe.command");
