@@ -177,6 +177,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 _ = ForwardNetworkAsync();
                 var input = child.StandardOutput.BaseStream;
                 var replies = Channel.CreateBounded<Reply>(1);
+                // A launched application can inherit stdout and keep the pipe open after
+                // the worker has died. Revoke all service waits on process exit as well.
+                void WorkerExited(object? sender, EventArgs args)
+                {
+                    if (_queue.Writer.TryComplete(new EndOfStreamException())) _ = CancelAsync();
+                }
+                child.Exited += WorkerExited;
+                child.EnableRaisingEvents = true;
                 var exit = ReceiveAsync(input, writer, replies.Writer);
                 async Task<Reply> Exchange(Request request)
                 {

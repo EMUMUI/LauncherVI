@@ -11,9 +11,9 @@ string data = Path.Combine(scratch, $"plugin-fixture-{Guid.NewGuid():N}");
 if (!output.StartsWith(Path.Combine(scratch, "plugin-host") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
     || Directory.Exists(Path.Combine(output, "widgets")) || Directory.Exists(Path.Combine(output, "plugins")))
     throw new InvalidOperationException("Expected isolated output with no bundled plugins.");
-if (args is ["--independent-probe"])
+if (args is ["--independent-probe" or "--pipe-probe"])
 {
-    string marker = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "independent");
+    string marker = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, args[0] == "--pipe-probe" ? "pipe-child" : "independent");
     File.WriteAllText(marker, Environment.ProcessId.ToString());
     if (SpinWait.SpinUntil(() => File.Exists(marker + ".ping"), 30000))
         File.WriteAllText(marker + ".reply", "ok");
@@ -457,10 +457,13 @@ var idle = Find("probe.idle");
 var oldWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", idle, true);
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
-File.WriteAllText(Marker("probe.idle.exit"), "stop");
+File.WriteAllText(Marker("probe.idle.exit"), "inherit");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.idle", "Enabled")
     && Worker("probe.idle") is null && idle.GetType().GetProperty("CommandProviderV10", Members)!.GetValue(idle) is null,
     5000), "idle crash detaches worker and command provider");
+Check(Ready("pipe-child"), "independent output holder ready");
+File.WriteAllText(Marker("pipe-child.ping"), "ping");
+Check(Ready("pipe-child.reply"), "idle worker exit leaves independent program alive");
 Check(!(bool)Call(host, "Reload", "probe.idle"), "inactive worker rejects live reload");
 var held = new HeldUi();
 var previousUi = SynchronizationContext.Current;
@@ -839,7 +842,17 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
             if (File.Exists(_file + ".exit")) File.WriteAllText(_file + ".reloaded", "ready");
             else _ = Task.Run(() =>
             {
-                if (SpinWait.SpinUntil(() => File.Exists(_file + ".exit"), 30000)) Environment.Exit(8);
+                if (!SpinWait.SpinUntil(() => File.Exists(_file + ".exit"), 30000)) return;
+                if (File.ReadAllText(_file + ".exit") == "inherit")
+                {
+                    using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        Environment.GetEnvironmentVariable("VI_HOST_PROBE_EXE")!)
+                    {
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+                        ArgumentList = { Environment.GetEnvironmentVariable("VI_HOST_PROBE_DLL")!, "--pipe-probe" }
+                    });
+                }
+                Environment.Exit(8);
             });
         }
         if (id == "probe.hang")
