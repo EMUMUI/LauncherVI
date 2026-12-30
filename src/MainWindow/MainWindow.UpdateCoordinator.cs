@@ -29,27 +29,22 @@ public sealed partial class MainWindow
     {
         if (cancellation.IsCancellationRequested || _modules.Token.IsCancellationRequested) return;
         if (_startupUpdate.DeferDuringRestore(interactive)) return;
-        if (_closed || _exitRequested || _backgroundDownload.Busy || _updateHandoffInProgress
-            || (!verifyRequiredUpdate && _requiredDialogId is not null)
-            || _updateOperation.Busy
-            || (!interactive && !verifyRequiredUpdate && EffectiveUpdateMode() == UpdateSettings.ModeManual))
-            return;
-
         var network = LauncherOnlineStatus.NetworkToken;
-        if (network.IsCancellationRequested || LauncherOnlineStatus.ManualOffline)
+        switch (UpdateDiscovery.Admit(interactive, verifyRequiredUpdate,
+            _closed || _exitRequested || _backgroundDownload.Busy || _updateHandoffInProgress || _updateOperation.Busy,
+            _requiredDialogId is not null, EffectiveUpdateMode() == UpdateSettings.ModeManual,
+            network.IsCancellationRequested || LauncherOnlineStatus.ManualOffline,
+            _updateFeed is not null && UpdateTrustConfiguration.Compiled.IsConfigured))
         {
-            if (interactive)
+            case UpdateDiscovery.Admission.Skip:
+                return;
+            case UpdateDiscovery.Admission.Offline:
                 PreferencesPane.ShowLauncherCheckHint(_text.Get("updateCheckOfflineHint"));
-            return;
-        }
-        if (_updateFeed is null || !UpdateTrustConfiguration.Compiled.IsConfigured)
-        {
-            if (interactive)
-            {
+                return;
+            case UpdateDiscovery.Admission.NotConfigured:
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
                 PreferencesPane.ShowLauncherCheckHint(_text.Get("updateNotConfiguredHint"));
-            }
-            return;
+                return;
         }
 
         var settings = _settingsSession.Current.Updates;
@@ -62,7 +57,7 @@ public sealed partial class MainWindow
         bool Current(out Func<string, bool>? required)
         {
             required = null;
-            if (_closed || _exitRequested || action.IsCancellationRequested || !_updateOperation.Owns(action)
+            if (_closed || _exitRequested || action.IsCancellationRequested
                 || network != LauncherOnlineStatus.NetworkToken) return false;
             var live = _settingsSession.Current.Updates;
             required = RequiredReleaseFilter;
@@ -83,7 +78,7 @@ public sealed partial class MainWindow
                 release = await query.CheckAsync(feed, LauncherBuildInfo.Version, action.Token);
                 online.Complete(true);
             }
-            if (!Current(out var required)) return;
+            if (!_updateOperation.Owns(action) || !Current(out var required)) return;
 
             // A newer advisory could have arrived during a routine check. Never disarm a verified fix
             // or queue an obsolete silent download because a mirror has not caught up.
@@ -138,7 +133,7 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
             or InvalidDataException or CryptographicException or JsonException or ArgumentException or OperationCanceledException)
         {
-            if (!Current(out _)) return;
+            if (!_updateOperation.Owns(action) || !Current(out _)) return;
             LauncherLog.Write("update", $"检查更新失败：{error.GetType().Name}");
             resultActivity = !interactive && _verifiedUpdatePackage is { } fallback
                 && _availableUpdate is { } current && fallback.Matches(current)
@@ -156,11 +151,15 @@ public sealed partial class MainWindow
                         SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
                 // Download checks the same single-operation guard. Release it before scheduling,
                 // and never wait on optional release notes to advance the update.
-                if (!_closed && !_exitRequested && discovered is not null && !action.IsCancellationRequested
-                    && network == LauncherOnlineStatus.NetworkToken)
+                bool CanContinue(UpdateRelease release) =>
+                    !_updateOperation.Busy && ReferenceEquals(release, _availableUpdate)
+                    && Current(out var filter) && (filter is null || filter(release.Version));
+
+                if (discovered is not null && CanContinue(discovered))
                 {
                     ResumeSilentUpdate();
-                    _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(discovered, _modules.Token));
+                    if (CanContinue(discovered))
+                        _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(discovered, _modules.Token));
                 }
             }
         }

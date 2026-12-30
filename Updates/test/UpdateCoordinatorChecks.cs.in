@@ -13,7 +13,7 @@ namespace LauncherVI
         private readonly Func<UpdateFeedClient> _create;
         private readonly UpdateOperation _updateOperation = new(), _backgroundDownload = new(), _preparingUpdate = new();
         private bool _closed, _exitRequested, _updateHandoffInProgress;
-        private bool _updateBlockedByRollback, _availableUpdateNotesFailed, _resumeSilentUpdate;
+        private bool _updateBlockedByRollback, _availableUpdateNotesFailed;
         private bool GameOrLaunchActive { get; set; }
         private UpdateRelease? _availableUpdate, _lastVerifiedManifest;
         private string? _requiredDialogId => null;
@@ -88,10 +88,12 @@ namespace LauncherVI
                 "manual preview checks must show download guidance without staging a package");
         }
 
+        private Action? _onAvailable;
         private void PublishUpdateState(UpdateUiSnapshot snapshot)
         {
             _publications++;
             _lastUpdateSnapshot = WithExitReadiness(snapshot);
+            if (snapshot.Activity == UpdateUiActivity.Available) _onAvailable?.Invoke();
         }
         private void ClearStagedUpdate()
         {
@@ -285,11 +287,11 @@ namespace LauncherVI
             var paused = Start("prompt");
             paused.GameOrLaunchActive = true;
             var resume = paused.ScheduleStartupUpdateCheckAsync(TimeSpan.Zero);
-            Check(calls == 0 && !resume.IsCompleted && paused._resumeSilentUpdate, "game did not defer the startup check");
+            Check(calls == 0 && !resume.IsCompleted && paused._startupUpdate.ResumePending, "game did not defer the startup check");
             paused.GameOrLaunchActive = false;
             paused.ResumeSilentUpdate();
             await resume.WaitAsync(TimeSpan.FromSeconds(3));
-            Check(calls == 1 && paused._downloads == 0 && !paused._resumeSilentUpdate, "idle check did not resume once");
+            Check(calls == 1 && paused._downloads == 0 && !paused._startupUpdate.ResumePending, "idle check did not resume once");
 
             foreach (bool success in new[] { true, false })
             {
@@ -343,6 +345,13 @@ namespace LauncherVI
                 Reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifest) }
             }, publicKey, "stable", feeds));
             var settings = window._settingsSession.Current.Updates;
+            bool originalProbe = settings.AutoProbeSource;
+            window._onAvailable = () => settings.AutoProbeSource = !originalProbe;
+            await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(!window._updateOperation.Busy && window._downloads == 0 && !window._updateNotesRequest.Busy
+                && settings.AutoProbeSource != originalProbe, "source changed during publication started stale work");
+            window._onAvailable = null;
+            settings.AutoProbeSource = originalProbe;
             await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
             Check(window._downloads == 1 && !window._notes.Task.IsCompleted, "first check blocked on notes or missed download");
             var first = window._availableUpdate!;
@@ -379,10 +388,10 @@ namespace LauncherVI
             settings.Mode = "silent";
             window.GameOrLaunchActive = true;
             await window.CheckForUpdatesAsync(false);
-            Check(window._downloads == 2 && window._resumeSilentUpdate, "game did not defer download");
+            Check(window._downloads == 2 && window._startupUpdate.ResumePending, "game did not defer download");
             window.GameOrLaunchActive = false;
             window.ResumeSilentUpdate();
-            Check(window._downloads == 3 && !window._resumeSilentUpdate, "deferred download did not resume");
+            Check(window._downloads == 3 && !window._startupUpdate.ResumePending, "deferred download did not resume");
             manifest = sign(contents, "1.0.8.1", "stable");
             await window.CheckForUpdatesAsync(false);
             window._notes.SetResult(new("stale notes", false));
