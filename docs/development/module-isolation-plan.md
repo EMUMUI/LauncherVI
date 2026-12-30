@@ -1248,3 +1248,5 @@ a60a325 遇到 IOverlaySurfaceProvider 就拒绝整个插件，连已有的命�
 复核 Mods.cs 契约明确要求交接在工作线程发起，故第二轮修正为交接与 Mod 贡献保留后台，UI 相关通知与关闭走控件线程。测量设置、命令和 Shutdown 线程 ID，异步交接经过 Task.Yield 仍完成。
 
 10G 结果：宿主 118、模块隔离 205 和插件清单 291 项通过，含命令、设置、关闭线程检查及异步交接。常规 Debug win-x64 跳过原生引导零警告零错误。
+
+10G 窗口复验：c13d7d9 启用故障测试编译后，再次运行 verify-startup.ps1 -Overlay -RemoteOverlay 通过，已恢复常规 Debug win-x64。
