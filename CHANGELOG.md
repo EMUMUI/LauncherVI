@@ -14,6 +14,11 @@
 
 - **EngineHook 启动契约（`enginehook-v1`，最低要求 2.1.0）**：支持 SavageCore/EngineHook 3.3+（AMD AGS / Standard 双构建），按 `play` / `prewarm` 契约隔离 `ENGINEHOOK_HOME` 数据与存档目录、禁用已废弃的 `ENGINEHOOK_DATA_DIR`、跨版本共享 ~190 GB 转换资产缓存，并在首次转换前预检约 200 GB 额外磁盘空间。
 - **EngineHook 预编译与专项设置集成**：完整接入启动前自动预编译与「设置 → 预编译」手动预热，实时解析 `pieces` / `textures` / `shaders` / `pipelines` 四阶段进度、自动处理 `prewarm-driver-cache-new` 驱动缓存重建复跑并翻译常见失败原因；在 `launch-profiles.json` 新增 `enginehook` 四语专项配置档，直写无分节的 `enginehook-settings.ini`。
+### 新增
+
+- **主题功能图标与图册式设置总览**：主题可通过 `icons/slots.json` 为顶部导航、设置分类、设置侧栏和首页快捷入口指定方形 PNG。设置总览新增最多五列、末行居中的 `album` 预设，并为搜索框、悬停与键盘焦点提供主题配色的装饰。未提供图标或图片解码失败时保留原生字形。
+- **左侧账号区的弹幕随动**：主题把账号移到左侧时，弹幕卡片与输入框沿弹幕按钮左边缘对齐，避开上方榜单和右侧启动区。导航、输入框展开和榜单滚动共用同一套布局计算。
+- **设置总览就绪时机**：进入设置总览前先应用主题布局与分类顺序，避免页面过渡时短暂显示原生顺序和样式。
 
 ## 2.0.0.1 · 2026-12-30
 
