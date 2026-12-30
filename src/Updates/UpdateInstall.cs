@@ -51,3 +51,56 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
         }
     }
 }
+
+// Accessed on the dispatcher. Revocation releases the slot immediately, even if
+// a previous helper preparation ignores cancellation and finishes much later.
+internal sealed class SilentPreparation<T> where T : class, IDisposable
+{
+    private readonly UpdateOperation _operation = new();
+    private T? _ready;
+    internal bool Busy => _operation.Busy;
+    internal bool Ready => _ready is not null;
+    internal void Cancel() => _operation.CancelAutomatic();
+
+    internal T? Take()
+    {
+        var ready = _ready;
+        _ready = null;
+        return ready;
+    }
+
+    internal void Invalidate()
+    {
+        _operation.Stop();
+        Take()?.Dispose();
+    }
+
+    internal async Task RunAsync(CancellationToken parent, Func<CancellationToken, Task<T>> prepare,
+        Func<bool> current, Action ready, Action changed, Action finished)
+    {
+        if (Ready || parent.IsCancellationRequested) return;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        if (!_operation.TryBegin(action, automatic: true)) return;
+        bool Active() => !action.IsCancellationRequested && _operation.Owns(action);
+        T? pending = null;
+        try
+        {
+            try { pending = await prepare(action.Token); }
+            catch (OperationCanceledException) when (action.IsCancellationRequested) { return; }
+            catch (UpdatePackageChangedException)
+            {
+                if (Active()) changed();
+                return;
+            }
+            if (!Active() || !current() || !Active()) return;
+            _ready = pending;
+            pending = null;
+            ready();
+        }
+        finally
+        {
+            try { pending?.Dispose(); }
+            finally { if (_operation.End(action)) finished(); }
+        }
+    }
+}

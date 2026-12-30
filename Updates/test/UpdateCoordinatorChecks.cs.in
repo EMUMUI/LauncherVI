@@ -22,6 +22,7 @@ namespace LauncherVI
             _availableUpdate is not null && RequiredReleaseFilter?.Invoke(_availableUpdate.Version) == true;
         private VerifiedUpdatePackage? _verifiedUpdatePackage;
         private object? _preparedUpdate;
+        private bool PreparationReady => _preparedUpdate is not null;
         private string? _availableUpdateNotes, _activeUpdateSourceLabel;
         private IReadOnlyList<UpdateFeedProbeResult> _lastUpdateProbeResults = [];
         private UpdateUiSnapshot _lastUpdateSnapshot = new(UpdateUiActivity.Idle);

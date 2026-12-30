@@ -31,6 +31,38 @@ namespace LauncherVI
                 Posted.SetResult(() => callback(state));
         }
 
+        private static async Task CheckSilentPreparationAsync()
+        {
+            var slot = new SilentPreparation<MemoryStream>();
+            int ready = 0, finished = 0;
+            Task Run(Task<MemoryStream> result) => slot.RunAsync(default, _ => result, () => true,
+                () => ready++, () => throw new Exception("unexpected package change"), () => finished++);
+            var late = new TaskCompletionSource<MemoryStream>();
+            var first = Run(late.Task);
+            slot.Invalidate();
+            var next = new MemoryStream();
+            await Run(Task.FromResult(next));
+            var obsolete = new MemoryStream();
+            late.SetResult(obsolete);
+            await first;
+            Check(!obsolete.CanRead && next.CanRead && ready == 1 && finished == 1 && !slot.Busy &&
+                slot.Take() == next && slot.Take() is null, "obsolete preparation took ownership");
+            next.Dispose();
+            var cancelled = new TaskCompletionSource<MemoryStream>();
+            var pending = Run(cancelled.Task);
+            slot.Cancel();
+            var stale = new MemoryStream();
+            cancelled.SetResult(stale);
+            await pending;
+            Check(!stale.CanRead && !slot.Ready && !slot.Busy && finished == 2, "cancelled preparation published");
+            var closing = new MemoryStream();
+            await Run(Task.FromResult(closing));
+            slot.Invalidate();
+            slot.Invalidate();
+            Check(!closing.CanRead && !slot.Ready, "close retained preparation");
+            Console.WriteLine("PASS: silent preparation cancellation, late replacement, one-shot exit and close");
+        }
+
         private static async Task CheckInstallAsync()
         {
             var ports = new LauncherPortOperation();
@@ -111,6 +143,7 @@ namespace LauncherVI
 
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
+            await CheckSilentPreparationAsync();
             await CheckInstallAsync();
             CheckProgress();
             await CheckDialogAsync();

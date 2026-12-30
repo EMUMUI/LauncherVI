@@ -19,8 +19,7 @@ public sealed partial class MainWindow
     private UpdateFeedClient? _updateFeed;
     private UpdateRelease? _availableUpdate;
     private volatile VerifiedUpdatePackage? _verifiedUpdatePackage;
-    private UpdateHelperLauncher.PreparedUpdate? _preparedUpdate;
-    private readonly UpdateOperation _preparingUpdate = new();
+    private readonly SilentPreparation<UpdateHelperLauncher.PreparedUpdate> _preparingUpdate = new();
     private bool _updateHandoffInProgress;
     private bool _closingForExplicitUpdate;
     private readonly UpdateOperation _backgroundDownload = new();
@@ -106,67 +105,52 @@ public sealed partial class MainWindow
             {
                 _startupUpdate.Defer();
                 _backgroundDownload.CancelAutomatic();
-                _preparingUpdate.CancelAutomatic();
+                _preparingUpdate.Cancel();
             }
         }
         else if (_startupUpdate.ResumePending)
             DispatcherQueue.TryEnqueue(ResumeSilentUpdate);
     }
 
+    private bool PreparationReady => _preparingUpdate.Ready;
+
     private void InvalidatePreparedUpdate()
     {
-        _preparingUpdate.Stop();
-        _startupUpdate.Wake();
-        var prepared = _preparedUpdate;
-        _preparedUpdate = null;
-        prepared?.Dispose();
+        try { _preparingUpdate.Invalidate(); }
+        finally { _startupUpdate.Wake(); }
     }
 
     private async Task PrepareSilentUpdateAsync(VerifiedUpdatePackage package)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        if (!_preparingUpdate.TryBegin(cts, automatic: true)) return;
-        UpdateHelperLauncher.PreparedUpdate? prepared = null;
+        bool Current() => !_closed && !_exitRequested && ReferenceEquals(_verifiedUpdatePackage, package);
         try
         {
-            _staging.EnsureUpdateDataOutsideInstallation();
-            var token = cts.Token;
-            prepared = await Task.Run(() => UpdateHelperLauncher.PrepareAsync(package.Release, package.FilePath,
-                LauncherBuildInfo.Version, token, relaunchAfterUpdate: false), token).ConfigureAwait(true);
-            if (_closed || _exitRequested || cts.IsCancellationRequested || !_preparingUpdate.Owns(cts)
-                || !ReferenceEquals(_verifiedUpdatePackage, package) || _availableUpdate is not { } release
-                || !package.Matches(release) || !EligibleForSilentUpdate(release))
-                return;
-            _preparedUpdate = prepared;
-            prepared = null;
-            if (_lastUpdateSnapshot.Activity == UpdateUiActivity.Available)
-                PublishUpdateState(_lastUpdateSnapshot);
-            LauncherLog.Write("update", $"更新 {release.Version} 已完成交接准备，正常退出后应用。");
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (UpdatePackageChangedException error)
-        {
-            if (_closed || _exitRequested || cts.IsCancellationRequested || !_preparingUpdate.Owns(cts)
-                || !ReferenceEquals(_verifiedUpdatePackage, package)) return;
-            ClearStagedUpdate();
-            LauncherLog.Warn("update", $"暂存包校验失败，下次检查将重新下载：{error.GetType().Name}");
+            await _preparingUpdate.RunAsync(_modules.Token, token =>
+            {
+                _staging.EnsureUpdateDataOutsideInstallation();
+                return Task.Run(() => UpdateHelperLauncher.PrepareAsync(package.Release, package.FilePath,
+                    LauncherBuildInfo.Version, token, relaunchAfterUpdate: false), token);
+            }, () => Current() && _availableUpdate is { } release && package.Matches(release)
+                && EligibleForSilentUpdate(release), () =>
+            {
+                if (_lastUpdateSnapshot.Activity == UpdateUiActivity.Available)
+                    PublishUpdateState(_lastUpdateSnapshot);
+                LauncherLog.Write("update", $"更新 {package.Release.Version} 已完成交接准备，正常退出后应用。");
+            }, () =>
+            {
+                if (!Current()) return;
+                ClearStagedUpdate();
+                LauncherLog.Warn("update", "暂存包校验失败，下次检查将重新下载：UpdatePackageChangedException");
+            }, () =>
+            {
+                _startupUpdate.Wake();
+                if (!_closed && _startupUpdate.ResumePending && !GameOrLaunchActive) ResumeSilentUpdate();
+            });
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException
             or UnauthorizedAccessException or SecurityException or Win32Exception or CryptographicException or ArgumentException)
         {
             LauncherLog.Warn("update", $"暂未完成更新交接准备，保留已下载的包：{error.GetType().Name}");
-        }
-        finally
-        {
-            try { prepared?.Dispose(); }
-            finally
-            {
-                if (_preparingUpdate.End(cts))
-                {
-                    _startupUpdate.Wake();
-                    if (!_closed && _startupUpdate.ResumePending && !GameOrLaunchActive) ResumeSilentUpdate();
-                }
-            }
         }
     }
 
@@ -174,7 +158,7 @@ public sealed partial class MainWindow
     {
         if (!_exitRequested || _closingForExplicitUpdate || _updateHandoffInProgress || _backgroundDownload.Busy
             || Environment.HasShutdownStarted || App.HasUnhandledCrashOccurred || _updateOperation.Busy
-            || _preparedUpdate is not { } prepared || _availableUpdate is not { } release
+            || !_preparingUpdate.Ready || _availableUpdate is not { } release
             || _verifiedUpdatePackage is not { } package || !EligibleForSilentUpdate(release)
             || !package.Matches(release) || GameOrLaunchActive)
             return;
@@ -187,6 +171,8 @@ public sealed partial class MainWindow
             if (!StagedUpdateStore.CanApplyNow(installDir, LauncherBuildInfo.Version, release.Version))
                 return;
             _staging.EnsureUpdateDataOutsideInstallation();
+            using var prepared = _preparingUpdate.Take();
+            if (prepared is null) return;
             using var helper = prepared.Start();
             // Keep the independently verified download. Startup removes it after a successful
             // version change, or uses it to prepare another normal exit after a failed handoff.

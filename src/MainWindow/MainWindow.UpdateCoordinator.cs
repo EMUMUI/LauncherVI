@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     private readonly UpdateOperation _updateNotesRequest = new();
 
     private StartupUpdateCheck.State ReadUpdateState() => new(_availableUpdate, _closed || _exitRequested,
-        EffectiveUpdateMode() == UpdateSettings.ModeManual, _preparedUpdate is not null,
+        EffectiveUpdateMode() == UpdateSettings.ModeManual, PreparationReady,
         GameOrLaunchActive, _preparingUpdate.Busy);
 
     private Task ScheduleStartupUpdateCheckAsync(TimeSpan delay) =>
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
                 ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available }
             : snapshot;
 
-    private bool ReadyForExit(UpdateRelease release) => _preparedUpdate is not null
+    private bool ReadyForExit(UpdateRelease release) => PreparationReady
         && EligibleForSilentUpdate(release) && _verifiedUpdatePackage?.Matches(release) == true;
 
     private bool EligibleForSilentUpdate(UpdateRelease release) =>
@@ -207,7 +207,7 @@ public sealed partial class MainWindow
         var package = _verifiedUpdatePackage;
         bool eligible = !busy && !_startupUpdate.Restoring && release is not null && EligibleForSilentUpdate(release);
         var next = _startupUpdate.Resume(GameOrLaunchActive, busy, eligible, _preparingUpdate.Busy,
-            eligible && package?.Matches(release!) == true, _preparedUpdate is not null, LauncherOnlineStatus.ManualOffline);
+            eligible && package?.Matches(release!) == true, PreparationReady, LauncherOnlineStatus.ManualOffline);
         if (next == StartupUpdateCheck.Next.Prepare && package is not null)
             _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package));
         else if (next == StartupUpdateCheck.Next.Download && release is not null)
