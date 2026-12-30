@@ -68,6 +68,46 @@ void Check(bool condition, string name)
         "custom repository retry");
 }
 
+foreach (string mode in new[] { "normal", "cancel", "revoke", "throw" })
+{
+    var source = new ModContribution { Arguments = { "--old" },
+        Files = { new() { RelativeTarget = "one" }, new() { RelativeTarget = "two" } } };
+    var snapshot = LauncherModMerge.Snapshot(source);
+    source.Files[0].RelativeTarget = "changed";
+    source.Arguments.Clear();
+    var targetPlan = new LaunchPlan();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    using var stop = new CancellationTokenSource();
+    List<string> written = [];
+    bool granted = true;
+    List<string> writeFailures = [];
+    var operation = LauncherModMerge.ApplyAsync(targetPlan, [new("first", snapshot, []),
+        new("peer", new ModContribution { Arguments = { "--peer" } }, [])],
+        id => id == "peer" || granted, (_, action) =>
+        {
+            written.Add(action.RelativeTarget);
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(5));
+            if (mode == "throw") throw new IOException("disk");
+            return "";
+        }, (id, reason) => writeFailures.Add(id + reason), stop.Token);
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    try
+    {
+        if (mode == "cancel") stop.Cancel();
+        if (mode == "revoke") granted = false;
+        Check(!operation.IsCompleted && targetPlan.Args.Count == 0, $"mod write awaits before publication {mode}");
+    }
+    finally { release.Set(); }
+    try { await operation; Check(mode != "cancel", "cancelled mod batch must stop"); }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    Check(writeFailures.SequenceEqual(mode == "throw" ? new[] { "firstdisk", "firstdisk" } : []), $"mod errors {mode}");
+    Check(written.SequenceEqual(mode is "normal" or "throw" ? new[] { "one", "two" } : ["one"]) &&
+        targetPlan.Args.SequenceEqual(mode is "normal" or "throw" ? new[] { "--old", "--peer" } :
+            mode == "revoke" ? ["--peer"] : []), $"ordered mod writes and live grants {mode}");
+}
+
 // Offline preflight. Never start a downloaded executable or write to a game directory.
 if (args is ["--check-launch-contracts", var catalogPath])
 {

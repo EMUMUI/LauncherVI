@@ -1707,7 +1707,7 @@ internal sealed class LauncherPluginHost
             return notes;
 
         var contributions = new List<LauncherModMerge.Contribution>();
-        var plugins = new Dictionary<string, LoadedPlugin>(StringComparer.OrdinalIgnoreCase);
+        var plugins = new Dictionary<string, (LoadedPlugin Plugin, int Version)>(StringComparer.OrdinalIgnoreCase);
 
         token.ThrowIfCancellationRequested();
         async Task<(ModContribution? Payload, string? Error)> CollectAsync(LoadedPlugin plugin)
@@ -1726,7 +1726,8 @@ internal sealed class LauncherPluginHost
                     !CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _)) return default;
                 context.Settings = SettingsFor(plugin.Manifest.Id);
                 context.Log = LogFor(plugin.Manifest.Id);
-                return (provider.Contribute(context), null);
+                var contribution = provider.Contribute(context);
+                return (contribution == null ? null : LauncherModMerge.Snapshot(contribution), null);
             }
             catch (Exception error) { return (null, error.Message); }
         }
@@ -1759,33 +1760,37 @@ internal sealed class LauncherPluginHost
 
             contributions.Add(new LauncherModMerge.Contribution(
                 plugin.Manifest.Id, contribution, plugin.Manifest.Mods));
-            plugins[plugin.Manifest.Id] = plugin;
+            plugins[plugin.Manifest.Id] = (plugin, versions[i]);
         }
 
         // 依赖 / 冲突在这里判：不合规的贡献整份拒绝，而不是应用一半。
-        LauncherModMerge.Result merged = LauncherModMerge.Apply(plan, contributions);
+        bool Current(string id)
+        {
+            var (plugin, version) = plugins[id];
+            return !Closed && plugin.Enabled && version == plugin.ModVersion &&
+                CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _);
+        }
+        LauncherModMerge.Result merged = await LauncherModMerge.ApplyAsync(plan, contributions, Current,
+            (id, action) =>
+            {
+                var (plugin, version) = plugins[id];
+                if (Closed || plugin.ModVersion != version) return "";
+                string folder = plugin.Folder;
+                return ApplyModFileAction(plan.Workdir, action, folder, Path.Combine(folder, "data"));
+            },
+            (id, error) =>
+            {
+                LauncherLog.Write("plugins", $"{id}：{error}");
+                notes.Add($"{id}：{error}");
+            }, token);
         notes.AddRange(merged.Notes);
         foreach (LauncherModMerge.Refusal refusal in merged.Refusals)
             LauncherLog.Write("plugins", $"{refusal.PluginId}：Mod 未加载 —— {refusal.Reason}");
 
         foreach (LauncherModMerge.Contribution applied in merged.Applied)
         {
-            if (!plugins.TryGetValue(applied.PluginId, out LoadedPlugin? plugin))
-                continue;
-
+            var plugin = plugins[applied.PluginId].Plugin;
             ModContribution contribution = applied.Payload;
-            foreach (ModFileAction action in contribution.Files)
-            {
-                string pluginFolder = plugin.Folder;
-                string pluginDataDir = Path.Combine(plugin.Folder, "data");
-                string failure = ApplyModFileAction(plan.Workdir, action, pluginFolder, pluginDataDir);
-                if (failure.Length > 0)
-                {
-                    LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：{failure}");
-                    notes.Add($"{plugin.Manifest.Id}：{failure}");
-                }
-            }
-
             foreach (string note in contribution.Notes)
                 notes.Add($"{plugin.Manifest.Id}：{note}");
 
