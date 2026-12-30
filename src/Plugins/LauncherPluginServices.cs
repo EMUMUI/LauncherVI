@@ -449,7 +449,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
 
     /// <summary>Contract v10 native dialog service, resolved through <see cref="Services"/>.</summary>
     internal IPluginDialogService Dialogs =>
-        _dialogs ??= new PluginDialogService(() => _services.Bridge);
+        _dialogs ??= new PluginDialogService(() => _services.Bridge, _session.Worker?.Lifetime ?? default);
 
     private IPluginServices? _serviceContainer;
 

@@ -121,6 +121,40 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         else _ui.Post(Apply, null);
     }
 
+    internal CancellationToken Lifetime => _token;
+
+    // Only a host dialog opened during this exchange can suspend its callback budget.
+    private sealed class CallbackBudget
+    {
+        private readonly Stopwatch _running = Stopwatch.StartNew();
+        private int _dialogs;
+
+        internal async Task<T> DialogAsync<T>(Func<Task<T>> show)
+        {
+            lock (_running) if (++_dialogs == 1) _running.Stop();
+            try { return await show(); }
+            finally { lock (_running) if (--_dialogs == 0) _running.Start(); }
+        }
+
+        internal async Task<Reply> WaitAsync(Task<Reply> pending, CancellationToken token)
+        {
+            long start = Stopwatch.GetTimestamp();
+            while (true)
+            {
+                TimeSpan remaining;
+                lock (_running) remaining = TimeSpan.FromSeconds(5) - _running.Elapsed;
+                var limit = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(start);
+                if (remaining > limit) remaining = limit;
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException();
+                if (remaining < TimeSpan.FromMilliseconds(1)) remaining = TimeSpan.FromMilliseconds(1);
+                try { return await pending.WaitAsync(remaining, token); }
+                catch (TimeoutException) when (!pending.IsCompleted) { }
+            }
+        }
+    }
+
+    private volatile CallbackBudget? _budget;
+
     private async Task RunAsync()
     {
         try
@@ -151,7 +185,10 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     }
                     else
                     {
-                        var reply = await Exchange(request).WaitAsync(TimeSpan.FromSeconds(5), _token);
+                        var budget = _budget = new CallbackBudget();
+                        Reply reply;
+                        try { reply = await budget.WaitAsync(Exchange(request), _token); }
+                        finally { _budget = null; }
                         if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                         request.Ack?.TrySetResult(reply.Released);
                         request.Contribution?.TrySetResult(reply.Contribution);

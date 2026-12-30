@@ -59,11 +59,11 @@ internal interface IPluginHostBridge
 
     /// <summary>Native themed confirmation dialog (v10).</summary>
     Task<bool> ConfirmPluginDialogAsync(string title, string message, string confirmText, string cancelText,
-        bool destructive = false);
+        bool destructive = false, CancellationToken cancellation = default);
 
     /// <summary>Native themed key-capture dialog (v10).</summary>
     Task<string?> PickPluginHotkeyAsync(string title, string currentKey, string? defaultKey = "F3",
-        string? hint = null);
+        string? hint = null, CancellationToken cancellation = default);
 
     /// <summary>Native themed live QR code dialog (v10).</summary>
     Task<IPluginQrDialog?> ShowPluginQrDialogAsync(string title, string subtitle,

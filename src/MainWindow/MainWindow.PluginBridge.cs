@@ -439,7 +439,7 @@ public sealed partial class MainWindow : IPluginHostBridge
         LauncherDialogTheme.FromPalette(_palette, _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
 
     Task<bool> IPluginHostBridge.ConfirmPluginDialogAsync(string title, string message, string confirmText,
-        string cancelText, bool destructive) =>
+        string cancelText, bool destructive, CancellationToken cancellation) =>
         _closed
             ? Task.FromResult(false)
             : PluginDialogHost.ConfirmAsync(
@@ -453,10 +453,10 @@ public sealed partial class MainWindow : IPluginHostBridge
                 message,
                 confirmText,
                 cancelText,
-                destructive);
+                destructive, cancellation);
 
     Task<string?> IPluginHostBridge.PickPluginHotkeyAsync(string title, string currentKey, string? defaultKey,
-        string? hint) =>
+        string? hint, CancellationToken cancellation) =>
         _closed
             ? Task.FromResult<string?>(null)
             : PluginDialogHost.PickHotkeyAsync(
@@ -469,7 +469,7 @@ public sealed partial class MainWindow : IPluginHostBridge
                 title,
                 currentKey,
                 defaultKey,
-                hint);
+                hint, cancellation);
 
     Task<IPluginQrDialog?> IPluginHostBridge.ShowPluginQrDialogAsync(string title, string subtitle,
         string? initialStatus, CancellationToken cancellation) =>

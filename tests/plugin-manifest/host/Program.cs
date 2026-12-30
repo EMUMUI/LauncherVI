@@ -181,6 +181,18 @@ SwitchContext(true, "zh-CN", File.ReadAllText(Marker("probe.process")));
 Send("probe.process", "nested");
 Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
     "isolated clipboard bridge returns and nested command stays with its own plugin");
+var dialogWorker = Worker("probe.process");
+var facade = dialogWorker.GetType().GetField("_facade", Members)!.GetValue(dialogWorker)!;
+var dialogs = new SlowDialogs();
+facade.GetType().GetField("_dialogs", Members)!.SetValue(facade, dialogs);
+Send("probe.process", "confirm");
+Check(dialogs.Entered.Wait(3000), "worker waiting for user confirmation");
+Send("probe.command", "ping");
+Check(Ready("probe.command.reply"), "other worker responds during dialog");
+Thread.Sleep(6100);
+dialogs.Answer.SetResult(true);
+Check(Ready("probe.process.confirmed") && PluginFlag(host, "probe.process", "Enabled"),
+    "waiting for user input does not consume callback timeout");
 var firstAttempt = Guid.NewGuid();
 var secondAttempt = Guid.NewGuid();
 void Transition(Guid id, GameProcessStage stage, int pid = 0) =>
@@ -418,12 +430,19 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } };
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
+        {
+            yield return new() { Id = "confirm", Execute = () =>
+            {
+                if (bridge.Services.Get<IPluginDialogService>().ConfirmAsync("probe", "?", "ok", "cancel").GetAwaiter().GetResult())
+                    File.WriteAllText(_file + ".confirmed", "ok");
+            }};
             yield return new() { Id = "nested", Execute = () =>
             {
                 bridge.CopyToClipboard("probe");
                 File.WriteAllText(_file + ".copied", "ok");
                 bridge.ExecuteCommand("PING");
             }};
+        }
     }
     internal static int Stops => AppContext.GetData(Counter + ".stops") as int? ?? 0;
     public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
@@ -485,4 +504,19 @@ sealed class HeldUi : SynchronizationContext
     {
         while (_pending.TryDequeue(out var work)) work();
     }
+}
+
+sealed class SlowDialogs : IPluginDialogService
+{
+    public readonly ManualResetEventSlim Entered = new();
+    public readonly TaskCompletionSource<bool> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText, bool destructive = false)
+    {
+        Entered.Set();
+        return Answer.Task;
+    }
+    public Task<string?> PickHotkeyAsync(string title, string currentKey, string? defaultKey, string? hint) =>
+        throw new NotSupportedException();
+    public Task<IPluginQrDialog?> ShowQrDialogAsync(string title, string subtitle, string? initialStatus, CancellationToken cancellation) =>
+        throw new NotSupportedException();
 }

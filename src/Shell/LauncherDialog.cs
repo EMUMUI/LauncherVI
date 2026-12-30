@@ -85,18 +85,30 @@ internal static class LauncherDialog
     /// 供需要区分「用户主动取消」与「弹窗展示失败」的调用方（如遥测授权提示）使用。
     /// </summary>
     internal static async Task<ContentDialogResult?> TryShowSerializedAsync(ContentDialog dialog, string logCategory = "ui",
-        Func<bool>? canShow = null)
+        Func<bool>? canShow = null, CancellationToken cancellation = default)
     {
         var owner = dialog.XamlRoot;
         if (owner == null) return null;
         var gate = LauncherCornerStyle.State(owner.Content)?.Dialogs;
-        if (gate != null) await gate.WaitAsync().ConfigureAwait(true);
+        if (gate != null)
+        {
+            try { await gate.WaitAsync(cancellation).ConfigureAwait(true); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
+        }
         try
         {
             // Navigation or a catalog refresh can retire the caller while a prior dialog owns the gate.
             if (!ReferenceEquals(owner, dialog.XamlRoot) || canShow?.Invoke() == false)
                 return null;
-            return await dialog.ShowAsync();
+            if (cancellation.IsCancellationRequested) return null;
+            var dispatcher = dialog.DispatcherQueue;
+            using var registration = cancellation.Register(() => dispatcher.TryEnqueue(() =>
+            {
+                try { dialog.Hide(); }
+                catch (Exception error) when (error is COMException or InvalidOperationException) { }
+            }));
+            var result = await dialog.ShowAsync();
+            return cancellation.IsCancellationRequested ? null : result;
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or UnauthorizedAccessException)
         {

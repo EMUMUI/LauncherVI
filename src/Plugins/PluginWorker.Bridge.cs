@@ -42,9 +42,11 @@ internal sealed partial class PluginWorker
     private void Mods(object? sender, EventArgs args) => _queue.Writer.TryWrite(new("mods"));
 
     // Requests use the original session facade. No reflection or plugin-selected host methods.
-    private async Task<object?> HandleAsync(Call call)
+    private async Task<object?> HandleAsync(Call call, CallbackBudget? budget)
     {
         _token.ThrowIfCancellationRequested();
+        Task<T> Dialog<T>(Func<Task<T>> show) =>
+            budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
             case "command": _facade.ExecuteCommand(call.A); break;
@@ -59,8 +61,8 @@ internal sealed partial class PluginWorker
                 break;
             case "notify": _facade.Notifications.Show(call.A, call.B!, call.C!); break;
             case "notice": _facade.ShowNotice(call.A, call.B ?? ""); break;
-            case "confirm": return await _facade.Dialogs.ConfirmAsync(call.A, call.B!, call.C!, call.D!, call.Flag);
-            case "key": return await _facade.Dialogs.PickHotkeyAsync(call.A, call.B!, call.C, call.D);
+            case "confirm": return await Dialog(() => _facade.Dialogs.ConfirmAsync(call.A, call.B!, call.C!, call.D!, call.Flag));
+            case "key": return await Dialog(() => _facade.Dialogs.PickHotkeyAsync(call.A, call.B!, call.C, call.D));
             case "qr":
                 _qr?.Close();
                 var qr = await _facade.Dialogs.ShowQrDialogAsync(call.A, call.B!, call.C, _token);
@@ -110,12 +112,13 @@ internal sealed partial class PluginWorker
                 var call = message.Call ?? throw new InvalidDataException();
                 if (message.Id <= 0 || Interlocked.Increment(ref _inFlight) > 16)
                     throw new InvalidDataException();
+                var budget = _budget;
                 async void Dispatch(object? state)
                 {
                     try
                     {
                         Result result;
-                        try { result = new(true, JsonSerializer.SerializeToElement(await HandleAsync(call))); }
+                        try { result = new(true, JsonSerializer.SerializeToElement(await HandleAsync(call, budget))); }
                         catch (Exception) { result = new(false, JsonSerializer.SerializeToElement<object?>(null)); }
                         if (!_token.IsCancellationRequested)
                             await Task.Run(() => writer.Send(new(message.Id, Result: result))).WaitAsync(_token);

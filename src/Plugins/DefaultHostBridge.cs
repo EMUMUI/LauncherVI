@@ -64,10 +64,10 @@ internal sealed class DefaultHostBridge : IPluginHostBridge
         Task.FromResult(new ModBridgeActionResult(false, "Window is not ready."));
 
     public Task<bool> ConfirmPluginDialogAsync(string title, string message, string confirmText, string cancelText,
-        bool destructive = false) => Task.FromResult(false);
+        bool destructive = false, CancellationToken cancellation = default) => Task.FromResult(false);
 
     public Task<string?> PickPluginHotkeyAsync(string title, string currentKey, string? defaultKey = "F3",
-        string? hint = null) => Task.FromResult<string?>(null);
+        string? hint = null, CancellationToken cancellation = default) => Task.FromResult<string?>(null);
 
     public Task<IPluginQrDialog?> ShowPluginQrDialogAsync(string title, string subtitle,
         string? initialStatus = null, CancellationToken cancellation = default) => Task.FromResult<IPluginQrDialog?>(null);
