@@ -261,7 +261,7 @@ public sealed partial class MainWindow
     private void BindCloudSaves(LauncherRepositoryPane pane)
     {
         pane.SaveLifetime = _modules.Save.Token;
-        pane.CaptureCloudSaves = () => LauncherCloudSaveClient.Capture(_renewal.ForAiAsync);
+        pane.CaptureCloudSaves = () => LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync);
         pane.ShowCloudBackup = _infoWindowClient.BeginCloudBackup;
         pane.ReadCloudSavesEnabled = CloudSavesEnabled;
         pane.SetCloudSavesEnabled = enabled => _ = _modules.Save.RunAsync("saves.preference",

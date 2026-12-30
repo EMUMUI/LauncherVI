@@ -417,8 +417,7 @@ public sealed partial class MainWindow
             // In CenteredHome the account occupies its own lower row. When the single-line
             // composer (42 DIP + 8 DIP gap) already fits below ControlPanel.Bottom, let it
             // open directly above the bottom-right toggle instead of jumping over HomeMenu.
-            double toggleSide = Math.Clamp(Math.Round(24 + PluginOverlayHost.ActualWidth / 125 + PluginOverlayHost.ActualHeight / 70), 34, 40);
-            double naturalBottom = Math.Min(center - toggleSide / 2, center - 30);
+            double naturalBottom = center - 30;
             double ceiling = naturalBottom - 52 >= controls.Bottom
                 ? naturalBottom
                 : Math.Min(controls.Top, profile.Top);

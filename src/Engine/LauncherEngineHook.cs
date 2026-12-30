@@ -54,11 +54,9 @@ internal static class LauncherEngineHook
             return false;
         try
         {
-            string assetsDir = Path.Combine(cacheDir, "enginehook", "assets");
-            if (File.Exists(Path.Combine(assetsDir, "store.manifest")))
-                return true;
-            return Directory.Exists(assetsDir)
-                && Directory.EnumerateFiles(assetsDir, "*", SearchOption.TopDirectoryOnly).Any();
+            // Interrupted conversion can leave partial assets before the store is published.
+            return LauncherPaths.TryResolveFileInside(cacheDir, "enginehook/assets/store.manifest", out string manifest)
+                && new FileInfo(manifest).Length > 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                                        or NotSupportedException or PathTooLongException)

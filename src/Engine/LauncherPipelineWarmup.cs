@@ -136,8 +136,8 @@ internal static class LauncherPipelineWarmup
     /// <summary>管线预热中途取消或失败后留在缓存目录的未完成标记；存在时不可把半截 warm-done.txt 当已完成。</summary>
     internal const string PipelineIncompleteMarker = ".launcher-pipelines-incomplete";
 
-    /// <summary>是否为 larp 家族仓库（larp、larp-amd、Larp-D、CNF-Larp、DelusionFix、VODKA、MiniXS、Larp-nerr 等）。</summary>
-    internal static bool IsLarpRepo(string? repo) => LauncherPortRegistry.IsLarpFamily(repo);
+    /// <summary>预热与缓存布局兼容 LARP 的端口，包括单独实现启动协议的 Suspect。</summary>
+    internal static bool IsLarpRepo(string? repo) => LauncherPortRegistry.UsesLarpPipeline(repo);
 
     /// <summary>索引指纹：大小 + 最后写入时间（UTC ticks）。</summary>
     internal readonly record struct IndexStamp(long Size, long WriteTicks)

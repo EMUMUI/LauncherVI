@@ -659,12 +659,14 @@ internal static partial class LauncherSaves
         return string.IsNullOrWhiteSpace(repo) ? ResolveSavesDir(settings) : ManagedSavesDir(repo);
     }
 
-    private static string ManagedSavesDir(string repo) => ResolveTitleSavesDir(
+    private static string ManagedSavesDir(string repo) => ResolveTitleSavesDir(ManagedTitleRoot(repo));
+
+    private static string ManagedTitleRoot(string repo) =>
         UsesEngineHookSaveLayout(repo)
             ? Path.Combine(LauncherPaths.DataDir, "enginehook", "saves")
             : UsesDirectDataDir(repo)
                 ? LauncherPaths.DataDir
-                : Path.Combine(LauncherPaths.DataDir, "data"));
+                : Path.Combine(LauncherPaths.DataDir, "data");
 
     // 其它布局只提供 titleId 提示，不能把另一端口的存档目录当成当前写入目标。
     private static string ResolveTitleSavesDir(string titleRoot)
@@ -1879,9 +1881,9 @@ internal static partial class LauncherSaves
         {
             if (saves.Profile > 0) return key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
             if (key.StartsWith("profile:", StringComparison.OrdinalIgnoreCase)) return false;
-            // Original-group ports share one of two layouts, or an explicit directory.
+            // Only retire selections sharing the restored title root or an explicit directory.
             return key.Length == 0 || repo.Length == 0 || saves.Dir.Length > 0 ||
-                UsesDirectDataDir(key) == UsesDirectDataDir(repo);
+                SavePathComparer.Equals(ManagedTitleRoot(key), ManagedTitleRoot(repo));
         }
         var keys = saves.ActiveSlots.Keys.Concat(saves.PendingSlotSources.Keys)
             .Concat(saves.PendingSlotActivations.Keys).Where(AffectsTarget).Distinct(SavePathComparer).ToArray();

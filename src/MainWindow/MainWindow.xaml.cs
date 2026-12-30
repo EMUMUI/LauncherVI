@@ -112,9 +112,9 @@ public sealed partial class MainWindow : Window
             LoopingMotion.Register(Root, _hostWindowState);
             ConsolePane.AttachServices(settings, jobs);
             AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
-                () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForAiAsync);
+                () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForRequestAsync);
             PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
-                _renewal.ForAiAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets),
+                _renewal.ForRequestAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets),
                 BindCloudSaves);
             ParamsFlyout.AttachServices(repositories, settings);
             _infoWindowClient.Attach(DispatcherQueue, _text, NoticeStyle, () => _account?.Uid ?? 0);

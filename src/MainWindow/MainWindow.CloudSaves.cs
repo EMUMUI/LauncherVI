@@ -9,14 +9,14 @@ public sealed partial class MainWindow
     private bool _cloudSignInPending;
     private CancellationTokenSource? _exitBackup;
 
-    private bool CloudSavesEnabled() => LauncherCloudSaveClient.Capture(_renewal.ForAiAsync) is not null &&
+    private bool CloudSavesEnabled() => LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync) is not null &&
         CloudSaveConsent.IsEnabled(_settingsSession.Current.Saves.CloudBackupOwner, LauncherAccountClient.CurrentSession.Uid);
 
     private async Task SetCloudSavesAsync(bool enabled, CancellationToken token)
     {
         if (_closed || token.IsCancellationRequested || _cloudSignInPending) return;
         long? previous = _settingsSession.Current.Saves.CloudBackupOwner;
-        if (enabled && LauncherCloudSaveClient.Capture(_renewal.ForAiAsync) is null)
+        if (enabled && LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync) is null)
         {
             if (LauncherOnlineStatus.AccountsDisabled || LauncherOnlineStatus.ManualOffline ||
                 _account is not null || _signIn is not null)
@@ -30,7 +30,7 @@ public sealed partial class MainWindow
             finally { _cloudSignInPending = false; }
             if (_closed || token.IsCancellationRequested || _account is null ||
                 _account.Uid != LauncherAccountClient.CurrentSession.Uid ||
-                LauncherCloudSaveClient.Capture(_renewal.ForAiAsync) is null) return;
+                LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync) is null) return;
         }
         long owner = enabled ? LauncherAccountClient.CurrentSession.Uid : 0;
         if (enabled && owner <= 0) return;
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
     {
         if (!CloudSaveConsent.ShouldAsk(_settingsSession.Current.Saves.CloudBackupOwner) || Root.XamlRoot is not { } root) return;
         using var scope = EnterPreLaunchDialogScope();
-        var client = LauncherCloudSaveClient.Capture(_renewal.ForAiAsync);
+        var client = LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync);
         var theme = LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         var dialog = CloudSaveConsent.Create(root, theme, _text, client is not null);
         AttachDialogBackSound(dialog);
@@ -98,7 +98,7 @@ public sealed partial class MainWindow
         {
             await AskCloudSavesAsync(token);
             if (token.IsCancellationRequested || !CloudSavesEnabled() ||
-                LauncherCloudSaveClient.Capture(_renewal.ForAiAsync) is not { } client) return;
+                LauncherCloudSaveClient.Capture(_renewal.ForRequestAsync) is not { } client) return;
             int revision = _cloudPreferenceRevision;
             bool Current() => !token.IsCancellationRequested && !Volatile.Read(ref _closed) &&
                 revision == Volatile.Read(ref _cloudPreferenceRevision) && client.IsCurrent;

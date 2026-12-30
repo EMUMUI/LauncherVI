@@ -25,16 +25,18 @@ internal static class LauncherPortRegistry
         string.Equals(repo, "kodachromez/nerr-kodachrome", StringComparison.OrdinalIgnoreCase)
         && Version.TryParse(version?.TrimStart('v', 'V'), out var parsed) && parsed.Major == 7;
 
-    // EngineHook 3.3+ uses its own asset-conversion cache, ENGINEHOOK_HOME data layout and play/prewarm CLI.
-    internal static bool IsEngineHook(string? repo)
+    private static string RepositoryName(string? repo)
     {
-        if (string.IsNullOrWhiteSpace(repo))
-            return false;
-        string trimmed = repo.Trim();
-        int slash = trimmed.LastIndexOf('/');
-        string name = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
-        return name.Equals("enginehook", StringComparison.OrdinalIgnoreCase);
+        string trimmed = repo?.Trim() ?? string.Empty;
+        return trimmed[(trimmed.LastIndexOf('/') + 1)..];
     }
+
+    internal static bool IsEngineHook(string? repo) =>
+        RepositoryName(repo).Equals("enginehook", StringComparison.OrdinalIgnoreCase);
+
+    // Suspect shares the pipeline layout, not LARP launch arguments or crash recovery.
+    internal static bool UsesLarpPipeline(string? repo) =>
+        IsLarpFamily(repo) || RepositoryName(repo).Equals("Suspect", StringComparison.OrdinalIgnoreCase);
 
     internal static bool UsesEngineHookSaveLayout(string? repo) => IsEngineHook(repo);
 
@@ -104,11 +106,7 @@ internal static class LauncherPortRegistry
     /// <summary>larp 家族（larp / larp-amd / Larp-D / CNF-Larp / DelusionFix / VODKA / MiniXS / nerr / GimzzyLarp / larpcity-neo / victory-bogdy 等）。</summary>
     internal static bool IsLarpFamily(string? repo)
     {
-        if (string.IsNullOrWhiteSpace(repo))
-            return false;
-        string trimmed = repo.Trim();
-        int slash = trimmed.LastIndexOf('/');
-        string name = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        string name = RepositoryName(repo);
         return name.Equals("larp", StringComparison.OrdinalIgnoreCase)
             || name.Equals("larp-amd", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("larp-", StringComparison.OrdinalIgnoreCase)
@@ -122,8 +120,7 @@ internal static class LauncherPortRegistry
             || name.Equals("MiniXS", StringComparison.OrdinalIgnoreCase)
             || name.Equals("nerr-kodachrome", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("nerr-", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("victory-bogdy", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("Suspect", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("victory-bogdy", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>仓库名对应的存档 home；未知仓库返回空串。</summary>

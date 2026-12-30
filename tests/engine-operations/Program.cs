@@ -545,6 +545,27 @@ async Task TestRestoreSafetyAsync(string archive)
         Check((await Restore(vacant)).Ok && File.ReadAllText(Path.Combine(vacant, Path.GetRelativePath(target, current))) == "aaa" &&
             HistoryIntact(), "a genuinely " + (exists ? "empty" : "missing") + " directory needs no safety backup");
     }
+
+    const string ordinary = "DKSus17/Suspect", hook = "SavageCore/EngineHook";
+    foreach (var (restored, preserved) in new[] { (ordinary, hook), (hook, ordinary) })
+    {
+        config.Ui.SelectedRepo = restored;
+        foreach (string repo in new[] { restored, preserved })
+        {
+            config.Saves.ActiveSlots[repo] = id;
+            config.Saves.PendingSlotSources[repo] = target;
+            config.Saves.PendingSlotActivations[repo] = "pending";
+        }
+        var result = await LauncherSaves.RestoreBackupAsync(
+            new SaveAccess(LauncherRuntime.PortOperation, () => LauncherRuntime.Settings), config, archive,
+            Path.Combine(dir, "separate-" + Path.GetFileName(restored)), null, default, persistSelection: () => true);
+        Check(result.Ok && !config.Saves.ActiveSlots.ContainsKey(restored) &&
+            !config.Saves.PendingSlotSources.ContainsKey(restored) && !config.Saves.PendingSlotActivations.ContainsKey(restored) &&
+            config.Saves.ActiveSlots.GetValueOrDefault(preserved) == id &&
+            config.Saves.PendingSlotSources.GetValueOrDefault(preserved) == target &&
+            config.Saves.PendingSlotActivations.GetValueOrDefault(preserved) == "pending",
+            $"restoring {restored} keeps pending selections for the separate {preserved} root");
+    }
 }
 
 try

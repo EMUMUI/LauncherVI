@@ -139,6 +139,11 @@ internal static class EngineHookChecks
         // Once converted assets exist, low remaining free space does not block subsequent launches or resumes.
         string manifestPath = Path.Combine(context.CacheDir, "enginehook", "assets", "store.manifest");
         Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+        File.WriteAllText(manifestPath + ".part", "incomplete");
+        check(!LauncherEngineHook.CheckDiskSpace(context.CacheDir, out _, availableBytesOverride: TooLittleBytes),
+            "conversion debris cannot bypass the first-launch space check");
+        File.WriteAllText(manifestPath, "");
+        check(!LauncherEngineHook.HasConvertedAssets(context.CacheDir), "empty store manifest is incomplete");
         File.WriteAllText(manifestPath, "converted");
         check(LauncherEngineHook.HasConvertedAssets(context.CacheDir), "converted store.manifest detected");
         var postConvertLaunch = LauncherEngineHook.Launch(version, context, true, out error, TooLittleBytes);

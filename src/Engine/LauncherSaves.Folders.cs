@@ -244,11 +244,7 @@ internal static partial class LauncherSaves
             if (!string.IsNullOrEmpty(settings.Saves.Dir) || title is null || title.Name.Length != 8 ||
                 !TitlePattern.IsMatch(title.Name) ||
                 !SavePathComparer.Equals(Path.GetFileName(full), "saves")) return false;
-            var home = UsesEngineHookSaveLayout(settings.Ui.SelectedRepo)
-                ? Path.Combine(LauncherPaths.DataDir, "enginehook", "saves")
-                : UsesDirectDataDir(settings.Ui.SelectedRepo)
-                    ? LauncherPaths.DataDir
-                    : Path.Combine(LauncherPaths.DataDir, "data");
+            var home = ManagedTitleRoot(settings.Ui.SelectedRepo);
             return SavePathComparer.Equals(Path.GetFullPath(Path.Combine(home, title.Name, "saves")), full);
         }
         slots = ListSlotsReadOnly(full);

@@ -3750,9 +3750,9 @@ try
           && PortIniDocument.Load(sidecarPath).Get("Settings", "Multiplier") == "4",
         "launch mode writes sidecar RTX40MFG-UI.ini atomically and syncs dark theme");
 
-    // 4. 真实内嵌 launch-profiles.json.gz：9 份自动匹配配置档和 2 份版本专用配置档。
+    // 4. 真实内嵌 launch-profiles.json.gz：10 份自动匹配配置档和 2 份版本专用配置档。
     var builtIn = LauncherPortProfiles.BuiltInProfiles;
-    Check(builtIn.Count == 11, $"embedded launch-profiles.json loads all 11 audited profiles (got {builtIn.Count})");
+    Check(builtIn.Count == 12, $"embedded launch-profiles.json loads all 12 audited profiles (got {builtIn.Count})");
     Check(LauncherPortProfiles.ResolveForRepo("skuza-oss/vodka") is { Id: "vodka" }
           && LauncherPortProfiles.ResolveForRepo("Decbuan/Larp-D") is { Id: "larp-d" }
           && LauncherPortProfiles.ResolveForRepo("ReTerryDavis/ReVIctory") is { Id: "revictory" }
@@ -3762,8 +3762,9 @@ try
           && LauncherPortProfiles.ResolveForRepo("larpcity/larp") is { Id: "larp-upstream" }
           && LauncherPortProfiles.ResolveForRepo("ByBogdy/victory-bogdy") is { Id: "victory-bogdy" }
           && LauncherPortProfiles.ResolveForRepo("VGLALALA/vodka-rdna") is { Id: "vodka-rdna" }
+          && LauncherPortProfiles.ResolveForRepo("SavageCore/EngineHook") is { Id: "enginehook" }
           && LauncherPortProfiles.ResolveForRepo("DKSus17/Suspect") is { Id: "suspect" },
-        "all 9 dedicated profiles match their exact repos");
+        "all dedicated profiles match their exact repos");
 
     string[] untouchedRepos =
     [
@@ -3887,12 +3888,13 @@ try
           && suspectPlan.Env.GetValueOrDefault("SUSPECT_UPSCALER") == "dlss-rr",
         "Suspect launch profile applies CLI flags, SUSPECT_* env overrides, and pinned [picture] env");
     Check(LauncherPipelineWarmup.IsLarpRepo("DKSus17/Suspect")
+          && !LauncherPortRegistry.IsLarpFamily("DKSus17/Suspect")
           && LauncherPipelineWarmup.IsLarpRepo("ClemEsBot1/vodka-continued")
           && LauncherPortRegistry.SaveHomeFor("DKSus17/Suspect") == "Suspect"
           && !LauncherPortRegistry.UsesDirectDataDir("DKSus17/Suspect")
           && LauncherPortRegistry.KnownProcessNames.Contains("suspect-classic", StringComparer.OrdinalIgnoreCase)
           && LauncherPortRegistry.KnownProcessNames.Contains("victory-suspect", StringComparer.OrdinalIgnoreCase),
-        "LauncherPortRegistry classifies Suspect/vodka-continued as larp-family while keeping Suspect data-subdir saves and process names");
+        "Suspect shares LARP pipeline support but keeps independent launch, saves and process names");
 
     string vodkaInstall = Path.Combine(portProfileTestRoot, "vodka-real-install");
     string vodkaData = Path.Combine(portProfileTestRoot, "vodka-real-data");
@@ -4328,8 +4330,8 @@ try
     try
     {
         LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
-        Check(LauncherPortProfiles.BuiltInProfiles.Count == 11,
-            "initial state loads 11 embedded profiles when cloud cache absent");
+        Check(LauncherPortProfiles.BuiltInProfiles.Count == builtIn.Count,
+            "initial state loads all embedded profiles when cloud cache absent");
 
         int cloudUpdatedEvents = 0;
         EventHandler onCloudUpdated = (_, _) => cloudUpdatedEvents++;
@@ -4438,7 +4440,7 @@ try
             string metaPath = Path.Combine(cloudCacheDir, "launch-profiles-cache.meta.json");
             File.WriteAllText(metaPath, """{"etag":"\"old\"","contentHash":"abc","bundledHash":"OUTDATED_BUNDLED_HASH"}""", new UTF8Encoding(false));
             LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
-            Check(LauncherPortProfiles.BuiltInProfiles.Count == 11
+            Check(LauncherPortProfiles.BuiltInProfiles.Count == builtIn.Count
                   && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is null
                   && LauncherPortProfiles.ResolveForRepo("skuza-oss/vodka") is { Id: "vodka" },
                 "stale cloud cache from older bundledHash never shadows newer embedded launch-profiles.json");
@@ -4667,13 +4669,14 @@ Check(!LauncherLaunchMerge.LeonidaRayTracingEnabled(string.Empty), "光追空值
 // ---- 端口 registry：四张表合并后不能丢项 -------------------------------------------
 // 这四张表以前分散在四个文件里，新增端口要同时命中才算「完整支持」。
 // 合并时最容易出的事故是漏项——而且不会报错，只是某个功能静默失效。
-Check(LauncherPortRegistry.KnownProcessNames.Length == 15, "端口进程名表 15 项");
+Check(LauncherPortRegistry.KnownProcessNames.Length == 16, "端口进程名表 16 项");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("victory-amd"), "进程名表包含 victory-amd");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("foxhound"), "进程名表保留 foxhound");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("suspect-classic"), "进程名表包含 suspect-classic");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("victory-suspect"), "进程名表包含 victory-suspect");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("game_scarlett_master"), "进程名表保留 game_scarlett_master");
-Check(LauncherPortRegistry.KnownSaveHomes.Length == 10, "存档 home 表 10 项");
+Check(LauncherPortRegistry.KnownSaveHomes.Length == 11, "存档 home 表 11 项");
+Check(LauncherPortRegistry.KnownSaveHomes.Contains("enginehook"), "存档 home 表包含 enginehook");
 Check(LauncherPortRegistry.KnownSaveHomes.Contains("KLBF Lab"), "存档 home 表保留带空格的 KLBF Lab");
 Check(LauncherPortRegistry.KnownSaveHomes.Contains("Suspect"), "存档 home 表包含 Suspect");
 

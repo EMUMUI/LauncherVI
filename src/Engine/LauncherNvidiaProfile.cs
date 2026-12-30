@@ -56,7 +56,7 @@ internal static class LauncherNvidiaProfile
             || string.Equals(fileName, "enginehook.exe", StringComparison.OrdinalIgnoreCase)
             || LauncherPortRegistry.IsEngineHook(repo))
             return false;
-        if (LauncherPipelineWarmup.IsLarpRepo(repo))
+        if (LauncherPortRegistry.IsLarpFamily(repo))
             return true;
         if (LauncherLarpLaunch.IsPackage(exe))
             return true;

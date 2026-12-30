@@ -93,6 +93,7 @@ public sealed partial class SettingsPane
             if (button.Visibility != Visibility.Visible) continue;
             if (tabs) OverviewTiles.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             else OverviewTiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.Set(button, Grid.ColumnSpanProperty, 1);
             layout.Set(button, Grid.ColumnProperty, tabs ? visible : 0);
             layout.Set(button, Grid.RowProperty, tabs ? 0 : visible);
             visible++;
