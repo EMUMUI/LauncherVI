@@ -566,7 +566,18 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         private ISystemService? _system;
         public ISystemService System => _system ??= new PluginSystemService(() => Sync<MachineLoad>(new("load")));
         public ILauncherEvents Events => this;
-        public IRankBadgeService Badges => throw new NotSupportedException();
+        public IRankBadgeService Badges => _badges ??= new WorkerBadges(this);
+        private IRankBadgeService? _badges;
+
+        private sealed class WorkerBadges(WorkerHost host) : IRankBadgeService
+        {
+            public Microsoft.UI.Xaml.FrameworkElement? Create(string rankId, string? colorId = null) =>
+                Create(rankId, colorId, 0);
+
+            public Microsoft.UI.Xaml.FrameworkElement? Create(string rankId, string? colorId, double fontSize) =>
+                LauncherRankBadge.CreateForPlugin(rankId, colorId, fontSize, host.Language, host.Text,
+                    host.Current.HighContrast, !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled);
+        }
         public IReadOnlyList<ModDefinition> Mods => Sync<ModDefinition[]>(new("definitions"));
         private IFilePickerService? _files;
         public IFilePickerService Files => _files ??= new PluginFilePickerService(PickAsync);

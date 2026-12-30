@@ -310,6 +310,7 @@ internal sealed partial class PluginWorker
 
         public T? TryGet<T>() where T : class =>
             typeof(T) == typeof(IDanmakuNotifications) && first.Mentions ? Mentions as T :
+            typeof(T) == typeof(IRankBadgeService) ? Badges as T :
             typeof(T) == typeof(IPluginAccount) ? Account as T :
             typeof(T) == typeof(IHttpAccess) ? Http as T :
             typeof(T) == typeof(IFilePickerService) ? Files as T :

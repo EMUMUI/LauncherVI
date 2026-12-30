@@ -118,26 +118,9 @@ public sealed partial class MainWindow : IPluginHostBridge
     /// <summary>
     /// <paramref name="fontSize"/> &lt;= 0 就是主界面那枚（12 DIP）。弹幕传 9.7 DIP 左右要小一档。
     /// </summary>
-    private FrameworkElement? CreateRankBadge(string rankId, string? colorId, double fontSize)
-    {
-        string id = (rankId ?? string.Empty).Trim();
-        // "ai" 是弹幕里的「AI 纪委」：站点不让玩家自选（IsTitle 保持 false），
-        // 但插件该借到主界面那枚带金属动效的标签，所以这里单独放行。
-        bool ai = string.Equals(id, "ai", StringComparison.Ordinal);
-        if (!ai && !LauncherPreferenceLabels.IsTitle(id))
-            return null;
-
-        return new LauncherRankBadge
-        {
-            DataContext = new LauncherRankBadgeData(
-                id,
-                ai ? _text.Get("rankAi") : LauncherPreferenceLabels.RankName(id, _text.Language, _text.Get),
-                string.Equals(id, "sponsor", StringComparison.Ordinal) ? colorId : null,
-                _highContrast,
-                _reduceMotion,
-                fontSize),
-        };
-    }
+    private FrameworkElement? CreateRankBadge(string rankId, string? colorId, double fontSize) =>
+        LauncherRankBadge.CreateForPlugin(rankId, colorId, fontSize, _text.Language, _text.Get,
+            _highContrast, _reduceMotion);
 
     MachineLoad IPluginHostBridge.ReadMachineLoad() => SampleMachineLoad();
 

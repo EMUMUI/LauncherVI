@@ -850,8 +850,12 @@ sealed class SlowDialogs : IPluginDialogService
 public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10, ICommandProvider, IPluginSettingsObserver, ILaunchHandoffObserver
 {
     private string _path = "";
-    public void Initialize(IPluginHost host) =>
+    private IPluginHost _host = null!;
+    public void Initialize(IPluginHost host)
+    {
+        _host = host;
         _path = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
+    }
     private int _owner;
     public void Shutdown()
     {
@@ -881,7 +885,14 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
     public IEnumerable<PluginCommand> GetCommands() =>
         [new() { Id = "legacy", Execute = () => File.AppendAllText(_path + ".commands", "legacy,") }];
     public IEnumerable<WidgetDescriptor> GetWidgets() =>
-        [new() { Id = "native", Title = "Native", CreateView = () => { _owner = Environment.CurrentManagedThreadId; return new NativeCard(_path); } }];
+        [new() { Id = "native", Title = "Native", CreateView = () =>
+        {
+            _owner = Environment.CurrentManagedThreadId;
+            var badges = _host.Services.Get<IRankBadgeService>();
+            if (_host.Badges.Create("ai") == null || badges.Create("sponsor", "mint", 9.7) == null ||
+                badges.Create("unknown-rank") != null) throw new InvalidOperationException("badge service");
+            return new NativeCard(_path);
+        } }];
 
     private sealed class NativeCard : IWidgetView
     {
