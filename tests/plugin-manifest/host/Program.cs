@@ -611,6 +611,16 @@ foreach (var owner in new[] { host, other })
         ((System.Collections.IList)Call(owner, "ScanForNew", false)).Count == 0 &&
         !PluginFlag(owner, Main, "Enabled") && WorkerFrom(owner) == null,
         "closed host rejects activation, late scans and reload");
+    var retired = Call(owner, "FindPlugin", Main);
+    Check(!(bool)Call(owner, "RequestLegacy", retired, false) &&
+        !(bool)Call(owner, "RequestLegacy", retired, true) &&
+        (bool)Call(owner, "LegacyRequested", retired), "closed host preserves restart consent");
+    foreach (string key in new[] { "allowMods", "allowThemeOverrides", "allowStorage" })
+    {
+        bool original = (bool)Call(owner, "GetPreference", key, true);
+        Call(owner, "Set" + char.ToUpperInvariant(key[0]) + key[1..], !original);
+        Check((bool)Call(owner, "GetPreference", key, true) == original, $"closed host preserves {key}");
+    }
     var registry = hostType.GetField("_capabilitySessions", Members)!.GetValue(owner)!;
     Check(((System.Collections.IDictionary)registry.GetType().GetField("_active", Members)!.GetValue(registry)!).Count == 0,
         "shutdown retires all capability sessions");

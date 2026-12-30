@@ -297,7 +297,7 @@ internal sealed class LauncherPluginHost
     internal bool LegacyRequested(LoadedPlugin plugin) => _legacy.Requested(plugin.Identity);
 
     internal bool RequestLegacy(LoadedPlugin plugin, bool allow) =>
-        _plugins.Contains(plugin) && !plugin.NativeWidget && (!allow || _entryPolicy.AllowsEntry(plugin.Manifest)) &&
+        !Closed && _plugins.Contains(plugin) && !plugin.NativeWidget && (!allow || _entryPolicy.AllowsEntry(plugin.Manifest)) &&
         _legacy.Set(plugin.Identity, allow);
 
     internal bool GetPreference(string key, bool fallback) =>
@@ -305,6 +305,7 @@ internal sealed class LauncherPluginHost
 
     internal void SetPreference(string key, bool value)
     {
+        if (Closed) return;
         _prefs[key] = value;
         SavePreferences();
     }
@@ -345,6 +346,7 @@ internal sealed class LauncherPluginHost
 
     internal void SetAllowMods(bool value)
     {
+        if (Closed) return;
         if (!value)
             foreach (var plugin in _plugins) plugin.Worker?.RevokeMods();
         SetPreference(AllowModsKey, value);
@@ -352,6 +354,7 @@ internal sealed class LauncherPluginHost
 
     internal void SetAllowThemeOverrides(bool value)
     {
+        if (Closed) return;
         SetPreference(AllowThemeOverridesKey, value);
         if (!value) ClearAllBrushOverrides();
     }
@@ -1338,7 +1341,7 @@ internal sealed class LauncherPluginHost
         string capability, bool granted)
     {
         var plugin = FindPlugin(pluginId);
-        if (plugin is null || !plugin.Enabled || plugin.Identity.Length == 0 ||
+        if (Closed || plugin is null || !plugin.Enabled || plugin.Identity.Length == 0 ||
             !plugin.Manifest.HasCapability(capability) ||
             !PluginCapabilityPolicyState.IsGated(capability))
             return new PluginCapabilityWriteResult(false, true, PluginCapabilityWriteProtection.Rejected);
