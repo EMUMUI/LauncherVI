@@ -28,6 +28,7 @@
     <Compile Include="../../src/Launch/LaunchAdmission.cs" />
     <Compile Include="../../src/Launch/LaunchPreparation.cs" />
     <Compile Include="../../src/Launch/GameLaunchFlow.cs" />
+    <Compile Include="../../src/Launch/CustomLaunchFlow.cs" />
     <Compile Include="../../src/Updates/StartupUpdateCheck.cs" />
     <Compile Include="../../src/Updates/UpdateOperation.cs" />
     <Compile Include="../../src/Updates/TaskCenterActions.cs" />

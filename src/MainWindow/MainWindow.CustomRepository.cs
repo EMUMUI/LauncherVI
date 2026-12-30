@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
@@ -343,126 +341,44 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task LaunchCustomRepositoryAsync(bool fromButton)
+    private Task LaunchCustomRepositoryAsync(bool fromButton)
     {
-        var settings = _settingsSession.Current;
-        string path = settings.Ui.CustomRepositoryExecutable;
-        if (!IsCustomExecutable(path))
-        {
-            await ConfigureCustomRepositoryAsync();
-            return;
-        }
-        if (LauncherExe.IsXboxTitle(path))
-        {
-            OperationReports.ReportLaunchFailure("launch-executable", repo: CustomRepositoryId, operation: "XboxTitle");
-            await ShowErrorDialogAsync(_text.Get("launchFailedTitle"), _text.Get("launchXboxTitleAsPort"));
-            return;
-        }
-
-        int launchGeneration = _preparation.Generation;
-        var token = _preparation.Begin(_modules.GameLaunch.Token);
-        bool reported = false;
-        string failureStage = "launch-plan";
-        LaunchSessions.Attempt? attempt = null;
-        Process process;
-        void ReportCustomFailure(string stage, Exception? error = null, int? code = null)
-        {
-            if (reported || _closed || _preparation.ForceStopped || _modules.Token.IsCancellationRequested)
-                return;
-            reported = true;
-            OperationReports.ReportLaunchFailure(stage, null, error, code, CustomRepositoryId, "Custom",
-                (DateTime.UtcNow - _preparation.StartedAt)?.TotalSeconds);
-        }
-
-        try
-        {
-            var custom = new CustomLaunch(settings);
-            string? resolved = null;
-            bool Current() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped &&
-                !RequiredUpdateBlocking && custom.Matches(_settingsSession.Current, resolved);
-            if (fromButton) ExpandLaunchButton();
-            await BeginGameLaunchLoadingAsync();
-            StartStage(_text.Get("launchStarting"));
-            if (fromButton) await AwaitLaunchPaintAsync();
-            token.ThrowIfCancellationRequested();
-            if (!Current()) return;
-            if (custom.IsLarp || custom.AutoLmb)
-                resolved = await _gamePreflight.ResolveNestedGameDirectoryAsync(token);
-            if (!Current()) return;
-            token.ThrowIfCancellationRequested();
-            string gameDir = _settingsSession.Current.GameDir;
-            var (localPlan, gpu, menuSettings, missingGame) = custom.Prepare(gameDir, _gamePaths.GameExePath());
-            if (missingGame)
+        int generation = _preparation.Generation;
+        var dispatcher = DispatcherQueue;
+        var launch = new CustomLaunchCoordinator(_preparation, _modules.GameLaunch, _gamePreflight,
+            () => _settingsSession.Current, _gamePaths.GameExePath,
+            () => CanContinueGameExit(generation) && !RequiredUpdateBlocking);
+        return launch.RunAsync(
+            configure: ConfigureCustomRepositoryAsync,
+            showLoading: async () =>
             {
-                ReportCustomFailure("launch-game-dir");
-                await ReturnFromLaunchLoadingAsync();
-                await ShowErrorDialogAsync(_text.Get("launchFailedTitle"), _text.Get("launchGameDirInvalidHint"));
-                return;
-            }
-            var mode = custom.IsLarp ? await ChooseLarpModeAsync(localPlan, token) : LarpSafeMode.Choice.Automatic;
-            if (mode == LarpSafeMode.Choice.Cancel)
+                if (fromButton) ExpandLaunchButton();
+                await BeginGameLaunchLoadingAsync();
+                StartStage(_text.Get("launchStarting"));
+                if (fromButton) await AwaitLaunchPaintAsync();
+            },
+            dismiss: () => ReturnFromLaunchLoadingAsync(),
+            chooseMode: ChooseLarpModeAsync,
+            prepareHeap: (plan, gpu, token) => PrepareLarpShaderHeapAsync(plan, gpu, token),
+            clean: token => CleanMemoryBeforeGameAsync(token),
+            begin: (plan, token) => BeginPluginLaunchAsync(plan, CustomRepositoryId, string.Empty,
+                note => LauncherLog.Write("plugins", note), token: token),
+            progress: () =>
             {
-                SetLaunchHint(_text.Get("launchCancelled"));
-                return;
-            }
-            if (token.IsCancellationRequested || !Current()) return;
-            if (menuSettings is not null)
-                LauncherLaunch.SyncRuntimeMenuSettings(localPlan, menuSettings, LauncherPaths.DataDir);
-            var output = custom.IsLarp ? new LauncherLarpLaunch.Output() : null;
-            failureStage = "launch-process";
-            if (!await CustomLaunch.HandoffAsync(custom.IsLarp, Current,
-                () => CustomLaunch.EnsureScriptPackageGameDir(localPlan, gameDir),
-                () => PrepareLarpShaderHeapAsync(localPlan, gpu, token),
-                () => CleanMemoryBeforeGameAsync(token), async () =>
-                {
-                    attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty,
-                        note => LauncherLog.Write("plugins", note), token: token);
-                    return attempt.IsVisible;
-                }, token) || attempt is null) return;
-
-            var settingsRun = attempt.Settings;
-            var dispatcher = DispatcherQueue;
-            int generation = _stageGeneration;
-            var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
-            var run = await CustomGameRun.StartAsync(localPlan, attempt, mode, output, custom.AutoLmb,
-                custom.ConsoleEnabled, line => ApplyGameStartupLine(line, generation, startupProgress),
-                () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun)), UpdateForceStopButton, token);
-            process = run.Game;
-            if (run.Error is { } detail)
-            {
-                if (run.Exit != unchecked((int)0xC000013A))
-                    ReportCustomFailure("launch-early-exit", code: run.Exit);
-                ReleaseGameProcess(attempt, run.Exit);
-                await ReturnFromLaunchLoadingAsync();
-                await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail);
-                return;
-            }
-            UpdateForceStopButton();
-            if (custom.AutoLmb || custom.IsLarp)
-                await GameWindowObserver.ObserveStartupWindowAsync(process, token);
-            await ReturnFromLaunchLoadingAsync();
-            token.ThrowIfCancellationRequested();
-            if (!_closeRequests.Requested(process))
-            {
-                SetLaunchHint(_text.Get("customRepositoryRunning"));
-            }
-            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, localPlan, CustomRepositoryId, output, gpu));
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || attempt is { IsVisible: false })
-        {
-        }
-        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException
-                                           or InvalidOperationException or ArgumentException or InvalidDataException)
-        {
-            attempt?.AbortPreparation();
-            ReportCustomFailure(failureStage, error: error);
-            await ReturnFromLaunchLoadingAsync();
-            await ShowErrorDialogAsync(_text.Get("launchFailedTitle"), error.Message);
-        }
-        finally
-        {
-            _preparation.Finish(() => _modules.GameLaunch.Cleanup("launch.watch", () => EnsureStartupWatcher(attempt)));
-            await FinishLaunchUiAsync(launchGeneration, CustomRepositoryId);
-        }
+                int stage = _stageGeneration;
+                var progress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
+                return line => ApplyGameStartupLine(line, stage, progress);
+            },
+            safeMode: run => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(run)),
+            updateStop: UpdateForceStopButton,
+            release: (attempt, code) => ReleaseGameProcess(attempt, code),
+            hint: key => SetLaunchHint(_text.Get(key)),
+            error: (title, detail) => ShowErrorDialogAsync(_text.Get(title), detail),
+            text: _text.Get,
+            report: failure => OperationReports.ReportLaunchFailure(failure.Stage, null, failure.Error, failure.Code,
+                CustomRepositoryId, failure.Stage == "launch-executable" ? "XboxTitle" : "Custom", failure.Seconds),
+            watch: (attempt, plan, output, gpu) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu),
+            ensureWatcher: attempt => EnsureStartupWatcher(attempt),
+            restore: () => FinishLaunchUiAsync(generation, CustomRepositoryId));
     }
 }

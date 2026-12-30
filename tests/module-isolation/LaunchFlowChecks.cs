@@ -3,8 +3,59 @@ using LauncherVI.Engine;
 
 internal static class LaunchFlowChecks
 {
+    private static async Task CheckCustomAsync(Action<bool, string> check)
+    {
+        foreach (string path in new[] { "report", "watch", "stop", "close", "obsolete", "dialog", "normal" })
+        {
+            List<string> faults = [];
+            using var host = new ModuleManager(f => faults.Add(f.Operation));
+            var preparation = new LaunchPreparation();
+            preparation.NewAttempt();
+            int reports = 0, watched = 0, restored = 0, started = 0, shown = 0;
+            var flow = new CustomLaunchFlow(preparation, host.GameLaunch, failure =>
+            {
+                reports++;
+                if (path == "report") throw new IOException();
+            });
+            async Task Start(CancellationToken token)
+            {
+                started++;
+                await Task.Yield();
+                await Run();
+                if (path == "close") host.RequestStop();
+                if (path == "stop") preparation.MarkForceStopped();
+                if (path == "obsolete") throw new OperationCanceledException();
+                token.ThrowIfCancellationRequested();
+                if (path == "normal") return;
+                if (path == "report") flow.Fail("launch-early-exit", 1);
+                throw new IOException();
+            }
+            Task Run() => flow.RunAsync(Start, () => path == "obsolete", () =>
+            {
+                watched++;
+                if (path == "watch") throw new IOException();
+            }, _ =>
+            {
+                shown++;
+                return path == "dialog" ? Task.FromException(new IOException()) : Task.CompletedTask;
+            }, () => { restored++; return Task.CompletedTask; });
+
+            await Run();
+            int failures = path is "report" or "watch" or "dialog" ? 1 : 0;
+            check(started == 1 && watched == 1 && restored == 1 && !preparation.Active &&
+                reports == failures && shown == failures && faults.Count == failures, $"custom launch cleanup {path}");
+            if (path == "close") continue;
+            preparation.NewAttempt();
+            await new CustomLaunchFlow(preparation, host.GameLaunch, _ => { }).RunAsync(
+                _ => Task.CompletedTask, () => false, () => watched++,
+                _ => Task.CompletedTask, () => Task.CompletedTask);
+            check(watched == 2 && !preparation.Active, $"custom launch retry {path}");
+        }
+    }
+
     internal static async Task RunAsync(Action<bool, string> check)
     {
+        await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);
         await CheckPlansAsync(check);
