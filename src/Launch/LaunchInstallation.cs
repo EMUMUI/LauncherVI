@@ -102,6 +102,8 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
         adopt(port);
 
         // 部署登记已完成。取消补装只结束本次启动，保留已安装的端口供下次修复。
+        token.ThrowIfCancellationRequested();
+        if (!current()) return null;
         if (deploymentCancelled)
         {
             job.Finish(LauncherJobState.Cancelled);
@@ -113,6 +115,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
             return null;
         }
 
-        return port;
+        token.ThrowIfCancellationRequested();
+        return current() ? port : null;
     }
 }
