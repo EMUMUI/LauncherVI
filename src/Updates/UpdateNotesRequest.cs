@@ -20,20 +20,38 @@ internal sealed class UpdateNotesRequest
         using var request = CancellationTokenSource.CreateLinkedTokenSource(parent, network);
         Stop();
         if (!_operation.TryBegin(request)) return null;
+        bool Active() => _operation.Owns(request) && !request.IsCancellationRequested &&
+            network == networkToken() && current();
+        Task<UpdateNotesResult>? pending = null;
         try
         {
             UpdateNotesResult result;
-            try { result = await read(request.Token); }
-            catch (OperationCanceledException) when (request.IsCancellationRequested) { return null; }
+            try
+            {
+                pending = read(request.Token);
+                result = await pending.WaitAsync(request.Token);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested)
+            {
+                if (pending != null) _ = ObserveAsync(pending);
+                return null;
+            }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
                 or InvalidDataException or JsonException or ArgumentException or OperationCanceledException)
             {
-                report(error);
+                if (!Active()) return null;
+                try { report(error); }
+                catch (Exception) { /* Diagnostics cannot suppress the fallback. */ }
                 result = new(null, true);
             }
-            return _operation.Owns(request) && !request.IsCancellationRequested &&
-                network == networkToken() && current() ? result : null;
+            return Active() ? result : null;
         }
         finally { _operation.End(request); }
+    }
+
+    private static async Task ObserveAsync(Task late)
+    {
+        try { await late.ConfigureAwait(false); }
+        catch (Exception) { /* A superseded read no longer owns the UI or its diagnostics. */ }
     }
 }

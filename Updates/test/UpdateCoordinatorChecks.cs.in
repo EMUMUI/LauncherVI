@@ -388,6 +388,21 @@ namespace LauncherVI
                 Check(probe._publications == (change is "exit" or "replace" ? 1 : 2), $"stale publication after {change}");
             }
             var notesRequest = new UpdateNotesRequest();
+            var ignored = new TaskCompletionSource<UpdateNotesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reported = 0;
+            var abandoned = notesRequest.ReadAsync(default, () => default, _ => ignored.Task, () => true, _ => reported++);
+            notesRequest.Stop();
+            Check(await abandoned.WaitAsync(TimeSpan.FromSeconds(2)) is null && !notesRequest.Busy && !ignored.Task.IsCompleted,
+                "notes stop waits for uncooperative transport");
+            ignored.SetException(new IOException("superseded"));
+            bool stillCurrent = true;
+            Check(await notesRequest.ReadAsync(default, () => default, _ =>
+            {
+                stillCurrent = false;
+                return Task.FromException<UpdateNotesResult>(new IOException());
+            }, () => stillCurrent, _ => reported++) is null && reported == 0, "obsolete notes logged a failure");
+            Check(await notesRequest.ReadAsync(default, () => default, _ => throw new IOException(), () => true,
+                _ => throw new Exception("log")) is { Failed: true } && !notesRequest.Busy, "logger suppressed notes fallback");
             var older = new TaskCompletionSource<UpdateNotesResult>();
             var latest = new TaskCompletionSource<UpdateNotesResult>();
             Task<UpdateNotesResult?> Read(Task<UpdateNotesResult> response) =>
