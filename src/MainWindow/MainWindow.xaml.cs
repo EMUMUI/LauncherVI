@@ -242,7 +242,7 @@ public sealed partial class MainWindow : Window
             // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
             // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
             UpdateAccountDisplay();
-            _modules.Core.Start("telemetry", InitializeTelemetryUi);
+            _modules.Account.Start("telemetry", InitializeTelemetryUi);
             PreferencesPane.AccountActionRequested += AccountActionRequested;
             PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
             PreferencesPane.AccountPreferencesSaveRequested += AccountPreferencesSaveRequested;
@@ -965,7 +965,7 @@ public sealed partial class MainWindow : Window
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
             _ = _modules.Core.RunAsync("configuration", () => RefreshConfigurationAsync(_modules.Token));
-            _ = _modules.Core.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
+            _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
             _ = _modules.Core.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
             if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));
             _modules.GameLaunch.Start("ScheduleAutoPruneShaders", () => ScheduleAutoPruneShaders("startup"));

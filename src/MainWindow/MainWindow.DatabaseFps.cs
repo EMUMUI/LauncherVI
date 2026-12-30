@@ -101,7 +101,7 @@ public sealed partial class MainWindow
             else
             {
                 Edit(query with { Gpu = sender.Text });
-                _ = SubmitAsync();
+                _ = _modules.Account.RunAsync("scout.estimate", () => SubmitAsync());
             }
         };
         bool wide = DatabaseDetail.ActualWidth >= 735;
@@ -136,8 +136,8 @@ public sealed partial class MainWindow
         options.Collapsed += (_, _) => _estimateExpanded = false;
         form.Children.Add(options);
 
-        run = DbButton(Db("EstimateRun"), "ScoutEstimateRun", () => _ = SubmitAsync());
-        share = DbButton(Db("ShareEstimate"), "ScoutEstimateShare", () => _ = ShareAsync());
+        run = DbButton(Db("EstimateRun"), "ScoutEstimateRun", () => _ = _modules.Account.RunAsync("scout.estimate", () => SubmitAsync()));
+        share = DbButton(Db("ShareEstimate"), "ScoutEstimateShare", () => _ = _modules.Account.RunAsync("scout.share", () => ShareAsync()));
         run.Template = (ControlTemplate)Root.Resources["LaunchButtonTemplate"];
         run.Background = DbBrush("AccentBrush");
         run.Foreground = DbBrush("AccentLabelBrush");

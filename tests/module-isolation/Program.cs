@@ -272,6 +272,26 @@ static void Check(bool ok, string name)
     Console.WriteLine("PASS " + name);
 }
 
+foreach (var broken in new[] { ModuleId.Account, ModuleId.Repository, ModuleId.Workshop })
+{
+    var faults = new List<ModuleFault>();
+    using var window = new ModuleManager(faults.Add);
+    var owners = new[] { window.Account, window.Repository, window.Workshop };
+    int finished = 0;
+    await Task.WhenAll(owners.Select(owner => owner.RunAsync("background", async () =>
+    {
+        await Task.Yield();
+        if (owner.Health.Module == broken) throw new IOException();
+        Interlocked.Increment(ref finished);
+    })));
+    Check(finished == 2 && faults.Count == 1 && owners.Single(owner => owner.Health.Module == broken).Health.Failures == 1,
+        "background failure isolated " + broken);
+    window.Dispose();
+    foreach (var owner in owners)
+        await owner.RunAsync("late", () => { finished++; return Task.CompletedTask; });
+    Check(finished == 2, "late background work blocked " + broken);
+}
+
 await StartupChecks.RunAsync(Check);
 await CoreChecks.RunAsync(Check);
 {

@@ -96,7 +96,7 @@ public sealed partial class MainWindow
         {
             if (_closed || _portUpdates.Running || !LauncherUpdates.ShouldCheck(_settingsSession.Current))
                 return;
-            _ = RunPortUpdateCheckAsync(automatic: true);
+            _ = _modules.Repository.RunAsync("ports.check", () => RunPortUpdateCheckAsync(automatic: true));
         };
         timer.Start();
         _portUpdateTimer = timer;
@@ -109,7 +109,7 @@ public sealed partial class MainWindow
         UpdatePortUpdateChip(settings.LastResult);
     }
 
-    private void PortUpdateCheckRequested(object? sender, EventArgs args) => _ = RunPortUpdateCheckAsync(automatic: false);
+    private void PortUpdateCheckRequested(object? sender, EventArgs args) => _ = _modules.Repository.RunAsync("ports.check", () => RunPortUpdateCheckAsync(automatic: false));
 
     private void ResumeDeferredContentCheck()
     {
@@ -121,10 +121,10 @@ public sealed partial class MainWindow
             switch (_gameBackground.Take(GameOrLaunchActive, _settingsSession.Current.Updates.AutoCheck))
             {
                 case ContentCheck.All:
-                    _ = RunPortUpdateCheckAsync(automatic: true);
+                    _ = _modules.Repository.RunAsync("ports.check", () => RunPortUpdateCheckAsync(automatic: true));
                     break;
                 case ContentCheck.Workshop:
-                    _ = CheckWorkshopUpdatesAsync();
+                    _ = _modules.Workshop.RunAsync("workshop.retry", () => CheckWorkshopUpdatesAsync());
                     break;
             }
         });
@@ -221,10 +221,10 @@ public sealed partial class MainWindow
                       ?? [];
         if (pending.Count == 0)
             return;
-        _ = ApplyPortUpdatesAsync(pending, silent: false);
+        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(pending, silent: false));
     }
 
-    private void PortUpdateApplyOne(string repo) => _ = ApplyPortUpdatesAsync([repo], silent: false);
+    private void PortUpdateApplyOne(string repo) => _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync([repo], silent: false));
 
     // Multiple manual batches may overlap a check or other batches.
 
@@ -569,6 +569,6 @@ public sealed partial class MainWindow
             ShowLauncherNotice("ports.changed", _text.Get("portUpdateList"), _text.Get("portUpdateChanged"));
             return;
         }
-        _ = ApplyPortUpdatesAsync(selected.Select(item => item.Repo).ToArray(), silent: false, checkedResult: current);
+        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(selected.Select(item => item.Repo).ToArray(), silent: false, checkedResult: current));
     }
 }

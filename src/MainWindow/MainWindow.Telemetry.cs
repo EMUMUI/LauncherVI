@@ -18,9 +18,9 @@ public sealed partial class MainWindow
 
     private void InitializeTelemetryUi()
     {
-        _modules.Core.OnClose("telemetry.withdrawal", () => _scoutWrites.RetryScoutWithdrawal());
+        _modules.Account.OnClose("telemetry.withdrawal", () => _scoutWrites.RetryScoutWithdrawal());
         if (_scoutWrites.RetryScoutWithdrawal() != ScoutChoiceSave.Saved)
-            _ = RetryScoutWithdrawalAsync(Volatile.Read(ref _scoutEpoch));
+            _ = _modules.Account.RunAsync("scout.retry", () => RetryScoutWithdrawalAsync(Volatile.Read(ref _scoutEpoch)));
         var telemetry = _settingsSession.Current.Telemetry;
         PreferencesPane.SetStarScoutConsent(string.Equals(telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase));
         PreferencesPane.StarScoutConsentChanged += StarScoutConsentChanged;
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         if (_closed)
             return;
 
-        _ = _modules.Core.RunAsync("scout-count", () => RefreshStarScoutCountAsync());
+        _ = _modules.Account.RunAsync("scout-count", () => RefreshStarScoutCountAsync());
         if (WelcomeHost.Visibility == Visibility.Visible)
         {
             try { await ShowWelcomeAsync(); }
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         }
         // A theme-only upgrade must continue normal syncing without changing the existing choice.
         if (!_closed && !WelcomeShowScout && _settingsSession.Current.Telemetry.ConsentState != "unset")
-            _ = _modules.Core.RunAsync("scout-sync", () => SyncStarScoutAsync());
+            _ = _modules.Account.RunAsync("scout-sync", () => SyncStarScoutAsync());
     }
 
     private async Task RefreshStarScoutCountAsync()
@@ -220,7 +220,7 @@ public sealed partial class MainWindow
 
     private void StarScoutConsentChanged(object? sender, bool accepted)
     {
-        if (!_closed) _ = SetStarScoutChoiceAsync(accepted, initialPrompt: false);
+        if (!_closed) _ = _modules.Account.RunAsync("scout.choice", () => SetStarScoutChoiceAsync(accepted, initialPrompt: false));
     }
 
     private async Task SetStarScoutChoiceAsync(bool accepted, bool initialPrompt)
@@ -243,7 +243,7 @@ public sealed partial class MainWindow
             }
 
             // Do not wait for local write access before sending an account withdrawal.
-            if (!accepted && !retry) _ = SyncStarScoutAsync();
+            if (!accepted && !retry) _ = _modules.Account.RunAsync("scout.sync", () => SyncStarScoutAsync());
             string message = accepted
                 ? GameText("未能保存授权，尚未开始采集。", "未能儲存授權，尚未開始收集。",
                     "Consent could not be saved. Collection has not started.",
@@ -257,7 +257,7 @@ public sealed partial class MainWindow
                         "本次執行已停止收集。資料夾無法寫入，重新啟動後可能恢復收集。請在關閉前恢復寫入權限並重試。",
                         "Collection stopped for this session and may resume on restart. Restore write access to the data folder and retry before closing.",
                         "今回は収集を停止しましたが、再起動後に再開する可能性があります。終了前にデータフォルダーの書き込み権限を戻し、再試行してください。");
-            if (!retry) _ = RetryScoutWithdrawalAsync(epoch);
+            if (!retry) _ = _modules.Account.RunAsync("scout.retry", () => RetryScoutWithdrawalAsync(epoch));
             retry = true;
             if (Root.XamlRoot is not { } root)
             {

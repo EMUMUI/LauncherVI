@@ -150,7 +150,7 @@ public sealed partial class MainWindow
             var item = Target();
             _bookmarkSelection = item;
             bool wanted = !_reports.Bookmarks.Contains(item);
-            _ = UpdatePersonalReportsAsync(x => x.SetBookmark(item, wanted));
+            _ = _modules.Account.RunAsync("reports.bookmark", () => UpdatePersonalReportsAsync(x => x.SetBookmark(item, wanted)));
         });
         void Sync()
         {
@@ -288,7 +288,7 @@ public sealed partial class MainWindow
                 DbPlace(row, open, 0);
                 var remove = DbButton(Db("Unbookmark"), "ReportRemove" + index++, () =>
                 {
-                    if (!_reportsBusy) _ = UpdatePersonalReportsAsync(x => x.SetBookmark(item, false));
+                    if (!_reportsBusy) _ = _modules.Account.RunAsync("reports.bookmark", () => UpdatePersonalReportsAsync(x => x.SetBookmark(item, false)));
                 });
                 AutomationProperties.SetName(remove, Db("Unbookmark") + " " + label);
                 DbPlace(row, remove, 1);
@@ -334,7 +334,7 @@ public sealed partial class MainWindow
             pager.Children.Add(next);
             DatabaseBody.Children.Add(pager);
         }
-        DatabaseBody.Children.Add(DbButton(Db("ClearHistory"), "ReportClear", () => _ = ClearPersonalReportsAsync()));
+        DatabaseBody.Children.Add(DbButton(Db("ClearHistory"), "ReportClear", () => _ = _modules.Account.RunAsync("reports.clear", () => ClearPersonalReportsAsync())));
     }
 
     private void RenderPersonalReport(PersonalRun run, PersonalRun? previous)
