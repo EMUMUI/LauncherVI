@@ -142,17 +142,8 @@ public sealed partial class MainWindow : IPluginHostBridge
             build => GamePlaybackTarget.VerifiedGamePid(state.Target, build));
     }
 
-    async Task<ModBridgeSnapshot> IPluginHostBridge.GetModStatusAsync(string modId, CancellationToken cancellation)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _modules.Mod.Token);
-        linked.Token.ThrowIfCancellationRequested();
-        var state = ModSelection();
-        var snapshot = await Task.Run(() => _modStatus.Read(modId, state.Repo, state.Version, state.Running, state.Busy,
-            build => GamePlaybackTarget.VerifiedGamePid(state.Target, build)), linked.Token);
-        linked.Token.ThrowIfCancellationRequested();
-        return !_closed && state == ModSelection() ? snapshot :
-            new ModBridgeSnapshot { ModId = modId, Busy = true, HealthStatus = "conflict" };
-    }
+    Task<ModBridgeSnapshot> IPluginHostBridge.GetModStatusAsync(string modId, CancellationToken cancellation) =>
+        _modStatus.ReadAsync(modId, ModSelection, GamePlaybackTarget.VerifiedGamePid, cancellation);
 
     void IPluginHostBridge.OpenWorkshopMod(string modId)
     {

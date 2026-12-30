@@ -9,16 +9,47 @@ internal sealed class ModStatusQuery(
     Func<IEnumerable<WorkshopInstalledRecord>> readInventory,
     Action<Action> schedule, CancellationToken stop, Action changed)
 {
+    internal async Task<ModBridgeSnapshot> ReadAsync<T>(string id,
+        Func<(string Repo, string Version, bool Running, bool Busy, T Target)> selection,
+        Func<T, ModTargetBuild, int?> verifiedPid, CancellationToken cancellation)
+    {
+        stop.ThrowIfCancellationRequested();
+        cancellation.ThrowIfCancellationRequested();
+        var before = selection();
+        var result = await QueryAsync(token => Read(id, before.Repo, before.Version, before.Running, before.Busy,
+            build => verifiedPid(before.Target, build), token), cancellation);
+        stop.ThrowIfCancellationRequested();
+        cancellation.ThrowIfCancellationRequested();
+        return before.Equals(selection()) ? result :
+            new ModBridgeSnapshot { ModId = id, Busy = true, HealthStatus = "conflict" };
+    }
+
     internal async Task<ModBridgeSnapshot?> RepairTargetAsync(string id,
         Func<(string Repo, string Version, bool Unavailable)> selection, CancellationToken cancellation)
     {
+        stop.ThrowIfCancellationRequested();
         cancellation.ThrowIfCancellationRequested();
         var before = selection();
         if (before.Unavailable) return null;
-        var target = await Task.Run(() => Read(id, before.Repo, before.Version, false, false, _ => null),
-            cancellation).ConfigureAwait(true);
+        var target = await QueryAsync(token => Read(id, before.Repo, before.Version, false, false, _ => null, token),
+            cancellation);
+        stop.ThrowIfCancellationRequested();
         cancellation.ThrowIfCancellationRequested();
         return target.CanRepair && before == selection() ? target : null;
+    }
+
+    private async Task<ModBridgeSnapshot> QueryAsync(Func<CancellationToken, ModBridgeSnapshot> query, CancellationToken cancellation)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, cancellation);
+        var token = linked.Token;
+        var pending = Task.Run(() => query(token), token);
+        try { return await pending.WaitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = pending.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
     }
 
     internal static bool SameRepairTarget(ModBridgeSnapshot expected, ModBridgeSnapshot? current) =>
@@ -30,7 +61,7 @@ internal sealed class ModStatusQuery(
         LauncherWorkshopRegistry.SameNormalizedPath(current.SelectedBuildDirectory, expected.SelectedBuildDirectory);
 
     internal ModBridgeSnapshot Read(string normalizedId, string selectedRepo, string selectedVersion,
-        bool running, bool busy, Func<ModTargetBuild, int?> verifiedPid)
+        bool running, bool busy, Func<ModTargetBuild, int?> verifiedPid, CancellationToken cancellation = default)
     {
         ModTargetBuild[] builds;
         WorkshopInstalledRecord[] records;
@@ -51,6 +82,7 @@ internal sealed class ModStatusQuery(
                 SelectedVersion = selectedVersion, HealthStatus = "conflict", Busy = true };
         }
 
+        cancellation.ThrowIfCancellationRequested();
         var build = builds.Length == 1 ? builds[0] : null;
         WorkshopInstalledRecord[] matches = build is null ? [] :
             records.Where(r => LauncherWorkshopStore.MatchesTargetBuild(r, build)).ToArray();

@@ -253,6 +253,45 @@ try
                 query.Read("sample", "repo", version, false, false, _ => null);
             Assert(Read("") is { HealthStatus: "conflict", CanRepair: false }, "ambiguous");
             Assert(Read() is { HealthStatus: "missing", CanRepair: true }, "missing entry");
+            foreach (bool repair in new[] { true, false })
+            {
+                using var ended = new CancellationTokenSource();
+                using var caller = new CancellationTokenSource();
+                using var entered = new ManualResetEventSlim();
+                using var release = new ManualResetEventSlim();
+                using var done = new ManualResetEventSlim();
+                int count = 0;
+                var blocked = new ModStatusQuery(() => [build], () =>
+                {
+                    if (Interlocked.Increment(ref count) == 1)
+                    {
+                        entered.Set();
+                        release.Wait(TimeSpan.FromSeconds(10));
+                        done.Set();
+                    }
+                    return [record];
+                }, work.Enqueue, ended.Token, () => changes++);
+                Task Status() => blocked.ReadAsync("sample", () => ("repo", "v1", false, false, 1), (_, _) => null, caller.Token);
+                Task Repair() => blocked.RepairTargetAsync("sample", () => ("repo", "v1", false), caller.Token);
+                var pendingRead = repair ? Repair() : Status();
+                try
+                {
+                    Assert(entered.Wait(TimeSpan.FromSeconds(3)), "inventory entered");
+                    (repair ? Status() : Repair()).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                    if (repair) ended.Cancel(); else caller.Cancel();
+                    try
+                    {
+                        pendingRead.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+                        throw new Exception("blocked query escaped cancellation");
+                    }
+                    catch (OperationCanceledException) { Assert(!done.IsSet, "caller released before inventory"); }
+                }
+                finally { release.Set(); done.Wait(TimeSpan.FromSeconds(3)); }
+            }
+            int generation = 0;
+            var changedTarget = query.ReadAsync("sample", () => ("repo", "v1", false, false, ++generation),
+                (_, _) => null, default).GetAwaiter().GetResult();
+            Assert(changedTarget is { Busy: true, HealthStatus: "conflict" }, "late process snapshot discarded");
             var expected = Read();
             var target = query.RepairTargetAsync("sample", () => ("repo", "v1", false), stop.Token)
                 .GetAwaiter().GetResult();
