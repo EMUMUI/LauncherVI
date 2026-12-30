@@ -39,7 +39,6 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _repoWriteLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, TaskEntry> _tasks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _activeRepos = new(StringComparer.OrdinalIgnoreCase);
-    private int _counter;
 
     // A progress subscriber may disappear with its window. Publish an immutable list at
     // subscription time so byte reports don't allocate or run callbacks under a lock.
@@ -125,8 +124,8 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
     internal UpdateTaskHandle Track(string kind, string title, string subtitle = "", string repo = "",
         bool isUpdate = true, bool canCancel = true, CancellationToken parent = default)
     {
-        int id = Interlocked.Increment(ref _counter);
-        string key = $"{kind}-{id}";
+        // The download gate spans windows, so task keys must also be unique across coordinators.
+        string key = $"{kind}-{Guid.NewGuid():N}";
         string repoKey = NormalizeRepoKey(repo);
         if (repoKey.Length > 0)
             _activeRepos.AddOrUpdate(repoKey, 1, (_, c) => c + 1);

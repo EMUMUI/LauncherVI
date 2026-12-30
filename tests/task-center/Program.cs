@@ -7,6 +7,32 @@ void Check(bool condition, string description)
     ++checks;
 }
 
+using (var left = new LauncherUpdateCoordinator(() => 1).Track("repo", "A"))
+using (var right = new LauncherUpdateCoordinator(() => 1).Track("repo", "B"))
+using (var idleA = new CancellationTokenSource())
+using (var idleB = new CancellationTokenSource())
+using (LauncherDownloadGate.Bind(left.Id))
+using (var bodyA = new LauncherDownloadGate.Body(idleA, TimeSpan.FromSeconds(10)))
+{
+    using (LauncherDownloadGate.Bind(right.Id))
+    using (var bodyB = new LauncherDownloadGate.Body(idleB, TimeSpan.FromSeconds(10)))
+    {
+        LauncherDownloadGate.SetPaused(left.Id, true);
+        Check(LauncherDownloadGate.IsPaused(left.Id) && !LauncherDownloadGate.IsPaused(right.Id),
+            "first coordinator pause must not affect second");
+        LauncherDownloadGate.SetPaused(left.Id, false);
+        LauncherDownloadGate.SetPaused(right.Id, true);
+        Check(!LauncherDownloadGate.IsPaused(left.Id) && LauncherDownloadGate.IsPaused(right.Id),
+            "second coordinator pause must not affect first");
+        LauncherDownloadGate.SetPaused(left.Id, true);
+    }
+    Check(!LauncherDownloadGate.CanPause(right.Id) && LauncherDownloadGate.IsPaused(left.Id),
+        "closing second transfer preserves first pause");
+    LauncherDownloadGate.SetPaused(left.Id, false);
+    Check(LauncherDownloadGate.CanPause(left.Id) && !LauncherDownloadGate.IsPaused(left.Id),
+        "first transfer can resume independently");
+}
+
 var batch = new LauncherUpdateCoordinator(() => 1);
 using var batchStop = new CancellationTokenSource();
 IEnumerable<(int, string, string)> Interrupted(bool cancel)
