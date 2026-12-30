@@ -314,6 +314,7 @@ public sealed partial class MainWindow
 
     private void UnmountOverlay(OverlayMount mount)
     {
+        if (mount.Plugin.IsDanmakuWidget) mount.Plugin.Worker?.SetCaptureVisible(false);
         mount.Context.Detach();
         try
         {
@@ -342,7 +343,6 @@ public sealed partial class MainWindow
         }
 
         var old = await LoadedAsync();
-        old.Plugin.Worker?.SetCaptureVisible(false);
         _overlayMounts.Remove(old);
         UnmountOverlay(old);
         ApplyPluginOverlays();
@@ -470,6 +470,38 @@ public sealed partial class MainWindow
                         await Task.Delay(100, _modules.Widgets.Token);
                     if (System.IO.File.ReadAllText(markerPath) != "11")
                         throw new InvalidOperationException("Same draft retry failed");
+                    editor.Text = "";
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, ""); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!PluginWorker.DraftMatches(editor, "") || send.IsEnabled)
+                        throw new InvalidOperationException("Empty draft did not disable send");
+                    editor.Text = "superseded";
+                    worker.ProbeEnter(panel);
+                    editor.Text = expected;
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!PluginWorker.DraftMatches(editor, expected) || System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Superseded edit submitted");
+                    editor.Text = "hidden";
+                    worker.ProbeEnter(panel);
+                    worker.SetCaptureVisible(false);
+                    worker.SetCaptureVisible(true);
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "hidden"); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!PluginWorker.DraftMatches(editor, "hidden"))
+                        throw new InvalidOperationException("Hidden draft lost");
+                    editor.Text = "";
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, ""); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!PluginWorker.DraftMatches(editor, "") || System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Hidden draft submitted");
+                    editor.Text = expected;
+                    worker.ProbeEnter(panel);
+                    worker.ProbeEnter(panel);
+                    for (int i = 0; i < 30 && System.IO.File.ReadAllText(markerPath) != "111"; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (System.IO.File.ReadAllText(markerPath) != "111")
+                        throw new InvalidOperationException("Rapid Enter failed");
                     editor.Text = new string('界', 4097);
                     if (!PluginWorker.DraftMatches(editor, expected))
                         throw new InvalidOperationException("Oversized draft replaced confirmed input");

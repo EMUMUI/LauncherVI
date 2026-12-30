@@ -22,6 +22,7 @@ internal sealed partial class PluginWorker
     private sealed record Submission(long Revision, long Edit, string Text, long Generation);
 
 #if MODULE_FAULT_TESTS
+    internal void ProbeEnter(Grid panel) => _overlay!.Submit(panel);
     internal void ProbeInvalidSubmissions(TextBox editor)
     {
         var draft = (Draft)editor.Tag;
@@ -45,7 +46,11 @@ internal sealed partial class PluginWorker
         if (Interlocked.Exchange(ref _pendingDraft, edit) == null) Notify(new("draft.pending"));
     }
 
-    internal void SetCaptureVisible(bool visible) => Notify(new("danmaku.visible", Active: visible));
+    internal void SetCaptureVisible(bool visible)
+    {
+        if (!visible) _overlay?.CancelSend();
+        Notify(new("danmaku.visible", Active: visible));
+    }
 
     private const int MaxEdge = 2048;
     private const int MaxPacket = 360 * 1024;
@@ -219,6 +224,44 @@ internal sealed partial class PluginWorker
         private long _editSequence;
         private bool _composing;
 
+        private (Submission Request, long Deadline)? _pendingSend;
+
+        internal void CancelSend() => _pendingSend = null;
+
+        internal void Submit(Grid panel)
+        {
+            if (_composing || !ReferenceEquals(_root?.Child, panel) || owner.Lifetime.IsCancellationRequested ||
+                panel.Children[3] is not Button { Tag: long revision, Visibility: Visibility.Visible } ||
+                revision != owner._revision ||
+                panel.Children[2] is not TextBox { Tag: Draft draft, IsReadOnly: false, IsEnabled: true, Visibility: Visibility.Visible } editor ||
+                string.IsNullOrWhiteSpace(editor.Text) || draft.Send is not { } action) return;
+
+            var request = new Submission(revision, _editSequence, editor.Text, action.Generation);
+            if (draft.Applied < _editSequence)
+            {
+                // A first keystroke enables the native send button on the next frame.
+                if (!action.Enabled && !string.IsNullOrWhiteSpace(draft.Text)) return;
+                if (!action.Enabled) request = request with { Generation = action.Generation + 1 };
+                _pendingSend = (request, Environment.TickCount64 + 1000);
+                return;
+            }
+            if (draft.Applied == _editSequence && draft.Text == editor.Text && action.Enabled)
+                owner.Notify(new("danmaku.submit", Submit: request));
+        }
+
+        private void ConfirmSend(Grid panel, Draft? draft, long revision)
+        {
+            if (_pendingSend is not { } pending) return;
+            _pendingSend = null;
+            var request = pending.Request;
+            if (draft == null || pending.Deadline < Environment.TickCount64 || revision != request.Revision ||
+                request.Edit != _editSequence || _composing) return;
+            if (draft.Applied < request.Edit)
+                _pendingSend = pending;
+            else if (draft.Text == request.Text && draft.Send?.Generation == request.Generation)
+                Submit(panel);
+        }
+
         private TextBox CreateEditor(Grid panel)
         {
             var editor = new TextBox
@@ -231,11 +274,22 @@ internal sealed partial class PluginWorker
                 if (_composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
                     editor.Visibility != Visibility.Visible || !ReferenceEquals(_root?.Child, panel) ||
                     owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Applied == _editSequence)) return;
+                _pendingSend = null;
                 owner.QueueDraft(++_editSequence, editor.Text);
             }
             editor.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Length > MaxDraft;
-            editor.TextCompositionStarted += (_, _) => _composing = true;
-            editor.TextCompositionEnded += (_, _) => { _composing = false; SubmitDraft(); };
+            editor.TextCompositionStarted += (_, _) =>
+            {
+                if (!ReferenceEquals(_root?.Child, panel)) return;
+                CancelSend();
+                _composing = true;
+            };
+            editor.TextCompositionEnded += (_, _) =>
+            {
+                if (!ReferenceEquals(_root?.Child, panel)) return;
+                _composing = false;
+                SubmitDraft();
+            };
             editor.TextChanging += (_, _) => SubmitDraft();
             return editor;
         }
@@ -245,6 +299,7 @@ internal sealed partial class PluginWorker
             if (draft is not { W: > 0, H: > 0 })
             {
                 editor.Visibility = Visibility.Collapsed;
+                _pendingSend = null;
                 _composing = false;
                 return;
             }
@@ -284,21 +339,12 @@ internal sealed partial class PluginWorker
                 Opacity = 0, Visibility = Visibility.Collapsed, MinWidth = 0, MinHeight = 0,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
             };
-            void Submit()
-            {
-                if (_composing || !ReferenceEquals(_root?.Child, panel) || owner.Lifetime.IsCancellationRequested ||
-                    send.Tag is not long revision || revision != owner._revision ||
-                    !send.IsEnabled || send.Visibility != Visibility.Visible ||
-                    editor.IsReadOnly || !editor.IsEnabled || string.IsNullOrWhiteSpace(editor.Text) ||
-                    editor.Tag is not Draft draft || draft.Applied != _editSequence || draft.Text != editor.Text || draft.Send is not { Enabled: true } action) return;
-                owner.Notify(new("danmaku.submit", Submit: new(revision, _editSequence, editor.Text, action.Generation)));
-            }
-            send.Click += (_, _) => Submit();
+            send.Click += (_, _) => Submit(panel);
             editor.KeyDown += (_, args) =>
             {
                 if (args.Key != Windows.System.VirtualKey.Enter || args.KeyStatus.WasKeyDown || _composing || args.Handled) return;
                 args.Handled = true;
-                Submit();
+                Submit(panel);
             };
             panel.Children.Add(send);
             return panel;
@@ -354,6 +400,7 @@ internal sealed partial class PluginWorker
                     AutomationProperties.SetName(send, action.Label);
                 }
                 else send.Visibility = Visibility.Collapsed;
+                ConfirmSend(panel, bubble.Input, revision);
             }
             else
             {
