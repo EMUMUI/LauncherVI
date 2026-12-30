@@ -3750,9 +3750,9 @@ try
           && PortIniDocument.Load(sidecarPath).Get("Settings", "Multiplier") == "4",
         "launch mode writes sidecar RTX40MFG-UI.ini atomically and syncs dark theme");
 
-    // 4. 真实内嵌 launch-profiles.json.gz：8 份自动匹配配置档和 2 份版本专用配置档。
+    // 4. 真实内嵌 launch-profiles.json.gz：9 份自动匹配配置档和 2 份版本专用配置档。
     var builtIn = LauncherPortProfiles.BuiltInProfiles;
-    Check(builtIn.Count == 10, $"embedded launch-profiles.json loads all 10 audited profiles (got {builtIn.Count})");
+    Check(builtIn.Count == 11, $"embedded launch-profiles.json loads all 11 audited profiles (got {builtIn.Count})");
     Check(LauncherPortProfiles.ResolveForRepo("skuza-oss/vodka") is { Id: "vodka" }
           && LauncherPortProfiles.ResolveForRepo("Decbuan/Larp-D") is { Id: "larp-d" }
           && LauncherPortProfiles.ResolveForRepo("ReTerryDavis/ReVIctory") is { Id: "revictory" }
@@ -3761,8 +3761,9 @@ try
           && LauncherPortProfiles.ResolveForRepo("gamingwithhomie/larp") is { Id: "larp-upstream" }
           && LauncherPortProfiles.ResolveForRepo("larpcity/larp") is { Id: "larp-upstream" }
           && LauncherPortProfiles.ResolveForRepo("ByBogdy/victory-bogdy") is { Id: "victory-bogdy" }
-          && LauncherPortProfiles.ResolveForRepo("VGLALALA/vodka-rdna") is { Id: "vodka-rdna" },
-        "all 8 dedicated profiles match their exact repos");
+          && LauncherPortProfiles.ResolveForRepo("VGLALALA/vodka-rdna") is { Id: "vodka-rdna" }
+          && LauncherPortProfiles.ResolveForRepo("DKSus17/Suspect") is { Id: "suspect" },
+        "all 9 dedicated profiles match their exact repos");
 
     string[] untouchedRepos =
     [
@@ -3842,6 +3843,56 @@ try
     Check(vodkaProfile.KeybindSchema.Settings.Count == 11 && vodkaKbActions == 35,
         $"VODKA expects 11 binding settings and 35 actions (got {vodkaProfile.KeybindSchema.Settings.Count} and {vodkaKbActions})");
     Check(vodkaProfile.FirstLaunchOptions().Count >= 5, "VODKA exposes at least 5 first-launch options");
+
+    // Suspect：data-subdir 布局、SUSPECT_* 环境变量、CLI 参数、游戏内固定键与预编译环境继承。
+    var suspectProfile = LauncherPortProfiles.FindById("suspect")!;
+    Check(suspectProfile.Storage.DataLayout == "data-subdir"
+          && suspectProfile.Storage.SettingsIni is { RelativePath: @"{titleId}\settings.ini" }
+          && suspectProfile.FirstLaunchOptions().Count >= 8,
+        "Suspect profile uses data-subdir settings.ini layout and exposes first-launch options");
+    Check(GameSettingPins.EnvKey(suspectProfile, suspectProfile.FindOption("upscaler")!) == "SUSPECT_UPSCALER"
+          && GameSettingPins.EnvKey(suspectProfile, suspectProfile.FindOption("vram_limit")!) == "SUSPECT_CARD_BUDGET_PERCENT"
+          && GameSettingPins.EnvKey(suspectProfile, suspectProfile.FindOption("language")!) == "SUSPECT_LANGUAGE",
+        "GameSettingPins maps Suspect [picture] options to SUSPECT_* variables");
+    string suspectInstall = Path.Combine(portProfileTestRoot, "suspect-install");
+    string suspectData = Path.Combine(portProfileTestRoot, "suspect-data");
+    Directory.CreateDirectory(suspectInstall);
+    Directory.CreateDirectory(Path.Combine(suspectData, "data", "7952987A"));
+    var suspectBasePlan = new LaunchPlan
+    {
+        Exe = Path.Combine(suspectInstall, "suspect-classic.exe"),
+        Args = ["run", @"D:\Games\GTA6\game_scarlett_master.exe", "--execute"],
+        Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["SUSPECT_DATA_DIR"] = Path.Combine(suspectData, "data") },
+        Workdir = suspectInstall,
+    };
+    var suspectValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["console"] = "series-s",
+        ["streamBudget"] = "4096",
+        ["cardBudget"] = "8192",
+        ["skipIntro"] = "true",
+        ["display_mode"] = "borderless",
+        ["prewarmTier"] = "essential",
+        ["gamePin.upscaler"] = "dlss-rr",
+    };
+    var suspectPlan = LauncherPortProfiles.ApplyToLaunchPlan(
+        suspectProfile, suspectBasePlan, suspectValues, suspectInstall, suspectData, @"D:\Games\GTA6",
+        applySidecars: false);
+    Check(suspectPlan.Args.Contains("--console") && suspectPlan.Args.Contains("series-s")
+          && suspectPlan.Args.Contains("--stream-budget") && suspectPlan.Args.Contains("4096")
+          && suspectPlan.Args.Contains("--card-budget") && suspectPlan.Args.Contains("8192")
+          && suspectPlan.Args.Contains("-skipToIIS")
+          && suspectPlan.Env.GetValueOrDefault("SUSPECT_DISPLAY_MODE") == "borderless"
+          && suspectPlan.Env.GetValueOrDefault("SUSPECT_PREWARM_TIER") == "essential"
+          && suspectPlan.Env.GetValueOrDefault("SUSPECT_UPSCALER") == "dlss-rr",
+        "Suspect launch profile applies CLI flags, SUSPECT_* env overrides, and pinned [picture] env");
+    Check(LauncherPipelineWarmup.IsLarpRepo("DKSus17/Suspect")
+          && LauncherPipelineWarmup.IsLarpRepo("ClemEsBot1/vodka-continued")
+          && LauncherPortRegistry.SaveHomeFor("DKSus17/Suspect") == "Suspect"
+          && !LauncherPortRegistry.UsesDirectDataDir("DKSus17/Suspect")
+          && LauncherPortRegistry.KnownProcessNames.Contains("suspect-classic", StringComparer.OrdinalIgnoreCase)
+          && LauncherPortRegistry.KnownProcessNames.Contains("victory-suspect", StringComparer.OrdinalIgnoreCase),
+        "LauncherPortRegistry classifies Suspect/vodka-continued as larp-family while keeping Suspect data-subdir saves and process names");
 
     string vodkaInstall = Path.Combine(portProfileTestRoot, "vodka-real-install");
     string vodkaData = Path.Combine(portProfileTestRoot, "vodka-real-data");
@@ -4277,8 +4328,8 @@ try
     try
     {
         LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
-        Check(LauncherPortProfiles.BuiltInProfiles.Count == 10,
-            "initial state loads 10 embedded profiles when cloud cache absent");
+        Check(LauncherPortProfiles.BuiltInProfiles.Count == 11,
+            "initial state loads 11 embedded profiles when cloud cache absent");
 
         int cloudUpdatedEvents = 0;
         EventHandler onCloudUpdated = (_, _) => cloudUpdatedEvents++;
@@ -4387,7 +4438,7 @@ try
             string metaPath = Path.Combine(cloudCacheDir, "launch-profiles-cache.meta.json");
             File.WriteAllText(metaPath, """{"etag":"\"old\"","contentHash":"abc","bundledHash":"OUTDATED_BUNDLED_HASH"}""", new UTF8Encoding(false));
             LauncherPortProfiles.ResetCatalogStateForTesting(cloudCacheDir);
-            Check(LauncherPortProfiles.BuiltInProfiles.Count == 10
+            Check(LauncherPortProfiles.BuiltInProfiles.Count == 11
                   && LauncherPortProfiles.ResolveForRepo("cloud/demo-port") is null
                   && LauncherPortProfiles.ResolveForRepo("skuza-oss/vodka") is { Id: "vodka" },
                 "stale cloud cache from older bundledHash never shadows newer embedded launch-profiles.json");
@@ -4616,12 +4667,15 @@ Check(!LauncherLaunchMerge.LeonidaRayTracingEnabled(string.Empty), "光追空值
 // ---- 端口 registry：四张表合并后不能丢项 -------------------------------------------
 // 这四张表以前分散在四个文件里，新增端口要同时命中才算「完整支持」。
 // 合并时最容易出的事故是漏项——而且不会报错，只是某个功能静默失效。
-Check(LauncherPortRegistry.KnownProcessNames.Length == 13, "端口进程名表 13 项");
+Check(LauncherPortRegistry.KnownProcessNames.Length == 15, "端口进程名表 15 项");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("victory-amd"), "进程名表包含 victory-amd");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("foxhound"), "进程名表保留 foxhound");
+Check(LauncherPortRegistry.KnownProcessNames.Contains("suspect-classic"), "进程名表包含 suspect-classic");
+Check(LauncherPortRegistry.KnownProcessNames.Contains("victory-suspect"), "进程名表包含 victory-suspect");
 Check(LauncherPortRegistry.KnownProcessNames.Contains("game_scarlett_master"), "进程名表保留 game_scarlett_master");
-Check(LauncherPortRegistry.KnownSaveHomes.Length == 9, "存档 home 表 9 项");
+Check(LauncherPortRegistry.KnownSaveHomes.Length == 10, "存档 home 表 10 项");
 Check(LauncherPortRegistry.KnownSaveHomes.Contains("KLBF Lab"), "存档 home 表保留带空格的 KLBF Lab");
+Check(LauncherPortRegistry.KnownSaveHomes.Contains("Suspect"), "存档 home 表包含 Suspect");
 
 Check(LauncherPortRegistry.IsLarpFamily("gamingwithhomie/larp"), "larp 家族：gamingwithhomie/larp");
 Check(LauncherPortRegistry.IsLarpFamily("skuza-oss/vodka"), "larp 家族：vodka");

@@ -260,6 +260,8 @@ internal static class LauncherLaunch
         {
             "LARP_CACHE_DIR", "LARP_PIPELINE_CACHE_DIR", "LARP_DATA_DIR", "LARP_GAME_DIR",
             "LARP_PRELOAD", "LARP_PRELOAD_THREADS",
+            "SUSPECT_CACHE_DIR", "SUSPECT_PIPELINE_CACHE_DIR", "SUSPECT_DATA_DIR", "SUSPECT_GAME_DIR",
+            "SUSPECT_PRELOAD", "SUSPECT_PRELOAD_THREADS", "SUSPECT_NO_MODS",
             "DARNER_CACHE_DIR", "DARNER_HOME", "DARNER_WINDOW_OFFSCREEN",
             "YUKIBARE_CACHE_DIR", "YUKIBARE_HOME", "YUKIBARE_WINDOW_OFFSCREEN",
             "VICTORY_CACHE_DIR", "VICTORY_HOME", "BOGDY_CACHE_DIR", "BOGDY_DATA_DIR",
@@ -293,6 +295,13 @@ internal static class LauncherLaunch
                 settings.GameDir,
                 protectedEnv,
                 settings.Launch.Rdna4DisableUpscalerRepos.Contains(installed.Repo));
+        }
+
+        if (env.ContainsKey("SUSPECT_PRELOAD"))
+        {
+            env.Remove("SUSPECT_PIPELINE_DEMAND_ONLY");
+            if (settings.Precompile.Jobs > 0 && !env.ContainsKey("SUSPECT_PRELOAD_THREADS"))
+                env["SUSPECT_PRELOAD_THREADS"] = settings.Precompile.Jobs.ToString(CultureInfo.InvariantCulture);
         }
 
         var args = new List<string>(plan.Args);
