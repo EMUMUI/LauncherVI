@@ -166,6 +166,18 @@ Check(SpinWait.SpinUntil(() => fallbackCards.Count == 2, 5000)
     && fallbackCards[0].Body?.Text == File.ReadAllText(Marker("probe.process"))
     && fallbackCards[0].BuiltInSurfaceOnly && fallbackCards[1].Body?.Text == "fallback"
     && fallbackCards.All(card => card.CreateView == null), "worker uses Render and Body without native view factories");
+var windowState = hostType.GetProperty("Window", Members)!.GetValue(host)!;
+var events = hostType.GetProperty("Events", Members)!.GetValue(host)!;
+void SwitchContext(bool active, string language, string expected)
+{
+    Call(windowState, "SetActive", active);
+    Call(windowState, "SetMinimized", !active);
+    Call(events, "RaiseLanguageChanged", language);
+    Check(SpinWait.SpinUntil(() => fallbackCards.FirstOrDefault()?.Body?.Text == expected, 5000),
+        $"unsubscribed widget follows window state and {language}");
+}
+SwitchContext(false, "en", "background");
+SwitchContext(true, "zh-CN", File.ReadAllText(Marker("probe.process")));
 Send("probe.process", "nested");
 Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
     "isolated clipboard bridge returns and nested command stays with its own plugin");
@@ -354,7 +366,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
     protected string _file = "";
-    private IPluginHost? _bridge;
+    protected IPluginHost? _bridge;
     public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -411,7 +423,12 @@ public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunc
             BuiltInSurfaceOnly = true, PreferredWidth = 211, PreferredHeight = 97,
             Render = context => new UiNode { Text = context.Placement is
                 { InstanceId: "probe.process/dynamic", PluginId: "probe.process", WidgetId: "dynamic", Width: 211, Height: 97 }
-                && context.Text("settings") == "设置" ? Environment.ProcessId.ToString() : "invalid context" } },
+                ? context.Text("settings") switch
+                {
+                    "设置" when _bridge!.Window.IsActive && !_bridge.Window.IsMinimized => Environment.ProcessId.ToString(),
+                    "Settings" when !_bridge!.Window.IsActive && _bridge.Window.IsMinimized => "background",
+                    _ => "transition"
+                } : "invalid context" } },
         new() { Id = "fixed", CreateView = () => throw new InvalidOperationException(),
             Render = _ => throw new InvalidOperationException("render"), Body = new UiNode { Text = "fallback" } }
     ];

@@ -193,9 +193,18 @@ internal sealed partial class PluginWorker
         {
             switch (request.Op)
             {
-                case "active": ActiveChanged?.Invoke(this, IsActive = bool.Parse(request.Id)); break;
-                case "minimized": MinimizedChanged?.Invoke(this, IsMinimized = bool.Parse(request.Id)); break;
-                case "language": LanguageChanged?.Invoke(this, new(Language = request.Id)); break;
+                case "active":
+                    IsActive = bool.Parse(request.Id);
+                    ActiveChanged?.Invoke(this, IsActive);
+                    break;
+                case "minimized":
+                    IsMinimized = bool.Parse(request.Id);
+                    MinimizedChanged?.Invoke(this, IsMinimized);
+                    break;
+                case "language":
+                    Language = request.Id;
+                    LanguageChanged?.Invoke(this, new(Language));
+                    break;
                 case "repository": RepositoryChanged?.Invoke(this, new(request.Id, request.Argument!)); break;
                 case "mods": Changed?.Invoke(this, EventArgs.Empty); break;
             }
