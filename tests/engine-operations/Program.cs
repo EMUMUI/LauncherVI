@@ -731,13 +731,13 @@ try
 
     settings.Saves.ActiveSlots[repo] = chosenSlot;
     settings.Saves.PendingSlotSources[repo] = sourceSaves;
-    var applied = LauncherSaves.ApplyPendingSlot(settings, repo, gameSaves, () => true);
+    var applied = LauncherSaves.ApplyPendingSlotAsync(settings, repo, gameSaves, () => true).GetAwaiter().GetResult();
     Check(applied is { Ok: true } && File.ReadAllText(runtimeFile) == "new save" &&
           Directory.EnumerateFiles(settings.Saves.BackupDir, "*before-activate.zip").Any(),
         "next launch backs up the old game save and applies the selected imported data even when the slot IDs match");
 
     File.WriteAllText(runtimeFile, "game progressed");
-    Check(LauncherSaves.ApplyPendingSlot(settings, repo, gameSaves, () => true) is null &&
+    Check(LauncherSaves.ApplyPendingSlotAsync(settings, repo, gameSaves, () => true).GetAwaiter().GetResult() is null &&
           File.ReadAllText(runtimeFile) == "game progressed",
         "later launches do not copy the imported snapshot over progress written by the game");
 
@@ -774,7 +774,7 @@ try
     Check(LauncherSaves.TryMarkActiveSlot(settings, repo, profileDir, oldSlot, () => true)
           && settings.Saves.PendingSlotSources[profileKey] == profileDir, "profile selection persists independently");
     var profileBackup = LauncherSaves.Backup(settings, profileDir);
-    Check(LauncherSaves.ApplyPendingSlot(settings, repo, profileDir, () => true)?.Ok == true
+    Check(LauncherSaves.ApplyPendingSlotAsync(settings, repo, profileDir, () => true).GetAwaiter().GetResult()?.Ok == true
           && profileBackup.Ok && Path.GetDirectoryName(profileBackup.File) == Path.Combine(settings.Saves.BackupDir, "profile-1"),
           "profile activates and backs up separately");
     File.WriteAllText(Path.Combine(profileHome, "name.txt"), "第二周目");
@@ -859,7 +859,7 @@ try
     const string larpRepo = "gamingwithhomie/larp";
     settings.Saves.ActiveSlots[larpRepo] = chosenSlot;
     settings.Saves.PendingSlotSources[larpRepo] = sourceSaves;
-    var larpApplied = LauncherSaves.ApplyPendingSlot(settings, larpRepo, resolvedLarpRuntime, () => true);
+    var larpApplied = LauncherSaves.ApplyPendingSlotAsync(settings, larpRepo, resolvedLarpRuntime, () => true).GetAwaiter().GetResult();
     Check(larpApplied is { Ok: true }
         && LauncherSaves.DescribeDirectRoot(larpDataRoot) is { Slots: 1 } directRoot
         && string.Equals(directRoot.SavesDir, larpDirectSaves, StringComparison.OrdinalIgnoreCase),

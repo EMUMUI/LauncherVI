@@ -46,8 +46,8 @@ internal static class SaveActivationChecks
         cancelled.Saves.Profile = 1;
         try
         {
-            LauncherVI.LaunchSavePreparation.Apply(cancelled, "test", environment, "game.exe",
-                () => throw new InvalidOperationException(), _ => throw new InvalidOperationException(), new CancellationToken(true));
+            LauncherVI.LaunchSavePreparation.ApplyAsync(cancelled, "test", environment, "game.exe",
+                () => throw new InvalidOperationException(), _ => throw new InvalidOperationException(), () => true, new CancellationToken(true)).GetAwaiter().GetResult();
             throw new InvalidOperationException("cancelled save operation accepted");
         }
         catch (OperationCanceledException) { check(environment.Count == 0, "cancelled launch cannot route a profile"); }
@@ -63,6 +63,54 @@ internal static class SaveActivationChecks
         check(new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "SaveConflict")).CanSkip &&
             !new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "WriteFailed")).CanSkip,
             "only recoverable save errors offer a skip");
+        foreach (var path in new[] { "cancel", "profile", "targetFile", "source", "closed", "policy" })
+        {
+            const string repo = "test/backup";
+            string dir = Path.Combine(work, "waiting", path);
+            string origin = Path.Combine(dir, "origin"), game = Path.Combine(dir, "game");
+            string targetFile = fixture(game, Slot, "A"), source = fixture(origin, Slot, "B");
+            var settings = new LauncherSettings();
+            settings.Saves.ActiveSlots[repo] = Slot;
+            settings.Saves.PendingSlotSources[repo] = origin;
+            settings.Saves.BackupDir = Path.Combine(dir, "archive");
+            using var cancel = new CancellationTokenSource();
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = Task.Run(() => LauncherSaves.Backup(settings, game, beforePublish: () =>
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                return null;
+            }));
+            int writes = 0;
+            bool open = true;
+            Task<SaveOperationResult?> pendingBackup;
+            try
+            {
+                if (!entered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                pendingBackup = LauncherSaves.ApplyPendingSlotAsync(settings, repo, game,
+                    () => { writes++; return true; }, () => open, cancel.Token);
+                check(!pendingBackup.IsCompleted, "activation yields while backup is busy " + path);
+                if (path == "cancel") cancel.Cancel();
+                if (path == "profile") settings.Saves.Profile++;
+                if (path == "closed") open = false;
+                if (path == "policy") settings.Saves.KeepBackups++;
+                if (path is "targetFile" or "source")
+                {
+                    string file = path == "targetFile" ? targetFile : source;
+                    var time = File.GetLastWriteTimeUtc(file);
+                    File.WriteAllText(file, "C");
+                    File.SetLastWriteTimeUtc(file, time);
+                }
+            }
+            finally { release.Set(); }
+            if (!holder.GetAwaiter().GetResult().Ok) throw new IOException("test backup failed");
+            bool rejected;
+            try { rejected = pendingBackup.GetAwaiter().GetResult() is { FailureOperation: "SaveConflict" } && (path is "targetFile" or "source"); }
+            catch (OperationCanceledException) { rejected = path is not ("source" or "targetFile"); }
+            check(rejected && writes == 0 && settings.Saves.PendingSlotActivations.Count == 0 &&
+                File.ReadAllText(targetFile) == (path == "targetFile" ? "C" : "A"), "late backup cannot replace slot " + path);
+        }
         foreach (int keep in new[] { 1, 10 })
         foreach (bool throws in new[] { false, true })
         {
@@ -98,7 +146,7 @@ internal static class SaveActivationChecks
                 if (throws) throw new IOException("simulated write failure");
                 return false;
             }
-            var failed = LauncherSaves.ApplyPendingSlot(settings, repo, game, Persist);
+            var failed = LauncherSaves.ApplyPendingSlotAsync(settings, repo, game, Persist).GetAwaiter().GetResult();
             check(failed is { Ok: false, FailureOperation: "SavePersist" } && calls == 2 &&
                 settings.Saves.PendingSlotSources[repo] == origin &&
                 settings.Saves.PendingSlotActivations[repo] == disk!.Saves.PendingSlotActivations[repo] &&
@@ -107,26 +155,26 @@ internal static class SaveActivationChecks
             File.WriteAllText(current, "C");
             File.Delete(source);
             var retry = throws ? settings : disk!;
-            check(LauncherSaves.ApplyPendingSlot(retry, repo, Path.Combine(dir, "other"), () => true)
+            check(LauncherSaves.ApplyPendingSlotAsync(retry, repo, Path.Combine(dir, "other"), () => true).GetAwaiter().GetResult()
                 is { FailureOperation: "SaveConflict" }, "never finalize a different runtime directory");
             var owner = Directory.GetParent(current)!.Parent!.Parent!;
             string user = owner.FullName;
             string other = user + "-other";
             Directory.Move(user, other);
-            check(LauncherSaves.ApplyPendingSlot(retry, repo, game, () => true) is { FailureOperation: "SaveConflict" },
+            check(LauncherSaves.ApplyPendingSlotAsync(retry, repo, game, () => true).GetAwaiter().GetResult() is { FailureOperation: "SaveConflict" },
                 "a different owner with the same slot cannot consume the completion proof");
             Directory.Move(other, user);
-            var done = LauncherSaves.ApplyPendingSlot(retry, repo, game, () => true);
+            var done = LauncherSaves.ApplyPendingSlotAsync(retry, repo, game, () => true).GetAwaiter().GetResult();
             check(done is { Ok: true } && !retry.Saves.PendingSlotSources.ContainsKey(repo) &&
                 !retry.Saves.PendingSlotActivations.ContainsKey(repo) && File.ReadAllText(current) == "C",
                 $"keep={keep} retry (reloaded={!throws}) preserves newer progress even when original source disappeared");
             check(Directory.GetFiles(settings.Saves.BackupDir, "*.zip").Single() == archive &&
                 ReadArchive(archive) == "A", "pending retry preserves original backup bytes");
-            check(LauncherSaves.ApplyPendingSlot(retry, repo, game, () => throw new Exception()) is null,
+            check(LauncherSaves.ApplyPendingSlotAsync(retry, repo, game, () => throw new Exception()).GetAwaiter().GetResult() is null,
                 "ordinary startup with no pending choice does not write");
             File.WriteAllText(source, "D");
             LauncherSaves.QueueSlotSource(retry, repo, origin);
-            check(LauncherSaves.ApplyPendingSlot(retry, repo, game, () => true) is { Ok: true } &&
+            check(LauncherSaves.ApplyPendingSlotAsync(retry, repo, game, () => true).GetAwaiter().GetResult() is { Ok: true } &&
                 File.ReadAllText(current) == "D", "explicitly reselecting the same slot is a new request");
         }
 
@@ -143,7 +191,7 @@ internal static class SaveActivationChecks
             changed.Saves.ActiveSlot = Slot;
             LauncherSaves.QueueSlotSource(changed, "", source);
             int writes = 0;
-            var missing = LauncherSaves.ApplyPendingSlot(changed, "Other/Port", local, () =>
+            var missing = LauncherSaves.ApplyPendingSlotAsync(changed, "Other/Port", local, () =>
             {
                 if (++writes == 1)
                 {
@@ -151,7 +199,7 @@ internal static class SaveActivationChecks
                     else File.Delete(progress);
                 }
                 return true;
-            });
+            }).GetAwaiter().GetResult();
             check(missing is { Ok: false, FailureOperation: "SaveCopy" } && writes == 1 &&
                 changed.Saves.PendingSlotSources.ContainsKey("") && (!copy || File.ReadAllText(original) == "original"),
                 $"changed progress cannot mark a slot as activated or replace a good copy (copy={copy})");
@@ -163,7 +211,7 @@ internal static class SaveActivationChecks
         string runtimeFile = fixture(target, Slot, "original");
         test.Saves.ActiveSlot = Slot;
         test.Saves.BackupDir = Path.Combine(work, "backup");
-        SaveOperationResult? Apply(Func<bool> persist) => LauncherSaves.ApplyPendingSlot(test, "Other/Port", target, persist);
+        SaveOperationResult? Apply(Func<bool> persist) => LauncherSaves.ApplyPendingSlotAsync(test, "Other/Port", target, persist).GetAwaiter().GetResult();
         LauncherSaves.QueueSlotSource(test, key, "../relative");
         bool notified = false, warned = false;
         bool proceed = LauncherVI.LaunchSavePreparation.PrepareAsync(test, "Other/Port", new(), "game.exe",
@@ -305,12 +353,12 @@ internal static class SaveActivationChecks
             !Directory.Exists(settings.Saves.BackupDir);
 
         LauncherSaves.TryMarkActiveSlot(settings, repo, source, Slot, () => true);
-        var failed = LauncherSaves.ApplyPendingSlot(settings, repo, target, () => true);
+        var failed = LauncherSaves.ApplyPendingSlotAsync(settings, repo, target, () => true).GetAwaiter().GetResult();
         check(failed?.DiagnosticReason == "target-incomplete-slot" &&
             LauncherSaves.ClearPendingSlot(settings, repo, () => true) &&
             !LauncherSaves.TryMigrateLegacySlot(settings, repo, target, failed) && Unchanged(),
             "skipping a conflict ends this launch's save writes");
-        var next = LauncherSaves.ApplyPendingSlot(settings, repo, target, () => true);
+        var next = LauncherSaves.ApplyPendingSlotAsync(settings, repo, target, () => true).GetAwaiter().GetResult();
         check(next is null && !LauncherSaves.TryMigrateLegacySlot(settings, repo, target, next) && Unchanged(),
             "next launch keeps the older version and empty latest version byte-for-byte with timestamps");
 
@@ -393,7 +441,7 @@ internal static class SaveActivationChecks
         check(Delete(first, () => true).Ok && File.Exists(foreign) && LauncherSaves.ActiveSlotFor(settings, a) == "" &&
             saves.ActiveSlots[b] == Slot && saves.PendingSlotSources[b] == second &&
             LauncherSaves.PendingSlotSourceFor(settings, "Other/Port") == second &&
-            LauncherSaves.ApplyPendingSlot(settings, a, first, () => true) is null,
+            LauncherSaves.ApplyPendingSlotAsync(settings, a, first, () => true).GetAwaiter().GetResult() is null,
             "same-id selections from another root survive, including global requests, without reviving the deleted slot");
         fixture(first, Slot, "new");
         Select(a, second, Slot);

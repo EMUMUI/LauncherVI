@@ -26,7 +26,7 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
         return () => LauncherSaves.PendingSelectionFor(settings, repo) == expected;
     }
 
-    internal static Task<bool> PrepareAsync(LauncherSettings settings, string repo,
+    internal static async Task<bool> PrepareAsync(LauncherSettings settings, string repo,
         Dictionary<string, string> environment, string executable, Func<bool> persist, Func<bool> current,
         Action<string> log, Action<string> warn, Action<string?> report,
         Func<SaveOperationResult?, string> describe, Func<string, Func<bool>, Task<bool>> ask,
@@ -34,8 +34,8 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
     {
         token.ThrowIfCancellationRequested();
         if (!current()) throw new OperationCanceledException(token);
-        var save = Apply(settings, repo, environment, executable, persist, log, token);
-        return save.ContinueAsync(settings, repo, persist, current, PresentAsync, resume, warn, token);
+        var save = await ApplyAsync(settings, repo, environment, executable, persist, log, current, token);
+        return await save.ContinueAsync(settings, repo, persist, current, PresentAsync, resume, warn, token);
 
         async Task<bool> PresentAsync(SaveOperationResult? failure, bool canSkip)
         {
@@ -85,9 +85,9 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
         return true;
     }
 
-    internal static LaunchSavePreparation Apply(LauncherSettings settings, string repo,
+    internal static async Task<LaunchSavePreparation> ApplyAsync(LauncherSettings settings, string repo,
         Dictionary<string, string> environment, string executable, Func<bool> persist,
-        Action<string> log, CancellationToken token)
+        Action<string> log, Func<bool> current, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         string slot = LauncherSaves.ActiveSlotFor(settings, repo);
@@ -103,7 +103,7 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
         else directory = LauncherSaves.ResolveRuntimeSavesDir(environment, LauncherPaths.DataDir);
 
         token.ThrowIfCancellationRequested();
-        var pending = LauncherSaves.ApplyPendingSlot(settings, repo, directory, persist);
+        var pending = await LauncherSaves.ApplyPendingSlotAsync(settings, repo, directory, persist, current, token);
         if (pending is { Ok: false }) return new(false, pending);
         if (pending is not null)
             log($"已从选中的来源同步存档：{slot} → {directory}");
