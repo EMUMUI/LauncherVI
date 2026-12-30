@@ -105,6 +105,32 @@ void CheckSettingsWrites()
         string other = id == "save.a" ? "save.b" : "save.a";
         string file = Path.Combine(root, id + ".json");
         File.WriteAllText(file, """{"old":"preserved"}""");
+        Task<bool> Load(IPluginSettings source, CancellationToken ct = default) =>
+            (Task<bool>)Call(source, "LoadAsync", ct);
+        var cold = Open(id);
+        var gate = (SemaphoreSlim)type.GetField("_loading", Members)!.GetValue(cold)!;
+        gate.Wait();
+        using (var revoke = new CancellationTokenSource())
+        {
+            var queued = Load(cold, revoke.Token);
+            var delayed = Load(cold);
+            try
+            {
+                Check(!queued.IsCompleted && !delayed.IsCompleted && Load(Open(other)).Wait(3000),
+                    id + " cold settings load isolated");
+                revoke.Cancel();
+                Check(SpinWait.SpinUntil(() => queued.IsCanceled, 2000), id + " queued read revoked");
+                cold.Set("old", "edited");
+            }
+            finally { gate.Release(); }
+            Check(delayed.Wait(2000) && delayed.Result && cold.Get("old") == "edited",
+                id + " delayed read preserves UI edit");
+        }
+        var retryLoad = Open(id);
+        using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Check(!Load(retryLoad).GetAwaiter().GetResult(), id + " cold read reports locked file");
+        Check(Load(retryLoad).GetAwaiter().GetResult() && retryLoad.Get("old") == "preserved",
+            id + " cold read recovers after unlock");
         var store = Open(id);
         store.Save();
         Check(store.Get("old") == "preserved", id + " save before loading preserves data");

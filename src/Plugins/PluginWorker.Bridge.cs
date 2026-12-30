@@ -164,8 +164,18 @@ internal sealed partial class PluginWorker
             case "close": _qr?.Close(); _qr = null; break;
             case "capability": return _facade.HasCapability(call.A);
             case "info": return _facade.Launcher;
-            case "setting": return _facade.SettingsFor().Get(call.A, call.B ?? "");
-            case "set": _facade.SettingsFor().Set(call.A, call.B!); break;
+            case "setting":
+            case "set":
+                var values = _facade.SettingsFor();
+                if (values is PluginSettingsStore source && !await source.LoadAsync(_token))
+                {
+                    if (call.Op == "setting") return call.B ?? "";
+                    throw new IOException("Plugin settings unavailable");
+                }
+                _token.ThrowIfCancellationRequested();
+                if (call.Op == "setting") return values.Get(call.A, call.B ?? "");
+                values.Set(call.A, call.B!);
+                break;
             case "save":
                 var settings = _facade.SettingsFor();
                 if (settings is PluginSettingsStore store) await store.SaveAsync(_token);

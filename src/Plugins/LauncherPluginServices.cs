@@ -602,33 +602,57 @@ internal sealed class PluginSettingsStore : IPluginSettings
         }
     }
 
+    private readonly SemaphoreSlim _loading = new(1, 1);
+
+    internal async Task<bool> LoadAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_gate) if (_loaded) return true;
+        await _loading.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            lock (_gate) if (_loaded) return true;
+            return await Task.Run(() => Load(token), token).ConfigureAwait(false);
+        }
+        finally { _loading.Release(); }
+    }
+
     private void EnsureLoaded()
     {
+        if (!_loaded) Load(default);
+    }
+
+    private bool Load(CancellationToken token)
+    {
+        Dictionary<string, string>? stored = null;
+        try
+        {
+            string primary = PrimaryFilePath();
+            string? path = File.Exists(primary) ? primary : LegacyFilePath();
+            if (path != null && File.Exists(path))
+            {
+                using var stream = File.OpenRead(path);
+                stored = JsonSerializer.Deserialize<Dictionary<string, string>>(stream, PluginJson.Options);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            LauncherLog.Write("plugins", $"{_pluginId}：设置读取失败 —— {error.Message}");
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_loaded) return true;
+                return _loaded = error is JsonException && ParkCorruptFile();
+            }
+        }
         lock (_gate)
         {
-            if (_loaded)
-                return;
-            _loaded = true;
-            try
-            {
-                string primary = PrimaryFilePath();
-                string? path = File.Exists(primary) ? primary : LegacyFilePath();
-                if (path is null || !File.Exists(path))
-                    return;
-                using var stream = File.OpenRead(path);
-                var stored = JsonSerializer.Deserialize<Dictionary<string, string>>(stream, PluginJson.Options);
-                if (stored is null)
-                    return;
+            token.ThrowIfCancellationRequested();
+            if (_loaded) return true;
+            if (stored != null)
                 foreach (var pair in stored)
                     _values[pair.Key] = pair.Value;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-            {
-                LauncherLog.Write("plugins", $"{_pluginId}：设置读取失败 —— {error.Message}");
-                // 损坏的文件不能被当成"空设置"：下一次 Save 会用空字典把它覆盖掉。
-                // 先挪成 .corrupt-<时间> 留证据，再从干净状态继续。
-                _loaded = error is JsonException && ParkCorruptFile();
-            }
+            return _loaded = true;
         }
     }
 
