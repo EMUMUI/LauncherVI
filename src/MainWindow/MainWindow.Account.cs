@@ -1,5 +1,4 @@
 using LauncherVI.Engine;
-using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -18,11 +17,10 @@ public sealed partial class MainWindow
     private readonly WindowAccount _identity;
     private readonly SignInFlow _signIn;
     private readonly PersonalCenter _personalCenter;
-    private const int AccountAvatarSourcePixels = 128;
+    private readonly AccountAvatar _avatar = new();
     private byte[]? _accountAvatarPng;
     private ImageSource? _greetingAvatarSource;
     private (int Greeting, int Details) _accountAvatarSampleSize;
-    private bool _accountAvatarResampling;
     private readonly AccountRenewal _renewal;
     private readonly ModuleEvent<long?> _accountChanged = new();
     private LauncherAccount? _rememberedAccount;
@@ -192,66 +190,34 @@ public sealed partial class MainWindow
         });
     }
 
-    private static byte[]? ReadAccountAvatar(string? data)
-    {
-        const string prefix = "data:image/png;base64,";
-        const int maxBytes = 72 * 1024;
-        if (data is null || data.Length > prefix.Length + ((maxBytes + 2) / 3 * 4) ||
-            !data.StartsWith(prefix, StringComparison.Ordinal))
-            return null;
-
-        byte[] png = new byte[maxBytes];
-        if (!Convert.TryFromBase64Chars(data.AsSpan(prefix.Length), png, out int count) || count < 24 ||
-            BinaryPrimitives.ReadUInt64BigEndian(png) != 0x89504E470D0A1A0A ||
-            !png.AsSpan(12, 4).SequenceEqual("IHDR"u8) ||
-            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != AccountAvatarSourcePixels ||
-            BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != AccountAvatarSourcePixels)
-            return null;
-        return png[..count];
-    }
-
     private (int Greeting, int Details) GetAccountAvatarSampleSize()
     {
         // The Viewbox applies UiScale after layout. Convert those DIPs to the monitor's physical pixels.
         double pixelsPerDip = EffectiveUiScaleFactor() * (Root.XamlRoot?.RasterizationScale ?? 1);
         int SampleSize(double diameter) => Math.Clamp((int)Math.Round(diameter * pixelsPerDip,
-            MidpointRounding.AwayFromZero), 1, AccountAvatarSourcePixels);
+            MidpointRounding.AwayFromZero), 1, AccountAvatar.SourcePixels);
         return (SampleSize(GreetingAvatar.Width),
             PreferencesPane.FindName("AccountAvatar") is FrameworkElement { Width: > 0 } details
-                ? SampleSize(details.Width) : AccountAvatarSourcePixels);
+                ? SampleSize(details.Width) : AccountAvatar.SourcePixels);
     }
 
     private void RequestAccountAvatarResample()
     {
-        if (_closed || _accountAvatarResampling || _accountAvatarPng is not { } png)
-            return;
-        var size = GetAccountAvatarSampleSize();
-        if (size != _accountAvatarSampleSize)
-            _ = _modules.Account.RunAsync("ResampleAccountAvatar", () => ResampleAccountAvatarAsync(png, size));
-    }
-
-    private async Task ResampleAccountAvatarAsync(byte[] png, (int Greeting, int Details) size)
-    {
-        _accountAvatarResampling = true;
-        try
+        AccountAvatar.Request? Next()
         {
-            var pictures = await DecodeAccountAvatarAsync(png, size);
-            if (_closed || !ReferenceEquals(_accountAvatarPng, png) || GetAccountAvatarSampleSize() != size)
-                return;
+            if (_closed || _accountAvatarPng is not { } png) return null;
+            var size = GetAccountAvatarSampleSize();
+            return size == _accountAvatarSampleSize ? null : new(png, size);
+        }
 
-            _accountAvatarSampleSize = size;
-            if (pictures.Details is not null)
+        _ = _modules.Account.RunAsync("ResampleAccountAvatar", () => _avatar.RefreshAsync(Next,
+            request => DecodeAccountAvatarAsync(request.Png, request.Size), (request, pictures) =>
             {
+                _accountAvatarSampleSize = request.Size;
+                if (pictures.Details is null) return;
                 (_greetingAvatarSource, _accountAvatar) = pictures;
                 UpdateAccountDisplay();
-            }
-        }
-        finally
-        {
-            _accountAvatarResampling = false;
-            // Coalesce layout changes and never apply a result to a different account or DPI.
-            RequestAccountAvatarResample();
-        }
+            }));
     }
 
     private static async Task<(ImageSource? Greeting, ImageSource? Details)> DecodeAccountAvatarAsync(
@@ -268,7 +234,7 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (error is COMException or ArgumentException or IOException)
         {
-            var original = await DecodeImageAsync(png, AccountAvatarSourcePixels);
+            var original = await DecodeImageAsync(png, AccountAvatar.SourcePixels);
             return (original, original);
         }
     }
@@ -294,7 +260,7 @@ public sealed partial class MainWindow
     private async Task<bool> ApplyAccountAsync(LauncherAccount account, LauncherSessionState.Snapshot session,
         CancellationToken cancellation)
     {
-        var png = ReadAccountAvatar(account.Avatar);
+        var png = AccountAvatar.Read(account.Avatar);
         var sampleSize = GetAccountAvatarSampleSize();
         (ImageSource? Greeting, ImageSource? Details) pictures = png is null
             ? default : await DecodeAccountAvatarAsync(png, sampleSize);
