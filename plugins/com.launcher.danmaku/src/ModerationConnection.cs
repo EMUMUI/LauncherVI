@@ -22,6 +22,12 @@ internal sealed class ModerationConnection
     internal int Failures;
     internal volatile DanmakuModerationStreamMode Mode;
 
+    internal static void Post<T>(Func<Action, bool> enqueue, Action<T>? listeners, T value, Func<bool> current)
+    {
+        if (listeners != null && current())
+            enqueue(() => Publish(listeners, value, current));
+    }
+
     internal static void Publish<T>(Action<T>? listeners, T value, Func<bool> current)
     {
         if (listeners == null) return;

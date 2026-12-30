@@ -1202,8 +1202,8 @@ internal sealed class DanmakuActions : IDisposable
     /// 造一条实时订阅（SSE → 轮询降级）。工厂放在动作层：账号 / 日志 / 控制台源都在这一侧，
     /// 浮层不用再摸 <see cref="IPluginAccount"/>。
     /// </summary>
-    internal DanmakuModerationStream CreateModerationStream(Func<bool> quiet) =>
-        new(this, _account, _log, quiet);
+    internal DanmakuModerationStream CreateModerationStream(Func<bool> quiet, Func<Action, bool> post) =>
+        new(this, _account, _log, quiet, post);
 
     private static DanmakuMuteRecord? TryReadMute(string json, string name)
     {

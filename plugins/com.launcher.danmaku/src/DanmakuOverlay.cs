@@ -1812,7 +1812,7 @@ internal sealed class DanmakuOverlay : IDisposable
         }
         if (_moderationStream is null)
         {
-            _moderationStream = _actions.CreateModerationStream(ModerationQuietNow);
+            _moderationStream = _actions.CreateModerationStream(ModerationQuietNow, TryPostToUi);
             _moderationStream.ReviewArrived += OnModerationReviewArrived;
             _moderationStream.ReceiptsArrived += OnReceiptsArrived;
             _moderationStream.QueuePolled += OnModerationQueuePolled;

@@ -30,6 +30,16 @@ void Assert(bool condition, string message)
         !active.Degraded && active.Failures == 0, "old stream cannot alter new stream or finish stale dispatch");
     ModerationConnection.Publish(recipients, 3, () => active == next);
     Assert(delivered == 3, "fresh observers survive a throwing peer");
+    var queue = new Queue<Action>();
+    bool Post(Action work) { queue.Enqueue(work); return true; }
+    ModerationConnection.Post(Post, recipients, 4, () => active == next);
+    active = previous;
+    queue.Dequeue()();
+    Assert(delivered == 3, "UI ignores a queued moderation event after account switch");
+    active = next;
+    ModerationConnection.Post(Post, recipients, 5, () => active == next);
+    queue.Dequeue()();
+    Assert(delivered == 5, "UI receives events from the current moderation stream");
 }
 
 using (var releaseCallback = new ManualResetEventSlim())

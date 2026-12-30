@@ -59,11 +59,13 @@ internal sealed class DanmakuModerationStream : IDisposable
 
     private CancellationTokenSource? _cts;
     private Task _loop = Task.CompletedTask;
+    private readonly Func<Action, bool> _post;
     private volatile ModerationConnection? _connection;
     private volatile bool _disposed;
 
-    internal DanmakuModerationStream(DanmakuActions actions, IPluginAccount? account, IPluginLog log, Func<bool> quiet)
+    internal DanmakuModerationStream(DanmakuActions actions, IPluginAccount? account, IPluginLog log, Func<bool> quiet, Func<Action, bool> post)
     {
+        _post = post;
         _actions = actions;
         _account = account;
         _log = log;
@@ -489,9 +491,9 @@ internal sealed class DanmakuModerationStream : IDisposable
     }
 
     private void Publish<T>(ModerationConnection connection, Action<T>? listeners, T value) =>
-        ModerationConnection.Publish(listeners, value, () => !_disposed && _connection == connection);
+        ModerationConnection.Post(_post, listeners, value, () => !_disposed && _connection == connection);
 
-    private void PublishIdle() => ModerationConnection.Publish(ModeChanged, DanmakuModerationStreamMode.Idle,
+    private void PublishIdle() => ModerationConnection.Post(_post, ModeChanged, DanmakuModerationStreamMode.Idle,
         () => !_disposed && _connection == null);
 
     private void SetMode(ModerationConnection connection, DanmakuModerationStreamMode mode)
