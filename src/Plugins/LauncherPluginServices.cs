@@ -381,6 +381,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
     private readonly string _identity;
     private readonly LoadedPlugin _session;
 
+    internal IDanmakuNotifications? DanmakuNotifications => _session.NativeWidget ? _owner.DanmakuNotifications : null;
     internal PluginNotifications Notifications => _session.Notifications;
     private PluginThemeService? _theme;
     private PluginWindowService? _window;

@@ -15,7 +15,6 @@ internal sealed record NoticeAppearance(string Theme, string Material, string Wi
 /// <summary>Queue mutations run on the launcher dispatcher. The stream can query initial deferral before enqueueing.</summary>
 internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNotifications, Func<string, bool>? pluginDefault = null) : IDisposable, IDanmakuNotifications
 {
-    internal static LauncherInfoWindowClient? Current { get; private set; }
     internal const string AiReplyId = "ai.reply";
     private NotificationSettings Settings => readNotifications();
     private readonly List<Item> _queue = [];
@@ -85,7 +84,6 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         _timer = dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(300);
         _timer.Tick += (_, _) => Pump();
-        Current = this;
     }
 
     internal void Dispatch(Action action)
@@ -481,7 +479,6 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
     {
         if (_disposed) return;
         _disposed = true;
-        if (Current == this) Current = null;
         _timer?.Stop();
         _queue.Clear();
         _shutdown.Cancel();

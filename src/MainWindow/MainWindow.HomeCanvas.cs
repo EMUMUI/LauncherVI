@@ -65,6 +65,7 @@ public sealed partial class MainWindow
         // 在 Start() 之前就要挂上，否则插件在 Initialize 里读到的是空壳。
         _pluginHost = new LauncherPluginHost(_pluginServices)
         {
+            DanmakuNotifications = _infoWindowClient,
             NotificationCatalog = new(_infoWindowClient.Enqueue),
             Http = new PluginHttpAccess(),
             Window = _hostWindowState,

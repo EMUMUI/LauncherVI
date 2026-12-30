@@ -281,7 +281,7 @@ public sealed partial class SettingsPane
             if (scope == PortableConfiguration.Preferences)
             {
                 RefreshNotifications();
-                LauncherInfoWindowClient.Current?.Pump();
+                NotificationClient?.Pump();
             }
         }
         if (active()) await TransferNoticeAsync(root, _text("transferDone"));

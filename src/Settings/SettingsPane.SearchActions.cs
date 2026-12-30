@@ -422,7 +422,7 @@ public sealed partial class SettingsPane
         if (page == NotificationsButton)
         {
             RefreshNotifications();
-            if (applied) LauncherInfoWindowClient.Current?.Pump();
+            if (applied) NotificationClient?.Pump();
         }
         if (page == PrecompileButton && PrecompileControl.Visibility == Visibility.Visible) PrecompileControl.Refresh();
         if (page == WidgetsButton && WidgetsSettingsContent.Visibility == Visibility.Visible) RefreshWidgetsPage();

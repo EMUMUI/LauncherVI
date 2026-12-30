@@ -50,6 +50,7 @@ public sealed partial class SettingsPane
         new("noticeScoutSound", p => p.ScoutSound, (p, v) => p.ScoutSound = v, Tone: "scout")
     ];
     private static readonly NoticeOption MasterOption = new("noticeEnabled", p => p.Enabled, (p, v) => p.Enabled = v);
+    internal LauncherInfoWindowClient? NotificationClient { get; set; }
     private const string VolumeKey = "noticeVolume";
     private sealed record NoticeChannel(string Key, string Title, string Help = "", bool DefaultOn = true);
     private NoticeChannel AiReplyChannel => new(LauncherInfoWindowClient.AiReplyId, _text("notice.ai.reply"), _text("noticeAiReplyHelp"));
@@ -116,7 +117,7 @@ public sealed partial class SettingsPane
         var revealGroup = new Dictionary<Panel, Action>();
         NotificationsContent.Children.Clear();
         var preferences = _access.Current.Notifications;
-        var client = LauncherInfoWindowClient.Current;
+        var client = NotificationClient;
         void Save()
         {
             _access.Save();

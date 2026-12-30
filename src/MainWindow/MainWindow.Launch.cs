@@ -811,7 +811,7 @@ public sealed partial class MainWindow
             var reporting = new GameRunReporting(CanSampleRun,
                 feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
                 action => dispatcher.TryEnqueue(action.Invoke),
-                payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun));
+                payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient));
             bool started = await coordinator.StartAsync(request, view, reporting, owner => sampling = owner,
                 (owner, fps, observation) => WatchGameExitAsync(reportAttempt, plan, repo, larpOutput, larpGpu,
                     sampling: owner, benchmarkFpsObserver: fps,

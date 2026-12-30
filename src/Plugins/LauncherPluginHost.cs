@@ -71,6 +71,7 @@ internal sealed class LauncherPluginHost
     internal PluginBus Bus { get; } = new();
 
     private readonly PluginStartupPolicy.Session _entryPolicy;
+    internal IDanmakuNotifications? DanmakuNotifications { get; init; }
     internal PluginNotificationCatalog NotificationCatalog { get; init; } = new();
 
     internal LauncherPluginHost(LauncherPluginServices services)

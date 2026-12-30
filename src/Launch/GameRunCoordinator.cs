@@ -12,7 +12,7 @@ internal sealed record GameRunView(Action SafeMode, Action<string> Progress, Act
     Func<Process, bool> Abandoned, Func<Process, bool> Current, Func<Task> Dismiss, Action Minimize);
 
 internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptureFeedback> Feedback,
-    Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics);
+    Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout);
 
 internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes)
 {
@@ -69,7 +69,8 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
             activeParams,
             runStartedAt,
             run.Outcome,
-            reporting.Feedback, payload => run.QueueMetricsAsync(reporting.Dispatch, () => reporting.Metrics(payload)));
+            reporting.Feedback, payload => run.QueueMetricsAsync(reporting.Dispatch, () => reporting.Metrics(payload)),
+            reporting.StartScout);
         _ = run.ObserveSamplerAsync(sampler);
         lifetime.TryRun("launch.stop-button", view.RefreshStop);
         lifetime.TryRun("launch.statistics", () =>

@@ -113,6 +113,7 @@ public sealed partial class MainWindow : Window
             ConsolePane.AttachServices(settings, jobs);
             AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
                 () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForAiAsync);
+            PreferencesPane.NotificationClient = _infoWindowClient;
             PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
                 _renewal.ForAiAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets));
             ParamsFlyout.AttachServices(repositories, settings);
