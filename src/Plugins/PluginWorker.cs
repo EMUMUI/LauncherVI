@@ -21,7 +21,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
     private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released,
-        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay);
+        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -200,6 +200,20 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     await writer.Send(new(Request: request));
                     return await replies.Reader.ReadAsync(_token);
                 }
+                bool native = false;
+                async Task<Request?> NextAsync()
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(_token);
+                    if (native) wait.CancelAfter(TimeSpan.FromSeconds(2));
+                    var next = _queue.Reader.WaitToReadAsync(wait.Token).AsTask();
+                    if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
+                    try { return await next && _queue.Reader.TryRead(out var item) ? item : null; }
+                    catch (OperationCanceledException) when (wait.IsCancellationRequested && !_token.IsCancellationRequested)
+                    {
+                        return new Request("probe");
+                    }
+                }
+
                 var request = _first;
                 while (true)
                 {
@@ -215,41 +229,44 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         Reply reply;
                         try { reply = await budget.WaitAsync(Exchange(request), _token); }
                         finally { _budget = null; }
-                        if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
-                        request.Ack?.TrySetResult(reply.Released);
-                        request.Contribution?.TrySetResult(reply.Contribution);
-                        Publish(() =>
+                        native = reply.Native;
+                        if (request.Op != "probe")
                         {
-                            if (reply.Overlay is { } frame)
+                            if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
+                            request.Ack?.TrySetResult(reply.Released);
+                            request.Contribution?.TrySetResult(reply.Contribution);
+                            Publish(() =>
                             {
-                                _overlay ??= new OverlayProxy(this);
-                                _plugin.OverlayProvider = _overlay;
-                                _overlay.Update(frame);
-                            }
-                            if (reply.Mods != null)
-                            {
-                                _plugin.WorkerMods = reply.Mods;
-                                LauncherPluginHost.CrossCheckMods(_plugin.Manifest, () => reply.Mods);
-                            }
-                            if (reply.Observer || reply.ProcessObserver)
-                                _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message),
-                                    reply.Handoff, reply.ProcessObserver ? new ProcessObserver(this) : null);
-                            _plugin.CodeWidgets.Clear();
-                            foreach (var c in reply.Cards)
-                                _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
-                                    PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
-                                    Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body });
-                            _plugin.Commands.Clear();
-                            foreach (var c in reply.Commands)
-                                _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
-                                    Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
-                        });
+                                if (reply.Overlay is { } frame)
+                                {
+                                    _overlay ??= new OverlayProxy(this);
+                                    _plugin.OverlayProvider = _overlay;
+                                    _overlay.Update(frame);
+                                }
+                                if (reply.Mods != null)
+                                {
+                                    _plugin.WorkerMods = reply.Mods;
+                                    LauncherPluginHost.CrossCheckMods(_plugin.Manifest, () => reply.Mods);
+                                }
+                                if (reply.Observer || reply.ProcessObserver)
+                                    _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message),
+                                        reply.Handoff, reply.ProcessObserver ? new ProcessObserver(this) : null);
+                                _plugin.CodeWidgets.Clear();
+                                foreach (var c in reply.Cards)
+                                    _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                        PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
+                                        Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body });
+                                _plugin.Commands.Clear();
+                                foreach (var c in reply.Commands)
+                                    _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                        Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
+                            });
+                        }
                     }
                     do
                     {
-                        var next = _queue.Reader.WaitToReadAsync(_token).AsTask();
-                        if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
-                        if (!await next || !_queue.Reader.TryRead(out request!)) return;
+                        if (await NextAsync() is not { } item) return;
+                        request = item;
                     } while (request.Ack?.Task.IsCompleted == true || request.Contribution?.Task.IsCompleted == true);
                 }
             }
@@ -395,12 +412,18 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
                             commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
                             instance is IGameProcessObserver, released, mods, contribution,
-                            overlay == null ? null : native!.RenderOverlay(overlay, host, area));
+                            overlay == null ? null : native!.RenderOverlay(overlay, host, area), native != null);
                     }
                     writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
                     mods = null;
                     contribution = null;
                     var request = Next();
+                    while (request.Op == "probe" && native != null)
+                    {
+                        var pong = native.Invoke(() => new Reply([], [], false, false, false, false, null, null, null, true));
+                        writer.Send(new(Reply: pong)).GetAwaiter().GetResult();
+                        request = Next();
+                    }
                     if (request.Op == "stop") break;
                     area = request.Geometry;
                     OnViewThread(() =>

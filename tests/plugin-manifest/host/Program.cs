@@ -109,6 +109,7 @@ Install("probe.command", true);
 Install("probe.idle", true);
 Install("probe.native", true);
 Install("probe.native.hang", true);
+Install("probe.native.timer", true);
 Install("probe.native.crash", true);
 Install("probe.process", true);
 Install("probe.mod.quick", true);
@@ -168,6 +169,13 @@ foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
     Check(SpinWait.SpinUntil(() => !PluginFlag(host, id, "Enabled") &&
         Gone(int.Parse(File.ReadAllText(Marker(id + ".view")))), 8000), id + " isolated and reclaimed");
 }
+var timed = Find("probe.native.timer");
+var timedCards = (List<WidgetDescriptor>)timed.GetType().GetProperty("CodeWidgets", Members)!.GetValue(timed)!;
+Check(SpinWait.SpinUntil(() => timedCards.Count == 1, 4000), "timer fixture delivered its first frame");
+Check(Ready("probe.native.timer.blocked"), "native dispatcher blocked after first frame");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.native.timer", "Enabled") &&
+    Gone(int.Parse(File.ReadAllText(Marker("probe.native.timer.view")))), 10000),
+    "idle dispatcher hang reclaimed without a command");
 var nativePlugin = Find("probe.native");
 var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
@@ -814,7 +822,11 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
     public void Initialize(IPluginHost host) =>
         _path = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
     private int _owner;
-    public void Shutdown() => File.WriteAllText(_path + ".shutdown", (_owner == Environment.CurrentManagedThreadId).ToString());
+    public void Shutdown()
+    {
+        File.WriteAllText(_path + ".shutdown.tmp", (_owner == Environment.CurrentManagedThreadId).ToString());
+        File.Move(_path + ".shutdown.tmp", _path + ".shutdown", true);
+    }
     public void OnSettingsChanged()
     {
         if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("settings thread");
@@ -853,6 +865,17 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
         {
             _path = path;
             File.WriteAllText(path + ".view", Environment.ProcessId.ToString());
+            if (path.EndsWith(".timer"))
+            {
+                async Task BlockDispatcherAsync()
+                {
+                    await Task.Delay(750);
+                    if (Environment.CurrentManagedThreadId != _owner) return;
+                    File.WriteAllText(path + ".blocked", "dispatcher");
+                    Thread.Sleep(Timeout.Infinite);
+                }
+                _ = BlockDispatcherAsync();
+            }
             if (path.EndsWith(".hang")) Thread.Sleep(Timeout.Infinite);
             if (path.EndsWith(".crash")) Environment.Exit(88);
             var panel = new Microsoft.UI.Xaml.Controls.StackPanel();
