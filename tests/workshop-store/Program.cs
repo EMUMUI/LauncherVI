@@ -253,6 +253,28 @@ try
                 query.Read("sample", "repo", version, false, false, _ => null);
             Assert(Read("") is { HealthStatus: "conflict", CanRepair: false }, "ambiguous");
             Assert(Read() is { HealthStatus: "missing", CanRepair: true }, "missing entry");
+            var expected = Read();
+            var target = query.RepairTargetAsync("sample", () => ("repo", "v1", false), stop.Token)
+                .GetAwaiter().GetResult();
+            Assert(ModStatusQuery.SameRepairTarget(expected, target), "stable target");
+            record.Version = "changed";
+            Assert(!ModStatusQuery.SameRepairTarget(expected, Read()), "different install version");
+            int reads = 0;
+            Assert(query.RepairTargetAsync("sample", () => ("repo", ++reads == 1 ? "v1" : "v2", false),
+                stop.Token).GetAwaiter().GetResult() is null, "selection changed");
+            reads = 0;
+            Assert(query.RepairTargetAsync("sample", () => ("repo", "v1", ++reads > 1),
+                stop.Token).GetAwaiter().GetResult() is null, "busy during read");
+            using var request = new CancellationTokenSource();
+            var cancelling = new ModStatusQuery(() => [build], () => { request.Cancel(); return [record]; },
+                work.Enqueue, stop.Token, () => changes++);
+            try
+            {
+                cancelling.RepairTargetAsync("sample", () => ("repo", "v1", false), request.Token)
+                    .GetAwaiter().GetResult();
+                throw new Exception("cancelled read returned a target");
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             var failed = new ModStatusQuery(() => [build], () => throw new IOException(),
                 work.Enqueue, stop.Token, () => changes++);
             Assert(failed.Read("sample", "repo", "v1", false, false, _ => null)

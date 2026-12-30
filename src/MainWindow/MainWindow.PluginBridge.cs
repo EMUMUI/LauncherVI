@@ -233,10 +233,12 @@ public sealed partial class MainWindow : IPluginHostBridge
             DispatcherQueue.TryEnqueue(Navigate);
     }
 
-    Task<ModBridgeActionResult> IPluginHostBridge.RequestRepairModAsync(string modId, CancellationToken cancellation)
+    async Task<ModBridgeActionResult> IPluginHostBridge.RequestRepairModAsync(string modId, CancellationToken request)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(request, _modules.Mod.Token);
+        var cancellation = linked.Token;
         if (DispatcherQueue.HasThreadAccess)
-            return RepairPluginModOnUiAsync(modId, cancellation);
+            return await RepairPluginModOnUiAsync(modId, cancellation);
 
         var result = new TaskCompletionSource<ModBridgeActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(async () =>
@@ -246,7 +248,16 @@ public sealed partial class MainWindow : IPluginHostBridge
                 catch (Exception error) { result.TrySetException(error); }
             }))
             result.TrySetResult(new(false, "Unavailable."));
-        return result.Task;
+        return await result.Task.WaitAsync(cancellation).ConfigureAwait(false);
+    }
+
+    private (string Repo, string Version, bool Unavailable) RepairSelection()
+    {
+        if (_closed) return ("", "", true);
+        var ui = _settingsSession.Current.Ui;
+        return ((SelectedRepository ?? ui.SelectedRepo ?? string.Empty).Trim(),
+            (RepositoryPickerPanel?.SelectedVersion ?? ui.SelectedVersion ?? string.Empty).Trim(),
+            _portOperation.IsBusy || _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump));
     }
 
     private async Task<ModBridgeActionResult> RepairPluginModOnUiAsync(string modId, CancellationToken cancellation)
@@ -257,13 +268,13 @@ public sealed partial class MainWindow : IPluginHostBridge
 
         string lang = _text.Language;
         cancellation.ThrowIfCancellationRequested();
-        var expected = ((IPluginHostBridge)this).GetModStatus(normalized);
+        var expected = await _modStatus.RepairTargetAsync(normalized, RepairSelection, cancellation);
         var unavailable = new ModBridgeActionResult(false, LocPluginBridge(lang,
             "当前无法确认修复目标，请检查所选版本、文件归属和占用情况。",
             "目前無法確認修復目標，請檢查所選版本、檔案歸屬和佔用情況。",
             "Repair unavailable. Check the selected version, file ownership and running tasks.",
             "修復できません。選択中のバージョン、ファイルの所有元と使用状況を確認してください。"));
-        if (!expected.CanRepair)
+        if (expected is null)
             return unavailable;
         string title = LocPluginBridge(lang, "修复 Mod", "修復 Mod", "Repair Mod", "Mod を修復");
         string message = LocPluginBridge(
@@ -296,11 +307,8 @@ public sealed partial class MainWindow : IPluginHostBridge
 
         try
         {
-            var current = ((IPluginHostBridge)this).GetModStatus(normalized);
-            if (_closed || !current.CanRepair || current.InstallId != expected.InstallId ||
-                current.SelectedRepository != expected.SelectedRepository || current.SelectedVersion != expected.SelectedVersion ||
-                current.InstalledVersion != expected.InstalledVersion || current.BuildId != expected.BuildId ||
-                !LauncherWorkshopRegistry.SameNormalizedPath(current.SelectedBuildDirectory, expected.SelectedBuildDirectory))
+            var current = await _modStatus.RepairTargetAsync(normalized, RepairSelection, cancellation);
+            if (!ModStatusQuery.SameRepairTarget(expected, current) || handler != _pluginHost?.ModRepairHandler)
                 return unavailable;
             var (ok, detail) = await handler(expected, cancellation);
             QueueModBridgeChanged();

@@ -9,6 +9,26 @@ internal sealed class ModStatusQuery(
     Func<IEnumerable<WorkshopInstalledRecord>> readInventory,
     Action<Action> schedule, CancellationToken stop, Action changed)
 {
+    internal async Task<ModBridgeSnapshot?> RepairTargetAsync(string id,
+        Func<(string Repo, string Version, bool Unavailable)> selection, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var before = selection();
+        if (before.Unavailable) return null;
+        var target = await Task.Run(() => Read(id, before.Repo, before.Version, false, false, _ => null),
+            cancellation).ConfigureAwait(true);
+        cancellation.ThrowIfCancellationRequested();
+        return target.CanRepair && before == selection() ? target : null;
+    }
+
+    internal static bool SameRepairTarget(ModBridgeSnapshot expected, ModBridgeSnapshot? current) =>
+        current is { CanRepair: true } && expected.CanRepair && current.ModId == expected.ModId &&
+        current.InstallId == expected.InstallId && current.SelectedRepository == expected.SelectedRepository &&
+        current.SelectedVersion == expected.SelectedVersion && current.InstalledVersion == expected.InstalledVersion &&
+        current.BuildId == expected.BuildId &&
+        LauncherWorkshopRegistry.SameNormalizedPath(current.InstallPath, expected.InstallPath) &&
+        LauncherWorkshopRegistry.SameNormalizedPath(current.SelectedBuildDirectory, expected.SelectedBuildDirectory);
+
     internal ModBridgeSnapshot Read(string normalizedId, string selectedRepo, string selectedVersion,
         bool running, bool busy, Func<ModTargetBuild, int?> verifiedPid)
     {
