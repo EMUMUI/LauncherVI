@@ -596,6 +596,11 @@ Call(host, "Shutdown");
 Call(host, "Shutdown");
 foreach (var owner in new[] { host, other })
 {
+    Call(owner, "Start");
+    Check(!(bool)Call(owner, "Reload", Main) && !(bool)Call(owner, "SetEnabled", Main, true) &&
+        ((System.Collections.IList)Call(owner, "ScanForNew", false)).Count == 0 &&
+        !PluginFlag(owner, Main, "Enabled") && WorkerFrom(owner) == null,
+        "closed host rejects activation, late scans and reload");
     var registry = hostType.GetField("_capabilitySessions", Members)!.GetValue(owner)!;
     Check(((System.Collections.IDictionary)registry.GetType().GetField("_active", Members)!.GetValue(registry)!).Count == 0,
         "shutdown retires all capability sessions");

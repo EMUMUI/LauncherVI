@@ -29,6 +29,8 @@ internal sealed class LauncherPluginHost
     private readonly LauncherPluginServices _services;
     private readonly PluginAccountService _account;
     private bool _started;
+    private int _shutdown;
+    private bool Closed => Volatile.Read(ref _shutdown) != 0;
 
     /// <summary>
     /// Palette brushes replaced by plugins, keyed by palette key. The first plugin to claim
@@ -160,6 +162,7 @@ internal sealed class LauncherPluginHost
 
     private void DispatchCommand(string pluginId, string commandId, string? argument, bool fromWidget)
     {
+        if (Closed) return;
         if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(commandId))
             return;
 
@@ -362,6 +365,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal bool SetEnabled(string pluginId, bool enabled)
     {
+        if (Closed) return false;
         var plugin = _plugins.FirstOrDefault(candidate =>
             string.Equals(candidate.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase));
         if (plugin is null)
@@ -398,6 +402,7 @@ internal sealed class LauncherPluginHost
     /// <summary>Copy a plugin folder (or a folder containing one) into user <c>plugins/</c>.</summary>
     internal (bool Ok, string Message) Install(string sourceDirectory)
     {
+        if (Closed) return (false, "Plugin host closed");
         try
         {
             if (!Directory.Exists(sourceDirectory))
@@ -484,6 +489,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal (bool Ok, string Message) Remove(string pluginId, string language = "zh-CN")
     {
+        if (Closed) return (false, "Plugin host closed");
         var plugin = _plugins.FirstOrDefault(candidate =>
             string.Equals(candidate.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase));
         if (plugin is null)
@@ -644,6 +650,7 @@ internal sealed class LauncherPluginHost
     /// <summary>Discover, validate and initialize every plugin. Never throws.</summary>
     internal void Start()
     {
+        if (Closed) return;
         if (_started)
             return;
         _started = true;
@@ -690,6 +697,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal List<LoadedPlugin> ScanForNew(bool initiallyDisabled = false)
     {
+        if (Closed) return [];
         EnsureCapabilityPolicyMigrated();
         var added = new List<LoadedPlugin>();
         // Only the exact built-in widget path is trusted here. Never enumerate
@@ -781,6 +789,7 @@ internal sealed class LauncherPluginHost
 
     private void LoadOne(string folder, bool initiallyDisabled = false, bool isBuiltIn = false)
     {
+        if (Closed) return;
         string name = Path.GetFileName(folder);
         string manifestPath = Path.Combine(folder, PluginContract.ManifestFileName);
         if (!File.Exists(manifestPath))
@@ -1098,6 +1107,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal bool Reload(string pluginId)
     {
+        if (Closed) return false;
         var plugin = FindPlugin(pluginId);
         if (plugin is null || !plugin.Enabled || !_entryPolicy.AllowsEntry(plugin.Manifest))
             return false;
@@ -1120,6 +1130,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal bool PreparePluginReplace(string pluginId)
     {
+        if (Closed) return false;
         if (string.IsNullOrWhiteSpace(pluginId))
             return false;
 
@@ -1160,6 +1171,7 @@ internal sealed class LauncherPluginHost
     /// </summary>
     internal void CompletePluginReplace(string pluginId, bool restoreEnabled)
     {
+        if (Closed) return;
         if (string.IsNullOrWhiteSpace(pluginId))
             return;
 
@@ -1808,6 +1820,7 @@ internal sealed class LauncherPluginHost
     /// <summary>Runs a plugin callback so a faulty plugin cannot break the caller.</summary>
     internal T? Guard<T>(LoadedPlugin plugin, Func<T> action)
     {
+        if (Closed) return default;
         try
         {
             return action();
@@ -1831,11 +1844,16 @@ internal sealed class LauncherPluginHost
 
     internal void Shutdown()
     {
+        if (Interlocked.Exchange(ref _shutdown, 1) != 0) return;
         var plugins = _plugins.ToArray();
-        foreach (var plugin in plugins) _capabilitySessions.Deactivate(plugin);
+        foreach (var plugin in plugins)
+        {
+            plugin.Enabled = false;
+            _capabilitySessions.Deactivate(plugin);
+        }
         StopWorkers();
         foreach (var plugin in plugins)
-            PluginCallbacks.Run(plugin.Stop, ReportCallbackFailure);
+            PluginCallbacks.Run(plugin.ReleaseReferences, ReportCallbackFailure);
     }
 }
 
@@ -1901,10 +1919,10 @@ internal sealed class LoadedPlugin
     {
         if (_stopped) return;
         _stopped = true;
-        Notifications.Dispose();
-        Worker?.Dispose();
+        PluginCallbacks.Run(Notifications.Dispose, Report);
+        if (Worker is { } worker) PluginCallbacks.Run(worker.Dispose, Report);
         Worker = null;
-        Events?.Dispose();
+        if (Events is { } events) PluginCallbacks.Run(events.Dispose, Report);
         void Report(Exception error) => LauncherLog.Write("plugins", $"{Manifest.Id}：关闭失败 —— {error.Message}");
         if (DanmakuHttp is { } http) PluginCallbacks.Run(http.Dispose, Report);
         if (Instance is { } instance) PluginCallbacks.Run(instance.Shutdown, Report);
