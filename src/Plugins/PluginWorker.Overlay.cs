@@ -77,7 +77,7 @@ internal sealed partial class PluginWorker
                 }
             });
             if (owner._plugin.NativeWidget)
-                root.Child ??= new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
+                root.Child ??= CreatePanel();
             else root.Child = renderer.Render(frame.Body);
             if (Enum.IsDefined((HorizontalAlignment)frame.Horizontal))
                 root.HorizontalAlignment = (HorizontalAlignment)frame.Horizontal;
@@ -208,7 +208,7 @@ internal sealed partial class PluginWorker
                     }
                     var action = _context.Sound;
                     _context.Sound = null;
-                    return new(new UiNode(), _context.Visible, false, action, (int)HorizontalAlignment.Stretch,
+                    return new(new UiNode(), _context.Visible, _context.Interactive, action, (int)HorizontalAlignment.Stretch,
                         (int)VerticalAlignment.Stretch);
                 }
                 var sound = _context.Sound;

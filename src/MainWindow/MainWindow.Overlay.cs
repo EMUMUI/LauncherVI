@@ -356,9 +356,11 @@ public sealed partial class MainWindow
             for (int i = 0; i < 50 && !Ready(); i++)
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+            var panel = (Grid)((Border)next.Element).Child;
+            var image = (Image)panel.Children[0];
             bool HasPixels()
             {
-                if (next.Element is not Border { Child: Image { IsLoaded: true, Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap } })
+                if (image is not { IsLoaded: true, Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap })
                     return false;
                 var bytes = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(bitmap.PixelBuffer);
                 int visible = 0, clear = 0;
@@ -369,19 +371,30 @@ public sealed partial class MainWindow
             for (int i = 0; i < 40 && !HasPixels(); i++)
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!HasPixels()) throw new InvalidOperationException("Missing transparent danmaku frame");
+            var toggle = (Button)panel.Children[1];
+            foreach (bool expanded in new[] { true, false })
+            {
+                if (!toggle.IsLoaded || toggle.Visibility != Visibility.Visible || toggle.Width <= 0)
+                    throw new InvalidOperationException("Missing danmaku toggle");
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                    new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(toggle)).Invoke();
+                for (int i = 0; i < 30 && !Equals(panel.Tag, expanded); i++)
+                    await Task.Delay(100, _modules.Widgets.Token);
+                if (!Equals(panel.Tag, expanded)) throw new InvalidOperationException("Danmaku toggle failed");
+            }
             next.ProbeGeometry = true;
             try
             {
                 foreach (double scale in new[] { 1.0, 1.25 })
                 {
                     next.Context.UpdateGeometry(800, 480, scale);
-                    bool Resized() => next.Element is Border { Child: Image { Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame } } &&
+                    bool Resized() => image.Source is Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame &&
                         frame.PixelWidth == 800 * scale && frame.PixelHeight == 480 * scale;
                     for (int i = 0; i < 40 && !Resized(); i++)
                         await Task.Delay(100, _modules.Widgets.Token);
                     if (!Resized())
                     {
-                        var observed = ((next.Element as Border)?.Child as Image)?.Source as Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap;
+                        var observed = image.Source as Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap;
                         LauncherLog.Write("modules", $"Danmaku scale {scale}, received {observed?.PixelWidth}x{observed?.PixelHeight}");
                         throw new InvalidOperationException("Danmaku raster scale");
                     }
