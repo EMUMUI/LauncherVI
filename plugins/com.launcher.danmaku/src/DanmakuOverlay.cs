@@ -4024,6 +4024,14 @@ internal sealed class DanmakuOverlay : IDisposable
             CanQuoteFromHistory(message) ? OnQuoteFromHistory : null, continuation);
         var item = visual.Root;
         item.ContextFlyout = BuildHistoryItemContextMenu(message, visual);
+        if (_root.Resources.ContainsKey("LauncherVI.Danmaku.Offscreen"))
+            item.Resources["LauncherVI.Danmaku.HistoryAction"] = (Action<string>)(kind =>
+            {
+                if (_disposed || !_historyOpen || !_historyVisuals.TryGetValue(message.Id, out var current) ||
+                    !ReferenceEquals(current, visual)) return;
+                if (kind == "quote" && CanQuoteFromHistory(message)) OnQuoteFromHistory(message);
+                else if (kind == "like" && visual.Likeable) _ = LikeAsync(message);
+            });
         if (visual.Likeable)
         {
             item.Tapped += (_, args) =>

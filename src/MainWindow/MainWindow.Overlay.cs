@@ -466,6 +466,7 @@ public sealed partial class MainWindow
                         {
                             for (int i = 0; i < 30 && worker.ProbePanelOffset < 20; i++)
                                 await Task.Delay(100, _modules.Widgets.Token);
+                            var staleQuote = worker.ProbeQuote(panel);
                             double bottom = worker.ProbePanelOffset;
                             worker.ProbePanelAction(shield.Tag, 120);
                             for (int i = 0; i < 30 && worker.ProbePanelOffset >= bottom; i++)
@@ -473,6 +474,22 @@ public sealed partial class MainWindow
                             LauncherLog.Write("modules", $"History scroll {bottom} -> {worker.ProbePanelOffset}");
                             if (bottom < 20 || worker.ProbePanelOffset >= bottom)
                                 throw new InvalidOperationException($"History scroll failed {bottom} -> {worker.ProbePanelOffset}");
+                            if (staleQuote == null) throw new InvalidOperationException("Missing quote action");
+                            worker.ReplayPanel(staleQuote);
+                            if (originalGroup >= 0)
+                            {
+                                worker.ReplayPanel(worker.ProbeQuote(panel) ?? throw new InvalidOperationException("Quote lost"));
+                                for (int i = 0; i < 30 && panel.Children[9].Visibility != Visibility.Visible; i++)
+                                    await Task.Delay(100, _modules.Widgets.Token);
+                                if (shield.Visibility == Visibility.Visible || panel.Children[9].Visibility != Visibility.Visible)
+                                    throw new InvalidOperationException("History quote missing");
+                                ClickPanel(9);
+                                for (int i = 0; i < 30 && panel.Children[9].Visibility == Visibility.Visible; i++)
+                                    await Task.Delay(100, _modules.Widgets.Token);
+                                if (panel.Children[9].Visibility == Visibility.Visible || !PluginWorker.DraftMatches(editor, expected))
+                                    throw new InvalidOperationException("Clear quote failed");
+                                continue;
+                            }
                         }
                         if (index == 5)
                         {
@@ -499,7 +516,7 @@ public sealed partial class MainWindow
                                         if (!Saved()) throw new InvalidOperationException("Style preference missing");
                                     }
                                 }
-                                if (previousGroup != null && oldBadge != null) worker.ReplayStyle(oldBadge);
+                                if (previousGroup != null && oldBadge != null) worker.ReplayPanel(oldBadge);
                                 worker.ProbePanelAction(shield.Tag, -600);
                             }
                             var picker = (ComboBox)panel.Children[8];

@@ -14,7 +14,7 @@ internal sealed partial class PluginWorker
     private sealed record HitBox(double X, double Y, double W, double H, string Label);
     private sealed record GroupPicker(HitBox Box, string Labels, int Selected);
     private sealed record StylePart(string Id, HitBox Box, bool? Checked);
-    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset, GroupPicker? Group, StylePart[] Styles, long Layout);
+    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset, GroupPicker? Group, StylePart[] Styles, long Layout, HistoryRow[] Rows, long ListVersion, HitBox? Clear);
 
     private sealed partial class NativeViews
     {
@@ -102,8 +102,9 @@ internal sealed partial class PluginWorker
                 _styles = [];
                 _targets = [];
             }
+            ReadHistory(Bounds);
             bool expanded = _dock?.Visibility == Visibility.Visible && panel == null;
-            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group, _styles, _styleLayout);
+            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group, _styles, _styleLayout, _rows, _listVersion, expanded ? ClearBounds(Bounds, root) : null);
         }
 
         private void DismissPanel()
@@ -118,6 +119,7 @@ internal sealed partial class PluginWorker
             var state = ReadPanels(_root);
             if (state.Generation != action.Generation) return;
             if (action.Kind == "close" && state.Open != null) DismissPanel();
+            else if (action.Kind is "quote" or "like" or "clear") HandleHistory(action, state);
             else if (action.Kind == "group" && action.Delta is >= 0 and <= 8 && state.Group != null && _group != null)
                 _group.SelectedIndex = action.Delta;
             else if (action.Kind == "preference" && action.Layout == _styleLayout &&
@@ -144,7 +146,7 @@ internal sealed partial class PluginWorker
 
 #if MODULE_FAULT_TESTS
     internal double ProbePanelOffset { get; private set; }
-    internal void ReplayStyle(object tag) => Notify(new("danmaku.panel", Panel: (PanelAction)tag));
+    internal void ReplayPanel(object tag) => Notify(new("danmaku.panel", Panel: (PanelAction)tag));
     internal void ProbePanelAction(object tag, int delta = 0) =>
         Notify(new("danmaku.panel", Panel: ((PanelAction)tag) with { Delta = delta }));
 #endif
@@ -190,6 +192,7 @@ internal sealed partial class PluginWorker
                 if (picker.SelectedIndex is >= 0 and <= 8) Dispatch(picker, picker.SelectedIndex);
             };
             panel.Children.Add(picker);
+            AddHistory(panel, shield);
         }
 
         private void UpdatePanels(Grid panel, PanelState? state, long revision)
@@ -228,10 +231,11 @@ internal sealed partial class PluginWorker
                 picker.IsDropDownOpen = false;
                 picker.Visibility = Visibility.Collapsed;
             }
+            UpdateHistory(panel, state, revision);
             int count = Math.Min(64, state?.Styles.Length ?? 0);
             for (int i = 0; i < count; i++)
             {
-                if (panel.Children.Count == 9 + i)
+                if (panel.Children.Count == 10 + i)
                 {
                     var button = new Button { Opacity = 0, MinWidth = 0, MinHeight = 0,
                         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -256,13 +260,13 @@ internal sealed partial class PluginWorker
                     panel.Children.Add(button);
                 }
                 var part = state!.Styles[i];
-                Place(9 + i, part.Box, "preference");
-                var element = (Button)panel.Children[9 + i];
+                Place(10 + i, part.Box, "preference");
+                var element = (Button)panel.Children[10 + i];
                 if (element.Tag is PanelAction currentAction)
                     element.Tag = currentAction with { Delta = i, Layout = state.Layout };
                 AutomationProperties.SetAutomationId(element, part.Id);
             }
-            for (int i = 9 + count; i < panel.Children.Count; i++) Place(i, null, "");
+            for (int i = 10 + count; i < panel.Children.Count; i++) Place(i, null, "");
             Place(4, state?.History, "history");
             Place(5, state?.Style, "style");
             Place(6, state?.Open, "close");
