@@ -97,4 +97,5 @@
     <EmbeddedResource Include="../../Resources/mod-config-profiles.json" LogicalName="LauncherVI.ModConfigProfiles" />
     <Compile Include="..\..\src\Engine\LauncherPortRegistry.cs" Link="LauncherPortRegistry.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Workshop/ModStatusQuery.cs" /></ItemGroup>
 </Project>

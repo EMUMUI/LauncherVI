@@ -74,7 +74,10 @@ public sealed partial class MainWindow : Window
     private readonly UpdateSettingsWrites _updateWrites;
     private readonly ScoutSettingsWrites _scoutWrites;
 
+    private readonly ModStatusQuery _modStatus;
+
     internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery,
+        Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
@@ -82,6 +85,7 @@ public sealed partial class MainWindow : Window
         WindowAccount identity)
     {
         _settingsSession = settings;
+        _modStatus = createModStatus(_modules.Mod, QueueModBridgeChanged);
         _preferences = new(preferences);
         _personalCenter = personalCenter;
         _signIn = signIn;

@@ -235,6 +235,44 @@ try
     }
     if (args.Length == 0 || args is ["--inventory"])
     {
+        Check("Mod inventory bridge conflict, repair and stale file checks", () =>
+        {
+            using var stop = new CancellationTokenSource();
+            var work = new Queue<Action>();
+            int changes = 0;
+            string dir = Directory.CreateDirectory(Path.Combine(testRoot, "query")).FullName;
+            var build = new ModTargetBuild("repo", "v1", "b1", dir);
+            var record = new WorkshopInstalledRecord
+            {
+                Id = "sample", Kind = "mod", TargetRepo = "repo", TargetVersion = "v1",
+                TargetBuildId = "b1", InstalledPath = dir, Files = ["sample.asi"], Enabled = true
+            };
+            var query = new ModStatusQuery(() => [build, build with { Version = "v2" }],
+                () => [record], work.Enqueue, stop.Token, () => changes++);
+            LauncherVI.Plugins.ModBridgeSnapshot Read(string version = "v1") =>
+                query.Read("sample", "repo", version, false, false, _ => null);
+            Assert(Read("") is { HealthStatus: "conflict", CanRepair: false }, "ambiguous");
+            Assert(Read() is { HealthStatus: "missing", CanRepair: true }, "missing entry");
+            var failed = new ModStatusQuery(() => [build], () => throw new IOException(),
+                work.Enqueue, stop.Token, () => changes++);
+            Assert(failed.Read("sample", "repo", "v1", false, false, _ => null)
+                is { Busy: true, HealthStatus: "conflict", CanRepair: false }, "unreadable");
+            string file = Path.Combine(dir, "sample.asi");
+            File.WriteAllText(file, "fixture");
+            record.FileHashes["sample.asi"] = new string('a', 64);
+            Assert(Read().HealthStatus == "ready", "pending");
+            var stale = work.Dequeue();
+            record.FileHashes["sample.asi"] = new string('b', 64);
+            Read();
+            work.Dequeue()();
+            using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) stale();
+            Assert(changes == 1 && Read().HealthStatus == "missing" && work.Count == 0, "late failure");
+            record.FileHashes["sample.asi"] = new string('c', 64);
+            Read();
+            stop.Cancel();
+            work.Dequeue()();
+            Assert(changes == 1, "closed");
+        });
         Check("Mod inventory ownership, recovery, repair and batch removal", () => InventoryChecks.Run(testRoot));
     }
     if (args.Length == 0 || args is ["--package-metadata"])
