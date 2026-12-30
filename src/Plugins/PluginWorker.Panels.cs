@@ -12,12 +12,14 @@ internal sealed partial class PluginWorker
 {
     private sealed record PanelAction(long Revision, long Generation, string Kind, int Delta = 0);
     private sealed record HitBox(double X, double Y, double W, double H, string Label);
-    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset);
+    private sealed record GroupPicker(HitBox Box, string Labels, int Selected);
+    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset, GroupPicker? Group);
 
     private sealed partial class NativeViews
     {
         private Button? _history, _style;
         private Border? _panel;
+        private ComboBox? _group;
         private long _panelGeneration;
         private ScrollViewer? PanelScroll => _panel?.Child as ScrollViewer ??
             (_panel?.Child as StackPanel)?.Children.OfType<ScrollViewer>().FirstOrDefault();
@@ -31,6 +33,7 @@ internal sealed partial class PluginWorker
             if (!ReferenceEquals(_panel, panel))
             {
                 _panel = panel;
+                _group = null;
                 _panelGeneration++;
             }
             HitBox? Bounds(FrameworkElement? part)
@@ -41,8 +44,19 @@ internal sealed partial class PluginWorker
                 return new(box.X, box.Y, box.Width, box.Height, part == panel
                     ? AutomationProperties.GetAutomationId(part) : AutomationProperties.GetName(part));
             }
+            GroupPicker? group = null;
+            if (panel?.Child is ScrollViewer viewport)
+            {
+                _group ??= FindPart(panel, "DanmakuGroupTagCombo") as ComboBox;
+                if (_group is { IsEnabled: true, Items.Count: 9 } combo && Bounds(combo) is { } box &&
+                    Bounds(viewport) is { } view && box.Y >= view.Y - 1 && box.Y + box.H <= view.Y + view.H + 1)
+                {
+                    var labels = string.Join("\n", combo.Items.Cast<ComboBoxItem>().Select(item => item.Content.ToString()));
+                    group = new(box, labels, combo.SelectedIndex);
+                }
+            }
             bool expanded = _dock?.Visibility == Visibility.Visible && panel == null;
-            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0);
+            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group);
         }
 
         private void DismissPanel()
@@ -57,6 +71,8 @@ internal sealed partial class PluginWorker
             var state = ReadPanels(_root);
             if (state.Generation != action.Generation) return;
             if (action.Kind == "close" && state.Open != null) DismissPanel();
+            else if (action.Kind == "group" && action.Delta is >= 0 and <= 8 && state.Group != null && _group != null)
+                _group.SelectedIndex = action.Delta;
             else if (action.Kind == "scroll" && _panel != null)
             {
                 var scroll = PanelScroll;
@@ -109,6 +125,16 @@ internal sealed partial class PluginWorker
                 e.Handled = true;
             };
             panel.Children.Add(shield);
+            var picker = new LauncherComboBox
+            {
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                MinWidth = 0, MinHeight = 0, FontSize = 12, Visibility = Visibility.Collapsed
+            };
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedIndex is >= 0 and <= 8) Dispatch(picker, picker.SelectedIndex);
+            };
+            panel.Children.Add(picker);
         }
 
         private void UpdatePanels(Grid panel, PanelState? state, long revision)
@@ -131,6 +157,21 @@ internal sealed partial class PluginWorker
                 element.Tag = new PanelAction(revision, state.Generation, kind);
                 AutomationProperties.SetName(element, box.Label);
                 element.Visibility = Visibility.Visible;
+            }
+            var picker = (ComboBox)panel.Children[8];
+            picker.Tag = null;
+            if (state?.Group is { Selected: >= 0 and <= 8 } group && group.Labels.Split('\n') is { Length: 9 } labels)
+            {
+                if (picker.ItemsSource is not string[] current || !current.SequenceEqual(labels))
+                    picker.ItemsSource = labels;
+                if (picker.SelectedIndex != group.Selected && !picker.IsDropDownOpen)
+                    picker.SelectedIndex = group.Selected;
+                Place(8, group.Box, "group");
+            }
+            else
+            {
+                picker.IsDropDownOpen = false;
+                picker.Visibility = Visibility.Collapsed;
             }
             Place(4, state?.History, "history");
             Place(5, state?.Style, "style");

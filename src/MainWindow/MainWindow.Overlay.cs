@@ -440,7 +440,9 @@ public sealed partial class MainWindow
                 if (!edited)
                 {
                     object? previousClose = null;
-                    foreach (int index in new[] { 4, 5, 4 })
+                    int originalGroup = -1;
+                    object? previousGroup = null;
+                    foreach (int index in new[] { 4, 5, 4, 5, 5 })
                     {
                         void ClickPanel(int child)
                         {
@@ -471,6 +473,40 @@ public sealed partial class MainWindow
                             LauncherLog.Write("modules", $"History scroll {bottom} -> {worker.ProbePanelOffset}");
                             if (bottom < 20 || worker.ProbePanelOffset >= bottom)
                                 throw new InvalidOperationException($"History scroll failed {bottom} -> {worker.ProbePanelOffset}");
+                        }
+                        if (index == 5)
+                        {
+                            var picker = (ComboBox)panel.Children[8];
+                            for (int i = 0; i < 30 && picker.Visibility != Visibility.Visible; i++)
+                                await Task.Delay(100, _modules.Widgets.Token);
+                            if (picker.Visibility != Visibility.Visible || picker.Items.Count != 9)
+                                throw new InvalidOperationException("Group picker unavailable");
+                            var settings = _pluginHost!.SettingsFor(next.Plugin.Manifest.Id);
+                            if (originalGroup < 0)
+                            {
+                                originalGroup = picker.SelectedIndex;
+                                previousGroup = picker.Tag;
+                                picker.SelectedIndex = (originalGroup + 1) % 9;
+                            }
+                            else if (previousGroup != null)
+                            {
+                                if (picker.SelectedIndex != (originalGroup + 1) % 9)
+                                    throw new InvalidOperationException("Group selection lost on reopen");
+                                worker.ProbePanelAction(previousGroup, (originalGroup + 2) % 9);
+                                worker.ProbePanelAction(picker.Tag, 9);
+                                previousGroup = null;
+                            }
+                            else
+                            {
+                                if (picker.SelectedIndex != (originalGroup + 1) % 9)
+                                    throw new InvalidOperationException("Stale group selection accepted");
+                                picker.SelectedIndex = originalGroup;
+                            }
+                            int wanted = picker.SelectedIndex;
+                            for (int i = 0; i < 30 && settings.GetNumber("groupTag", -1) != wanted; i++)
+                                await Task.Delay(100, _modules.Widgets.Token);
+                            if (settings.GetNumber("groupTag", -1) != wanted)
+                                throw new InvalidOperationException("Group setting did not reach host");
                         }
                         if (editor.Visibility == Visibility.Visible || shield.Visibility != Visibility.Visible)
                             throw new InvalidOperationException("Stale panel action accepted");
