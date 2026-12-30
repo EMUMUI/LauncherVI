@@ -125,6 +125,9 @@ public sealed partial class MainWindow : Window
             Root.Resources[LauncherCornerStyle.StateKey] = new WindowChromeState(dialogs);
             RegisterShutdown();
             BindAccountConsumers();
+            _repositoryChanged.Subscribe(_modules.Mod, "mod.bridge", _ => _pluginHost?.NotifyModBridgeChanged());
+            _repositoryChanged.Subscribe(_modules.Plugin, "repository.changed",
+                repo => _pluginHost?.Events.RaiseRepositoryChanged(repo, repo));
             LoopingMotion.Register(Root, _hostWindowState);
             ConsolePane.AttachServices(settings, jobs);
             AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
@@ -1613,9 +1616,10 @@ public sealed partial class MainWindow : Window
             ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
             return;
         }
-        NotifyModBridgeChanged();
-        _modules.Plugin.TryRun("repository.changed", () => _pluginHost?.Events.RaiseRepositoryChanged(repo, repo));
+        _repositoryChanged.Publish(repo);
     }
+
+    private readonly ModuleEvent<string> _repositoryChanged = new();
 
     private void NotifyModBridgeChanged() =>
         _modules.Mod.TryRun("mod.bridge", () => _pluginHost?.NotifyModBridgeChanged());

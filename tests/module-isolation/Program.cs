@@ -323,6 +323,31 @@ foreach (string failing in new[] { "network", "notices", "appearance", "render",
     reply.TrySetResult(0);
 }
 
+foreach (bool failMod in new[] { true, false })
+{
+    var changes = new ModuleEvent<string>();
+    using var owner = new ModuleManager(_ => { });
+    List<string> received = [];
+    changes.Subscribe(owner.Mod, "mod.bridge", repo =>
+    {
+        received.Add("mod:" + repo);
+        if (repo != "one") return;
+        changes.Publish("two");
+        if (failMod) throw new IOException();
+    });
+    changes.Subscribe(owner.Plugin, "repository.changed", repo =>
+    {
+        received.Add("plugin:" + repo);
+        if (!failMod && repo == "one") throw new IOException();
+    });
+    changes.Publish("one");
+    owner.Dispose();
+    changes.Publish("closed");
+    Check(received.SequenceEqual(["mod:one", "plugin:one", "mod:two", "plugin:two"]) &&
+        owner.Mod.Health.Failures == (failMod ? 1 : 0) && owner.Plugin.Health.Failures == (failMod ? 0 : 1),
+        $"ordered repository change with isolated {(failMod ? "Mod" : "Plugin")} failure");
+}
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);

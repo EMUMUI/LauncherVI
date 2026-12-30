@@ -326,8 +326,7 @@ public sealed partial class MainWindow
             RefreshSelectionAfterCatalog();
             if (selectionChanged)
             {
-                NotifyModBridgeChanged();
-                _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
+                _repositoryChanged.Publish(repo);
             }
         }
         finally

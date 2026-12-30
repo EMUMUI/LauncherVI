@@ -668,8 +668,7 @@ public sealed partial class MainWindow
             {
                 guard.Adopt(port.Version);
                 RepositoryPickerPanel.AdoptSelection(repo, port.Version);
-                NotifyModBridgeChanged();
-                _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
+                _repositoryChanged.Publish(repo);
                 UpdateLaunchAvailability();
             },
             (port, build) => EnsureExtrasAsync(job, port, repo, requiredExtras, token, build),
