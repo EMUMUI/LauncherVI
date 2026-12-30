@@ -6,6 +6,35 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
 {
     internal bool CanSkip => Failure?.FailureOperation is "SaveConflict" or "SaveSourceMissing" or "SaveInvalid";
 
+    internal static Task<bool> PrepareAsync(LauncherSettings settings, string repo,
+        Dictionary<string, string> environment, string executable, Func<bool> persist, Func<bool> current,
+        Action<string> log, Action<string> warn, Action<string?> report,
+        Func<SaveOperationResult?, string> describe, Func<string, Func<bool>, Task<bool>> ask,
+        Func<string, Task> fail, Func<Task> resume, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!current()) throw new OperationCanceledException(token);
+        var save = Apply(settings, repo, environment, executable, persist, log, token);
+        return save.ContinueAsync(settings, repo, persist, current, PresentAsync, resume, warn, token);
+
+        async Task<bool> PresentAsync(SaveOperationResult? failure, bool canSkip)
+        {
+            if (failure != null)
+            {
+                try { report(failure.FailureOperation); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    warn($"存档失败上报异常：{error.GetType().Name}");
+                }
+            }
+            if (!current()) throw new OperationCanceledException(token);
+            string detail = describe(failure);
+            if (canSkip) return await ask(detail, current);
+            await fail(detail);
+            return false;
+        }
+    }
+
     internal async Task<bool> ContinueAsync(LauncherSettings settings, string repo, Func<bool> persist,
         Func<bool> current, Func<SaveOperationResult?, bool, Task<bool>> present, Func<Task> resume,
         Action<string> warn, CancellationToken token)

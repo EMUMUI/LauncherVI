@@ -656,25 +656,21 @@ public sealed partial class MainWindow
 
             bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped
                 && !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job);
-            async Task<bool> ApplySaveAsync()
-            {
-                bool PersistSelection() => _settingsSession.PersistSaveSelection(settings, false);
-                var save = LaunchSavePreparation.Apply(settings, repo, plan.Env, plan.Exe,
-                    PersistSelection, line => job.Log(line), token);
-                if (!await save.ContinueAsync(settings, repo, PersistSelection, LaunchCurrent,
-                    async (failure, canSkip) =>
-                    {
-                        if (failure != null) ReportLaunchJobFailure(job, "launch-save", operation: failure.FailureOperation);
-                        string detail = failure == null ? _text.Get("savesProfileUnavailable")
-                            : SaveFailureGuidance(failure.FailureOperation, failure.Error);
-                        if (canSkip) return await AskSkipSaveAsync(repo, detail,
-                            () => LaunchCurrent() && ReferenceEquals(settings, _settingsSession.Current), token);
-                        await FailAsync(_text.Get("launchFailedTitle"), detail);
-                        return false;
-                    }, () => BeginGameLaunchLoadingAsync(), line => job.Log(line, "warn"), token)) return false;
-                if (save.Failure != null) StartStage(_text.Get("launchStarting"));
-                return true;
-            }
+            Task<bool> ApplySaveAsync() => LaunchSavePreparation.PrepareAsync(settings, repo, plan.Env, plan.Exe,
+                () => _settingsSession.PersistSaveSelection(settings, false),
+                () => LaunchCurrent() && ReferenceEquals(settings, _settingsSession.Current),
+                line => job.Log(line), line => job.Log(line, "warn"),
+                operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
+                failure => failure == null ? _text.Get("savesProfileUnavailable")
+                    : SaveFailureGuidance(failure.FailureOperation, failure.Error),
+                (detail, current) => AskSkipSaveAsync(repo, detail, current, token),
+                detail => FailAsync(_text.Get("launchFailedTitle"), detail),
+                async () =>
+                {
+                    await BeginGameLaunchLoadingAsync();
+                    if (LaunchCurrent() && ReferenceEquals(settings, _settingsSession.Current) && !token.IsCancellationRequested)
+                        StartStage(_text.Get("launchStarting"));
+                }, token);
 
             Task<KnownGoodRun?>? recoveryCapture = null;
             if (!await stages.HandoffAsync(LaunchCurrent, ApplySaveAsync,

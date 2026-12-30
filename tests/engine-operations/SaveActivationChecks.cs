@@ -19,6 +19,15 @@ internal static class SaveActivationChecks
             throw new InvalidOperationException("cancelled save operation accepted");
         }
         catch (OperationCanceledException) { check(environment.Count == 0, "cancelled launch cannot route a profile"); }
+        try
+        {
+            LauncherVI.LaunchSavePreparation.PrepareAsync(cancelled, "test", environment, "game.exe",
+                () => throw new InvalidOperationException(), () => false, _ => { }, _ => { }, _ => { },
+                _ => "", (_, _) => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+                () => throw new InvalidOperationException(), default).GetAwaiter().GetResult();
+            throw new InvalidOperationException("stale save operation accepted");
+        }
+        catch (OperationCanceledException) { check(environment.Count == 0, "stale settings cannot route a profile"); }
         check(new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "SaveConflict")).CanSkip &&
             !new LauncherVI.LaunchSavePreparation(false, SaveOperationResult.Fail("", "WriteFailed")).CanSkip,
             "only recoverable save errors offer a skip");
@@ -124,6 +133,17 @@ internal static class SaveActivationChecks
         test.Saves.BackupDir = Path.Combine(work, "backup");
         SaveOperationResult? Apply(Func<bool> persist) => LauncherSaves.ApplyPendingSlot(test, "Other/Port", target, persist);
         LauncherSaves.QueueSlotSource(test, key, "../relative");
+        bool notified = false, warned = false;
+        bool proceed = LauncherVI.LaunchSavePreparation.PrepareAsync(test, "Other/Port", new(), "game.exe",
+            () => throw new InvalidOperationException(), () => true, _ => { },
+            line => warned |= line.Contains(nameof(IOException)), _ => throw new IOException(),
+            error => error?.FailureOperation ?? "", (detail, current) =>
+            {
+                notified = detail == "SaveInvalid" && current();
+                return Task.FromResult(false);
+            }, _ => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
+            default).GetAwaiter().GetResult();
+        check(!proceed && notified && warned, "failed diagnostics preserve conflict prompt and decline");
         check(Apply(() => true)?.FailureOperation == "SaveInvalid", "reject relative save path");
         LauncherSaves.QueueSlotSource(test, key, from);
         check(Apply(() => true)?.FailureOperation == "SaveSourceMissing" &&
