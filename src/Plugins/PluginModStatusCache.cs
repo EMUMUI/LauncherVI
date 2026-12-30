@@ -6,9 +6,11 @@ namespace LauncherVI;
 internal sealed class PluginModStatusCache
 {
     private readonly object _gate = new();
-    private sealed class Entry(long stamp)
+    private long _generation;
+    private sealed class Entry(long stamp, long generation)
     {
         internal readonly long Stamp = stamp;
+        internal readonly long Generation = generation;
         internal ModBridgeSnapshot? Value;
     }
 
@@ -26,7 +28,7 @@ internal sealed class PluginModStatusCache
                 return item;
             }
             if (_values.Count >= 128 && item is null) _values.Clear();
-            return _values[modId] = new Entry(now);
+            return _values[modId] = new Entry(now, _generation);
         }
     }
 
@@ -40,7 +42,7 @@ internal sealed class PluginModStatusCache
         cancellation.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (_values.GetValueOrDefault(modId) != pending)
+            if (_generation != pending.Generation)
                 return new ModBridgeSnapshot { ModId = modId, Busy = true, HealthStatus = "conflict" };
             return pending.Value = value;
         }
@@ -59,6 +61,10 @@ internal sealed class PluginModStatusCache
 
     internal void Clear()
     {
-        lock (_gate) _values.Clear();
+        lock (_gate)
+        {
+            _generation++;
+            _values.Clear();
+        }
     }
 }

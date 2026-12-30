@@ -1321,6 +1321,13 @@ internal static class Program
         catch (IOException) { }
         Check("Mod 查询异常后可重试", cache.Read("retry", _ => new() { GamePid = 13 }, 2801).GamePid == 13);
 
+        var sameId = new TaskCompletionSource<ModBridgeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var originalRead = cache.ReadAsync("same", (_, _) => sameId.Task, 2900, default);
+        var recentRead = cache.ReadAsync("SAME", (_, _) => Task.FromResult(new ModBridgeSnapshot { GamePid = 42 }), 2900, default);
+        sameId.SetResult(new() { GamePid = 41 });
+        Check("同一 Mod 并发读取互不误报冲突", originalRead.GetAwaiter().GetResult().GamePid == 41 &&
+            recentRead.GetAwaiter().GetResult().GamePid == 42 && cache.Read("same", Load, 2901).GamePid == 42);
+
         var delayed = new TaskCompletionSource<ModBridgeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pendingRead = cache.ReadAsync("pending", (_, _) => delayed.Task, 3000, default);
         Check("慢查询期间其他 Mod 可读", !pendingRead.IsCompleted &&
