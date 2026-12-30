@@ -94,6 +94,64 @@ void Check(bool ok, string name)
     count++;
 }
 
+void CheckSettingsWrites()
+{
+    var type = app.GetType("LauncherVI.PluginSettingsStore", true)!;
+    IPluginSettings Open(string id) => (IPluginSettings)type.GetConstructors(Members)
+        .Single(c => !c.IsStatic).Invoke([id]);
+    string root = Directory.CreateDirectory(Path.Combine(data, "plugin-settings")).FullName;
+    foreach (string id in new[] { "save.a", "save.b" })
+    {
+        string other = id == "save.a" ? "save.b" : "save.a";
+        string file = Path.Combine(root, id + ".json");
+        File.WriteAllText(file, """{"old":"preserved"}""");
+        var store = Open(id);
+        store.Save();
+        Check(store.Get("old") == "preserved", id + " save before loading preserves data");
+        var peer = Open(other);
+        object publish = type.GetField("_publish", Members)!.GetValue(store)!;
+        foreach (bool cancel in new[] { false, true })
+        {
+            using var stop = new CancellationTokenSource();
+            store.Set("key", "stale");
+            Task write;
+            lock (publish)
+            {
+                write = (Task)Call(store, "SaveAsync", stop.Token);
+                Check(SpinWait.SpinUntil(() => Directory.EnumerateFiles(root, id + ".json.*.tmp").Any(), 3000)
+                    && !write.IsCompleted, id + " staged before commit");
+                var read = Task.Run(() => store.Get("old"));
+                peer.Set("key", "independent");
+                Check(read.Wait(2000) && read.Result == "preserved" &&
+                    ((Task)Call(peer, "SaveAsync", CancellationToken.None)).Wait(2000) &&
+                    Open(other).Get("key") == "independent", id + " blocked commit allows reads and peer writes");
+                if (cancel) stop.Cancel();
+                else
+                {
+                    store.Set("key", "latest");
+                    store.Save();
+                }
+            }
+            try { write.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) when (cancel) { }
+            Check(write.IsCanceled == cancel && Open(id).Get("key") == "latest" &&
+                !Directory.EnumerateFiles(root, id + ".json.*.tmp").Any(), id + " stale or revoked write discarded");
+        }
+        var locked = Open(id);
+        using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            locked.Set("key", "bad");
+        locked.Save();
+        Check(Open(id).Get("key") == "latest", id + " failed read cannot overwrite settings");
+        Check(locked.Get("key") == "latest", id + " transient read recovers");
+        locked.Set("retry", "updated");
+        locked.Save();
+        var recovered = Open(id);
+        Check(recovered.Get("retry") == "updated" && recovered.Get("old") == "preserved" &&
+            recovered.Get("key") == "latest", id + " retry preserves unrelated fields");
+    }
+}
+CheckSettingsWrites();
+
 const string Main = "probe.main", Disabled = "probe.disabled", Swap = "probe.swap", Widget = "probe.widget";
 string list = Path.Combine(data, "plugins-disabled.json");
 File.WriteAllText(list, "[]");

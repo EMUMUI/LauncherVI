@@ -166,7 +166,11 @@ internal sealed partial class PluginWorker
             case "info": return _facade.Launcher;
             case "setting": return _facade.SettingsFor().Get(call.A, call.B ?? "");
             case "set": _facade.SettingsFor().Set(call.A, call.B!); break;
-            case "save": _facade.SettingsFor().Save(); break;
+            case "save":
+                var settings = _facade.SettingsFor();
+                if (settings is PluginSettingsStore store) await store.SaveAsync(_token);
+                else await Task.Run(settings.Save, _token);
+                break;
             default: throw new InvalidDataException();
         }
         return null;

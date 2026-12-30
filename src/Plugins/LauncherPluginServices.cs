@@ -530,6 +530,8 @@ internal sealed class PluginSettingsStore : IPluginSettings
     private readonly string _pluginId;
     private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
+    private readonly object _publish = new();
+    private long _sequence, _committed;
     private bool _loaded;
 
     internal PluginSettingsStore(string pluginId)
@@ -625,25 +627,27 @@ internal sealed class PluginSettingsStore : IPluginSettings
                 LauncherLog.Write("plugins", $"{_pluginId}：设置读取失败 —— {error.Message}");
                 // 损坏的文件不能被当成"空设置"：下一次 Save 会用空字典把它覆盖掉。
                 // 先挪成 .corrupt-<时间> 留证据，再从干净状态继续。
-                ParkCorruptFile();
+                _loaded = error is JsonException && ParkCorruptFile();
             }
         }
     }
 
     /// <summary>Renames an unreadable settings file aside so a later save cannot silently destroy it.</summary>
-    private void ParkCorruptFile()
+    private bool ParkCorruptFile()
     {
         try
         {
             string path = PrimaryFilePath();
             if (!File.Exists(path))
-                return;
+                return false;
             File.Move(path, $"{path}.corrupt-{DateTime.Now:yyyyMMddHHmmss}", overwrite: false);
             LauncherLog.Write("plugins", $"{_pluginId}：设置文件已损坏，已备份为 .corrupt-*");
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             LauncherLog.Write("plugins", $"{_pluginId}：损坏设置备份失败 —— {error.Message}");
+            return false;
         }
     }
 
@@ -681,7 +685,7 @@ internal sealed class PluginSettingsStore : IPluginSettings
         lock (_gate)
         {
             EnsureLoaded();
-            _values[key] = value;
+            if (_loaded) _values[key] = value;
         }
     }
 
@@ -690,16 +694,22 @@ internal sealed class PluginSettingsStore : IPluginSettings
 
     public void SetFlag(string key, bool value) => Set(key, value ? "true" : "false");
 
-    public void Save()
-    {
-        // 序列化与落盘必须在同一把锁里：两个线程同时 Save 各写一个临时文件再互相覆盖，
-        // 后写的那份可能丢键。
-        lock (_gate)
-            SaveLocked();
-    }
+    public void Save() => SaveCore(default);
 
-    private void SaveLocked()
+    internal Task SaveAsync(CancellationToken token) => Task.Run(() => SaveCore(token), token);
+
+    private void SaveCore(CancellationToken token)
     {
+        Dictionary<string, string> snapshot;
+        long version;
+        lock (_gate)
+        {
+            // Set always loads first. A save before first use has nothing to persist.
+            if (!_loaded) return;
+            token.ThrowIfCancellationRequested();
+            snapshot = new(_values, _values.Comparer);
+            version = ++_sequence;
+        }
         string? temporary = null;
         try
         {
@@ -707,9 +717,15 @@ internal sealed class PluginSettingsStore : IPluginSettings
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             temporary = $"{path}.{Guid.NewGuid():N}.tmp";
             using (var stream = new FileStream(temporary, FileMode.CreateNew))
-                JsonSerializer.Serialize(stream, _values, PluginJson.Options);
-            File.Move(temporary, path, overwrite: true);
-            temporary = null;
+                JsonSerializer.Serialize(stream, snapshot, PluginJson.Options);
+            lock (_publish)
+            {
+                token.ThrowIfCancellationRequested();
+                if (version <= _committed) return;
+                File.Move(temporary, path, overwrite: true);
+                temporary = null;
+                _committed = version;
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
