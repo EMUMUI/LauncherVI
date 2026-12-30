@@ -52,6 +52,8 @@ internal sealed partial class PluginWorker
             case "command": _facade.ExecuteCommand(call.A); break;
             case "copy": _facade.CopyToClipboard(call.A); break;
             case "refresh": _queue.Writer.TryWrite(new("render")); break;
+            case "load": return _facade.System.ReadLoad();
+            case "definitions": return _facade.Mods;
             case "status": return _facade.ModBridge.GetModStatus(call.A);
             case "workshop": _facade.ModBridge.OpenWorkshopMod(call.A); break;
             case "installed": _facade.ModBridge.OpenInstalledMods(call.A); break;
@@ -162,7 +164,10 @@ internal sealed partial class PluginWorker
         public void SetNumber(string key, double value) => Set(key, value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
-        public T? TryGet<T>() where T : class => typeof(T) == typeof(IModBridgeService) ||
+        public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IStorageService) ? (HasCapability(PluginCapabilities.StorageWrite) ? Storage as T : null) :
+            typeof(T) == typeof(ISystemService) ? System as T :
+            typeof(T) == typeof(IPluginHostV8) || typeof(T) == typeof(IModBridgeService) ||
             typeof(T) == typeof(IPluginDialogService) || typeof(T) == typeof(IHostWindowState) ||
             typeof(T) == typeof(IPluginNotifications) || typeof(T) == typeof(ILauncherEvents) ? this as T : null;
         void IPluginNotifications.Register(string id, string name, string description, bool defaultEnabled,

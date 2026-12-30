@@ -374,7 +374,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results) : IPluginHost, IPluginLog
+    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results) : IPluginHost, IPluginHostV8, IPluginLog
     {
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;
@@ -424,11 +424,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public IHostWindowState Window => this;
         public IPluginAccount Account => throw new NotSupportedException();
         public IThemeService Theme => throw new NotSupportedException();
-        public IStorageService Storage { get; } = new PluginStorageService(first.Manifest!.Id, () => first.Folder!, () => false);
-        public ISystemService System => throw new NotSupportedException();
+        private IStorageService? _storage;
+        public IStorageService Storage => _storage ??= new PluginStorageService(Manifest.Id, () => first.Folder!,
+            () => HasCapability(PluginCapabilities.StorageWrite));
+        private ISystemService? _system;
+        public ISystemService System => _system ??= new PluginSystemService(() => Sync<MachineLoad>(new("load")));
         public ILauncherEvents Events => this;
         public IRankBadgeService Badges => throw new NotSupportedException();
-        public IReadOnlyList<ModDefinition> Mods => throw new NotSupportedException();
+        public IReadOnlyList<ModDefinition> Mods => Sync<ModDefinition[]>(new("definitions"));
         public IFilePickerService Files => throw new NotSupportedException();
         public IPluginBus Bus => throw new NotSupportedException();
     }

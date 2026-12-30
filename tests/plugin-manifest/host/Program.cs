@@ -67,6 +67,7 @@ void Install(string id, bool code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
+        if (id == "probe.process") manifest.Capabilities.Add(PluginCapabilities.StorageWrite);
         if (id.StartsWith("probe.mod."))
         {
             manifest.EntryType = nameof(ModFixture);
@@ -178,6 +179,14 @@ void SwitchContext(bool active, string language, string expected)
 }
 SwitchContext(false, "en", "background");
 SwitchContext(true, "zh-CN", File.ReadAllText(Marker("probe.process")));
+void StorageGrant(bool grant, string marker)
+{
+    Call(host, "SetPluginCapabilityWithResult", "probe.process", PluginCapabilities.StorageWrite, grant);
+    Send("probe.process", "storage");
+    Check(Ready("probe.process." + marker), "worker storage " + marker);
+}
+StorageGrant(true, "written");
+StorageGrant(false, "revoked");
 Send("probe.process", "nested");
 Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
     "isolated clipboard bridge returns and nested command stays with its own plugin");
@@ -400,7 +409,13 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
-        if (id == "probe.process") _bridge = host;
+        if (id == "probe.process")
+        {
+            _bridge = host;
+            var core = host.Services.Get<IPluginHostV8>();
+            _ = core.Services.Get<ISystemService>().ReadLoad();
+            if (core.Manifest.Id != id || host.Mods.Count != 0) throw new InvalidOperationException();
+        }
         if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
@@ -431,6 +446,14 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            var storage = bridge.Storage;
+            yield return new() { Id = "storage", Execute = () =>
+            {
+                var allowed = bridge.Services.Has<IStorageService>();
+                if (storage.Resolve("../invalid") != "" || storage.TryWriteText("probe.txt", allowed ? "ok" : "bad") != allowed
+                    || !storage.TryReadText("probe.txt", out var value) || value != "ok") return;
+                File.WriteAllText(_file + (allowed ? ".written" : ".revoked"), "ok");
+            }};
             yield return new() { Id = "confirm", Execute = () =>
             {
                 if (bridge.Services.Get<IPluginDialogService>().ConfirmAsync("probe", "?", "ok", "cancel").GetAwaiter().GetResult())
