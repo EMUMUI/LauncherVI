@@ -13,6 +13,11 @@ internal sealed class PortUpdateOperations : IDisposable
     internal bool Running => _operations.Count != 0;
     internal bool Checking => _check is not null;
 
+    internal static (string Repo, string? Version)[] Snapshot(IEnumerable<string> repos,
+        Func<string, bool> updating, Func<string, string?> version) =>
+        repos.Distinct(StringComparer.OrdinalIgnoreCase).Where(repo => !updating(repo))
+            .Select(repo => (repo, version(repo))).ToArray();
+
     internal PortCheckDecision Decide(bool automatic, bool autoCheck, bool playing, bool dialogOpen, bool offline)
     {
         if (_closed || (automatic && !autoCheck)) return PortCheckDecision.Skip;

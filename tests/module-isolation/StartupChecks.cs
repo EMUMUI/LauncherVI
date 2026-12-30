@@ -110,6 +110,12 @@ internal static class StartupChecks
     private static async Task CheckPortLifecycleAsync(Action<bool, string> assert)
     {
         using var ports = new PortUpdateOperations();
+        string version = "v1";
+        var targets = PortUpdateOperations.Snapshot(["one", "ONE", "two", "three"],
+            repo => repo == "two", _ => version);
+        version = "v2";
+        assert(targets.Length == 2 && targets[0] == ("one", "v1") && targets[1] == ("three", "v1"),
+            "port batch snapshots all versions before queueing and excludes duplicate or active targets");
         assert(ports.Decide(false, false, false, false, true) == PortCheckDecision.Offline &&
             ports.Decide(true, true, true, false, false) == PortCheckDecision.Defer &&
             ports.Decide(true, false, false, false, false) == PortCheckDecision.Skip &&
