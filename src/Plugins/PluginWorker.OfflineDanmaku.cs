@@ -8,11 +8,32 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
+    internal static bool ProbeSignedIn => Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_STYLE") == "1";
+    internal static string StyleFile(string pid) => System.IO.Path.Combine(Engine.LauncherPaths.DataDir, "probe-style-" + pid);
     private sealed class OfflineDanmaku : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            if (ProbeSignedIn && request.RequestUri?.AbsolutePath == "/api/launcher/preferences")
+            {
+                string file = StyleFile(Environment.ProcessId.ToString());
+                if (request.Method == HttpMethod.Put && request.Content != null)
+                {
+                    string json = await request.Content.ReadAsStringAsync(token);
+                    System.IO.File.WriteAllText(file + ".tmp", json);
+                    System.IO.File.Move(file + ".tmp", file, true);
+                }
+                var preferences = JsonSerializer.Deserialize<JsonElement>(System.IO.File.Exists(file)
+                    ? System.IO.File.ReadAllText(file) : """{"color":"default","rankTags":[]}""");
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        colors = new[] { "default", "sky" }, rankTags = new[] { "sponsor" }, preferences
+                    }), Encoding.UTF8, "application/json")
+                };
+            }
             if (request.Method != HttpMethod.Get) return new(HttpStatusCode.MethodNotAllowed);
             var path = request.RequestUri?.AbsolutePath;
             if (path == "/api/danmaku/events")

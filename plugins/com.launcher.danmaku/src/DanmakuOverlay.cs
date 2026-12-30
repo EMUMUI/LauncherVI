@@ -4582,6 +4582,7 @@ internal sealed class DanmakuOverlay : IDisposable
                     IsChecked = _actions.UseAccount,
                     FontSize = 12,
                 };
+                AutomationProperties.SetAutomationId(useAccountBox, "DanmakuUseAccount");
                 useAccountBox.Checked += (_, _) => SaveUseAccountFlag(true, statusText);
                 useAccountBox.Unchecked += (_, _) => SaveUseAccountFlag(false, statusText);
                 rootPanel.Children.Add(useAccountBox);

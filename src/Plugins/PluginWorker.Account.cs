@@ -150,7 +150,11 @@ internal sealed partial class PluginWorker
 
     private sealed partial class WorkerHost : IPluginAccount
     {
-        private Profile ProfileInfo => Sync<Profile>(new("account"));
+        private Profile ProfileInfo =>
+#if MODULE_FAULT_TESTS
+            IsDanmaku && ProbeSignedIn ? new Profile(1, "Offline", "", "") :
+#endif
+            Sync<Profile>(new("account"));
         public bool SignedIn => ProfileInfo.Version != 0;
         public string DisplayName => ProfileInfo.Name;
         public string AvatarUrl => ProfileInfo.Avatar;
@@ -165,7 +169,7 @@ internal sealed partial class PluginWorker
         public HttpClient? CreateAuthorizedClient()
         {
 #if MODULE_FAULT_TESTS
-            if (IsDanmaku) return null;
+            if (IsDanmaku) return ProbeSignedIn ? new HttpClient(new OfflineDanmaku()) : null;
 #endif
             int version = ProfileInfo.Version;
             return version == 0 ? null : new HttpClient(new AccountHandler(this, version)) { Timeout = Timeout.InfiniteTimeSpan };

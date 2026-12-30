@@ -10,10 +10,11 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record PanelAction(long Revision, long Generation, string Kind, int Delta = 0);
+    private sealed record PanelAction(long Revision, long Generation, string Kind, int Delta = 0, long Layout = 0);
     private sealed record HitBox(double X, double Y, double W, double H, string Label);
     private sealed record GroupPicker(HitBox Box, string Labels, int Selected);
-    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset, GroupPicker? Group);
+    private sealed record StylePart(string Id, HitBox Box, bool? Checked);
+    private sealed record PanelState(long Generation, HitBox? History, HitBox? Style, HitBox? Open, double Offset, GroupPicker? Group, StylePart[] Styles, long Layout);
 
     private sealed partial class NativeViews
     {
@@ -21,6 +22,28 @@ internal sealed partial class PluginWorker
         private Border? _panel;
         private ComboBox? _group;
         private long _panelGeneration;
+        private long _styleLayout;
+        private StylePart[] _styles = [];
+        private Control[] _targets = [];
+
+        private static IEnumerable<Control> StyleControls(UIElement node)
+        {
+            if (node.Visibility != Visibility.Visible) yield break;
+            if (node is Panel panel)
+            {
+                foreach (var child in panel.Children)
+                    foreach (var target in StyleControls(child))
+                        yield return target;
+            }
+            else if (node is Button or CheckBox && node is Control { IsEnabled: true } control)
+            {
+                string id = AutomationProperties.GetAutomationId(control);
+                if (id.StartsWith("DanmakuColor_", StringComparison.Ordinal) ||
+                    id.StartsWith("DanmakuBadge_", StringComparison.Ordinal) ||
+                    id is "DanmakuUseAccount" or "DanmakuSponsorFollowCheck")
+                    yield return control;
+            }
+        }
         private ScrollViewer? PanelScroll => _panel?.Child as ScrollViewer ??
             (_panel?.Child as StackPanel)?.Children.OfType<ScrollViewer>().FirstOrDefault();
 
@@ -55,8 +78,32 @@ internal sealed partial class PluginWorker
                     group = new(box, labels, combo.SelectedIndex);
                 }
             }
+            if (panel?.Child is ScrollViewer { Content: UIElement content } scroll && Bounds(scroll) is { } clip)
+            {
+                var parts = new List<StylePart>();
+                var targets = new List<Control>();
+                foreach (var control in StyleControls(content).Take(64))
+                {
+                    if (Bounds(control) is not { } hit || hit.Y < clip.Y - 1 ||
+                        hit.Y + hit.H > clip.Y + clip.H + 1) continue;
+                    parts.Add(new(AutomationProperties.GetAutomationId(control), hit, (control as CheckBox)?.IsChecked));
+                    targets.Add(control);
+                }
+                if (!_styles.SequenceEqual(parts) || !_targets.SequenceEqual(targets))
+                {
+                    _styleLayout++;
+                    _styles = parts.ToArray();
+                    _targets = targets.ToArray();
+                }
+            }
+            else if (_targets.Length != 0)
+            {
+                _styleLayout++;
+                _styles = [];
+                _targets = [];
+            }
             bool expanded = _dock?.Visibility == Visibility.Visible && panel == null;
-            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group);
+            return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group, _styles, _styleLayout);
         }
 
         private void DismissPanel()
@@ -73,6 +120,13 @@ internal sealed partial class PluginWorker
             if (action.Kind == "close" && state.Open != null) DismissPanel();
             else if (action.Kind == "group" && action.Delta is >= 0 and <= 8 && state.Group != null && _group != null)
                 _group.SelectedIndex = action.Delta;
+            else if (action.Kind == "preference" && action.Layout == _styleLayout &&
+                (uint)action.Delta < (uint)_targets.Length)
+            {
+                var target = _targets[action.Delta];
+                if (target is CheckBox check) check.IsChecked = check.IsChecked != true;
+                else if (target is Button swatch) ((IInvokeProvider)new ButtonAutomationPeer(swatch)).Invoke();
+            }
             else if (action.Kind == "scroll" && _panel != null)
             {
                 var scroll = PanelScroll;
@@ -90,6 +144,7 @@ internal sealed partial class PluginWorker
 
 #if MODULE_FAULT_TESTS
     internal double ProbePanelOffset { get; private set; }
+    internal void ReplayStyle(object tag) => Notify(new("danmaku.panel", Panel: (PanelAction)tag));
     internal void ProbePanelAction(object tag, int delta = 0) =>
         Notify(new("danmaku.panel", Panel: ((PanelAction)tag) with { Delta = delta }));
 #endif
@@ -173,6 +228,41 @@ internal sealed partial class PluginWorker
                 picker.IsDropDownOpen = false;
                 picker.Visibility = Visibility.Collapsed;
             }
+            int count = Math.Min(64, state?.Styles.Length ?? 0);
+            for (int i = 0; i < count; i++)
+            {
+                if (panel.Children.Count == 9 + i)
+                {
+                    var button = new Button { Opacity = 0, MinWidth = 0, MinHeight = 0,
+                        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+                    PanelAction? pressed = null;
+                    button.PointerEntered += (_, _) => pressed = null;
+                    button.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(
+                        (_, _) => pressed = button.Tag as PanelAction), true);
+                    button.Click += (_, _) =>
+                    {
+                        if (button.Tag is PanelAction action && (pressed == null || pressed == action) &&
+                            action.Revision == owner._revision && ReferenceEquals(_root?.Child, panel) &&
+                            !owner.Lifetime.IsCancellationRequested)
+                            owner.Notify(new("danmaku.panel", Panel: action));
+                        pressed = null;
+                    };
+                    button.PointerWheelChanged += (_, e) =>
+                    {
+                        if (((Border)panel.Children[7]).Tag is PanelAction action && ReferenceEquals(_root?.Child, panel))
+                            owner.Notify(new("danmaku.panel", Panel: action with { Delta = e.GetCurrentPoint(button).Properties.MouseWheelDelta }));
+                        e.Handled = true;
+                    };
+                    panel.Children.Add(button);
+                }
+                var part = state!.Styles[i];
+                Place(9 + i, part.Box, "preference");
+                var element = (Button)panel.Children[9 + i];
+                if (element.Tag is PanelAction currentAction)
+                    element.Tag = currentAction with { Delta = i, Layout = state.Layout };
+                AutomationProperties.SetAutomationId(element, part.Id);
+            }
+            for (int i = 9 + count; i < panel.Children.Count; i++) Place(i, null, "");
             Place(4, state?.History, "history");
             Place(5, state?.Style, "style");
             Place(6, state?.Open, "close");

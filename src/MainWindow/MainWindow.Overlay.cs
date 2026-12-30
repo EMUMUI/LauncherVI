@@ -441,7 +441,7 @@ public sealed partial class MainWindow
                 {
                     object? previousClose = null;
                     int originalGroup = -1;
-                    object? previousGroup = null;
+                    object? previousGroup = null, oldBadge = null;
                     foreach (int index in new[] { 4, 5, 4, 5, 5 })
                     {
                         void ClickPanel(int child)
@@ -476,12 +476,56 @@ public sealed partial class MainWindow
                         }
                         if (index == 5)
                         {
+                            if (PluginWorker.ProbeSignedIn)
+                            {
+                                if (originalGroup < 0)
+                                {
+                                    string file = PluginWorker.StyleFile(System.IO.File.ReadAllText(path));
+                                    foreach (string id in new[] { "DanmakuColor_sky", "DanmakuBadge_sponsor" })
+                                    {
+                                        int Find() => panel.Children.ToList().FindIndex(element =>
+                                            element.Visibility == Visibility.Visible &&
+                                            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
+                                        for (int i = 0; i < 20 && Find() < 0; i++)
+                                            await Task.Delay(100, _modules.Widgets.Token);
+                                        LauncherLog.Write("modules", $"Style target {id} {Find()}");
+                                        if (Find() < 0) throw new InvalidOperationException("Style control missing");
+                                        if (id == "DanmakuBadge_sponsor") oldBadge = ((Button)panel.Children[Find()]).Tag;
+                                        ClickPanel(Find());
+                                        bool Saved() => System.IO.File.Exists(file) && System.IO.File.ReadAllText(file)
+                                            .Contains(id.Split('_')[1], StringComparison.Ordinal);
+                                        for (int i = 0; i < 30 && !Saved(); i++)
+                                            await Task.Delay(100, _modules.Widgets.Token);
+                                        if (!Saved()) throw new InvalidOperationException("Style preference missing");
+                                    }
+                                }
+                                if (previousGroup != null && oldBadge != null) worker.ReplayStyle(oldBadge);
+                                worker.ProbePanelAction(shield.Tag, -600);
+                            }
                             var picker = (ComboBox)panel.Children[8];
                             for (int i = 0; i < 30 && picker.Visibility != Visibility.Visible; i++)
                                 await Task.Delay(100, _modules.Widgets.Token);
                             if (picker.Visibility != Visibility.Visible || picker.Items.Count != 9)
                                 throw new InvalidOperationException("Group picker unavailable");
                             var settings = _pluginHost!.SettingsFor(next.Plugin.Manifest.Id);
+                            if (PluginWorker.ProbeSignedIn && originalGroup < 0)
+                            {
+                                bool before = settings.GetFlag("useAccount", true);
+                                foreach (bool target in new[] { !before, before })
+                                {
+                                    int AccountSwitch() => panel.Children.ToList().FindIndex(element =>
+                                        element.Visibility == Visibility.Visible &&
+                                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == "DanmakuUseAccount");
+                                    for (int i = 0; i < 30 && AccountSwitch() < 0; i++)
+                                        await Task.Delay(100, _modules.Widgets.Token);
+                                    if (AccountSwitch() < 0) throw new InvalidOperationException("Missing account toggle");
+                                    ClickPanel(AccountSwitch());
+                                    for (int i = 0; i < 30 && settings.GetFlag("useAccount", true) != target; i++)
+                                        await Task.Delay(100, _modules.Widgets.Token);
+                                    if (settings.GetFlag("useAccount", true) != target)
+                                        throw new InvalidOperationException("Account toggle failed");
+                                }
+                            }
                             if (originalGroup < 0)
                             {
                                 originalGroup = picker.SelectedIndex;
@@ -500,6 +544,14 @@ public sealed partial class MainWindow
                             {
                                 if (picker.SelectedIndex != (originalGroup + 1) % 9)
                                     throw new InvalidOperationException("Stale group selection accepted");
+                                if (PluginWorker.ProbeSignedIn)
+                                {
+                                    string file = PluginWorker.StyleFile(System.IO.File.ReadAllText(path));
+                                    using var prefs = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(file));
+                                    if (prefs.RootElement.GetProperty("color").GetString() != "sky" ||
+                                        prefs.RootElement.GetProperty("rankTags").EnumerateArray().Single().GetString() != "sponsor")
+                                        throw new InvalidOperationException("Stale style action accepted");
+                                }
                                 picker.SelectedIndex = originalGroup;
                             }
                             int wanted = picker.SelectedIndex;
