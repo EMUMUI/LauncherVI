@@ -30,6 +30,7 @@
     <Compile Include="../../src/Launch/GameLaunchFlow.cs" />
     <Compile Include="../../src/Updates/StartupUpdateCheck.cs" />
     <Compile Include="../../src/Updates/UpdateOperation.cs" />
+    <Compile Include="../../src/Updates/TaskCenterActions.cs" />
     <Compile Include="../../src/Updates/PortUpdateOperations.cs" />
     <Compile Include="../../src/Plugins/PluginEventBus.cs" />
     <Compile Include="../../LauncherVI.PluginApi/LauncherEvents.cs" />

@@ -13,7 +13,7 @@ public sealed partial class MainWindow
 {
     private LauncherTitleUpdates? _titleUpdates;
     private int _pendingPorts, _pendingMods, _pendingPlugins;
-    private readonly HashSet<TitleUpdateKind> _activeTitleDialogs = [];
+    private readonly TaskCenterActions _taskCenterActions = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _activityTimer;
     private int _activityDirty;
     private volatile bool _activitySuspended;
@@ -300,11 +300,13 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void OnTitleUpdateRequested(TitleUpdateKind kind)
+    private void OnTitleUpdateRequested(TitleUpdateKind kind) =>
+        _ = _taskCenterActions.RunAsync(_modules, kind, () => ShowTitleUpdateAsync(kind));
+
+    private async Task ShowTitleUpdateAsync(TitleUpdateKind kind)
     {
-        if (TitleUpdateInteractionBlocked || _activeTitleDialogs.Contains(kind) || _updateDialogOpen || Root.XamlRoot is not { } root)
+        if (TitleUpdateInteractionBlocked || _exitRequested || _updateDialogOpen || Root.XamlRoot is not { } root)
             return;
-        _activeTitleDialogs.Add(kind);
         try
         {
             PlayThemeSound("selected");
@@ -352,6 +354,5 @@ public sealed partial class MainWindow
             LauncherLog.Write("updates", $"任务中心操作失败：{error.Message}");
             if (!_closed) ShowLauncherNotice("updates.failure", _text.Get("updates"), _text.Get("updateFailed"));
         }
-        finally { _activeTitleDialogs.Remove(kind); }
     }
 }

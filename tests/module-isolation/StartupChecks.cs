@@ -4,6 +4,7 @@ internal static class StartupChecks
 {
     internal static async Task RunAsync(Action<bool, string> assert)
     {
+        await CheckTaskCenterAsync(assert);
         await CheckPortLifecycleAsync(assert);
         using var ports = new PortUpdateOperations();
         var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -165,5 +166,36 @@ internal static class StartupChecks
                 "blocked port cancellation cannot delay peer shutdown");
         }
         finally { release.Set(); }
+    }
+
+    private static async Task CheckTaskCenterAsync(Action<bool, string> assert)
+    {
+        using var modules = new ModuleManager(_ => { });
+        var actions = new TaskCenterActions();
+        int count = 0;
+        Task Accept() => Task.FromResult(++count);
+        foreach (var (first, second, owner) in new[]
+        {
+            (TitleUpdateKind.Repositories, TitleUpdateKind.Mods, modules.Repository),
+            (TitleUpdateKind.Mods, TitleUpdateKind.Repositories, modules.Workshop),
+            (TitleUpdateKind.Plugins, TitleUpdateKind.Launcher, modules.Plugin),
+            (TitleUpdateKind.Launcher, TitleUpdateKind.Plugins, modules.Update)
+        })
+        {
+            int before = count;
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blocked = actions.RunAsync(modules, first, () => pending.Task);
+            await actions.RunAsync(modules, first, Accept);
+            await actions.RunAsync(modules, second, Accept);
+            assert(count == before + 1 && !blocked.IsCompleted, $"independent task center action {second}");
+            pending.SetException(new Exception("probe"));
+            await blocked;
+            await actions.RunAsync(modules, first, () => throw new OperationCanceledException());
+            await actions.RunAsync(modules, first, Accept);
+            assert(count == before + 2 && owner.Health.Failures == 1, $"task center fault and retry {first}");
+        }
+        modules.RequestStop();
+        await actions.RunAsync(modules, TitleUpdateKind.Settings, Accept);
+        assert(count == 8, "closed task center rejects navigation");
     }
 }
