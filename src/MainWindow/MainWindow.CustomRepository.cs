@@ -374,17 +374,16 @@ public sealed partial class MainWindow
             return;
         }
 
-        int launchGeneration = _launchFlowGeneration;
-        bool Current() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser && !RequiredUpdateBlocking;
-        var token = _preparation.Begin(_modules.Token);
-        _forceStoppedByUser = false;
+        int launchGeneration = _preparation.Generation;
+        bool Current() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped && !RequiredUpdateBlocking;
+        var token = _preparation.Begin(_modules.GameLaunch.Token);
         bool reported = false;
         string failureStage = "launch-plan";
         LaunchSessions.Attempt? attempt = null;
         Process process;
         void ReportCustomFailure(string stage, Exception? error = null, int? code = null)
         {
-            if (reported || _closed || _forceStoppedByUser || _modules.Token.IsCancellationRequested)
+            if (reported || _closed || _preparation.ForceStopped || _modules.Token.IsCancellationRequested)
                 return;
             reported = true;
             OperationReports.ReportLaunchFailure(stage, null, error, code, CustomRepositoryId, "Custom",
@@ -448,7 +447,6 @@ public sealed partial class MainWindow
                 await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail);
                 return;
             }
-            _forceStoppedByUser = false;
             UpdateForceStopButton();
             if (custom.AutoLmb || custom.IsLarp)
                 await GameWindowObserver.ObserveStartupWindowAsync(process, token);

@@ -7,7 +7,7 @@ public sealed partial class MainWindow
     private Task<bool> RestartGameAsync(GameExitRetry retry, string repo, GpuAdapter? gpu, string? runPortDir,
         string? runVersion, RepositoryVersion? runContract)
     {
-        int generation = _launchFlowGeneration;
+        int generation = _preparation.Generation;
         var lifetime = _modules.GameLaunch;
         var plan = retry.Plan;
         bool larp = retry.Kind == GameRetryKind.Larp;
@@ -16,7 +16,7 @@ public sealed partial class MainWindow
         return GameExitRetry.RunAsync(lifetime,
             () => BeginPluginLaunchAsync(plan, repo, string.Empty, note => LauncherLog.Write("plugins", note),
                 recovery: larp, recoveryGpu: larp ? gpu : null, token: lifetime.Token),
-            () => CanContinueGameExit(generation) && !_forceStoppedByUser,
+            () => CanContinueGameExit(generation) && !_preparation.ForceStopped,
             attempt => retry.Start(_settingsSession.Current.Ui.LogMode, output,
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(attempt.Settings))),
             () =>

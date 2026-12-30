@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     {
         if (_closed || feedback == ScoutCaptureFeedback.None)
             return;
-        if (launchGeneration != Volatile.Read(ref _launchFlowGeneration) ||
+        if (launchGeneration != _preparation.Generation ||
             scoutEpoch != Volatile.Read(ref _scoutEpoch))
         {
             return;

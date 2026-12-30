@@ -11,6 +11,15 @@ internal static class LaunchFlowChecks
         List<string> faults = [];
         using var host = new ModuleManager(fault => faults.Add(fault.Operation));
         var preparation = new LaunchPreparation();
+        int old = preparation.NewAttempt();
+        preparation.Begin(host.GameLaunch.Token);
+        preparation.MarkForceStopped();
+        bool reentryRejected = false;
+        try { preparation.NewAttempt(); }
+        catch (InvalidOperationException) { reentryRejected = true; }
+        preparation.End();
+        check(reentryRejected && preparation.Generation == old && preparation.ForceStopped, "running game retains stop after preparation");
+        check(preparation.NewAttempt() != old && !preparation.ForceStopped, "next launch invalidates old feedback and resets stop");
         int watches = 0;
         var stages = new LaunchStages(true, false, false, "trial");
         var job = new LauncherJob("launch", "first");

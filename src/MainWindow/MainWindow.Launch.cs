@@ -17,15 +17,13 @@ public sealed partial class MainWindow
     private RepositoryCatalog? ActiveRepositoryCatalog => _repositories.Current;
     private bool _launchInFlight => _preparation.Active;
     /// <summary>区分不同启动的临时选项和迟到的星探通知。</summary>
-    private int _launchFlowGeneration;
-    private bool _forceStoppedByUser;
     private Storyboard? _forceStopStoryboard;
 
     // Late callbacks may only report failures for their own launch.
     private void ReportLaunchJobFailure(LauncherJob job, string stage, string? detail = null,
         Exception? error = null, int? exitCode = null, string? operation = null, RepositoryDownloadTrace? download = null)
     {
-        if (_closed || _forceStoppedByUser || !_preparation.TryReportFailure(job)) return;
+        if (_closed || _preparation.ForceStopped || !_preparation.TryReportFailure(job)) return;
         OperationReports.ReportLaunchFailure(stage, detail, error, exitCode, job.Repo, operation,
             (DateTime.UtcNow - (_preparation.StartedAt ?? job.StartedAt)).TotalSeconds, download: download);
     }
@@ -531,7 +529,7 @@ public sealed partial class MainWindow
     private async Task StartSelectedAsync(LaunchRequest request, bool fromButton)
     {
         var (repo, requestedVersion, trial, oneClick, installAction) = request;
-        int launchGeneration = ++_launchFlowGeneration;
+        int launchGeneration = _preparation.NewAttempt();
         if (repo == CustomRepositoryId)
         {
             await LaunchCustomRepositoryAsync(fromButton);
@@ -540,7 +538,6 @@ public sealed partial class MainWindow
 
         var adapter = _repositories.AdapterFor(repo);
         var requiredExtras = new RequiredExtraPolicy();
-        _forceStoppedByUser = false;
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
         Interlocked.Exchange(ref _larpPipelinePeak, 0);
@@ -563,12 +560,11 @@ public sealed partial class MainWindow
             else
             {
                 await ReturnFromLaunchLoadingAsync();
-                if (!_closed) SetLaunchHint(_text.Get(_forceStoppedByUser ? "launchForceStopped" : "launchCancelled"));
+                if (!_closed) SetLaunchHint(_text.Get(_preparation.ForceStopped ? "launchForceStopped" : "launchCancelled"));
             }
         }
         finally
         {
-            _forceStoppedByUser = false;
             await FinishLaunchUiAsync(job, repo, destination);
         }
 
@@ -705,7 +701,7 @@ public sealed partial class MainWindow
             var larpGpu = prepared.Gpu;
             bool nerrNative = prepared.NerrNative;
 
-            bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser
+            bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped
                 && !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job);
             async Task<bool> ApplySaveAsync()
             {
@@ -752,7 +748,7 @@ public sealed partial class MainWindow
             var view = new GameRunView(
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
                 line => ApplyGameStartupLine(line, gameGeneration), UpdateForceStopButton,
-                game => _forceStoppedByUser || !Current(game) || _closeRequests.Requested(game), Current,
+                game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
                 () => ReturnFromLaunchLoadingAsync(), () =>
                 {
                     SetLaunchHint(_text.Get("launchRunning"));
@@ -844,7 +840,7 @@ public sealed partial class MainWindow
     private async Task<InstalledPort?> EnsureInstalledAsync(LauncherJob job, string repo,
         string wanted, RequiredExtraPolicy requiredExtras, CancellationToken token, Action onDeployment)
     {
-        int generation = _launchFlowGeneration;
+        int generation = _preparation.Generation;
         bool Current() => CanContinueGameExit(generation) && ReferenceEquals(_preparation.Job, job);
         var installation = new LaunchInstallation(_settingsSession, _repositories, _updateCoordinator,
             _shaderPreflight, _text, VersionFor, () => LauncherAuth.AccessToken);
@@ -912,11 +908,11 @@ public sealed partial class MainWindow
         string title = _text.Get("launchPrecompiling");
         StartStage(title);
         int stage = _stageGeneration;
-        int generation = _launchFlowGeneration;
+        int generation = _preparation.Generation;
         return await ShaderCompilation.RunAsync(job, adapter, settings, installed,
             VersionFor(installed.Repo, installed.Version), _repositories.Current, _gamePaths, _launchWrites,
             _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
-                && !_forceStoppedByUser && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
+                && !_preparation.ForceStopped && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
             caption => UpdateStageCaption(caption), PresentShaderProgress,
             (plan, gpu, cancellation) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, gpu, cancellation),
             async result =>
@@ -986,8 +982,8 @@ public sealed partial class MainWindow
         if (deployment is null && version.Extras.Count == 0 && !version.InvalidRequiredExtras)
             return true;
         var context = BuildContractContext(installed, version);
-        int generation = _launchFlowGeneration;
-        bool Current() => CanContinueGameExit(generation) && !_forceStoppedByUser;
+        int generation = _preparation.Generation;
+        bool Current() => CanContinueGameExit(generation) && !_preparation.ForceStopped;
         var optional = new LaunchOptionalExtras(_updateCoordinator, _extraChoices, _settingsSession.Read,
             _text, Localized, Current, ChooseExtrasAsync, BeginUnifiedDownloadBatch, hint => SetLaunchHint(hint),
             message => { StartStage(message); SetGameLaunchLoadingStatus(message, null); }, StopStage,
@@ -1259,7 +1255,7 @@ public sealed partial class MainWindow
     }
 
     private bool CanContinueGameExit(int generation) => !_closed && !_exitRequested && !_updateHandoffInProgress &&
-        !_closingForExplicitUpdate && !_modules.Token.IsCancellationRequested && generation == _launchFlowGeneration;
+        !_closingForExplicitUpdate && !_modules.Token.IsCancellationRequested && generation == _preparation.Generation;
 
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,
@@ -1269,7 +1265,7 @@ public sealed partial class MainWindow
         RepositoryVersion? runContract = null, string? runPortDir = null,
         Task<KnownGoodRun?>? recoveryCapture = null)
     {
-        int generation = _launchFlowGeneration;
+        int generation = _preparation.Generation;
         var exit = new GameExitCoordinator(_modules.GameLaunch, _deferredExit, () => CanContinueGameExit(generation),
             () => _settingsSession.Current, _repositories.AdapterFor, _launchWrites.RecordLaunchedDirectory,
             _text.Get, ReleaseGameProcess, () => ScheduleAutoCleanCrashDumps("crash-collect"),
@@ -1310,7 +1306,7 @@ public sealed partial class MainWindow
                     return;
             }
         }
-        _forceStoppedByUser = target is not null;
+        if (target is not null) _preparation.MarkForceStopped();
         // The watcher owns the terminal notification even if Kill fails or exit is delayed.
         CancelLaunchPreparation();
         if (target is not null)

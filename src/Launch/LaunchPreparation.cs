@@ -7,6 +7,19 @@ internal sealed class LaunchPreparation
 {
     private CancellationTokenSource? _source;
     private bool _reported;
+    private int _generation;
+    internal int Generation => Volatile.Read(ref _generation);
+    internal bool ForceStopped { get; private set; }
+
+    internal int NewAttempt()
+    {
+        if (Active) throw new InvalidOperationException("Launch preparation already active");
+        ForceStopped = false;
+        return Interlocked.Increment(ref _generation);
+    }
+
+    internal void MarkForceStopped() => ForceStopped = true;
+
     internal LauncherJob? Job { get; private set; }
     internal DateTime? StartedAt { get; private set; }
     internal bool Active => _source != null;
