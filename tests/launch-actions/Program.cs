@@ -25,6 +25,32 @@ try
         throw new InvalidOperationException("Launcher data and profile roots must be redirected.");
     await CheckContinueAsync();
     await CheckCleanupAsync();
+    foreach (bool larp in new[] { false, true })
+    foreach (string stop in new[] { "before", "prepare", "memory", "plugin", "cancel", "hidden", "ready" })
+    {
+        using var lifetime = new CancellationTokenSource();
+        bool active = stop != "before";
+        var order = new List<string>();
+        void Step(string name)
+        {
+            order.Add(name);
+            if (stop == name || stop == "prepare" && order.Count == 1) active = false;
+        }
+        bool start = await CustomLaunch.HandoffAsync(larp, () => active, () => Step("script"),
+            async () => { await Task.Yield(); Step("heap"); },
+            () => { Step("memory"); return Task.CompletedTask; },
+            async () =>
+            {
+                await Task.Yield();
+                Step("plugin");
+                if (stop == "cancel") lifetime.Cancel();
+                return stop != "hidden";
+            }, lifetime.Token);
+        int steps = stop switch { "before" => 0, "prepare" => 1, "memory" => 2, _ => 3 };
+        Check(start == (stop == "ready") &&
+            order.SequenceEqual(new[] { larp ? "heap" : "script", "memory", "plugin" }.Take(steps)),
+            $"custom handoff {larp} {stop}");
+    }
     await CheckCustomAsync();
     Console.WriteLine($"Launch actions: {passed} checks passed.");
     return 0;

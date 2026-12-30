@@ -6,6 +6,19 @@ namespace LauncherVI;
 
 internal sealed class CustomLaunch
 {
+    internal static async Task<bool> HandoffAsync(bool larp, Func<bool> current, Action prepareScript,
+        Func<Task> prepareHeap, Func<Task> clean, Func<Task<bool>> begin, CancellationToken token)
+    {
+        bool Active() => !token.IsCancellationRequested && current();
+        if (!Active()) return false;
+        if (larp) await prepareHeap();
+        else prepareScript();
+        if (!Active()) return false;
+        await clean();
+        if (!Active()) return false;
+        return await begin() && Active();
+    }
+
     private readonly string _path;
     private readonly string[] _arguments;
     private readonly Dictionary<string, string> _environment;

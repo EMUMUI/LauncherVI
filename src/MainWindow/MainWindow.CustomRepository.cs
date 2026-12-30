@@ -374,6 +374,8 @@ public sealed partial class MainWindow
             return;
         }
 
+        int launchGeneration = _launchFlowGeneration;
+        bool Current() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser && !RequiredUpdateBlocking;
         var token = _preparation.Begin(_modules.Token);
         _forceStoppedByUser = false;
         bool reported = false;
@@ -415,19 +417,23 @@ public sealed partial class MainWindow
                 SetLaunchHint(_text.Get("launchCancelled"));
                 return;
             }
+            if (token.IsCancellationRequested || !Current()) return;
             if (menuSettings is not null)
                 LauncherLaunch.SyncRuntimeMenuSettings(localPlan, menuSettings, LauncherPaths.DataDir);
             var output = custom.IsLarp ? new LauncherLarpLaunch.Output() : null;
             failureStage = "launch-process";
+            if (!await CustomLaunch.HandoffAsync(custom.IsLarp, Current,
+                () => CustomLaunch.EnsureScriptPackageGameDir(localPlan, gameDir),
+                () => PrepareLarpShaderHeapAsync(localPlan, gpu, token),
+                () => CleanMemoryBeforeGameAsync(token), async () =>
+                {
+                    attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty,
+                        note => LauncherLog.Write("plugins", note), token: token);
+                    return attempt.IsVisible;
+                }, token) || attempt is null) return;
+
             if (output is null)
             {
-                // 脚本/解释器仓库（powershell -File launch.ps1 之类）缺配置时会秒退，端口日志一条都不会留；
-                // 把子进程的 stdout/stderr 收下来，两秒内退出就把它当成原因直接念出来。
-                CustomLaunch.EnsureScriptPackageGameDir(localPlan, gameDir);
-                await CleanMemoryBeforeGameAsync(token);
-                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note), token: token);
-                if (!attempt.IsVisible) throw new OperationCanceledException(token);
-                token.ThrowIfCancellationRequested();
                 var tail = new Queue<string>();
                 int generation = _stageGeneration;
                 process = LauncherExe.StartTracked(localPlan.Exe, localPlan.Args, localPlan.Workdir, localPlan.Env,
@@ -466,10 +472,6 @@ public sealed partial class MainWindow
             }
             else
             {
-                await PrepareLarpShaderHeapAsync(localPlan, gpu, token);
-                await CleanMemoryBeforeGameAsync(token);
-                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note), token: token);
-                if (!attempt.IsVisible) throw new OperationCanceledException(token);
                 var settingsRun = attempt.Settings;
                 token.ThrowIfCancellationRequested();
                 var dispatcher = DispatcherQueue;
