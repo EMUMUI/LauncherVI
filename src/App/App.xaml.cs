@@ -20,8 +20,12 @@ public partial class App : Application
     internal static bool HasUnhandledCrashOccurred => Volatile.Read(ref _unhandledCrashOccurred) != 0;
     internal static Exception? StartupResourceError { get; private set; }
 
-    public App()
+    private readonly bool _widgetWorker;
+    public App() : this(false) { }
+
+    internal App(bool widgetWorker)
     {
+        _widgetWorker = widgetWorker;
         try { InitializeComponent(); }
         catch (Exception error) when (LauncherStartupRepair.IsMissingResource(error))
         {
@@ -30,6 +34,7 @@ public partial class App : Application
             StartupResourceError = error;
             return;
         }
+        if (_widgetWorker) return;
         UnhandledException += (_, args) =>
         {
             HandleUnhandledCrash("xaml", args.Exception, triggerRollbackIfPending: true);
@@ -193,6 +198,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (_widgetWorker) return;
         if (StartupResourceError is null)
         {
             try

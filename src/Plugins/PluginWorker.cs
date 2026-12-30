@@ -358,44 +358,51 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
             var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
             if (widgets.Length > 64 || commands.Length > 128
-                || widgets.Any(w => w.CreateView != null && w.Render == null && w.Body == null)
                 || instance is ISurfaceProvider or IOverlaySurfaceProvider)
                 throw new NotSupportedException();
-            while (true)
+            var native = widgets.Any(NeedsNative) ? new NativeViews() : null;
+            return native is null ? Exchange() : native.Run(Exchange);
+
+            int Exchange()
             {
-                var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
-                    w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles, host.Render(w))).ToArray(),
-                    commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
-                    instance is IGameProcessObserver, released, mods, contribution);
-                writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
-                mods = null;
-                contribution = null;
-                var request = Next();
-                if (request.Op == "stop") break;
-                host.Notify(request);
-                if (request.Mod is { } contextForMod && instance is IModProvider provider)
+                while (true)
                 {
-                    contextForMod.Settings = host.Settings;
-                    contextForMod.Log = host.Log;
-                    contribution = provider.Contribute(contextForMod);
+                    var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
+                        w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
+                        NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
+                        commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
+                        instance is IGameProcessObserver, released, mods, contribution);
+                    writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
+                    mods = null;
+                    contribution = null;
+                    var request = Next();
+                    if (request.Op == "stop") break;
+                    host.Notify(request);
+                    if (request.Mod is { } contextForMod && instance is IModProvider provider)
+                    {
+                        contextForMod.Settings = host.Settings;
+                        contextForMod.Log = host.Log;
+                        contribution = provider.Contribute(contextForMod);
+                    }
+                    if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
+                        processObserver.OnGameProcessChanged(change);
+                    if (instance is ILaunchObserver observer)
+                    {
+                        if (request.Op == "launch") observer.OnGameLaunching(request.Launch!);
+                        if (request.Op == "started") observer.OnGameStarted(request.Launch!);
+                        if (request.Op == "exit") observer.OnGameExited(request.Exit!);
+                        if (request.Op == "release" && observer is ILaunchHandoffObserver handoff)
+                            released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    }
+                    if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
+                    if (request.Op == "command" &&
+                        (instance as ICommandProviderV10)?.TryExecuteCommand(request.Id, request.Argument) != true)
+                        commands.FirstOrDefault(c => c.Id == request.Id)?.Execute?.Invoke();
                 }
-                if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
-                    processObserver.OnGameProcessChanged(change);
-                if (instance is ILaunchObserver observer)
-                {
-                    if (request.Op == "launch") observer.OnGameLaunching(request.Launch!);
-                    if (request.Op == "started") observer.OnGameStarted(request.Launch!);
-                    if (request.Op == "exit") observer.OnGameExited(request.Exit!);
-                    if (request.Op == "release" && observer is ILaunchHandoffObserver handoff)
-                        released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
-                }
-                if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
-                if (request.Op == "command" &&
-                    (instance as ICommandProviderV10)?.TryExecuteCommand(request.Id, request.Argument) != true)
-                    commands.FirstOrDefault(c => c.Id == request.Id)?.Execute?.Invoke();
+                native?.Release();
+                instance.Shutdown();
+                return 0;
             }
-            instance.Shutdown();
-            return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
@@ -405,6 +412,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;
         private LauncherText? _text;
+        internal IWidgetContext WidgetContext(WidgetDescriptor widget) => new Context(this, widget);
         internal UiNode? Render(WidgetDescriptor widget)
         {
             if (widget.Render is null) return widget.Body;

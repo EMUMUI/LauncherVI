@@ -1,0 +1,105 @@
+using LauncherVI.Plugins;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.Windows.ApplicationModel.DynamicDependency;
+
+namespace LauncherVI;
+
+internal sealed partial class PluginWorker
+{
+    private static bool NeedsNative(WidgetDescriptor widget) =>
+        widget.CreateView != null && widget.Render == null && widget.Body == null;
+
+    // The pipe loop and XAML dispatcher both live in the disposable worker.
+    // Only the bounded declarative snapshot crosses the process boundary.
+    private sealed class NativeViews
+    {
+        private readonly Dictionary<WidgetDescriptor, IWidgetView> _views = [];
+        private DispatcherQueue _queue = null!;
+
+        internal int Run(Func<int> work)
+        {
+#if !LAUNCHER_SELF_CONTAINED
+            if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "Microsoft.WindowsAppRuntime.dll")) &&
+                !Bootstrap.TryInitialize(Microsoft.WindowsAppSDK.Release.MajorMinor,
+                    Microsoft.WindowsAppSDK.Release.VersionTag,
+                    new PackageVersion(Microsoft.WindowsAppSDK.Runtime.Version.UInt64),
+                    Bootstrap.InitializeOptions.None, out int error))
+                throw new InvalidOperationException($"WinUI bootstrap {error:X8}");
+#endif
+            return RunDispatcher(work);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private int RunDispatcher(Func<int> work)
+        {
+            Task<int>? loop = null;
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            Application.Start(_ =>
+            {
+                _queue = DispatcherQueue.GetForCurrentThread();
+                SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(_queue));
+                new App(widgetWorker: true);
+                if (App.StartupResourceError is { } error) throw error;
+                loop = Task.Run(work);
+                loop.GetAwaiter().OnCompleted(() => Application.Current.Exit());
+            });
+            return loop is { IsCompleted: true } ? loop.GetAwaiter().GetResult() : 1;
+        }
+
+        private T Invoke<T>(Func<T> call)
+        {
+            var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_queue.TryEnqueue(() =>
+            {
+                try { result.SetResult(call()); }
+                catch (Exception error) { result.SetException(error); }
+            })) throw new InvalidOperationException("Widget dispatcher stopped");
+            return result.Task.GetAwaiter().GetResult();
+        }
+
+        internal UiNode Render(WidgetDescriptor widget, IWidgetContext context) => Invoke(() =>
+        {
+            if (!_views.TryGetValue(widget, out var view))
+                _views.Add(widget, view = widget.CreateView!());
+            bool fallback = false;
+            if (!view.Update(new UiNode(), new WidgetViewContext
+            {
+                Widget = context, BringToFront = () => { }, ShowFallback = () => fallback = true,
+                Command = (_, _) => throw new NotSupportedException("Native command")
+            }) || fallback) throw new NotSupportedException("Native widget fallback unavailable");
+            int count = 0;
+            UiNode Snapshot(UIElement element, int depth)
+            {
+                if (++count > 128 || depth > 12) throw new InvalidDataException();
+                if (element.Visibility == Visibility.Collapsed) return new UiNode();
+                return element switch
+                {
+                    TextBlock text => new() { Kind = UiNodeKindName.Text, Text = text.Text },
+                    Border { Child: { } child } => Snapshot(child, depth + 1),
+                    StackPanel stack => new()
+                    {
+                        Orientation = stack.Orientation == Orientation.Horizontal ? "horizontal" : "vertical",
+                        Spacing = stack.Spacing,
+                        Children = stack.Children.Select(item => Snapshot(item, depth + 1)).ToList()
+                    },
+                    ProgressBar bar when !bar.IsIndeterminate && bar.Maximum > bar.Minimum =>
+                        new() { Kind = UiNodeKindName.Progress, Value = 100 * (bar.Value - bar.Minimum) / (bar.Maximum - bar.Minimum) },
+                    _ => throw new NotSupportedException(element.GetType().Name)
+                };
+            }
+            return Snapshot(view.Root, 0);
+        });
+
+        internal void Release()
+        {
+            Invoke(() =>
+            {
+                foreach (var view in _views.Values)
+                    try { view.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }
+                return true;
+            });
+        }
+    }
+}

@@ -67,6 +67,7 @@ void Install(string id, bool code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
+        if (id.StartsWith("probe.native")) manifest.EntryType = nameof(NativeFixture);
         if (id == "probe.command")
         {
             manifest.Capabilities.Add(PluginCapabilities.ThemeRead);
@@ -106,6 +107,9 @@ Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
 Install("probe.idle", true);
+Install("probe.native", true);
+Install("probe.native.hang", true);
+Install("probe.native.crash", true);
 Install("probe.process", true);
 Install("probe.mod.quick", true);
 Install("probe.mod.slow", true);
@@ -158,6 +162,20 @@ Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independe
     "independent probe exits by itself");
 void Send(string id, string command) =>
     hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
+foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
+{
+    Check(Ready(id + ".view"), id + " reached native view");
+    Check(SpinWait.SpinUntil(() => !PluginFlag(host, id, "Enabled") &&
+        Gone(int.Parse(File.ReadAllText(Marker(id + ".view")))), 8000), id + " isolated and reclaimed");
+}
+var nativePlugin = Find("probe.native");
+var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
+Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
+    [{ Text: "1" }, { Value: 25 }] && nativeCards[0].CreateView is null, 5000), "native view snapshot");
+Call(Worker("probe.native"), "SettingsChanged");
+Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children.FirstOrDefault()?.Text == "2", 5000),
+    "worker updates existing native view");
+Check((bool)Call(host, "SetEnabled", "probe.native", false) && Ready("probe.native.disposed"), "native view disposed on its dispatcher");
 Check(Ready("probe.command"), "second healthy worker started");
 void Hang(string id)
 {
@@ -763,4 +781,46 @@ sealed class SlowDialogs : IPluginDialogService
         throw new NotSupportedException();
     public Task<IPluginQrDialog?> ShowQrDialogAsync(string title, string subtitle, string? initialStatus, CancellationToken cancellation) =>
         throw new NotSupportedException();
+}
+
+public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
+{
+    private string _path = "";
+    public void Initialize(IPluginHost host) =>
+        _path = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
+    public void Shutdown() { }
+    public IEnumerable<WidgetDescriptor> GetWidgets() =>
+        [new() { Id = "native", Title = "Native", CreateView = () => new NativeCard(_path) }];
+
+    private sealed class NativeCard : IWidgetView
+    {
+        private readonly string _path;
+        private readonly Microsoft.UI.Xaml.Controls.TextBlock _text = new();
+        private readonly int _owner = Environment.CurrentManagedThreadId;
+        private int _count;
+        public Microsoft.UI.Xaml.FrameworkElement Root { get; }
+
+        public NativeCard(string path)
+        {
+            _path = path;
+            File.WriteAllText(path + ".view", Environment.ProcessId.ToString());
+            if (path.EndsWith(".hang")) Thread.Sleep(Timeout.Infinite);
+            if (path.EndsWith(".crash")) Environment.Exit(88);
+            var panel = new Microsoft.UI.Xaml.Controls.StackPanel();
+            panel.Children.Add(_text);
+            panel.Children.Add(new Microsoft.UI.Xaml.Controls.ProgressBar { Maximum = 4, Value = 1 });
+            Root = new Microsoft.UI.Xaml.Controls.Border { Child = panel };
+        }
+
+        public bool Update(UiNode body, WidgetViewContext context)
+        {
+            _text.Text = (++_count).ToString();
+            return true;
+        }
+
+        public void Dispose()
+        {
+            if (_owner == Environment.CurrentManagedThreadId) File.WriteAllText(_path + ".disposed", "ok");
+        }
+    }
 }
