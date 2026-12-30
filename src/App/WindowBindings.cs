@@ -2,7 +2,7 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-internal sealed record GameDirectoryAccess(Func<string> GameExePath, Action<string?> SelectGameDirectory)
+internal sealed record GameDirectoryAccess(Func<string> GameExePath, Func<string?, bool> SelectGameDirectory)
 {
     internal bool GameReady() => GameExePath().Length > 0;
 }

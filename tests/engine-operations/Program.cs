@@ -263,25 +263,26 @@ async Task TestGameDirectoryProbeAsync()
     {
         var flow = new LauncherVI.GameDirectorySelection();
         var writes = new List<string?>();
+        bool Select(string? path) { writes.Add(path); return true; }
         var pendingPick = new TaskCompletionSource<string?>();
-        var pendingSelection = flow.ChooseAsync(() => pendingPick.Task, () => true, writes.Add, default);
-        Check(await flow.ChooseAsync(() => throw new InvalidOperationException(), () => true, writes.Add, default) is null,
+        var pendingSelection = flow.ChooseAsync(() => pendingPick.Task, () => true, Select, default);
+        Check(await flow.ChooseAsync(() => throw new InvalidOperationException(), () => true, Select, default) is null,
             "game folder picker prevents reentry");
         pendingPick.SetResult(ready);
         await pendingSelection;
         Check(writes.SequenceEqual([ready]), "game folder applied once");
-        await flow.ChooseAsync(() => Task.FromResult<string?>(outer), () => true, writes.Add, default);
+        await flow.ChooseAsync(() => Task.FromResult<string?>(outer), () => true, Select, default);
         Check(writes.Count == 1, "ambiguous folder not persisted");
         int checks = 0;
-        Check(await flow.ChooseAsync(() => Task.FromResult<string?>(ready), () => ++checks < 3, writes.Add, default) is null
+        Check(await flow.ChooseAsync(() => Task.FromResult<string?>(ready), () => ++checks < 3, Select, default) is null
             && writes.Count == 1, "late folder probe discarded");
         using var stop = new CancellationTokenSource();
         Check(await flow.ChooseAsync(() => { stop.Cancel(); return Task.FromResult<string?>(ready); },
-            () => true, writes.Add, stop.Token) is null && writes.Count == 1, "folder cancellation prevents persistence");
+            () => true, Select, stop.Token) is null && writes.Count == 1, "folder cancellation prevents persistence");
         var parent = Directory.CreateDirectory(Path.Combine(box, "single"));
         string child = parent.CreateSubdirectory("唯一").FullName;
         File.WriteAllBytes(Path.Combine(child, exe), [0]);
-        await flow.ChooseAsync(() => Task.FromResult<string?>(parent.FullName), () => true, writes.Add, default);
+        await flow.ChooseAsync(() => Task.FromResult<string?>(parent.FullName), () => true, Select, default);
         Check(writes.SequenceEqual([ready, child]), "unique nested folder applied after cancellation");
     }
     Check(LauncherGameDirProbe.Inspect(outer).State == GameDirectoryState.Ambiguous,

@@ -13,6 +13,13 @@ public sealed partial class MainWindow
 {
     private readonly GameDirectorySelection _directorySelection = new();
 
+    private bool TrySaveGameDirectory(string? path)
+    {
+        if (_gamePaths.SelectGameDirectory(path)) return true;
+        ShowLauncherNotice("directory.save", _text.Get("gameDirCheckTitle"), _text.Get("updatePreferenceSaveFailed"));
+        return false;
+    }
+
     private async Task ChooseGameDirectoryAsync()
     {
         var settings = _settingsSession.Current;
@@ -20,7 +27,7 @@ public sealed partial class MainWindow
         bool Current() => !_closed && !_exitRequested && !RequiredUpdateBlocking && !PreferencesPane.IsOpen &&
             settings == _settingsSession.Current && settings.GameDir == original;
         var selection = await _directorySelection.ChooseAsync(PickGameDirectoryAsync, Current,
-            _gamePaths.SelectGameDirectory, _modules.GameLaunch.Token);
+            TrySaveGameDirectory, _modules.GameLaunch.Token);
         if (selection is not { } result || _closed || _exitRequested) return;
         var (picked, probe) = result;
         string exe = LauncherGameAssets.ScarlettExecutable;

@@ -14,13 +14,20 @@ internal static class PreflightChecks
         string? selected = null;
         int reads = 0;
         var stale = new GamePreflight(() => ++reads == 1 ? settings : new LauncherSettings(),
-            () => executable, value => selected = value, key => key);
+            () => executable, value => { selected = value; return true; }, key => key);
         await stale.ResolveNestedGameDirectoryAsync(default);
         check(selected is null && reads == 2, "discard stale nested directory");
-        var probe = new GamePreflight(() => settings, () => executable, value => selected = value, key => key);
+        var probe = new GamePreflight(() => settings, () => executable, value => { selected = value; return true; }, key => key);
         try { await probe.ResolveNestedGameDirectoryAsync(new CancellationToken(true)); }
         catch (OperationCanceledException) { }
         check(selected is null, "cancelled nested probe cannot publish");
+        var denied = new GamePreflight(() => settings, () => executable, _ => false, key => key);
+        try
+        {
+            await denied.ResolveNestedGameDirectoryAsync(default);
+            check(false, "nested path requires persistence");
+        }
+        catch (IOException error) { check(error.Message == "updatePreferenceSaveFailed", "nested write failure reported"); }
         int checks = 0;
         var obsolete = await probe.ResolveNestedGameDirectoryAsync(default, current: () => { checks++; return false; });
         check(checks == 1 && obsolete is null && selected is null, "repository changed before nested path write");

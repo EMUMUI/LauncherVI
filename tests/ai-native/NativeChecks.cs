@@ -136,7 +136,7 @@ public partial class App : Application
         var settings = new WindowSettings(() => runtime.Settings, runtime.Save, LauncherSettingsStore.Reload,
             LauncherSettingsStore.TryCommit, LauncherSettingsChanges.PersistSaveSelection,
             () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
-        var game = new GameDirectoryAccess(runtime.GameExePath, runtime.SelectGameDirectory);
+        var game = new GameDirectoryAccess(runtime.GameExePath, path => LauncherSettingsChanges.SelectGameDirectory(runtime.Settings, path));
         var repositories = new RepositoryAccess(runtime.Repositories, () => runtime.Catalog, runtime.AdapterFor,
             runtime.RegisterInstalledPort, port => LauncherSettingsStore.SaveInstallation(port),
             new(runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, settings.Read,

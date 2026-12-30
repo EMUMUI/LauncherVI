@@ -107,6 +107,22 @@ live.Notifications.Volume = 20;
 live.Ui.SelectedRepo = repo;
 live.SaveLaunchProfile(repo, new Dictionary<string, string> { ["fps"] = "60", ["extra.keep"] = "1" });
 Check(Store.Save(live), "initial save");
+{
+    string gameFolder = Path.Combine(LauncherPaths.DataDir, "directory");
+    Check(!Changes.SelectGameDirectory(new LauncherSettings(), gameFolder), "directory rejects obsolete settings");
+    live.Precompile.Compiled["probe"] = "pending";
+    using (File.Open(LauncherPaths.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        Check(!Changes.SelectGameDirectory(live, gameFolder) && live.GameDir.Length == 0 &&
+            live.ShaderRoot.Length == 0 && live.Precompile.Compiled.ContainsKey("probe"), "locked settings preserve game folder and progress");
+    live.Notifications.Volume = 31;
+    Check(Changes.SelectGameDirectory(live, gameFolder) && live.GameDir == gameFolder && live.ShaderRoot.Length > 0 &&
+        !live.Precompile.Compiled.ContainsKey("probe") && live.Notifications.Volume == 31, "publish directory defaults after commit");
+    Check(System.Text.Json.JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(LauncherPaths.SettingsFile),
+        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!.Notifications.Volume == 20,
+        "directory commit excludes pending volume");
+    live.Notifications.Volume = 20;
+    Check(Changes.SelectGameDirectory(live, "") && live.GameDir == "" && live.GameExe == "", "clear directory transaction");
+}
 var oldCheck = RepositoryDownloader.Fetch;
 var registration = new LauncherRepositoryRegistration(LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync,
     () => Store.Current, Store.InstalledVersionsForUpdate, Store.TryCommit, LauncherRuntime.AdapterFor, LauncherRuntime.RegisterInstalledPort);

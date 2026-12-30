@@ -258,7 +258,7 @@ public partial class App : Application
                 Engine.LauncherSettingsChanges.SkipLauncherVersion),
             new(Engine.LauncherSettingsStore.RetryScoutWithdrawal, Engine.LauncherSettingsStore.CommitScoutChoice,
                 Engine.LauncherSettingsChanges.EditScoutSync),
-            new(Program.Runtime.GameExePath, Program.Runtime.SelectGameDirectory),
+            new(Program.Runtime.GameExePath, path => Engine.LauncherSettingsChanges.SelectGameDirectory(Program.Runtime.Settings, path)),
             new(Program.Runtime.Repositories,
                 token => new Engine.RepositoryDownloader(Engine.LauncherHttpAccess.Client).FetchCatalogAsync(token),
                 () => Program.Runtime.Catalog, Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort,

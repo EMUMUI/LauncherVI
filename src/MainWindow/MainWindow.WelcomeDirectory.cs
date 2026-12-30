@@ -114,7 +114,7 @@ public sealed partial class MainWindow
     private void ApplyWelcomeDirectory()
     {
         if (_welcomeDirectory is not { } path) return;
-        _gamePaths.SelectGameDirectory(path);
+        if (!TrySaveGameDirectory(path)) return;
         _welcomeDirectory = null;
         UpdateLaunchHint();
         UpdateLaunchAvailability();

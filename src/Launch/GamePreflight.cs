@@ -5,7 +5,7 @@ using LauncherVI.Engine;
 namespace LauncherVI;
 
 internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> gameExePath,
-    Action<string?> selectGameDirectory, Func<string, string> localize)
+    Func<string?, bool> selectGameDirectory, Func<string, string> localize)
 {
     internal async Task<string?> ResolveNestedGameDirectoryAsync(CancellationToken token, LauncherJob? job = null, Func<bool>? current = null)
     {
@@ -24,7 +24,7 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
         // Keep the existing deployment and shader cache roots and leave both game copies untouched.
         if (current?.Invoke() == false) return null;
         token.ThrowIfCancellationRequested();
-        selectGameDirectory(nested);
+        if (!selectGameDirectory(nested)) throw new IOException(localize("updatePreferenceSaveFailed"));
         job?.Log($"启动前预检：已定位到含游戏程序和完整归档的子目录 {nested}");
         return nested;
     }

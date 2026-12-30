@@ -939,7 +939,7 @@ public sealed partial class GameDirectoryPane : UserControl
         if (cleaned.Length == 0)
         {
             // 清空选择：目录本身清掉，已经填过的存储位置沿用老规则（不清空）。
-            _directoryAccess.SelectGameDirectory(string.Empty);
+            if (!SaveGameDirectory(string.Empty)) return;
             SetScanStatus(string.Empty);
             RefreshAfterGameDirChange();
             return;
@@ -987,7 +987,7 @@ public sealed partial class GameDirectoryPane : UserControl
 
             case GameDirectoryState.Nested:
                 LauncherLog.Write("settings", $"游戏目录检查：{cleaned} 里没有 {exe}，已切到子目录 {probe.NestedDirectory}");
-                _directoryAccess.SelectGameDirectory(probe.NestedDirectory);
+                if (!SaveGameDirectory(probe.NestedDirectory)) return;
                 RefreshAfterGameDirChange();
                 SetScanStatus(ComposeDirectoryStatus(string.Format(CultureInfo.CurrentCulture,
                         _loc("gameDirCheckNested"), Path.GetFileName(probe.Executable), probe.NestedDirectory), probe),
@@ -995,7 +995,7 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
 
             case GameDirectoryState.Ready:
-                _directoryAccess.SelectGameDirectory(cleaned);
+                if (!SaveGameDirectory(cleaned)) return;
                 RefreshAfterGameDirChange();
                 SetScanStatus(ComposeDirectoryStatus(string.Format(CultureInfo.CurrentCulture,
                         _loc("gameDirCheckReady"), Path.GetFileName(probe.Executable)), probe),
@@ -1008,6 +1008,14 @@ public sealed partial class GameDirectoryPane : UserControl
     /// 落盘游戏目录后重画整页：期间不跑「复检已保存目录」，
     /// 提示由这次操作自己写（切换子目录 / 识别到主程序 / 结构提醒）。
     /// </summary>
+    private bool SaveGameDirectory(string path)
+    {
+        if (_directoryAccess.SelectGameDirectory(path)) return true;
+        RefreshAfterGameDirChange();
+        SetScanStatus(_loc("updatePreferenceSaveFailed"), StatusTone.Warning);
+        return false;
+    }
+
     private void RefreshAfterGameDirChange()
     {
         _applyingGameDir = true;

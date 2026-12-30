@@ -52,6 +52,16 @@ internal sealed class ScoutSyncReceipt(Func<TelemetrySettings, Action<TelemetryS
 
 internal static class LauncherSettingsChanges
 {
+    internal static bool SelectGameDirectory(LauncherSettings owner, string? path) =>
+        LauncherSettingsStore.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(owner, LauncherSettingsStore.Current) ||
+                (owner.GameDir, owner.GameExe, owner.DeployRoot, owner.ShaderRoot) !=
+                (draft.GameDir, draft.GameExe, draft.DeployRoot, draft.ShaderRoot)) return false;
+            draft.SetGameDirectory(path);
+            return true;
+        }, (live, draft) => live.SetGameDirectory(draft.GameDir));
+
     // Slot preferences must not persist unrelated edits still pending in the UI.
     internal static bool SetSlotNote(LauncherSettings owner, string key, string? previous, string note) =>
         LauncherSettingsStore.TryCommit(draft =>
