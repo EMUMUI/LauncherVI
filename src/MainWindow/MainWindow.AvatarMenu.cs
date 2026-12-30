@@ -64,7 +64,7 @@ public sealed partial class MainWindow
             if (_closed || PreferencesPane.IsOpen)
                 return;
             OpenAccountSettings(GreetingAvatarButton);
-            if (startSignIn && _account is null && _signIn is null)
+            if (startSignIn && _account is null && !_signIn.Busy)
                 AccountActionRequested(this, EventArgs.Empty);
         });
     }
@@ -78,7 +78,7 @@ public sealed partial class MainWindow
     private void GreetingSignOutItem_Click(object sender, RoutedEventArgs args)
     {
         GreetingAvatarMenu.Hide();
-        if (_account is not null && _signIn is null)
+        if (_account is not null && !_signIn.Busy)
             AccountActionRequested(sender, EventArgs.Empty);
     }
 }

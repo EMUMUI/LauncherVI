@@ -43,7 +43,6 @@ public sealed partial class MainWindow : Window
     private LauncherConfiguration _configuration = LauncherConfiguration.BuiltIn();
     private LauncherAccount? _account;
     private ImageSource? _accountAvatar;
-    private SignInAttempt? _signIn;
     private string? _accountStatus;
     private bool _reduceMotion = !new UISettings().AnimationsEnabled;
     private bool _compactLayout;
@@ -79,11 +78,12 @@ public sealed partial class MainWindow : Window
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
-        PreferenceAccess preferences, PersonalCenter personalCenter)
+        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn)
     {
         _settingsSession = settings;
         _preferences = new(preferences);
         _personalCenter = personalCenter;
+        _signIn = signIn;
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;

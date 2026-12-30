@@ -1,6 +1,5 @@
 using LauncherVI.Engine;
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -16,8 +15,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private Uri? _authorizationPage;
-    private Uri? _openingAuthorizationPage;
+    private readonly SignInFlow _signIn;
     private readonly PersonalCenter _personalCenter;
     private const int AccountAvatarSourcePixels = 128;
     private byte[]? _accountAvatarPng;
@@ -35,7 +33,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        if (_signIn is not null)
+        if (_signIn.Busy)
         {
             await _signIn.CancelAsync();
             return;
@@ -43,8 +41,7 @@ public sealed partial class MainWindow
         if (_account is not null)
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
-            var session = LauncherAccountClient.CurrentSession;
-            _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(session));
+            _ = _modules.Account.RunAsync("account.revoke", _signIn.SignOutAsync);
             LauncherOnlineStatus.Clear(OnlineFeature.Account);
             _infoWindowClient.ResetAccount();
             _account = null;
@@ -60,72 +57,26 @@ public sealed partial class MainWindow
             return;
         }
 
-        var network = LauncherOnlineStatus.NetworkToken;
-        if (LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested) return;
-        using var attempt = new SignInAttempt(_modules.Token, network);
-        var signInToken = attempt.Token;
         var dispatcher = DispatcherQueue;
-        LauncherSessionState.Snapshot? signedInSession = null;
-        _signIn = attempt;
+        var callback = new LauncherSignInCallback(_text.Language, _text.Get("accountReturn"),
+            _text.Get("accountDenied"), _text.Get("accountUnavailable"));
         try
         {
-            _accountStatus = "accountConnecting";
-            UpdateAccountDisplay();
-            var callback = new LauncherSignInCallback(_text.Language, _text.Get("accountReturn"),
-                _text.Get("accountDenied"), _text.Get("accountUnavailable"));
-            var result = await LauncherAccountClient.SignInAsync(callback, signInToken, uri =>
-            {
-                // The network continuation can run off-thread; the page and WinRT launcher cannot.
-                if (!dispatcher.TryEnqueue(() =>
+            await _signIn.RunAsync(callback, _modules.Token, work => dispatcher.TryEnqueue(() => work()),
+                () => SetSignInStatus("accountConnecting"), () =>
                 {
-                    if (_closed || LauncherOnlineStatus.AccountsDisabled || signInToken.IsCancellationRequested || !ReferenceEquals(_signIn, attempt))
-                        return;
-                    _authorizationPage = uri;
-                    _accountStatus = "accountWaiting";
-                    UpdateAccountDisplay();
+                    SetSignInStatus("accountWaiting");
                     PreferencesPane.SetAuthorizationPageReady(true);
-                    _ = _modules.Account.RunAsync("account.browser", () => OpenPendingAuthorizationPageAsync(uri));
-                }))
-                    throw new InvalidOperationException("The launcher dispatcher is shutting down.");
-            });
-            var account = result.Account;
-            signedInSession = result.Session;
-            signInToken.ThrowIfCancellationRequested();
-            if (!signedInSession.SameLogin(LauncherAccountClient.CurrentSession)) return;
-
-            // The browser no longer needs to launch a second process via a custom URI.
-            // Only return to this window after the authorization code was actually exchanged.
-            if (!_closed)
-            {
-                try { ShowFromTray(); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                    RequestAuthorizationPage();
+                }, ShowSignedInAccountAsync, failure =>
                 {
-                    LauncherLog.Write("account", "登录后无法前置窗口，继续刷新账号资料。");
-                }
-            }
-            if (!await ApplyAccountAsync(account, signedInSession, signInToken).ConfigureAwait(true)) return;
-            var nickname = string.IsNullOrWhiteSpace(account.Nickname) ? account.Username : account.Nickname;
-            if (!_closed)
-                ShowLauncherNotice("account.welcome", _text.Get("noticeAccount"), string.Format(_text.Get("noticeWelcome"), nickname));
-        }
-        catch (OperationCanceledException)
-        {
-            if (signedInSession is not null && !_closed && !network.IsCancellationRequested && !LauncherOnlineStatus.AccountsDisabled)
-                _ = _modules.Account.RunAsync("account.revoke", () => LauncherAccountClient.RevokeAsync(signedInSession));
-            _accountStatus = attempt.TimedOut ? "accountTimedOut" : null;
-            if (attempt.TimedOut && !_closed)
-                ShowLauncherNotice("account.timeout", _text.Get("noticeAccount"), _text.Get("noticeTimeout"));
-        }
-        catch (Exception error) when (SignInFailure.From(error) is { } failure)
-        {
-            _accountStatus = failure.Status;
-            if (!_closed)
-                ShowLauncherNotice(failure.Id, _text.Get("noticeAccount"), _text.Get(failure.Notice));
+                    _accountStatus = failure?.Status;
+                    if (!_closed && failure != null)
+                        ShowLauncherNotice(failure.Id, _text.Get("noticeAccount"), _text.Get(failure.Notice));
+                }, work => _ = _modules.Account.RunAsync("account.revoke", work));
         }
         finally
         {
-            _signIn = null;
-            _authorizationPage = null;
             if (!_closed)
             {
                 PreferencesPane.SetAuthorizationPageReady(false);
@@ -134,42 +85,36 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void AuthorizationPageRequested(object? sender, EventArgs args)
+    private async Task ShowSignedInAccountAsync(LauncherAccount account, LauncherSessionState.Snapshot session,
+        CancellationToken token)
     {
-        if (_authorizationPage is { } uri)
-            await OpenPendingAuthorizationPageAsync(uri);
+        if (_closed) return;
+        PreferencesPane.SetAuthorizationPageReady(false);
+        try { ShowFromTray(); }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException)
+        {
+            LauncherLog.Write("account", "登录后无法前置窗口，继续刷新账号资料。");
+        }
+        if (!await ApplyAccountAsync(account, session, token) || _closed) return;
+        var nickname = string.IsNullOrWhiteSpace(account.Nickname) ? account.Username : account.Nickname;
+        ShowLauncherNotice("account.welcome", _text.Get("noticeAccount"), string.Format(_text.Get("noticeWelcome"), nickname));
     }
 
-    private async Task OpenPendingAuthorizationPageAsync(Uri uri)
+    private void SetSignInStatus(string status)
     {
-        if (_closed || LauncherOnlineStatus.AccountsDisabled || _signIn is not { IsCancellationRequested: false } || ReferenceEquals(_openingAuthorizationPage, uri))
-            return;
-
-        _openingAuthorizationPage = uri;
-        bool opened;
-        try
-        {
-            opened = await LauncherAccountClient.OpenAuthorizationPageAsync(uri);
-        }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or UnauthorizedAccessException or COMException or OperationCanceledException)
-        {
-            opened = false;
-        }
-        finally
-        {
-            if (ReferenceEquals(_openingAuthorizationPage, uri))
-                _openingAuthorizationPage = null;
-        }
-
-        if (_closed || !ReferenceEquals(_authorizationPage, uri) || _signIn is not { IsCancellationRequested: false })
-            return;
-        string status = opened ? "accountWaiting" : "accountOpenFailed";
-        if (_accountStatus != status)
-        {
-            _accountStatus = status;
-            UpdateAccountDisplay();
-        }
+        if (_closed || _accountStatus == status) return;
+        _accountStatus = status;
+        UpdateAccountDisplay();
     }
+
+    private void AuthorizationPageRequested(object? sender, EventArgs args) => RequestAuthorizationPage();
+
+    private void RequestAuthorizationPage() =>
+        _ = _modules.Account.RunAsync("account.browser", async () =>
+        {
+            if (await _signIn.OpenAsync() is { } opened)
+                SetSignInStatus(opened ? "accountWaiting" : "accountOpenFailed");
+        });
 
     private Task OpenPersonalCenterAsync() => _modules.Account.RunAsync("account.center", async () =>
     {
@@ -222,7 +167,7 @@ public sealed partial class MainWindow
 
         PreferencesPane.SetAccountDanmakuStyle(_account?.DanmakuStyle);
         PreferencesPane.SetAccountDetails(nickname, _account?.Username, _account?.Uid.ToString(CultureInfo.InvariantCulture),
-            _accountAvatar, _signIn is not null, LauncherAccountClient.CanEditPreferences, _accountStatus, AccountExpiryText(),
+            _accountAvatar, _signIn.Busy, LauncherAccountClient.CanEditPreferences, _accountStatus, AccountExpiryText(),
             statusTextOverride);
 
     }
@@ -389,11 +334,11 @@ public sealed partial class MainWindow
 
     private async Task RestoreStoredAccountAsync()
     {
-        if (_closed || _account is not null || _signIn is not null)
+        if (_closed || _account is not null || _signIn.Busy)
             return;
         var restored = await AccountRestore.RunAsync(
             () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), _modules.Token);
-        if (_closed || restored is null || _account is not null || _signIn is not null) return;
+        if (_closed || restored is null || _account is not null || _signIn.Busy) return;
         if (restored.Session is not { } session)
         {
             _rememberedAccount = restored.Profile;

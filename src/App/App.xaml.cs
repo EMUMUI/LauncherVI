@@ -256,7 +256,10 @@ public partial class App : Application
                     Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort)),
             Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs, _dialogs.Value!,
             preferences, new(preferences, LauncherAccountClient.GetPersonalCenterUriAsync,
-                LauncherAccountClient.OpenAuthorizationPageAsync));
+                LauncherAccountClient.OpenAuthorizationPageAsync),
+            new(preferences.Session, preferences.Network, () => LauncherOnlineStatus.AccountsDisabled,
+                LauncherAccountClient.SignInAsync, LauncherAccountClient.OpenAuthorizationPageAsync,
+                LauncherAccountClient.RevokeAsync));
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

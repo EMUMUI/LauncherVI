@@ -2,6 +2,7 @@ using System.Text.Json;
 using LauncherVI;
 using LauncherVI.Engine;
 
+SignInFlowChecks.RunAsync().GetAwaiter().GetResult();
 PreferenceChecks.RunAsync().GetAwaiter().GetResult();
 if (args.Contains("--preferences-only")) return 0;
 RenewalChecks.RunAsync().GetAwaiter().GetResult();
