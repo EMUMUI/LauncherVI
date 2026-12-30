@@ -56,6 +56,16 @@ internal sealed partial class PluginWorker
     private void ThemeChanged(object? sender, ThemeChangedEventArgs args) => _queue.Writer.TryWrite(new("theme"));
     private void Mods(object? sender, EventArgs args) => _queue.Writer.TryWrite(new("mods"));
 
+    private Action<bool> ForwardReceipt(int id)
+    {
+        var owner = new WeakReference<PluginWorker>(this);
+        return held =>
+        {
+            if (owner.TryGetTarget(out var worker) && !worker._token.IsCancellationRequested)
+                worker.Notify(new("mention.receipt", Subscription: id, Active: held));
+        };
+    }
+
     // Requests use the original session facade. No reflection or plugin-selected host methods.
     private async Task<object?> HandleAsync(Call call, CallbackBudget? budget)
     {
@@ -64,6 +74,15 @@ internal sealed partial class PluginWorker
             budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
+            case "mention.uid":
+            case "mention.deferred":
+            case "mention.send":
+                var notices = _facade.DanmakuNotifications ?? throw new UnauthorizedAccessException();
+                if (call.Op == "mention.uid") return notices.CurrentUid;
+                if (call.Op == "mention.deferred") return notices.IsDeferred(call.Flag);
+                int receipt = int.Parse(call.D!, CultureInfo.InvariantCulture);
+                notices.Mention(call.A, call.B!, call.C!, call.Flag, receipt == 0 ? null : ForwardReceipt(receipt));
+                break;
             case "picker.begin":
                 var picker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 if (Interlocked.CompareExchange(ref _picker, picker, null) != null) return false;
@@ -255,7 +274,32 @@ internal sealed partial class PluginWorker
         public void SetNumber(string key, double value) => Set(key, value.ToString(CultureInfo.InvariantCulture));
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
+        private NotificationProxy? _mentions;
+        private NotificationProxy Mentions => LazyInitializer.EnsureInitialized(ref _mentions, () => new NotificationProxy(this));
+
+        private sealed class NotificationProxy(WorkerHost host) : IDanmakuNotifications
+        {
+            internal readonly DanmakuReceipts Receipts = new();
+            public long CurrentUid => host.Sync<long>(new("mention.uid"));
+            public bool IsDeferred(bool everyone) => host.Sync<bool>(new("mention.deferred", Flag: everyone));
+            public void Mention(string messageId, string sender, string original, bool everyone, Action<bool>? delivery)
+            {
+                int key = Receipts.Register(delivery);
+                try
+                {
+                    host.Sync<object?>(new("mention.send", messageId, sender, original,
+                        key.ToString(CultureInfo.InvariantCulture), everyone));
+                }
+                catch
+                {
+                    Receipts.Remove(key);
+                    throw;
+                }
+            }
+        }
+
         public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IDanmakuNotifications) && first.Mentions ? Mentions as T :
             typeof(T) == typeof(IPluginAccount) ? Account as T :
             typeof(T) == typeof(IHttpAccess) ? Http as T :
             typeof(T) == typeof(IFilePickerService) ? Files as T :
@@ -362,6 +406,9 @@ internal sealed partial class PluginWorker
         {
             switch (request.Op)
             {
+                case "mention.receipt":
+                    _mentions?.Receipts.Deliver(request.Subscription, request.Active);
+                    break;
                 case "account": AccountUpdated?.Invoke(this, EventArgs.Empty); break;
                 case "active":
                     IsActive = bool.Parse(request.Id);

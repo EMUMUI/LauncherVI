@@ -13,7 +13,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 {
     internal const string Switch = "--plugin-worker";
     private sealed record Request(string Op, string Id = "", string? Argument = null,
-        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false,
+        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
         ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null,
@@ -37,7 +37,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         _facade = facade;
         _first = new("start", language, Manifest: plugin.Manifest, Folder: plugin.Folder,
             Active: facade.Window.IsActive,
-            Minimized: facade.Window.IsMinimized);
+            Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null);
         Subscribe();
         _changed = changed;
         _token = _stop.Token;

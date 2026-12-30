@@ -648,6 +648,8 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         }
         if (id == "probe.process")
         {
+            if (host.Services.TryGet<IDanmakuNotifications>() != null)
+                throw new InvalidOperationException("Third-party worker received private mention service");
             _bridge = host;
             var core = host.Services.Get<IPluginHostV8>();
             _ = core.Services.Get<ISystemService>().ReadLoad();

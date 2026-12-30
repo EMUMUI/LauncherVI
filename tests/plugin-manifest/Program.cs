@@ -1246,6 +1246,24 @@ internal static class Program
 
     private static void ModCacheAndMatrixChecks()
     {
+        var receipts = new DanmakuReceipts();
+        var delivered = new List<bool>();
+        int receipt = receipts.Register(delivered.Add);
+        receipts.Deliver(receipt, true);
+        receipts.Deliver(receipt, false);
+        receipts.Deliver(receipt, false);
+        Check("弹幕保留延迟回执且最终结果只发一次", delivered.SequenceEqual([true, false]));
+        int oldest = receipts.Register(delivered.Add);
+        int newest = 0;
+        for (int i = 0; i < 2048; i++) newest = receipts.Register(delivered.Add);
+        receipts.Deliver(oldest, true);
+        receipts.Deliver(newest, false);
+        Check("弹幕回执按上限淘汰最旧项", delivered.SequenceEqual([true, false, false]));
+        int removed = receipts.Register(delivered.Add);
+        receipts.Remove(removed);
+        receipts.Deliver(removed, true);
+        Check("弹幕发送失败移除回执", delivered.Count == 3 && receipts.Register(null) == 0);
+
         var cache = new PluginModStatusCache();
         int loads = 0;
         ModBridgeSnapshot Load(string id) => new() { ModId = id, GamePid = ++loads };
