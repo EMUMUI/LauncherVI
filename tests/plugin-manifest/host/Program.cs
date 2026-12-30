@@ -66,7 +66,7 @@ void Install(string id, bool code)
     if (code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
-        manifest.EntryType = nameof(PluginFixture);
+        manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
         File.Copy(probe.Location, Path.Combine(folder, manifest.EntryAssembly));
     }
     else manifest.Widgets.Add(new DeclarativeWidget { Id = "clock" });
@@ -94,6 +94,7 @@ Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
 Install("probe.idle", true);
+Install("probe.process", true);
 const string Radio = "com.betterradio.quick";
 var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
 if (radioDll != null)
@@ -149,6 +150,28 @@ Check(Observer(Find(Main), "Legacy") is ILaunchObserver && Observer(Find(Main), 
     "plain observer excluded from resource handoff");
 ((ILaunchObserver)Observer(Find(Main), "Legacy")!).OnGameLaunching(new());
 Check(Ready(Main + ".launch"), "plain observer still receives launch events");
+var processPlugin = Find("probe.process");
+Check(SpinWait.SpinUntil(() => Observer(processPlugin, "Handoff") != null, 5000)
+    && Observer(processPlugin, "Legacy") == null, "process observer replaces legacy callbacks only");
+var firstAttempt = Guid.NewGuid();
+var secondAttempt = Guid.NewGuid();
+void Transition(Guid id, GameProcessStage stage, int pid = 0) =>
+    Call(host, "NotifyProcess", new GameProcessEvent(id, stage, "repo", "game", pid,
+        stage == GameProcessStage.Exited ? 42 : null, 0));
+Transition(firstAttempt, GameProcessStage.Launching);
+Transition(secondAttempt, GameProcessStage.Launching);
+Transition(firstAttempt, GameProcessStage.Launching);
+Transition(firstAttempt, GameProcessStage.Started, 17);
+Transition(firstAttempt, GameProcessStage.Exited, 18);
+Transition(secondAttempt, GameProcessStage.Aborted);
+Transition(firstAttempt, GameProcessStage.Exited, 17);
+Check(((ILaunchHandoffObserver)Observer(processPlugin, "Handoff")!)
+    .PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(), "process observer releases resources");
+Check(File.ReadAllLines(Marker("probe.process.events")).SequenceEqual(new[] {
+    $"{firstAttempt} Launching 0 -", $"{secondAttempt} Launching 0 -", $"{firstAttempt} Started 17 -",
+    $"{secondAttempt} Aborted 0 -", $"{firstAttempt} Exited 17 42" })
+    && int.Parse(File.ReadAllText(Marker("probe.process"))) != Environment.ProcessId,
+    "isolated process events preserve attempt pairing and reject duplicate or mismatched PID");
 var idle = Find("probe.idle");
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
@@ -262,7 +285,7 @@ Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
 Call(badList, "Shutdown");
 Console.WriteLine($"{count} plugin host checks passed");
 
-public sealed class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
+public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
 {
     // Each load has its own AssemblyLoadContext. Use a counter shared by this test process.
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
@@ -303,4 +326,12 @@ public sealed class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchOb
         [new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } }, new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") }];
     internal static int Stops => AppContext.GetData(Counter + ".stops") as int? ?? 0;
     public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
+}
+
+public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunchHandoffObserver
+{
+    public void OnGameProcessChanged(GameProcessEvent change) =>
+        File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "probe.process.events"),
+            $"{change.AttemptId} {change.Stage} {change.ProcessId} {change.ExitCode?.ToString() ?? "-"}{Environment.NewLine}");
+    public Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation) => Task.FromResult(true);
 }
