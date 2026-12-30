@@ -382,11 +382,11 @@ public sealed partial class MainWindow
         {
             if (!builtIn && descriptor.BuiltInSurfaceOnly)
                 continue;
-            string capturedPluginId = plugin.Manifest.Id;
+            var execute = _pluginHost.BindWidgetCommand(plugin, false);
             string localizedTitle = PluginSettingText.Pick(descriptor.Titles, descriptor.Title, _text.Language);
             result.Add(new HostWidgetContribution
             {
-                PluginId = capturedPluginId,
+                PluginId = plugin.Manifest.Id,
                 PluginDirectory = plugin.Folder,
                 WidgetId = descriptor.Id,
                 Title = localizedTitle.Length > 0 ? localizedTitle : descriptor.Id,
@@ -397,12 +397,8 @@ public sealed partial class MainWindow
                 Body = descriptor.Body,
                 Render = descriptor.Render,
                 CreateView = builtIn && descriptor.HideHeader ? descriptor.CreateView : null,
-                ExecuteCommand = cmd => { if (plugin.Enabled) _pluginHost?.ExecuteCommand(capturedPluginId, cmd); },
-                ExecuteCommandWithArgument = (cmd, arg) =>
-                {
-                    if (plugin.Enabled)
-                        _pluginHost?.ExecuteCommand(capturedPluginId, cmd, arg);
-                },
+                ExecuteCommand = cmd => execute(cmd, null),
+                ExecuteCommandWithArgument = _pluginHost.BindWidgetCommand(plugin, true),
             });
         }
         return result;

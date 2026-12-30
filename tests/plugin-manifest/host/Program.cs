@@ -424,6 +424,7 @@ Apply(retryPlan).GetAwaiter().GetResult();
 Check(((Dictionary<string,string>)planType.GetProperty("Env", Members)!.GetValue(retryPlan)!)["VI_PROBE"] == "repo",
     "late reply cannot reach retry");
 var idle = Find("probe.idle");
+var oldWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", idle, true);
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
 File.WriteAllText(Marker("probe.idle.exit"), "stop");
@@ -442,8 +443,11 @@ finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
 var fresh = Find("probe.idle");
 var restored = (List<PluginCommand>)fresh.GetType().GetProperty("Commands", Members)!.GetValue(fresh)!;
 Check(SpinWait.SpinUntil(() => { held.Drain(); return restored.Count == 2; }, 5000), "new worker publishes commands");
-Send("probe.idle", "ping");
+oldWidget("hang", null);
+var newWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", fresh, false);
+newWidget("ping", null);
 Check(Ready("probe.idle.reply"), "re-enabled worker responds");
+Check(!File.Exists(Marker("probe.idle.blocked")), "old widget cannot send commands to replacement worker");
 var idleWorker = Worker("probe.idle");
 var lifetime = (CancellationToken)idleWorker.GetType().GetField("_token", Members)!.GetValue(idleWorker)!;
 Hang("probe.idle");

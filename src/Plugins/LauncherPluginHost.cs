@@ -146,6 +146,18 @@ internal sealed class LauncherPluginHost
     internal void ExecuteCommand(string pluginId, string commandId, string? argument) =>
         DispatchCommand(pluginId, commandId, argument, fromWidget: true);
 
+    internal Action<string, string?> BindWidgetCommand(LoadedPlugin plugin, bool parameterized)
+    {
+        var worker = plugin.Worker;
+        var instance = plugin.Instance;
+        return (command, argument) =>
+        {
+            if (plugin.Enabled && ReferenceEquals(plugin.Worker, worker) && ReferenceEquals(plugin.Instance, instance)
+                && ReferenceEquals(FindPlugin(plugin.Manifest.Id), plugin))
+                DispatchCommand(plugin.Manifest.Id, command, argument, parameterized);
+        };
+    }
+
     private void DispatchCommand(string pluginId, string commandId, string? argument, bool fromWidget)
     {
         if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(commandId))
