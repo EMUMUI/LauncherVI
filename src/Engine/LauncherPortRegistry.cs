@@ -25,6 +25,19 @@ internal static class LauncherPortRegistry
         string.Equals(repo, "kodachromez/nerr-kodachrome", StringComparison.OrdinalIgnoreCase)
         && Version.TryParse(version?.TrimStart('v', 'V'), out var parsed) && parsed.Major == 7;
 
+    // EngineHook 3.3+ uses its own asset-conversion cache, ENGINEHOOK_HOME data layout and play/prewarm CLI.
+    internal static bool IsEngineHook(string? repo)
+    {
+        if (string.IsNullOrWhiteSpace(repo))
+            return false;
+        string trimmed = repo.Trim();
+        int slash = trimmed.LastIndexOf('/');
+        string name = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        return name.Equals("enginehook", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool UsesEngineHookSaveLayout(string? repo) => IsEngineHook(repo);
+
     /// <summary>端口主进程名（大小写不敏感），工作坊用它判断 Mod 该挂到哪个进程。</summary>
     internal static readonly string[] KnownProcessNames =
     [
@@ -40,18 +53,20 @@ internal static class LauncherPortRegistry
         "mandy",
         "jaxe",
         "foxhound",
+        "enginehook",
         "game_scarlett_master",
     ];
 
     /// <summary>存档 home 目录名：<c>Saved Games\&lt;home&gt;</c> 或 <c>LocalAppData\&lt;home&gt;</c>。</summary>
     internal static readonly string[] KnownSaveHomes =
     [
-        "darner", "KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx", "larp", "jaxe", "foxhound",
+        "darner", "KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx", "larp", "jaxe", "foxhound", "enginehook",
     ];
 
     /// <summary>仓库名 → 存档 home。顺序有意义：先命中先用。</summary>
     private static readonly (Regex Pattern, string Home)[] SaveHomeHints =
     [
+        (new Regex(@"(^|/)enginehook$", RegexOptions.IgnoreCase | RegexOptions.Compiled), "enginehook"),
         (new Regex(@"(larp|delusion|vodka|minixs|\bnerr\b|nerr-)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "larp"),
         (new Regex("(mandy|leonida)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "leonida"),
         (new Regex("jaxe", RegexOptions.IgnoreCase | RegexOptions.Compiled), "jaxe"),

@@ -50,8 +50,11 @@ internal static class LauncherNvidiaProfile
     {
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
             return false;
-        // Desktop Nerr doesn't implement nvprofile or nv-profile. Probing opens another launcher.
-        if (string.Equals(Path.GetFileName(exe), "Nerr.exe", StringComparison.OrdinalIgnoreCase))
+        // Desktop Nerr and EngineHook don't implement nvprofile or nv-profile.
+        string fileName = Path.GetFileName(exe);
+        if (string.Equals(fileName, "Nerr.exe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "enginehook.exe", StringComparison.OrdinalIgnoreCase)
+            || LauncherPortRegistry.IsEngineHook(repo))
             return false;
         if (LauncherPipelineWarmup.IsLarpRepo(repo))
             return true;
