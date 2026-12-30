@@ -16,7 +16,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false, bool Danmaku = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
-        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null, Submission? Submit = null, PanelAction? Panel = null,
+        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null, Submission? Submit = null, PanelAction? Panel = null, int Caret = -1, MentionPick? Pick = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
@@ -478,7 +478,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         if (first.Danmaku && request.Op == "danmaku.visible") native?.SetVisible(request.Active);
                         if (first.Danmaku && request.Op == "danmaku.submit" && request.Submit != null)
                             native?.Submit(request.Submit);
-                        if (first.Danmaku && request.Op == "danmaku.edit") native?.EditDraft(request.Id, request.Argument);
+                        if (first.Danmaku && request.Op == "danmaku.edit") native?.EditDraft(request.Id, request.Argument, request.Caret);
+                        if (first.Danmaku && request.Op == "danmaku.mention" && request.Pick != null) native?.PickMention(request.Pick);
                         if (first.Danmaku && request.Op == "danmaku.panel" && request.Panel != null) native?.HandlePanel(request.Panel);
                         if (first.Danmaku && request.Op == "danmaku.toggle") native?.ToggleBubble(request.Id);
                         if (first.Danmaku && request.Op == "danmaku.style") native?.UpdateDanmaku(request.Argument!);

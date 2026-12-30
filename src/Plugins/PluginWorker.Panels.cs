@@ -235,7 +235,7 @@ internal sealed partial class PluginWorker
             int count = Math.Min(64, state?.Styles.Length ?? 0);
             for (int i = 0; i < count; i++)
             {
-                if (panel.Children.Count == 10 + i)
+                if (panel.Children.Count == 11 + i)
                 {
                     var button = new Button { Opacity = 0, MinWidth = 0, MinHeight = 0,
                         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -260,13 +260,13 @@ internal sealed partial class PluginWorker
                     panel.Children.Add(button);
                 }
                 var part = state!.Styles[i];
-                Place(10 + i, part.Box, "preference");
-                var element = (Button)panel.Children[10 + i];
+                Place(11 + i, part.Box, "preference");
+                var element = (Button)panel.Children[11 + i];
                 if (element.Tag is PanelAction currentAction)
                     element.Tag = currentAction with { Delta = i, Layout = state.Layout };
                 AutomationProperties.SetAutomationId(element, part.Id);
             }
-            for (int i = 10 + count; i < panel.Children.Count; i++) Place(i, null, "");
+            for (int i = 11 + count; i < panel.Children.Count; i++) Place(i, null, "");
             Place(4, state?.History, "history");
             Place(5, state?.Style, "style");
             Place(6, state?.Open, "close");

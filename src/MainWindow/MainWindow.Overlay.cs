@@ -440,6 +440,32 @@ public sealed partial class MainWindow
                 if (!edited)
                 {
                     object? previousClose = null;
+                    var choices = (ListBox)panel.Children[10];
+                    editor.Text = "前 @Te 后";
+                    editor.SelectionStart = 5;
+                    worker.ProbeEnter(panel);
+                    for (int i = 0; i < 40 && choices.Visibility != Visibility.Visible; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    LauncherLog.Write("modules", $"Mention list {choices.Items.Count} caret {editor.SelectionStart}");
+                    if (choices.Tag == null) throw new InvalidOperationException("Mention list unavailable");
+                    worker.ProbeInvalidMention(choices.Tag);
+                    if (choices.Items.Count != 3 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Down) ||
+                        choices.SelectedIndex != 1 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Enter))
+                        throw new InvalidOperationException("Mention navigation failed");
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "前 @TestTwo  后"); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    LauncherLog.Write("modules", $"Mention applied {editor.Text.Length} caret {editor.SelectionStart}");
+                    if (!PluginWorker.DraftMatches(editor, "前 @TestTwo  后") || editor.SelectionStart != 11)
+                        throw new InvalidOperationException("Mention insertion failed");
+                    editor.Text = "@Te";
+                    editor.SelectionStart = 3;
+                    for (int i = 0; i < 30 && choices.Visibility != Visibility.Visible; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!worker.ProbeMention(panel, Windows.System.VirtualKey.Escape))
+                        throw new InvalidOperationException("Mention cancel failed");
+                    editor.Text = expected;
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
                     int originalGroup = -1;
                     object? previousGroup = null, oldBadge = null;
                     foreach (int index in new[] { 4, 5, 4, 5, 5 })

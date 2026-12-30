@@ -807,6 +807,23 @@ internal sealed class DanmakuOverlay : IDisposable
         _inlineSend.FontSize = 12.5;
         _inlineSend.Padding = new Thickness(8, 5, 8, 5);
         _inlineSend.BorderThickness = new Thickness(1);
+        _inlineSend.Resources["LauncherVI.Mention.Busy"] = (Func<bool>)(() =>
+            _mentionDebounce?.IsRunning == true || _mentionLoading || _mentionEntries.Any(m => m.Available));
+        _inlineSend.Resources["LauncherVI.Mention.Read"] = (Func<(int, int, string[], bool[])>)(() =>
+            (_mentionGeneration, _mentionIndex, _mentionEntries.Select(m => m.Nickname).ToArray(),
+                _mentionEntries.Select(m => m.Available).ToArray()));
+        _inlineSend.Resources["LauncherVI.Mention.Select"] = (Action<int, int>)((generation, index) =>
+        {
+            if (_disposed || !_dockExpanded || generation != _mentionGeneration) return;
+            if (index == -1) CloseMentionPopup();
+            else if ((uint)index < (uint)_mentionEntries.Count && _mentionEntries[index].Available)
+                InsertMention(_mentionEntries[index]);
+        });
+        _inlineSend.SelectionChanged += (_, _) =>
+        {
+            if (!_suppressMentionSearch && _root.Resources.ContainsKey("LauncherVI.Danmaku.Offscreen"))
+                ScheduleMentionSearch();
+        };
         _inlineSend.AcceptsReturn = false;
         _inlineSend.VerticalAlignment = VerticalAlignment.Center;
         _inlineSend.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -5213,6 +5230,11 @@ internal sealed class DanmakuOverlay : IDisposable
             CloseMentionPopup();
             return;
         }
+        if (_root.Resources.ContainsKey("LauncherVI.Danmaku.Offscreen"))
+        {
+            _mentionEntries.Clear();
+            _mentionIndex = -1;
+        }
         _mentionGeneration++;
         _mentionDebounce.Stop();
         _mentionDebounce.Start();
@@ -5697,6 +5719,7 @@ internal sealed class DanmakuOverlay : IDisposable
 
     private void PlaceMentionPopup()
     {
+        if (_root.Resources.ContainsKey("LauncherVI.Danmaku.Offscreen")) return;
         if (_mentionPopup is null)
             return;
         FrameworkElement content = _mentionScroll ?? (FrameworkElement)_mentionList!;

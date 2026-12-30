@@ -94,6 +94,7 @@ internal sealed partial class PluginWorker
             if (_context != null) _context.GeometryChanged -= owner.Resize;
             owner._revision++;
             CancelSend();
+            _choices = null;
             _composing = false;
             _context = null;
             _root = null;

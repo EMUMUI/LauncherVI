@@ -17,9 +17,9 @@ internal sealed partial class PluginWorker
 {
     private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded, Draft? Input, PanelState Panels);
     private sealed record Draft(double X, double Y, double W, double H, string Placeholder, string Text,
-        bool Enabled, bool ReadOnly, long Applied, SendButton? Send);
+        bool Enabled, bool ReadOnly, long Applied, SendButton? Send, int Caret, Suggestions? Mentions);
     private sealed record SendButton(double X, double Y, double W, double H, string Label, bool Enabled, long Generation);
-    private sealed record Submission(long Revision, long Edit, string Text, long Generation);
+    private sealed record Submission(long Revision, long Edit, string Text, long Generation, bool Keyboard = false);
 
 #if MODULE_FAULT_TESTS
     internal void ProbeEnter(Grid panel) => _overlay!.Submit(panel);
@@ -40,9 +40,9 @@ internal sealed partial class PluginWorker
     private const int MaxDraft = 4096;
     private Request? _pendingDraft;
 
-    private void QueueDraft(long sequence, string text)
+    private void QueueDraft(long sequence, string text, int caret)
     {
-        var edit = new Request("danmaku.edit", sequence.ToString(), text);
+        var edit = new Request("danmaku.edit", sequence.ToString(), text, Caret: caret);
         if (Interlocked.Exchange(ref _pendingDraft, edit) == null) Notify(new("draft.pending"));
     }
 
@@ -90,6 +90,8 @@ internal sealed partial class PluginWorker
                 _editor is not { IsLoaded: true, IsEnabled: true, IsReadOnly: false } editor ||
                 _send is not { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible } button ||
                 string.IsNullOrWhiteSpace(editor.Text) || editor.Text != submission.Text) return;
+            if (submission.Keyboard && editor.Resources.TryGetValue("LauncherVI.Mention.Busy", out var pending) &&
+                pending is Func<bool> busy && busy()) return;
             _sendGeneration++;
 #if MODULE_FAULT_TESTS
             button.IsEnabled = false;
@@ -109,17 +111,17 @@ internal sealed partial class PluginWorker
             var box = editor.TransformToVisual(root).TransformBounds(new Rect(0, 0, editor.ActualWidth, editor.ActualHeight));
             editor.Opacity = 0;
             return new(box.X, box.Y, box.Width, box.Height, editor.PlaceholderText, editor.Text,
-                editor.IsEnabled, editor.IsReadOnly, _applied, ReadSend(root));
+                editor.IsEnabled, editor.IsReadOnly, _applied, ReadSend(root), editor.SelectionStart, ReadMentions(editor));
         }
 
-        internal void EditDraft(string id, string? text)
+        internal void EditDraft(string id, string? text, int caret)
         {
             if (!long.TryParse(id, out long sequence) || sequence <= _applied) return;
             _applied = sequence;
             if (_editor is not { IsLoaded: true, IsEnabled: true, IsReadOnly: false } editor ||
                 _dock?.Visibility != Visibility.Visible || text is null or { Length: > MaxDraft }) return;
             editor.Text = text;
-            editor.SelectionStart = text.Length;
+            editor.SelectionStart = Math.Clamp(caret, 0, text.Length);
         }
 
         private Button? _bubble;
@@ -229,7 +231,7 @@ internal sealed partial class PluginWorker
 
         internal void CancelSend() => _pendingSend = null;
 
-        internal void Submit(Grid panel)
+        internal void Submit(Grid panel, bool keyboard = true)
         {
             if (_composing || !ReferenceEquals(_root?.Child, panel) || owner.Lifetime.IsCancellationRequested ||
                 panel.Children[3] is not Button { Tag: long revision, Visibility: Visibility.Visible } ||
@@ -237,7 +239,7 @@ internal sealed partial class PluginWorker
                 panel.Children[2] is not TextBox { Tag: Draft draft, IsReadOnly: false, IsEnabled: true, Visibility: Visibility.Visible } editor ||
                 string.IsNullOrWhiteSpace(editor.Text) || draft.Send is not { } action) return;
 
-            var request = new Submission(revision, _editSequence, editor.Text, action.Generation);
+            var request = new Submission(revision, _editSequence, editor.Text, action.Generation, keyboard);
             if (draft.Applied < _editSequence)
             {
                 // A first keystroke enables the native send button on the next frame.
@@ -260,7 +262,7 @@ internal sealed partial class PluginWorker
             if (draft.Applied < request.Edit)
                 _pendingSend = pending;
             else if (draft.Text == request.Text && draft.Send?.Generation == request.Generation)
-                Submit(panel);
+                Submit(panel, request.Keyboard);
         }
 
         private TextBox CreateEditor(Grid panel)
@@ -272,11 +274,11 @@ internal sealed partial class PluginWorker
             };
             void SubmitDraft()
             {
-                if (_composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
+                if (_syncingEditor || _composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
                     editor.Visibility != Visibility.Visible || !ReferenceEquals(_root?.Child, panel) ||
-                    owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Applied == _editSequence)) return;
+                    owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Caret == editor.SelectionStart && draft.Applied == _editSequence)) return;
                 _pendingSend = null;
-                owner.QueueDraft(++_editSequence, editor.Text);
+                owner.QueueDraft(++_editSequence, editor.Text, editor.SelectionStart);
             }
             editor.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Length > MaxDraft;
             editor.TextCompositionStarted += (_, _) =>
@@ -292,11 +294,16 @@ internal sealed partial class PluginWorker
                 SubmitDraft();
             };
             editor.TextChanging += (_, _) => SubmitDraft();
+            editor.SelectionChanged += (_, _) =>
+            {
+                if (editor.Text.Contains('@') || editor.Text.Contains('＠')) SubmitDraft();
+            };
             return editor;
         }
 
         private void UpdateEditor(TextBox editor, Draft? draft)
         {
+            UpdateSuggestions(editor, draft);
             if (draft is not { W: > 0, H: > 0 })
             {
                 editor.Visibility = Visibility.Collapsed;
@@ -312,7 +319,15 @@ internal sealed partial class PluginWorker
             editor.PlaceholderText = draft.Placeholder;
             editor.Tag = draft;
             if (!_composing && draft.Applied == _editSequence && editor.Text != draft.Text)
-                editor.Text = draft.Text;
+            {
+                _syncingEditor = true;
+                try
+                {
+                    editor.Text = draft.Text;
+                    editor.SelectionStart = Math.Clamp(draft.Caret, 0, editor.Text.Length);
+                }
+                finally { _syncingEditor = false; }
+            }
             editor.Visibility = Visibility.Visible;
         }
 
@@ -340,15 +355,21 @@ internal sealed partial class PluginWorker
                 Opacity = 0, Visibility = Visibility.Collapsed, MinWidth = 0, MinHeight = 0,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
             };
-            send.Click += (_, _) => Submit(panel);
+            send.Click += (_, _) => Submit(panel, keyboard: false);
             editor.KeyDown += (_, args) =>
             {
+                if (!args.Handled && !_composing && MentionKey(panel, args.Key))
+                {
+                    args.Handled = true;
+                    return;
+                }
                 if (args.Key != Windows.System.VirtualKey.Enter || args.KeyStatus.WasKeyDown || _composing || args.Handled) return;
                 args.Handled = true;
                 Submit(panel);
             };
             panel.Children.Add(send);
             AddPanels(panel);
+            AddSuggestions(panel, editor);
             return panel;
         }
 

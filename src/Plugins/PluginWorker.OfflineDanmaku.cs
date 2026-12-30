@@ -46,6 +46,12 @@ internal sealed partial class PluginWorker
             var path = request.RequestUri?.AbsolutePath;
             if (path == "/api/danmaku/events")
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            if (path == "/api/danmaku/mentions")
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"entries":[{"uid":1,"nickname":"Tester","online":true,"type":"account"},{"uid":2,"nickname":"TestTwo","online":true,"type":"account"},{"uid":3,"nickname":"TestOff","online":false,"type":"account"}]}""",
+                        Encoding.UTF8, "application/json")
+                };
             int count = path switch
             {
                 "/api/danmaku/history" => 50,
