@@ -63,6 +63,63 @@ namespace LauncherVI
             Console.WriteLine("PASS: silent preparation cancellation, late replacement, one-shot exit and close");
         }
 
+        private static async Task CheckExitAsync(string root, UpdateRelease release, byte[] contents)
+        {
+            var ports = new LauncherPortOperation();
+            var normal = new UpdateExitState(true, false, false, false, false, false, false, false);
+            Check(normal.AllowsInstall && !new[] {
+                normal with { Requested = false }, normal with { ExplicitInstall = true },
+                normal with { Handoff = true }, normal with { Downloading = true },
+                normal with { ShuttingDown = true }, normal with { Crashed = true },
+                normal with { Checking = true }, normal with { Playing = true }
+            }.Any(state => state.AllowsInstall), "unsafe exit admitted");
+            var file = Path.Combine(root, "exit-test.zip");
+            var package = new VerifiedUpdatePackage(release, file);
+            foreach (var mode in new[] { "busy", "withdraw", "replace", "path", "changed", "throw", "success" })
+            {
+                File.WriteAllBytes(file, contents);
+                var slot = new SilentPreparation<MemoryStream>();
+                Task Prepare(MemoryStream item) => slot.RunAsync(default, _ => Task.FromResult(item),
+                    () => true, () => { }, () => throw new Exception(), () => { });
+                var original = new MemoryStream();
+                var replacement = new MemoryStream();
+                await Prepare(original);
+                bool current = true;
+                int starts = 0;
+                bool Apply() => slot.TryApplyOnExit(ports, release, package, () => current, () =>
+                {
+                    Check(ports.IsBusy, "validation without lease");
+                    if (mode == "withdraw") current = false;
+                    if (mode == "changed") File.WriteAllBytes(file, []);
+                    if (mode == "replace")
+                    {
+                        slot.Invalidate();
+                        Check(Prepare(replacement).IsCompletedSuccessfully, "replacement preparation");
+                    }
+                    return mode != "path";
+                }, helper =>
+                {
+                    Check(helper == original && ports.IsBusy, "wrong exit owner");
+                    starts++;
+                    if (mode == "throw") throw new IOException("helper");
+                });
+                using (mode == "busy" ? ports.TryEnterUpdate() : null)
+                {
+                    try { Check(Apply() == (mode == "success"), $"exit result {mode}"); }
+                    catch (IOException ex) when (mode == "throw" && ex.Message == "helper") { }
+                }
+                bool consumed = mode is "success" or "throw";
+                if (consumed) Check(!Apply(), "repeated exit");
+                Check(!ports.IsBusy && starts == (consumed ? 1 : 0) && slot.Ready != consumed,
+                    $"exit lease or helper leak {mode}");
+                if (mode == "replace") Check(replacement.CanRead && !original.CanRead, "replacement consumed");
+                slot.Invalidate();
+                Check(!original.CanRead, "original not disposed");
+                replacement.Dispose();
+            }
+            Console.WriteLine("PASS: exit lease, withdrawal, replacement, path, package change, failure and one-shot handoff");
+        }
+
         private static async Task CheckInstallAsync()
         {
             var ports = new LauncherPortOperation();
@@ -144,6 +201,7 @@ namespace LauncherVI
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
             await CheckSilentPreparationAsync();
+            await CheckExitAsync(root, release, contents);
             await CheckInstallAsync();
             CheckProgress();
             await CheckDialogAsync();

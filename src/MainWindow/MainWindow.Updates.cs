@@ -156,26 +156,21 @@ public sealed partial class MainWindow
 
     private void TryLaunchStagedUpdateOnExit()
     {
-        if (!_exitRequested || _closingForExplicitUpdate || _updateHandoffInProgress || _backgroundDownload.Busy
-            || Environment.HasShutdownStarted || App.HasUnhandledCrashOccurred || _updateOperation.Busy
-            || !_preparingUpdate.Ready || _availableUpdate is not { } release
-            || _verifiedUpdatePackage is not { } package || !EligibleForSilentUpdate(release)
-            || !package.Matches(release) || GameOrLaunchActive)
-            return;
-
-        using var operation = _portOperation.TryEnter();
-        if (operation is null) return;
+        if (_availableUpdate is not { } release || _verifiedUpdatePackage is not { } package) return;
+        bool Current() => new UpdateExitState(_exitRequested, _closingForExplicitUpdate, _updateHandoffInProgress,
+                _backgroundDownload.Busy, Environment.HasShutdownStarted, App.HasUnhandledCrashOccurred,
+                _updateOperation.Busy, GameOrLaunchActive).AllowsInstall &&
+            ReferenceEquals(release, _availableUpdate) && ReferenceEquals(package, _verifiedUpdatePackage)
+            && EligibleForSilentUpdate(release);
         try
         {
-            string? installDir = UpdateWatchdog.TryGetCurrentInstallDirectory();
-            if (!StagedUpdateStore.CanApplyNow(installDir, LauncherBuildInfo.Version, release.Version))
-                return;
-            _staging.EnsureUpdateDataOutsideInstallation();
-            using var prepared = _preparingUpdate.Take();
-            if (prepared is null) return;
-            using var helper = prepared.Start();
-            // Keep the independently verified download. Startup removes it after a successful
-            // version change, or uses it to prepare another normal exit after a failed handoff.
+            if (!_preparingUpdate.TryApplyOnExit(_portOperation, release, package, Current, () =>
+                {
+                    if (!StagedUpdateStore.CanApplyNow(UpdateWatchdog.TryGetCurrentInstallDirectory(),
+                        LauncherBuildInfo.Version, release.Version)) return false;
+                    _staging.EnsureUpdateDataOutsideInstallation();
+                    return true;
+                }, prepared => prepared.Start().Dispose())) return;
             LauncherLog.Write("update", $"退出时已交接静默更新 {release.Version}，不会重新打开启动器。");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException

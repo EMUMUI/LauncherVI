@@ -52,6 +52,13 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
     }
 }
 
+internal readonly record struct UpdateExitState(bool Requested, bool ExplicitInstall, bool Handoff,
+    bool Downloading, bool ShuttingDown, bool Crashed, bool Checking, bool Playing)
+{
+    internal bool AllowsInstall => Requested && !ExplicitInstall && !Handoff && !Downloading &&
+        !ShuttingDown && !Crashed && !Checking && !Playing;
+}
+
 // Accessed on the dispatcher. Revocation releases the slot immediately, even if
 // a previous helper preparation ignores cancellation and finishes much later.
 internal sealed class SilentPreparation<T> where T : class, IDisposable
@@ -61,6 +68,20 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
     internal bool Busy => _operation.Busy;
     internal bool Ready => _ready is not null;
     internal void Cancel() => _operation.CancelAutomatic();
+
+    // Called during ordered shutdown, before Invalidate disposes any unused helper.
+    internal bool TryApplyOnExit(LauncherPortOperation ports, UpdateRelease release, VerifiedUpdatePackage package,
+        Func<bool> current, Func<bool> validate, Action<T> start)
+    {
+        var expected = _ready;
+        if (expected is null || !current() || !package.Matches(release)) return false;
+        using var lease = ports.TryEnter();
+        if (lease is null || !validate() || !package.Matches(release) || !current() ||
+            !ReferenceEquals(expected, _ready)) return false;
+        using var prepared = Take()!;
+        start(prepared);
+        return true;
+    }
 
     internal T? Take()
     {
