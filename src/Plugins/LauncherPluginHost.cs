@@ -36,7 +36,11 @@ internal sealed class LauncherPluginHost
     /// Palette brushes replaced by plugins, keyed by palette key. The first plugin to claim
     /// a key wins; a later claim is refused and logged rather than silently fighting.
     /// </summary>
-    private readonly Dictionary<string, (string PluginId, Windows.UI.Color Color)> _brushOverrides =
+    private readonly Dictionary<string, (string PluginId, Windows.UI.Color Color, long Order)> _brushOverrides =
+        new(StringComparer.OrdinalIgnoreCase);
+    // Zero denotes a live claim. Saved claims compete in scan order, independent of disk latency.
+    private long _loadOrder;
+    private readonly Dictionary<string, long> _clearedThrough =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Raised after <see cref="_brushOverrides"/> changed, so the window can repaint.</summary>
@@ -845,7 +849,7 @@ internal sealed class LauncherPluginHost
             return;
         }
 
-        var loaded = new LoadedPlugin(manifest, folder, NotificationCatalog, isBuiltIn);
+        var loaded = new LoadedPlugin(manifest, folder, NotificationCatalog, isBuiltIn) { LoadOrder = Interlocked.Increment(ref _loadOrder) };
 
         bool? explicitChoice = _prefs.TryGetValue(EnabledPreferenceKey(manifest.Id), out bool enabled)
             ? enabled : null;
@@ -1477,7 +1481,7 @@ internal sealed class LauncherPluginHost
             return _brushOverrides.TryGetValue(brushKey, out var entry) ? entry.Color : null;
     }
 
-    internal void SetBrushOverride(string pluginId, string brushKey, Windows.UI.Color color, IPluginSettings settings)
+    internal bool SetBrushOverride(string pluginId, string brushKey, Windows.UI.Color color, IPluginSettings settings)
     {
         lock (_overridesGate)
         {
@@ -1485,16 +1489,19 @@ internal sealed class LauncherPluginHost
                 !string.Equals(existing.PluginId, pluginId, StringComparison.OrdinalIgnoreCase))
             {
                 LauncherLog.Write("plugins", $"{pluginId}：{brushKey} 已被 {existing.PluginId} 占用，先到先得");
-                return;
+                return false;
             }
 
             // Writing the same colour again is common (a theme plugin re-applying its palette on
             // every tick). Skipping it keeps that from becoming a repaint request each time.
             if (existing.Color == color &&
                 string.Equals(existing.PluginId, pluginId, StringComparison.OrdinalIgnoreCase))
-                return;
+            {
+                _brushOverrides[brushKey] = (pluginId, color, 0);
+                return true;
+            }
 
-            _brushOverrides[brushKey] = (pluginId, color);
+            _brushOverrides[brushKey] = (pluginId, color, 0);
         }
 
         // Persisting and repainting stay outside the lock: both can be slow and neither may run
@@ -1502,6 +1509,7 @@ internal sealed class LauncherPluginHost
         settings.Set(OverrideSettingKey(brushKey), FormatColor(color));
         settings.Save();
         RequestRepaint();
+        return true;
     }
 
     internal bool ClearBrushOverride(string pluginId, string brushKey, IPluginSettings settings)
@@ -1513,6 +1521,7 @@ internal sealed class LauncherPluginHost
                 return false;
 
             _brushOverrides.Remove(brushKey);
+            _clearedThrough[brushKey] = Volatile.Read(ref _loadOrder);
         }
 
         settings.Set(OverrideSettingKey(brushKey), string.Empty);
@@ -1560,7 +1569,10 @@ internal sealed class LauncherPluginHost
                 .Select(pair => pair.Key)
                 .ToArray();
             foreach (string key in mine)
+            {
                 _brushOverrides.Remove(key);
+                _clearedThrough[key] = Volatile.Read(ref _loadOrder);
+            }
         }
 
         if (mine.Length == 0)
@@ -1633,10 +1645,11 @@ internal sealed class LauncherPluginHost
 
             lock (_overridesGate)
             {
-                if (_brushOverrides.TryGetValue(brushKey, out var existing) &&
-                    !string.Equals(existing.PluginId, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                if (_clearedThrough.TryGetValue(brushKey, out long cleared) && session.LoadOrder <= cleared)
                     continue;
-                _brushOverrides[brushKey] = (manifest.Id, color);
+                if (_brushOverrides.TryGetValue(brushKey, out var existing) && existing.Order <= session.LoadOrder)
+                    continue;
+                _brushOverrides[brushKey] = (manifest.Id, color, session.LoadOrder);
             }
         }
     }
@@ -1916,6 +1929,7 @@ internal sealed class LoadedPlugin
     internal int ModVersion => Volatile.Read(ref _modVersion);
     internal void RevokeMods() => Interlocked.Increment(ref _modVersion);
 
+    internal long LoadOrder { get; init; }
     internal PluginWorker? Worker { get; set; }
     internal bool NativeWidget => IsDanmakuWidget;
     internal bool IsDanmakuWidget =>

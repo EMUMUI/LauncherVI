@@ -68,7 +68,7 @@ void Install(string id, bool code)
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
         if (id.StartsWith("probe.native")) manifest.EntryType = nameof(NativeFixture);
-        if (id == "probe.command")
+        if (id is "probe.command" or "probe.rival")
         {
             manifest.Capabilities.Add(PluginCapabilities.ThemeRead);
             manifest.Capabilities.Add(PluginCapabilities.ThemeOverride);
@@ -308,6 +308,9 @@ Check(SpinWait.SpinUntil(() =>
 Check(File.ReadAllText(Marker("probe.native.commands")) == "action/参数,legacy,launcher.native.click/own,",
     "native commands preserve arguments and legacy fallback, ignore stale and disposed contexts");
 Check(Ready("probe.command"), "second healthy worker started");
+bool CommandsReady(string id) =>
+    SpinWait.SpinUntil(() => ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!
+        .GetValue(Find(id))!).Any(c => c.Id == "ping"), 5000);
 void Hang(string id)
 {
     var plugin = Find(id);
@@ -541,7 +544,18 @@ var idle = Find("probe.idle");
 var oldWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", idle, true);
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
-File.WriteAllText(Marker("probe.idle.exit"), "inherit");
+void RequestIdleExit(string mode)
+{
+    string path = Marker("probe.idle.exit");
+    File.WriteAllText(path + ".tmp", mode);
+    File.Move(path + ".tmp", path);
+}
+if (Environment.GetEnvironmentVariable("VI_DELAY_IDLE_EXIT") == "1")
+{
+    var delay = File.GetLastWriteTimeUtc(Marker("probe.idle.entered")).AddSeconds(31) - DateTime.UtcNow;
+    if (delay > TimeSpan.Zero) Thread.Sleep(delay);
+}
+RequestIdleExit("inherit");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.idle", "Enabled")
     && Worker("probe.idle") is null && idle.GetType().GetProperty("CommandProviderV10", Members)!.GetValue(idle) is null,
     5000), "idle crash detaches worker and command provider");
@@ -650,7 +664,7 @@ foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == 
     for (int i = 0; i < 12; i++)
         Check(((ICommandProviderV10)instance).TryExecuteCommand("ping", null), "queue short reply");
     Check(SpinWait.SpinUntil(() => held.Count == 8, 3000), "saturated UI before worker stop");
-    if (crash) File.WriteAllText(Marker("probe.idle.exit"), "stop");
+    if (crash) RequestIdleExit("stop");
     Check(SpinWait.SpinUntil(() => stopped.IsCancellationRequested, crash ? 3500 : 190000) &&
         process.WaitForExit(3000), "saturated worker reclaimed without UI dispatch");
     Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 3000) &&
@@ -691,8 +705,40 @@ Check(Ready("probe.command.painted"), "worker theme ARGB roundtrip");
     Check((bool)Call(host, "Reload", themeId) &&
         SpinWait.SpinUntil(() => ((System.Collections.IDictionary)Call(host, "OverridesOf", themeId)).Count > 0, 5000),
         "subsequent theme reload restores saved brush");
-    Check(SpinWait.SpinUntil(() => ((List<PluginCommand>)Find(themeId).GetType().GetProperty("Commands", Members)!
-        .GetValue(Find(themeId))!).Any(c => c.Id == "ping"), 5000), "reloaded theme command ready");
+    Check(CommandsReady(themeId), "reloaded theme command ready");
+}
+{
+    const string first = "probe.command", second = "probe.rival";
+    Install(second, true);
+    Call(host, "ScanForNew", false);
+    Call(host, "SetPluginCapabilityWithResult", second, PluginCapabilities.ThemeOverride, true);
+    IThemeService Theme(string id) => (IThemeService)Find(id).GetType().GetProperty("Theme", Members)!.GetValue(Find(id))!;
+    IPluginSettings Settings(string id) => (IPluginSettings)Call(host, "SettingsFor", id);
+    void Restore(string id) => Call(host, "RestoreBrushOverrides",
+        Find(id).GetType().GetProperty("Manifest", Members)!.GetValue(Find(id))!, Settings(id), Find(id));
+    var entry = Theme(first).BrushOverrides.First();
+    string key = entry.Key;
+    Settings(second).Set("theme.brush." + key, "#FF123456");
+    foreach (bool reverse in new[] { true, false })
+    {
+        Call(host, "DropRuntimeBrushes", first);
+        Restore(reverse ? second : first);
+        Check(Theme(reverse ? second : first).BrushOverrides.ContainsKey(key), "first available brush is visible");
+        Restore(reverse ? first : second);
+        Check(Theme(first).BrushOverrides[key] == entry.Value && !Theme(second).OverrideBrush(key, entry.Value),
+            "scan order wins and live conflict returns false");
+    }
+    Call(host, "DropRuntimeBrushes", first);
+    Restore(second);
+    var live = Theme(second).BrushOverrides[key];
+    Check(Theme(second).OverrideBrush(key, live), "same color explicit claim succeeds");
+    Restore(first);
+    Check(Theme(second).BrushOverrides[key] == live, "late restore cannot overwrite explicit claim");
+    Check(Theme(second).ClearBrushOverride(key), "clear live override");
+    Restore(first);
+    Check(!Theme(first).BrushOverrides.ContainsKey(key), "cleared brush ignores pending restore");
+    Check((bool)Call(host, "Reload", first) &&
+        SpinWait.SpinUntil(() => Theme(first).BrushOverrides.ContainsKey(key), 5000) && CommandsReady(first), "new load can restore after clear");
 }
 Send("probe.process", "broadcast");
 Check(Ready("probe.command.received"), "worker bus publisher identity and payload");
@@ -951,9 +997,9 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         if (id == "probe.idle" && Environment.ProcessPath!.EndsWith("LauncherVI.exe"))
         {
             if (File.Exists(_file + ".exit")) File.WriteAllText(_file + ".reloaded", "ready");
-            else _ = Task.Run(() =>
+            else _ = Task.Run(async () =>
             {
-                if (!SpinWait.SpinUntil(() => File.Exists(_file + ".exit"), 30000)) return;
+                while (!File.Exists(_file + ".exit")) await Task.Delay(25);
                 if (File.ReadAllText(_file + ".exit") == "inherit")
                 {
                     using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(

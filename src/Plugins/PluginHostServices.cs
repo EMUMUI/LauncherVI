@@ -229,8 +229,7 @@ internal sealed class PluginThemeService : IThemeService
             return false;
         }
 
-        _owner.SetBrushOverride(_manifest.Id, brushKey, color, _settings);
-        return true;
+        return _owner.SetBrushOverride(_manifest.Id, brushKey, color, _settings);
     }
 
     public bool ClearBrushOverride(string brushKey) =>
