@@ -75,6 +75,44 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         // Once another game starts, even a quick exit must not revive this run's dialog.
         internal bool CanPresentExit => _finished && LatestGame && owner._visible is null && owner.Active is null;
 
+        private Process? _stopping;
+
+        internal async Task<Exception?> ForceStopAsync(Process target, Func<Process, bool> running,
+            Action<Process>? terminate = null)
+        {
+            if (_finished || owner.Active != this || Process != target || Forced || _stopping != null || !running(target))
+                return null;
+            _stopping = target;
+            Forced = true;
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (terminate is null) target.Kill(entireProcessTree: true);
+                    else terminate(target);
+                });
+                return null;
+            }
+            catch (Exception error)
+            {
+                if (_finished || Process != target || !running(target)) return null;
+                Forced = false;
+                return CanHandleExit ? error : null;
+            }
+            finally
+            {
+                // Finish or wrapper handoff may have released ownership while Kill was running.
+                if (_stopping == target) _stopping = null;
+                if (_finished || Process != target) target.Dispose();
+            }
+        }
+
+        private void Release(Process target)
+        {
+            if (_stopping == target) _stopping = null;
+            else target.Dispose();
+        }
+
         // Nerr remains the stop target until a verified child takes over.
         internal void AttachWrapper(Process process)
         {
@@ -88,7 +126,8 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             if (Process is { } wrapper)
             {
                 owner.Stops.Clear(wrapper);
-                wrapper.Dispose();
+                Release(wrapper);
+                Forced = false;
             }
             else
                 owner._live.Add(this);
@@ -163,7 +202,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             owner._live.Remove(this);
             owner.Stops.Clear(process);
             owner.Game.Ended(process);
-            process.Dispose();
+            Release(process);
             Close(code ?? -1, seconds);
             EndProcessObservation(code, seconds);
             return current;

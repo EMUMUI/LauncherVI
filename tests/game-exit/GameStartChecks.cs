@@ -11,6 +11,7 @@ internal static class GameStartChecks
 
     internal static async Task RunAsync(Action<bool, string> check)
     {
+        await ForceStopChecksAsync(check);
         var clock = new Clock();
         var started = new List<int>();
         var sessions = new LaunchSessions(clock, _ => { }, info => started.Add(info.ProcessId), _ => { }, _ => { });
@@ -78,6 +79,45 @@ internal static class GameStartChecks
                 catch (InvalidOperationException) { check(true, "unclaimed child handle released"); }
             }
             finally { attempt.Finish(null); }
+        }
+    }
+
+    private static async Task ForceStopChecksAsync(Action<bool, string> check)
+    {
+        var sessions = new LaunchSessions(new Clock(), _ => { }, _ => { }, _ => { }, _ => { });
+        var run = sessions.Begin(new());
+        var wrapper = Process.GetCurrentProcess();
+        run.AttachWrapper(wrapper);
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        var stop = run.ForceStopAsync(wrapper, _ => true, _ =>
+        {
+            Interlocked.Increment(ref calls);
+            release.Wait(TimeSpan.FromSeconds(5));
+            throw new InvalidOperationException();
+        });
+        check(run.Forced && !stop.IsCompleted, "forced stop returns before tree termination finishes");
+        await run.ForceStopAsync(wrapper, _ => true, _ => Interlocked.Increment(ref calls));
+        var game = Process.GetCurrentProcess();
+        run.AttachGame(game, game.Id);
+        check(!run.Forced && wrapper.Id == game.Id, "handoff retains the busy wrapper handle only");
+        release.Set();
+        check(await stop == null && calls == 1 && !run.Forced, "obsolete stop has no retry prompt or duplicate");
+        var error = await run.ForceStopAsync(game, _ => true, _ => throw new InvalidOperationException());
+        check(error != null && !run.Forced, "failed termination permits retry");
+        release.Reset();
+        var retry = run.ForceStopAsync(game, _ => true, _ => release.Wait(TimeSpan.FromSeconds(5)));
+        run.Finish(0);
+        var next = sessions.Begin(new());
+        next.AttachGame(Process.GetCurrentProcess(), Environment.ProcessId);
+        check(game.Id == Environment.ProcessId && run.Forced, "early exit retains busy handle and forced outcome");
+        release.Set();
+        check(await retry == null && !next.Forced && next == sessions.Active, "late stop preserves next attempt");
+        next.Finish(0);
+        foreach (var retired in new[] { wrapper, game })
+        {
+            try { _ = retired.Id; check(false, "retired process still attached"); }
+            catch (InvalidOperationException) { check(true, "retired handle released after stop"); }
         }
     }
 }

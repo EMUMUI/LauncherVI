@@ -1150,10 +1150,10 @@ public sealed partial class MainWindow
         // The watcher owns the terminal notification even if Kill fails or exit is delayed.
         CancelLaunchPreparation();
         if (target is not null)
-            KillTrackedPortProcesses(target, "强行停止");
+            _ = _modules.GameLaunch.RunAsync("launch.force-stop", () => KillTrackedPortProcesses(target, "强行停止"));
         if (hadPending)
         {
-            _ = ReturnFromLaunchLoadingAsync();
+            _ = _modules.GameLaunch.RunAsync("launch.stop-loading", () => ReturnFromLaunchLoadingAsync());
         }
         else
         {
@@ -1227,28 +1227,15 @@ public sealed partial class MainWindow
         _preparation.Cancel();
     }
 
-    private void KillTrackedPortProcesses(Process process, string reason)
+    private async Task KillTrackedPortProcesses(Process process, string reason)
     {
-        try
-        {
-            if (!ReferenceEquals(process, _gameProcess) || !LauncherProcess.IsRunningNoPump(process))
-                return;
-            LauncherLog.Write("launch", $"{reason}：结束端口进程树（pid {process.Id}）");
-            Sessions.Active!.Forced = true;
-            process.Kill(entireProcessTree: true);
-            // Do not dispose or forget a process until its watcher observes the exit.
-        }
-        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
-                                          or NotSupportedException or AggregateException)
-        {
-            if (LauncherProcess.IsRunningNoPump(process))
-            {
-                if (Sessions.Active is { } active && active.Process == process) active.Forced = false;
-                if (!_closed) SetLaunchHint(GameText("游戏仍在运行，请重试", "遊戲仍在執行，請重試",
-                    "The game is still running. Try again.", "ゲームはまだ実行中です。もう一度お試しください。"));
-            }
-            LauncherLog.Write("launch", $"{reason}：结束端口进程失败：{error.Message}");
-        }
+        if (Sessions.Active is not { } attempt || attempt.Process != process) return;
+        LauncherLog.Write("launch", $"{reason}：结束端口进程树（pid {process.Id}）");
+        if (await attempt.ForceStopAsync(process, LauncherProcess.IsRunningNoPump) is not { } error) return;
+        LauncherLog.Write("launch", $"{reason}：结束端口进程失败：{error.Message}");
+        if (!_closed && attempt.CanHandleExit && attempt.Process == process)
+            SetLaunchHint(GameText("游戏仍在运行，请重试", "遊戲仍在執行，請重試",
+                "The game is still running. Try again.", "ゲームはまだ実行中です。もう一度お試しください。"));
     }
 
     // ShadersReady also returns true for repositories that never need precompilation.
