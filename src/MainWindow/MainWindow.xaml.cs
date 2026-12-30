@@ -422,7 +422,7 @@ public sealed partial class MainWindow : Window
             _themePreviewCancellation = null;
             preview?.Cancel();
         });
-        _modules.Theme.OnClose("theme.sound", () => _themeSoundPlayer.Dispose());
+        _modules.Theme.OnClose("theme.sound", () => _themeSoundPlayer.Close(_modules.Theme));
         _modules.Theme.OnClose("theme.playback", ThemePlayback.DisposePlayback);
         _modules.Update.OnClose("updates.apply", () => TryLaunchStagedUpdateOnExit());
         _modules.Core.OnClose("eco", () => _windowEcoQoS.SetEnabled(false));

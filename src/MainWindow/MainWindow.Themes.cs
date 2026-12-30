@@ -16,8 +16,7 @@ public sealed partial class MainWindow
     private IReadOnlyList<LauncherThemePack> _installedThemePacks = Array.Empty<LauncherThemePack>();
     private IReadOnlyList<LauncherThemePackIncompatibility> _incompatibleThemes = [];
     private LauncherThemePack? _activeThemePack;
-    private LauncherThemeSoundPlayer _themeSoundPlayer = new();
-    private (LauncherThemePack? Pack, string? Profile) _preloadedThemeSound;
+    private readonly ThemeSoundSession _themeSoundPlayer = new();
     private bool _themeSoundPreloadEnabled;
     private CancellationTokenSource? _themePreviewCancellation;
     private bool _launchLoadingScreenOpen;
@@ -524,18 +523,9 @@ public sealed partial class MainWindow
         // bundle may reuse its paths, so retire the old decoders even for an unchanged ID.
         if (!_themeSoundPreloadEnabled || _closed) return;
         var current = EffectiveThemeSound;
-        if (ReferenceEquals(_preloadedThemeSound.Pack, current.Pack) && _preloadedThemeSound.Profile == current.Profile)
-            return;
-        _preloadedThemeSound = current;
-        var previous = _themeSoundPlayer;
-        var next = _themeSoundPlayer = new LauncherThemeSoundPlayer();
-        _ = Task.Run(() =>
-        {
-            previous.Dispose();
-            if (current.Pack is not null && current.Profile is not null)
-                next.Preload(current.Pack, current.Profile);
-        });
+        _themeSoundPlayer.Select(_modules.Theme, current.Pack, current.Profile);
     }
+
     private void InlineLaunch_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         // 装了主题时走的是主题加载页（_launchLoadingScreenOpen），Esc 也要能取消。

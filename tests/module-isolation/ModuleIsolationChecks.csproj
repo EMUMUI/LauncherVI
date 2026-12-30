@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Theme/ThemeSoundSession.cs" />
     <Compile Include="../../src/Shell/TrayLifetime.cs" />
     <Compile Include="../../src/Ai/MigrationRestart.cs" />
     <Compile Include="../../src/Launch/LaunchPreflightFailure.cs" />
