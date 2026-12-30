@@ -630,7 +630,28 @@ var consent = Directory.GetFiles(Path.Combine(data, "plugin-compatibility"), "pl
 File.WriteAllBytes(consent, [1, 1]);
 var damaged = Start();
 Check(WorkerFrom(damaged) != null && PluginFixture.Starts == 2, "damaged consent does not load DLL in process");
+Check((bool)Call(damaged, "RequestLegacy", Call(damaged, "FindPlugin", quick), true), "grant mixed Mod fixture");
 Call(damaged, "Shutdown");
+host = Start();
+try
+{
+    var ordered = (System.Collections.IList)hostType.GetField("_plugins", Members)!.GetValue(host)!;
+    var legacy = Find(quick);
+    ordered.Remove(legacy);
+    ordered.Insert(0, legacy);
+    Check(legacy.GetType().GetProperty("Worker", Members)!.GetValue(legacy) == null &&
+        SpinWait.SpinUntil(() => ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", slow)).Count == 2, 5000),
+        "mixed Mod providers ready");
+    GrantMod(quick, true);
+    GrantMod(slow, true);
+    var mixedPlan = Plan();
+    int thread = Environment.CurrentManagedThreadId;
+    ((Task<List<string>>)Call(host, "ApplyModsAsync", mixedPlan, "mixed", "Repo", "1", CancellationToken.None))
+        .GetAwaiter().GetResult();
+    Check(File.ReadAllText(Marker("mixed.callback")) == thread.ToString(), "isolated Mod dispatched before legacy UI callback");
+    Check(ArgsFor(mixedPlan).SequenceEqual(["--legacy", "--isolated"]), "mixed Mod merge keeps declaration order");
+}
+finally { Call(host, "Shutdown"); }
 File.WriteAllText(list, "null");
 var badList = Start();
 Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
@@ -823,6 +844,19 @@ public sealed class ModFixture : PluginFixture, IModProvider
     public ModContribution? Contribute(ModLaunchContext context)
     {
         File.AppendAllText(_file + ".mod", context.RepositoryId + Environment.NewLine);
+        if (context.RepositoryId == "mixed")
+        {
+            var directory = Path.GetDirectoryName(_file)!;
+            string signal = Path.Combine(directory, "mixed.request");
+            bool legacy = _file.EndsWith(".quick");
+            if (legacy)
+            {
+                bool sent = SpinWait.SpinUntil(() => File.Exists(signal), 1500);
+                File.WriteAllText(Path.Combine(directory, "mixed.callback"), sent ? Environment.CurrentManagedThreadId.ToString() : "late");
+            }
+            else File.WriteAllText(signal, "ready");
+            return new ModContribution { Arguments = { legacy ? "--legacy" : "--isolated" } };
+        }
         if (context.RepositoryId == "cancel")
         {
             File.WriteAllText(_file + ".cancel", "entered");

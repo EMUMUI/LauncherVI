@@ -1722,9 +1722,11 @@ internal sealed class LauncherPluginHost
                 };
                 if (plugin.Worker is { } worker)
                     return (await worker.ContributeAsync(context, token), null);
+                if (token.IsCancellationRequested || !plugin.Enabled || plugin.ModProvider is not { } provider ||
+                    !CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _)) return default;
                 context.Settings = SettingsFor(plugin.Manifest.Id);
                 context.Log = LogFor(plugin.Manifest.Id);
-                return (plugin.ModProvider!.Contribute(context), null);
+                return (provider.Contribute(context), null);
             }
             catch (Exception error) { return (null, error.Message); }
         }
@@ -1732,7 +1734,14 @@ internal sealed class LauncherPluginHost
         var candidates = _plugins.Where(p => p.Enabled && (p.ModProvider != null || p.WorkerMods != null)
             && CanLoadMods(p.Manifest, p.Identity, p, out _)).ToArray();
         var versions = candidates.Select(p => p.Worker?.ModVersion).ToArray();
-        var results = await Task.WhenAll(candidates.Select(CollectAsync));
+        // Queue isolated work before any synchronous legacy callback. Store tasks by their
+        // original index because merge precedence must not depend on the execution mode.
+        var pending = new Task<(ModContribution? Payload, string? Error)>[candidates.Length];
+        for (int i = 0; i < candidates.Length; i++)
+            if (candidates[i].Worker != null) pending[i] = CollectAsync(candidates[i]);
+        for (int i = 0; i < candidates.Length; i++)
+            pending[i] ??= CollectAsync(candidates[i]);
+        var results = await Task.WhenAll(pending);
         token.ThrowIfCancellationRequested();
         for (int i = 0; i < candidates.Length; i++)
         {
