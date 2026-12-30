@@ -15,6 +15,7 @@ internal sealed partial class PluginWorker
     private sealed record Result(bool Ok, JsonElement Value);
     private readonly PluginHostFacade _facade;
     private IPluginQrDialog? _qr;
+    private TaskCompletionSource<bool>? _picker;
 
     private void Subscribe()
     {
@@ -59,6 +60,12 @@ internal sealed partial class PluginWorker
             budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
+            case "picker.begin":
+                var picker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (Interlocked.CompareExchange(ref _picker, picker, null) != null) return false;
+                _ = WatchPickerAsync(picker, budget);
+                return true;
+            case "picker.end": Interlocked.Exchange(ref _picker, null)?.TrySetResult(true); break;
             case "publish": _facade.Bus.Publish(call.A, call.B!); break;
             case "topics": return _facade.Bus.KnownTopics;
             case "subscribe":
@@ -138,6 +145,22 @@ internal sealed partial class PluginWorker
         }
     }
 
+    private async Task WatchPickerAsync(TaskCompletionSource<bool> picker, CallbackBudget? budget)
+    {
+        Task<bool> Wait() => picker.Task.WaitAsync(TimeSpan.FromSeconds(170), _token);
+        try
+        {
+            if (budget != null && budget == _budget) await budget.DialogAsync(Wait);
+            else await Wait();
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (TimeoutException)
+        {
+            if (Interlocked.CompareExchange(ref _picker, null, picker) == picker)
+                _queue.Writer.TryComplete(new TimeoutException("Plugin file dialog timed out"));
+        }
+    }
+
     private async Task ReceiveAsync(Stream input, Sender writer, ChannelWriter<Reply> replies)
     {
         try
@@ -207,6 +230,7 @@ internal sealed partial class PluginWorker
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IFilePickerService) ? Files as T :
             typeof(T) == typeof(IThemeService) ? (HasCapability(PluginCapabilities.ThemeRead) ? this as T : null) :
             typeof(T) == typeof(IStorageService) ? (HasCapability(PluginCapabilities.StorageWrite) ? Storage as T : null) :
             typeof(T) == typeof(ISystemService) ? System as T :
@@ -239,6 +263,28 @@ internal sealed partial class PluginWorker
         public event EventHandler<bool>? MinimizedChanged;
         public event EventHandler<LanguageChangedEventArgs>? LanguageChanged;
         public event EventHandler<RepositoryChangedEventArgs>? RepositoryChanged;
+        private async Task<string?> PickAsync(PluginPathRequest request)
+        {
+            if (!await Send<bool>(new("picker.begin"))) return null;
+            try
+            {
+                var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        result.TrySetResult(LauncherPluginFileDialog.Show(0, request.Kind, request.Title,
+                            request.SuggestedFileName, request.Patterns));
+                    }
+                    catch (Exception error) { result.TrySetException(error); }
+                }) { IsBackground = true };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                return await result.Task;
+            }
+            finally { await Send<object?>(new("picker.end")); }
+        }
+
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Action<string, string>> _handlers = new();
         private int _subscriptionId;
         public IReadOnlyList<string> KnownTopics => Sync<string[]>(new("topics"));

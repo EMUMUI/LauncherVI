@@ -149,6 +149,13 @@ Check(Ready(Main) && PluginFixture.Starts == 0, "DLL starts in a separate proces
 Check(Ready("probe.crash.entered") && Ready("probe.hang.entered"), "fault fixtures reached Initialize");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.crash", "Enabled"), 8000), "child crash contained");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.hang", "Enabled"), 8000), "startup timeout contained");
+Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("probe.hang.entered")))), 4000),
+    "startup timeout reclaims worker before checking independent child");
+Check(Ready("independent"), "independent program started by worker");
+File.WriteAllText(Marker("independent.ping"), "ping");
+Check(Ready("independent.reply"), "independent program survives worker timeout");
+Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
+    "independent probe exits by itself");
 void Send(string id, string command) =>
     hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
 Check(Ready("probe.command"), "second healthy worker started");
@@ -195,6 +202,25 @@ StorageGrant(false, "revoked");
 Send("probe.process", "nested");
 Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
     "isolated clipboard bridge returns and nested command stays with its own plugin");
+bool desktop = Environment.GetEnvironmentVariable("VI_PICKER_TEST") == "1";
+System.Diagnostics.Process OpenPicker()
+{
+    var child = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(Marker("probe.process"))));
+    Send("probe.process", "picker");
+    Check(SpinWait.SpinUntil(() => { child.Refresh(); return child.MainWindowTitle == "VI picker probe"; }, 8000),
+        "native picker belongs to worker");
+    return child;
+}
+if (desktop)
+{
+    using var child = OpenPicker();
+    Check(Ready("probe.process.single"), "second picker refused");
+    Thread.Sleep(5500);
+    Send("probe.command", "ping");
+    Check(Ready("probe.command.reply") && child.CloseMainWindow(), "peer responds while native picker is open");
+    Check(Ready("probe.process.cancelled"), "picker cancellation returns null");
+    File.Delete(Marker("probe.command.reply"));
+}
 var dialogWorker = Worker("probe.process");
 var facade = dialogWorker.GetType().GetField("_facade", Members)!.GetValue(dialogWorker)!;
 var dialogs = new SlowDialogs();
@@ -323,13 +349,13 @@ bool Gone(int pid)
 }
 Check(Gone(int.Parse(File.ReadAllText(Marker("probe.command")))) &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.hang.entered")))), "timed-out processes gone");
-Check(Ready("independent"), "independent program started by worker");
 Check(SpinWait.SpinUntil(() => ((System.Collections.IDictionary)Call(host, "OverridesOf", "probe.command")).Count == 0, 3000),
     "hung worker releases runtime brushes");
-File.WriteAllText(Marker("independent.ping"), "ping");
-Check(Ready("independent.reply"), "independent program survives worker timeout");
-Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
-    "independent probe exits by itself");
+if (desktop)
+{
+    using var child = OpenPicker();
+    Check((bool)Call(host, "Reload", "probe.process") && child.WaitForExit(4000), "unload closes worker and picker");
+}
 int previous = int.Parse(File.ReadAllText(Marker(Main)));
 Check((bool)Call(host, "Reload", Main), "DLL plugin reload");
 Check(SpinWait.SpinUntil(() => Gone(previous), 4000), "old process reclaimed after reload");
@@ -478,6 +504,13 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "picker", Execute = () =>
+            {
+                var first = bridge.Services.Get<IFilePickerService>().PickFileAsync("VI picker probe", [new("Text", "txt")]);
+                if (bridge.Files.PickFolderAsync("VI duplicate").GetAwaiter().GetResult() == null)
+                    File.WriteAllText(_file + ".single", "ok");
+                if (first.GetAwaiter().GetResult() == null) File.WriteAllText(_file + ".cancelled", "ok");
+            }};
             yield return new() { Id = "broadcast", Execute = () =>
             {
                 bridge.Bus.Publish("example", "sample");

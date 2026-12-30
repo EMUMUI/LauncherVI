@@ -123,7 +123,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
     internal CancellationToken Lifetime => _token;
 
-    // Only a host dialog opened during this exchange can suspend its callback budget.
+    // Only a dialog opened during this exchange can suspend its callback budget.
     private sealed class CallbackBudget
     {
         private readonly Stopwatch _running = Stopwatch.StartNew();
@@ -432,7 +432,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public ILauncherEvents Events => this;
         public IRankBadgeService Badges => throw new NotSupportedException();
         public IReadOnlyList<ModDefinition> Mods => Sync<ModDefinition[]>(new("definitions"));
-        public IFilePickerService Files => throw new NotSupportedException();
+        private IFilePickerService? _files;
+        public IFilePickerService Files => _files ??= new PluginFilePickerService(PickAsync);
         public IPluginBus Bus => this;
     }
 }
