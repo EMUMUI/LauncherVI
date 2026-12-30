@@ -328,6 +328,10 @@ public sealed partial class MainWindow
             });
             if (bar?.Background is { } fill)
                 scope.Set(host, Panel.BackgroundProperty, SkinLayoutStyles.BrushFor(fill));
+            // Only the title bar needs inset feedback. Detached skin navigation
+            // keeps its original, full-size rail surface.
+            foreach (var link in _links)
+                scope.Set(link, Control.TemplateProperty, (ControlTemplate)Root.Resources["RailButtonTemplate"]);
             if (SideNavigationActive)
             {
                 scope.Set(ShellNav, FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);

@@ -31,6 +31,10 @@
         <SolidColorBrush x:Key="CommandHoverBrush" Color="Transparent" />
         <SolidColorBrush x:Key="CommandPressedBrush" Color="Transparent" />
         <SolidColorBrush x:Key="CommandHoverTextBrush" Color="Transparent" />
+        <ControlTemplate x:Key="DialButtonTemplate" TargetType="Button">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        </ControlTemplate>
         <DataTemplate x:Key="WallpaperResultsTemplate">
             <ItemsRepeater ItemTransitionProvider="{x:Null}" VerticalCacheLength="0.8"
                            ElementPrepared="WallpaperTile_Prepared" ElementClearing="WallpaperTile_Clearing">
@@ -250,6 +254,7 @@
                 </Border.Background>
                 <Grid>
                     <Grid x:Name="ContentArea" Margin="32,30,72,30" MinWidth="0" HorizontalAlignment="Stretch">
+                        <Grid.RenderTransform><TranslateTransform x:Name="DialContentSlide"/></Grid.RenderTransform>
                         <Grid.Resources>
                             <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
                             <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />
@@ -1559,6 +1564,26 @@
                     </Grid>
                 </Grid>
             </Border>
+        </Grid>
+
+        <!-- This edge is inside the existing gutter. Only the revealed dial accepts wheel events. -->
+        <Button x:Name="DialEdge" Canvas.ZIndex="2" Width="16" Padding="0" Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Stretch" Template="{StaticResource DialButtonTemplate}"
+                AutomationProperties.AutomationId="SettingsDialEdge" PointerEntered="DialEdge_Entered"
+                PointerExited="Dial_Exited" Click="DialEdge_Click">
+            <Grid Background="{StaticResource TransparentBrush}"/>
+        </Button>
+        <Grid x:Name="DialHost" Canvas.ZIndex="2" HorizontalAlignment="Left" VerticalAlignment="Center"
+              Background="{StaticResource TransparentBrush}" Visibility="Collapsed"
+              PointerEntered="Dial_Entered" PointerExited="Dial_Exited" PointerWheelChanged="Dial_Wheel">
+            <Canvas x:Name="CategoryDial" Background="{StaticResource TransparentBrush}"
+                AutomationProperties.AutomationId="SettingsCategoryDial"
+                PointerPressed="Dial_Pressed" PointerMoved="Dial_Moved"
+                PointerReleased="Dial_Released" PointerCanceled="Dial_Canceled" PointerCaptureLost="Dial_Canceled">
+                <Canvas.RenderTransform><TranslateTransform x:Name="DialSlide"/></Canvas.RenderTransform>
+                <Canvas.Clip><RectangleGeometry x:Name="DialClip"/></Canvas.Clip>
+                <Canvas x:Name="DialScale" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+            </Canvas>
         </Grid>
 
         <!-- Settings index and library navigation share the shell surface. -->

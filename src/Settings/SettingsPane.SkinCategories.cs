@@ -33,7 +33,11 @@ public sealed partial class SettingsPane
         _navigationLayout = null;
         _lastResponsiveLayout = null;
         _lastDetailResponsiveLayout = null;
-        if (_isOpen && !_isClosing) UpdateResponsiveLayout();
+        if (_isOpen && !_isClosing)
+        {
+            SyncCategoryDial();
+            UpdateResponsiveLayout();
+        }
     }
 
     private void ResetDetailCategories()
