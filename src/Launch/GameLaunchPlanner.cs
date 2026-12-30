@@ -3,8 +3,6 @@ using LauncherVI.Shared;
 
 namespace LauncherVI;
 
-internal enum PlanFailure { SelectionChanged, Contract, Missing, XboxTitle }
-
 internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings,
     bool NerrNative, bool LarpFamily, GpuAdapter? Gpu)
 {
@@ -13,20 +11,20 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
     internal async Task<Review> ReviewAsync(LauncherJob job, string repo, PortLaunchProfile? profile,
         LaunchTrial? trial, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> choose,
         Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> preflight,
-        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, CancellationToken token)
+        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, Action check, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
+        check();
         var mode = LarpFamily ? await choose(Plan, token) : LarpSafeMode.Choice.Automatic;
-        token.ThrowIfCancellationRequested();
+        check();
         if (mode == LarpSafeMode.Choice.Cancel) return default;
         var plan = await preflight(Plan, mode, token);
-        token.ThrowIfCancellationRequested();
+        check();
         if (plan is null) return default;
         if (trial?.Conflict(profile, Settings.EffectiveParamsFor(repo), plan) is { } conflict)
             return new(null, mode, conflict);
         if (LarpFamily || LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
             await prepareHeap(plan, Gpu, token);
-        token.ThrowIfCancellationRequested();
+        check();
         SyncMenu(job, repo, plan, trial, profile);
         return new(plan, mode, null);
     }
@@ -64,7 +62,43 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
 
 internal static class GameLaunchPlanner
 {
-    internal static PreparedLaunch? Prepare(LauncherJob job, string repo, LauncherSettings settings,
+    internal static async Task<(PreparedLaunch Prepared, PortLaunchProfile? Profile, LaunchPlan Plan,
+        LarpSafeMode.Choice Mode)?> SelectAsync(GameLaunchFlow flow, LauncherJob job, string repo,
+        LauncherSettings settings, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? version,
+        RepositoryRecord? record, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
+        Func<bool> current, Func<string, string> text, Action<string, string?, string?> report,
+        Func<string, Task> fail, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> choose,
+        Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> preflight,
+        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap,
+        Func<PortLaunchProfile?, string, string> conflictReason, Action cancelled, CancellationToken token)
+    {
+        void Check() => flow.CheckPlan(current, token);
+        Check();
+        var profile = LauncherPortProfiles.ResolveForRepo(repo, version, record, installed.PortDir);
+        var prepared = Prepare(job, repo, settings, installed, adapter, version, profile, trial,
+            catalog, access, out var failure, out var error);
+        Check();
+        if (prepared is null)
+        {
+            await fail(flow.PlanError(failure, error, installed.PortDir, text, report));
+            return null;
+        }
+        var review = await prepared.ReviewAsync(job, repo, profile, trial, choose, preflight, prepareHeap, Check, token);
+        Check();
+        if (review.Conflict is { } conflict)
+        {
+            string reason = conflictReason(profile, conflict);
+            job.Finish(LauncherJobState.Cancelled, null, reason);
+            await fail(reason);
+            return null;
+        }
+        if (review.Plan is { } plan) return (prepared, profile, plan, review.Mode);
+        job.Finish(LauncherJobState.Cancelled);
+        cancelled();
+        return null;
+    }
+
+    private static PreparedLaunch? Prepare(LauncherJob job, string repo, LauncherSettings settings,
         InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contractVersion,
         PortLaunchProfile? portProfile, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
         out PlanFailure failure, out string contractError)

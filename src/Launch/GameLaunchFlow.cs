@@ -6,6 +6,8 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
+internal enum PlanFailure { SelectionChanged, Contract, Missing, XboxTitle }
+
 internal readonly record struct LaunchInterruption(string Stage, Exception? Error, string? Operation = null)
 {
     internal bool Cancelled => Error is null;
@@ -16,6 +18,30 @@ internal readonly record struct LaunchInterruption(string Stage, Exception? Erro
 internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifetime lifetime,
     LauncherJob job, LaunchStages stages)
 {
+    internal void CheckPlan(Func<bool> current, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!current()) throw new OperationCanceledException(token);
+    }
+
+    internal string PlanError(PlanFailure failure, string contractError, string directory,
+        Func<string, string> text, Action<string, string?, string?> report)
+    {
+        if (failure == PlanFailure.SelectionChanged)
+            throw new InvalidOperationException(text("recoverySelectionChanged"));
+        lifetime.TryRun("launch.plan-report", () =>
+        {
+            if (failure == PlanFailure.Contract) report("launch-plan", contractError, null);
+            else report("launch-executable", null, failure.ToString());
+        });
+        return failure switch
+        {
+            PlanFailure.Missing => string.Format(text("launchMissingExeFormat"), directory),
+            PlanFailure.XboxTitle => text("launchXboxTitleAsPort"),
+            _ => contractError.Length > 0 ? contractError : text("launchNoLaunchContract")
+        };
+    }
+
     internal async Task<bool> CompletePreparationAsync(LaunchStep step, object? installed, string? pathError,
         Func<Task> restore, Func<bool> current, CancellationToken token)
     {

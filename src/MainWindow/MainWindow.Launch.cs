@@ -635,49 +635,20 @@ public sealed partial class MainWindow
 
             var settings = _settingsSession.Current;
             stages.FailureStage = "launch-plan";
-            var portProfile = LauncherPortProfiles.ResolveForRepo(repo, contractVersion,
-                ActiveRepositoryCatalog?.Find(repo), installed.PortDir);
-
             token.ThrowIfCancellationRequested();
             StartStage(_text.Get("launchStarting"));
-
-            // 有适配器才按它的取值修正参数；本站仓库没有适配器，参数保持原样。
-            var prepared = GameLaunchPlanner.Prepare(job, repo, settings, installed, adapter, contractVersion,
-                portProfile, trial, _repositories.Current, _settingsSession, out var failure, out var contractError);
-            if (prepared is null)
-            {
-                if (failure == PlanFailure.SelectionChanged)
-                    throw new InvalidOperationException(_text.Get("recoverySelectionChanged"));
-                if (failure == PlanFailure.Contract) ReportLaunchJobFailure(job, "launch-plan", contractError);
-                else ReportLaunchJobFailure(job, "launch-executable", operation: failure.ToString());
-                string detail = failure switch
-                {
-                    PlanFailure.Missing => string.Format(CultureInfo.CurrentCulture,
-                        _text.Get("launchMissingExeFormat"), installed.PortDir),
-                    PlanFailure.XboxTitle => _text.Get("launchXboxTitleAsPort"),
-                    _ => contractError.Length > 0 ? contractError : _text.Get("launchNoLaunchContract")
-                };
-                await FailAsync(_text.Get("launchFailedTitle"), detail).ConfigureAwait(true);
-                return;
-            }
-            var review = await prepared.ReviewAsync(job, repo, portProfile, trial, ChooseLarpModeAsync,
+            var selection = await GameLaunchPlanner.SelectAsync(flow, job, repo, settings, installed, adapter,
+                contractVersion, ActiveRepositoryCatalog?.Find(repo), trial, _repositories.Current, _settingsSession,
+                LaunchCurrent, key => _text.Get(key),
+                (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
+                detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
                 (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, ct),
-                (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true), token);
-            if (review.Conflict is { } conflict)
-            {
-                string option = portProfile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict);
-                string reason = string.Format(_text.Get("recoveryTrialConflict"), option);
-                job.Finish(LauncherJobState.Cancelled, null, reason);
-                await FailAsync(_text.Get("launchFailedTitle"), reason);
-                return;
-            }
-            if (review.Plan is not { } plan)
-            {
-                job.Finish(LauncherJobState.Cancelled);
-                SetLaunchHint(_text.Get("launchCancelled"));
-                return;
-            }
-            var mode = review.Mode;
+                (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
+                (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
+                    profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
+                () => SetLaunchHint(_text.Get("launchCancelled")), token);
+            if (selection is not { } selected) return;
+            var (prepared, portProfile, plan, mode) = selected;
             var activeParams = prepared.Settings.EffectiveParamsFor(repo);
             var larpOutput = prepared.LarpFamily ? new LauncherLarpLaunch.Output() : null;
             var larpGpu = prepared.Gpu;

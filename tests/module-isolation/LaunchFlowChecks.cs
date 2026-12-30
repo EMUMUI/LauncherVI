@@ -7,6 +7,7 @@ internal static class LaunchFlowChecks
     {
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);
+        await CheckPlansAsync(check);
         foreach (var broken in new[] { "content", "update", "restart", "close" })
         {
             List<string> errors = [];
@@ -256,6 +257,55 @@ internal static class LaunchFlowChecks
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             check(true, "closing during the first-launch prompt prevents late navigation");
+        }
+    }
+
+    private static async Task CheckPlansAsync(Action<bool, string> check)
+    {
+        foreach (var failure in Enum.GetValues<PlanFailure>())
+        {
+            List<string> errors = [];
+            using var modules = new ModuleManager(f => errors.Add(f.Operation));
+            var flow = new GameLaunchFlow(new(), modules.GameLaunch, new LauncherJob("launch", "plan"),
+                new LaunchStages(false, false, false, ""));
+            string? report = null;
+            string detail;
+            try
+            {
+                detail = flow.PlanError(failure, "contract", "port", key => key == "launchMissingExeFormat" ? "{0}" : key,
+                    (stage, message, operation) =>
+                    {
+                        report = stage + "/" + message + operation;
+                        throw new IOException();
+                    });
+            }
+            catch (InvalidOperationException ex) when (failure == PlanFailure.SelectionChanged) { detail = ex.Message; }
+            check((detail, report) == (failure switch
+            {
+                PlanFailure.SelectionChanged => ("recoverySelectionChanged", (string?)null),
+                PlanFailure.Missing => ("port", "launch-executable/Missing"),
+                PlanFailure.XboxTitle => ("launchXboxTitleAsPort", "launch-executable/XboxTitle"),
+                _ => ("contract", "launch-plan/contract")
+            }) && errors.Count == (report == null ? 0 : 1), $"plan failure {failure}");
+        }
+        foreach (bool cancel in new[] { false, true })
+        {
+            using var modules = new ModuleManager(_ => { });
+            using var source = new CancellationTokenSource();
+            var task = new LauncherJob("launch", "review");
+            var stages = new LaunchStages(false, false, false, "") { FailureStage = "launch-plan" };
+            var flow = new GameLaunchFlow(new(), modules.GameLaunch, task, stages);
+            bool published = false;
+            var planResult = await flow.RunAsync(async _ =>
+            {
+                flow.CheckPlan(() => true, source.Token);
+                await Task.Yield();
+                if (cancel) source.Cancel();
+                flow.CheckPlan(() => cancel, source.Token);
+                published = true;
+            }, _ => published = true, () => { });
+            check(!published && planResult is { Cancelled: true } && task.State == LauncherJobState.Cancelled,
+                $"discard late plan cancel={cancel}");
         }
     }
 }
