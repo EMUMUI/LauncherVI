@@ -479,6 +479,15 @@ Check(Ready("probe.idle.reply"), "re-enabled worker responds");
 Check(!File.Exists(Marker("probe.idle.blocked")), "old widget cannot send commands to replacement worker");
 var idleWorker = Worker("probe.idle");
 var lifetime = (CancellationToken)idleWorker.GetType().GetField("_token", Members)!.GetValue(idleWorker)!;
+held.Drain();
+var burst = Enumerable.Range(0, 20).Select(_ => ((ILaunchHandoffObserver)idleWorker)
+    .PrepareForGameLaunchAsync(default)).ToArray();
+Check(SpinWait.SpinUntil(() => held.Count >= 8, 2000), "worker reaches UI publication limit");
+Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
+    .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "peer responds with blocked UI consumer");
+Check(held.Count == 8 && !burst[^1].IsCompleted, "worker never posts beyond eight undelivered snapshots");
+Check(SpinWait.SpinUntil(() => { held.Drain(); return burst.All(t => t.IsCompletedSuccessfully && t.Result); }, 2500),
+    "worker resumes all pending handoffs after UI drains");
 Hang("probe.idle");
 var busy = (ICommandProviderV10)idleWorker;
 for (int i = 0; i < 32; i++) busy.TryExecuteCommand("ping", null);
@@ -493,6 +502,34 @@ Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is nu
     "delayed failure still detaches the worker");
 Check(fresh.GetType().GetProperty("Error", Members)!.GetValue(fresh)?.ToString()?.Contains("queue full") == true,
     "delayed UI reports queue overflow");
+foreach (bool crash in new[] { true, false })
+{
+    File.Delete(Marker("probe.idle.exit"));
+    try
+    {
+        SynchronizationContext.SetSynchronizationContext(held);
+        Check((bool)Call(host, "SetEnabled", "probe.idle", true), "restart after blocked UI");
+    }
+    finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
+    var loaded = Find("probe.idle");
+    var backlogCommands = (List<PluginCommand>)loaded.GetType().GetProperty("Commands", Members)!.GetValue(loaded)!;
+    Check(SpinWait.SpinUntil(() => { held.Drain(); return backlogCommands.Count == 2; }, 5000), "backlog fixture ready");
+    var instance = Worker("probe.idle");
+    var stopped = (CancellationToken)instance.GetType().GetField("_token", Members)!.GetValue(instance)!;
+    using var process = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(Marker("probe.idle"))));
+    for (int i = 0; i < 12; i++)
+        Check(((ICommandProviderV10)instance).TryExecuteCommand("ping", null), "queue short reply");
+    Check(SpinWait.SpinUntil(() => held.Count == 8, 3000), "saturated UI before worker stop");
+    if (crash) File.WriteAllText(Marker("probe.idle.exit"), "stop");
+    Check(SpinWait.SpinUntil(() => stopped.IsCancellationRequested, crash ? 3500 : 8000) &&
+        process.WaitForExit(3000), "saturated worker reclaimed without UI dispatch");
+    Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 3000) &&
+        !PluginFlag(host, "probe.idle", "Enabled") && backlogCommands.Count == 0, "queued snapshots cannot restore dead worker");
+    Check(loaded.GetType().GetProperty("Error", Members)!.GetValue(loaded)?.ToString()?.Contains(
+        crash ? "EndOfStreamException" : "TimeoutException") == true, "backlog termination cause");
+    Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
+        .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "peer survives saturated worker stop");
+}
 Call(host, "RaiseThemeChanged");
 Check(Ready("probe.command.theme"), "worker theme notification");
 Send("probe.command", "paint");
@@ -933,6 +970,7 @@ sealed class HeldUi : SynchronizationContext
 {
     private readonly global::System.Collections.Concurrent.ConcurrentQueue<Action> _pending = new();
     public override void Post(SendOrPostCallback callback, object? state) => _pending.Enqueue(() => callback(state));
+    internal int Count => _pending.Count;
     internal void Drain()
     {
         while (_pending.TryDequeue(out var work)) work();

@@ -124,16 +124,23 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
     }
 
-    private void Publish(Action update, bool failure = false)
+    private Task Publish(Action update, bool failure = false)
     {
+        var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Apply(object? state)
         {
-            if (Volatile.Read(ref _disposed) != 0 || (!failure && _token.IsCancellationRequested)) return;
-            try { update(); _changed(); }
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0 || (!failure && _token.IsCancellationRequested)) return;
+                update();
+                _changed();
+            }
             catch (Exception e) { LauncherLog.Write("plugins", e.Message); }
+            finally { applied.TrySetResult(); }
         }
         if (_ui is null) Apply(null);
         else _ui.Post(Apply, null);
+        return applied.Task;
     }
 
     internal CancellationToken Lifetime => _token;
@@ -190,6 +197,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     }
                 }
 
+                // Bound queued snapshots per worker. Only its pipe loop waits, never the dispatcher.
+                const int maxPending = 8;
+                var pending = new Queue<Task>(maxPending);
                 var request = _first;
                 while (true)
                 {
@@ -218,7 +228,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             request.Ack?.TrySetResult(reply.Released);
                             request.Contribution?.TrySetResult(reply.Contribution);
                             bool clicked = request.Op == "surface.click";
-                            Publish(() =>
+                            pending.Enqueue(Publish(() =>
                             {
                                 if (reply.Surface is { } surface)
                                 {
@@ -249,7 +259,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 foreach (var c in reply.Commands)
                                     _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
-                            });
+                            }));
+                            if (pending.Count == maxPending)
+                            {
+                                var oldest = pending.Dequeue();
+                                if (!oldest.IsCompleted && await Task.WhenAny(oldest, exit)
+                                    .WaitAsync(TimeSpan.FromSeconds(5), _token) == exit)
+                                    throw new EndOfStreamException();
+                            }
                         }
                     }
                     do
@@ -283,7 +300,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception e)
         {
             Revoke();
-            Publish(() =>
+            _ = Publish(() =>
             {
                 _plugin.Enabled = false;
                 _plugin.ReleaseReferences();
