@@ -18,6 +18,29 @@ void Check(bool condition, string name)
     Console.WriteLine("PASS: " + name);
 }
 
+foreach (string broken in new[] { "account", "refresh", "presence", "warning" })
+{
+    int faults = 0;
+    using var modules = new ModuleManager(_ => faults++);
+    var transitions = new OnlineTransitions();
+    var calls = new List<string>();
+    void Record(string part)
+    {
+        calls.Add(part);
+        if (broken == part) throw new InvalidOperationException();
+    }
+    transitions.Apply(modules, new(OnlineMode.Offline, true, false, []), () => { }, () => { }, () => { }, () => { });
+    void Notify(long version) => transitions.Apply(modules,
+        new OnlineStatusSnapshot(OnlineMode.Normal, false, false, []) { AccountRouteVersion = version },
+        () => Record("account"), () => Record("refresh"), () => Record("presence"), () => Record("warning"));
+    Notify(1);
+    Notify(1);
+    modules.Dispose();
+    Notify(2);
+    Check(faults == 1 && calls.SequenceEqual(["account", "refresh", "presence", "warning"]),
+        "online transition isolates " + broken + " and ignores queued work after close");
+}
+
 string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
 Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);
