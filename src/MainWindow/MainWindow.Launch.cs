@@ -1074,7 +1074,7 @@ public sealed partial class MainWindow
         return exit.WatchAsync(attempt, plan, repo, larpOutput, larpGpu, retried, sampling, benchmarkFpsObserver,
             exitedBeforeWindow, runVersion, runContract, runPortDir, recoveryCapture,
             (run, version) => RecordPersonalRun(attempt, repo, version, run.Evidence.Code, run.Evidence.Seconds,
-                run.Evidence.Ended, run.Forced, exitedBeforeWindow, plan),
+                run.Evidence.Ended, run.Forced, exitedBeforeWindow),
             (retry, version) => RestartGameAsync(retry, repo, larpGpu, runPortDir, version, runContract));
     }
 

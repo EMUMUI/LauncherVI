@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
@@ -11,37 +10,21 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    // The exit observer and the consent-gated sampler can complete in either order.
-    // Join by launch object, never by repository or PID, both of which may be reused.
-    private sealed class ReportCapture
-    {
-        internal readonly Guid Id = Guid.NewGuid();
-        internal bool Exited;
-        internal PersonalMetrics? Metrics;
-        internal Func<bool>? Consent;
-    }
-
-    private readonly ConditionalWeakTable<LaunchSessions.Attempt, ReportCapture> _captures = new();
-    private readonly SemaphoreSlim _reportsQueue = new(1, 1);
-    private PersonalRunHistory _reports = PersonalRunHistory.Empty;
-    private Task? _reportRead;
-    private bool _reportsBusy, _reportError;
+    private PersonalReports<LaunchSessions.Attempt>? _personalReports;
+    private PersonalReports<LaunchSessions.Attempt> Reports => _personalReports ??= new(
+        () => Path.Combine(LauncherPaths.DataDir, "run-history.json"), DisplayReports,
+        error => LauncherLog.Write("reports", error.GetType().Name));
+    private PersonalRunHistory _reports => Reports.History;
+    private bool _reportsBusy => Reports.Busy;
+    private bool _reportError => Reports.Failed;
     private Guid? _viewedReport;
     private ReportBookmark? _bookmarkSelection;
     private ReportBookmark? _compareSelection;
 
-    private static void ObservePersonalReport(Action record)
-    {
-        // A report is optional. Even the process owner's finally block can call this safely.
-        try { record(); }
-        catch (Exception error) { LauncherLog.Write("reports", error.GetType().Name); }
-    }
-
-    private async Task RecordPersonalMetricsAsync(LaunchSessions.Attempt attempt, BenchmarkTelemetryPayload sample,
+    private Task RecordPersonalMetricsAsync(LaunchSessions.Attempt attempt, BenchmarkTelemetryPayload sample,
         Func<bool> consent)
     {
-        if (_closed || !consent()) return;
-        var capture = _captures.GetValue(attempt, static _ => new());
+        if (_closed) return Task.CompletedTask;
         // ETW presentation with frame generation can back-calculate an underlying frame rate.
         // Only show the observed output in that case, never the inferred native value.
         bool native = sample.CaptureStatus == "ok" && !sample.PresentedAvgFps.HasValue;
@@ -51,65 +34,30 @@ public sealed partial class MainWindow
             native ? sample.Low1Fps : null, sample.PeakVramGb, sample.PeakRamGb, sample.StutterPct,
             native ? sample.EarlyAvgFps : null, native ? sample.LateAvgFps : null,
             Known(sample.Resolution), Known(sample.Upscaler), Known(sample.FrameGenType), sample.SamplingDurationSec);
-        if (capture.Exited)
-            await UpdatePersonalReportsAsync(history => consent() ? history.WithMetrics(capture.Id, metrics) : history);
-        else
-        {
-            capture.Metrics = metrics;
-            capture.Consent = consent;
-        }
+        return Reports.SampleAsync(attempt, metrics, consent);
     }
 
-    private async Task RecordPersonalRun(LaunchSessions.Attempt attempt, string repo, string? version, int code,
-        double? seconds, DateTimeOffset? ended, bool forced, bool beforeWindow, LaunchPlan? plan)
+    private Task RecordPersonalRun(LaunchSessions.Attempt attempt, string repo, string? version, int code,
+        double? seconds, DateTimeOffset? ended, bool forced, bool beforeWindow)
     {
-        try
-        {
-            if (!attempt.HasStartedGame || !PersonalRunHistory.ValidLabel(repo)) return;
-            var capture = _captures.GetValue(attempt, static _ => new());
-            if (capture.Exited) return;
-            capture.Exited = true;
-            _viewedReport = null;
-            var run = new PersonalRun(capture.Id, repo,
-                repo != CustomRepositoryId && PersonalRunHistory.ValidLabel(version) ? version : null,
-                ended ?? DateTimeOffset.UtcNow, seconds is >= 0 and <= int.MaxValue ? (int)seconds.Value : null,
-                code, forced, beforeWindow, null);
-            await UpdatePersonalReportsAsync(history => history.Append(
-                capture.Consent?.Invoke() == true ? run with { Metrics = capture.Metrics } : run));
-        }
-        catch (Exception error) { LauncherLog.Write("reports", error.GetType().Name); }
+        if (!attempt.HasStartedGame) return Task.CompletedTask;
+        _viewedReport = null;
+        return Reports.ExitAsync(attempt, repo, repo == CustomRepositoryId ? null : version, code, seconds, ended, forced, beforeWindow);
     }
 
-    private Task EnsurePersonalReportsAsync() => _reportRead ??= UpdatePersonalReportsAsync();
+    private Task EnsurePersonalReportsAsync() => Reports.ReadAsync();
 
-    private async Task UpdatePersonalReportsAsync(Func<PersonalRunHistory, PersonalRunHistory>? edit = null)
+    private void DisplayReports(bool busy, bool edited)
     {
-        await _reportsQueue.WaitAsync();
-        try
+        if (_closed || !OnLaunchPage) return;
+        if (busy)
         {
-            _reportsBusy = true;
-            if (!_closed && OnLaunchPage && _scoutSection == ScoutSection.Personal) UpdateDatabaseStatus();
-            var path = Path.Combine(LauncherPaths.DataDir, "run-history.json");
-            _reports = await Task.Run(() => PersonalRunHistory.ReadOrUpdate(path, edit));
-            _reportError = false;
+            if (_scoutSection == ScoutSection.Personal) UpdateDatabaseStatus();
+            return;
         }
-        catch (Exception error)
-        {
-            _reportError = true;
-            LauncherLog.Write("reports", error.GetType().Name);
-        }
-        finally
-        {
-            _reportsBusy = false;
-            _reportsQueue.Release();
-        }
-        ObservePersonalReport(() =>
-        {
-            if (_closed || !OnLaunchPage) return;
-            if (_scoutSection == ScoutSection.Personal || _scoutRepo != null ||
-                (_scoutSection == ScoutSection.Overview && (edit != null || _reports.Runs.Length > 0)))
-                RenderDatabase(animate: edit != null);
-        });
+        if (_scoutSection == ScoutSection.Personal || _scoutRepo != null ||
+            (_scoutSection == ScoutSection.Overview && (edited || _reports.Runs.Length > 0)))
+            RenderDatabase(animate: edited);
     }
 
     private double? LocalMeasuredFps(string repo, string? build = null) => _reports.LastMeasuredFps(repo, build);
@@ -150,7 +98,7 @@ public sealed partial class MainWindow
             var item = Target();
             _bookmarkSelection = item;
             bool wanted = !_reports.Bookmarks.Contains(item);
-            _ = _modules.Account.RunAsync("reports.bookmark", () => UpdatePersonalReportsAsync(x => x.SetBookmark(item, wanted)));
+            _ = _modules.GameLaunch.RunAsync("reports.bookmark", () => Reports.UpdateAsync(x => x.SetBookmark(item, wanted)));
         });
         void Sync()
         {
@@ -288,7 +236,7 @@ public sealed partial class MainWindow
                 DbPlace(row, open, 0);
                 var remove = DbButton(Db("Unbookmark"), "ReportRemove" + index++, () =>
                 {
-                    if (!_reportsBusy) _ = _modules.Account.RunAsync("reports.bookmark", () => UpdatePersonalReportsAsync(x => x.SetBookmark(item, false)));
+                    if (!_reportsBusy) _ = _modules.GameLaunch.RunAsync("reports.bookmark", () => Reports.UpdateAsync(x => x.SetBookmark(item, false)));
                 });
                 AutomationProperties.SetName(remove, Db("Unbookmark") + " " + label);
                 DbPlace(row, remove, 1);
@@ -334,7 +282,7 @@ public sealed partial class MainWindow
             pager.Children.Add(next);
             DatabaseBody.Children.Add(pager);
         }
-        DatabaseBody.Children.Add(DbButton(Db("ClearHistory"), "ReportClear", () => _ = _modules.Account.RunAsync("reports.clear", () => ClearPersonalReportsAsync())));
+        DatabaseBody.Children.Add(DbButton(Db("ClearHistory"), "ReportClear", () => _ = _modules.GameLaunch.RunAsync("reports.clear", () => ClearPersonalReportsAsync())));
     }
 
     private void RenderPersonalReport(PersonalRun run, PersonalRun? previous)
@@ -420,6 +368,6 @@ public sealed partial class MainWindow
         var dialog = LauncherDialog.Create(root, theme, Db("ClearHistory"), LauncherDialog.Text(Db("ClearHistoryHint"), theme),
             primaryButtonText: Db("ClearHistory"), closeButtonText: _text.Get("cancel"), defaultButton: ContentDialogButton.Close);
         if (await LauncherDialog.ShowSerializedAsync(dialog) != ContentDialogResult.Primary || _closed) return;
-        await UpdatePersonalReportsAsync(history => history with { Runs = history.Runs.Where(x => !ids.Contains(x.Id)).ToArray() });
+        await Reports.UpdateAsync(history => history with { Runs = history.Runs.Where(x => !ids.Contains(x.Id)).ToArray() });
     }
 }

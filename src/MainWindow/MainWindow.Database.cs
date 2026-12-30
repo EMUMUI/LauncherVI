@@ -53,7 +53,7 @@ public sealed partial class MainWindow
 
     private void SyncDatabaseSources()
     {
-        _ = _modules.Account.RunAsync("reports.read", () => EnsurePersonalReportsAsync());
+        _ = _modules.GameLaunch.RunAsync("reports.read", () => EnsurePersonalReportsAsync());
         if (UsesScoutSummary && Environment.TickCount64 >= _nextScoutRefresh)
             _ = _modules.Account.RunAsync("scout.refresh", () => RefreshDatabaseAsync());
     }
@@ -266,7 +266,7 @@ public sealed partial class MainWindow
 
     private void DatabaseRefresh_Click(object sender, RoutedEventArgs args)
     {
-        if (_scoutSection == ScoutSection.Personal) _ = _modules.Account.RunAsync("reports.refresh", () => UpdatePersonalReportsAsync());
+        if (_scoutSection == ScoutSection.Personal) _ = _modules.GameLaunch.RunAsync("reports.refresh", () => Reports.UpdateAsync(null));
         else if (_scoutSection == ScoutSection.Servers) SyncServerPolling(force: true);
         else _ = _modules.Account.RunAsync("scout.refresh", () => RefreshDatabaseAsync());
     }
