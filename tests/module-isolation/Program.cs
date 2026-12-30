@@ -178,6 +178,43 @@ using (var exitHost = new ModuleManager(fault => exitFailures.Add(fault.Operatio
     slow.SetResult();
 }
 
+foreach (string stopAt in new[] { "before", "declined", "save", "memory", "capture", "plugins", "cancel", "hidden", "none" })
+{
+    var stages = new LaunchStages(false, false, false, "");
+    using var cancellation = new CancellationTokenSource();
+    var order = new List<string>();
+    bool current = stopAt != "before";
+    void Enter(string step)
+    {
+        order.Add(step);
+        if (stopAt == step) current = false;
+    }
+    bool ownsSession = false;
+    try
+    {
+        bool proceed = await stages.HandoffAsync(() => current,
+            () => { Enter("save"); return Task.FromResult(stopAt != "declined"); },
+            () => { Enter("memory"); return Task.CompletedTask; },
+            () => Enter("capture"), async () =>
+            {
+                await Task.Yield();
+                Enter("plugins");
+                ownsSession = true;
+                if (stopAt == "cancel") cancellation.Cancel();
+                return stopAt != "hidden";
+            }, cancellation.Token);
+        Check(proceed ? stopAt == "none" : stopAt == "declined", "launch handoff result " + stopAt);
+    }
+    catch (OperationCanceledException)
+    {
+        Check(stopAt is not ("none" or "declined"), "launch handoff interrupted " + stopAt);
+    }
+    var count = stopAt switch { "before" => 0, "declined" or "save" => 1, "memory" => 2, "capture" => 3, _ => 4 };
+    Check(order.SequenceEqual(new[] { "save", "memory", "capture", "plugins" }.Take(count))
+        && ownsSession == (count == 4) && stages.FailureStage == (count >= 3 ? "launch-process" : "launch-save"),
+        "handoff ordering and cleanup " + stopAt);
+}
+
 static async Task<LaunchStep> ReplayStages(bool oneClick = false, bool trial = false, bool missing = false,
     bool deploy = false, bool repair = false, bool extras = true, bool translated = false,
     PrecompileOutcome outcome = PrecompileOutcome.Succeeded)

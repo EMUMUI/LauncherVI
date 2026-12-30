@@ -705,37 +705,37 @@ public sealed partial class MainWindow
             var larpGpu = prepared.Gpu;
             bool nerrNative = prepared.NerrNative;
 
-            stages.FailureStage = "launch-save";
-            bool PersistSelection() => _settingsSession.PersistSaveSelection(settings, false);
-            bool CurrentSaveLaunch() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser
-                && ReferenceEquals(_preparation.Job, job);
-            var save = LaunchSavePreparation.Apply(settings, repo, plan.Env, plan.Exe,
-                PersistSelection, line => job.Log(line), token);
-            if (!await save.ContinueAsync(settings, repo, PersistSelection, CurrentSaveLaunch,
-                async (failure, canSkip) =>
+            bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser
+                && !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job);
+            async Task<bool> ApplySaveAsync()
+            {
+                bool PersistSelection() => _settingsSession.PersistSaveSelection(settings, false);
+                var save = LaunchSavePreparation.Apply(settings, repo, plan.Env, plan.Exe,
+                    PersistSelection, line => job.Log(line), token);
+                if (!await save.ContinueAsync(settings, repo, PersistSelection, LaunchCurrent,
+                    async (failure, canSkip) =>
+                    {
+                        if (failure != null) ReportLaunchJobFailure(job, "launch-save", operation: failure.FailureOperation);
+                        string detail = failure == null ? _text.Get("savesProfileUnavailable")
+                            : SaveFailureGuidance(failure.FailureOperation, failure.Error);
+                        if (canSkip) return await AskSkipSaveAsync(repo, detail,
+                            () => LaunchCurrent() && ReferenceEquals(settings, _settingsSession.Current), token);
+                        await FailAsync(_text.Get("launchFailedTitle"), detail);
+                        return false;
+                    }, () => BeginGameLaunchLoadingAsync(), line => job.Log(line, "warn"), token)) return false;
+                if (save.Failure != null) StartStage(_text.Get("launchStarting"));
+                return true;
+            }
+
+            Task<KnownGoodRun?>? recoveryCapture = null;
+            if (!await stages.HandoffAsync(LaunchCurrent, ApplySaveAsync,
+                () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
+                () => recoveryCapture = prepared.CaptureAsync(_recovery, plan, trial, mode, installed, portProfile),
+                async () =>
                 {
-                    if (failure != null) ReportLaunchJobFailure(job, "launch-save", operation: failure.FailureOperation);
-                    string detail = failure == null ? _text.Get("savesProfileUnavailable")
-                        : SaveFailureGuidance(failure.FailureOperation, failure.Error);
-                    if (canSkip) return await AskSkipSaveAsync(repo, detail,
-                        () => CurrentSaveLaunch() && ReferenceEquals(settings, _settingsSession.Current), token);
-                    await FailAsync(_text.Get("launchFailedTitle"), detail);
-                    return false;
-                }, () => BeginGameLaunchLoadingAsync(), line => job.Log(line, "warn"), token)) return;
-            if (save.Failure != null) StartStage(_text.Get("launchStarting"));
-
-            await memory.PrepareAsync("launch", _text.Get("launchStarting"), token).ConfigureAwait(true);
-            token.ThrowIfCancellationRequested();
-            // Capture the port's output so a refusal ("invalid value for --res", a missing
-            // DLL) shows up in the console and the log instead of vanishing.
-            stages.FailureStage = "launch-process";
-            var recoveryCapture = prepared.CaptureAsync(_recovery, plan, trial, mode, installed, portProfile);
-
-            // 插件 Mod 与会话记账统一走 MainWindow.PluginSession：
-            // ApplyMods → NotifyLaunching 在这里，NotifyStarted 在进程起来之后，NotifyExited 在退出监视里。
-            attempt = await BeginPluginLaunchAsync(plan, repo, installed.Version, note => job.Log(note), token: token);
-            if (!attempt.IsVisible || RequiredUpdateBlocking) throw new OperationCanceledException();
-            token.ThrowIfCancellationRequested();
+                    attempt = await BeginPluginLaunchAsync(plan, repo, installed.Version, note => job.Log(note), token: token);
+                    return attempt.IsVisible;
+                }, token)) return;
 
             int scoutEpoch = Volatile.Read(ref _scoutEpoch);
             int gameGeneration = _stageGeneration;
@@ -744,7 +744,7 @@ public sealed partial class MainWindow
                 && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
             string runVersion = installed.Version;
             string runPortDir = installed.PortDir;
-            var reportAttempt = attempt;
+            var reportAttempt = attempt!;
             bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
             var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
             var request = new GameRunRequest(reportAttempt, job, repo, runVersion, runPortDir, plan,

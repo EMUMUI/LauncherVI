@@ -16,6 +16,31 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         return value;
     }
 
+    internal async Task<bool> HandoffAsync(Func<bool> current, Func<Task<bool>> save,
+        Func<Task> prepareMemory, Action capture, Func<Task<bool>> beginSession, CancellationToken token)
+    {
+        void Check()
+        {
+            token.ThrowIfCancellationRequested();
+            if (!current()) throw new OperationCanceledException(token);
+        }
+
+        FailureStage = "launch-save";
+        Check();
+        if (!await save()) return false;
+        Check();
+        await prepareMemory();
+        Check();
+        FailureStage = "launch-process";
+        capture();
+        Check();
+        // The caller keeps the attempt for cleanup even when it lost visibility while awaiting plugins.
+        bool visible = await beginSession();
+        Check();
+        if (!visible) throw new OperationCanceledException(token);
+        return true;
+    }
+
     internal async Task<LaunchStep> PrepareAsync(
         Func<bool> missing, Func<bool, Task<bool>> pathReady, Func<Action, Task<bool>> install,
         Action deployed, Func<Task<bool>> cacheReady, Func<Task<bool>> extrasReady,
