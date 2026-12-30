@@ -18,7 +18,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
-    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Released);
+    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool Released);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -117,7 +117,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     request.Ack?.TrySetResult(reply.Released);
                     Publish(() =>
                     {
-                        if (reply.Observer) _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message));
+                        if (reply.Observer) _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message), reply.Handoff);
                         _plugin.CodeWidgets.Clear();
                         foreach (var c in reply.Cards)
                             _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
@@ -237,7 +237,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
                     w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles, w.Render?.Invoke(host) ?? w.Body)).ToArray(),
-                    commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, released);
+                    commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver, released);
                 writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
                 var request = Next();
                 if (request.Op == "stop") break;

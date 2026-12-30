@@ -3,10 +3,10 @@ using LauncherVI.Plugins;
 namespace LauncherVI;
 
 /// <summary>One subscription per loaded plugin instance. A replacement starts with no inherited attempts.</summary>
-internal sealed class PluginLaunchNotifications(object instance, Action<string, Exception> log)
+internal sealed class PluginLaunchNotifications(object instance, Action<string, Exception> log, bool allowHandoff = true)
 {
     internal ILaunchObserver? Legacy { get; } = instance is IGameProcessObserver ? null : instance as ILaunchObserver;
-    internal ILaunchHandoffObserver? Handoff { get; } = instance as ILaunchHandoffObserver;
+    internal ILaunchHandoffObserver? Handoff { get; } = allowHandoff ? instance as ILaunchHandoffObserver : null;
     private readonly IGameProcessObserver? _observer = instance as IGameProcessObserver;
     private readonly Dictionary<Guid, int> _active = [];
 

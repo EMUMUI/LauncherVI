@@ -110,6 +110,11 @@ Call(forced, "Shutdown");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
 var host = Start();
 object Find(string id) => Call(host, "FindPlugin", id);
+object? Observer(object plugin, string field)
+{
+    var notifications = plugin.GetType().GetProperty("LaunchNotifications", Members)!.GetValue(plugin);
+    return notifications?.GetType().GetProperty(field, Members)!.GetValue(notifications);
+}
 string Marker(string id) => Path.Combine(data, id);
 bool Ready(string id) => SpinWait.SpinUntil(() => File.Exists(Marker(id)), 8000);
 Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
@@ -120,7 +125,7 @@ if (radioDll != null)
     var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
     Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
     Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
-    var handoff = (ILaunchHandoffObserver)radio.GetType().GetProperty("Worker", Members)!.GetValue(radio)!;
+    var handoff = (ILaunchHandoffObserver)Observer(radio, "Handoff")!;
     handoff.OnGameLaunching(new());
     Check(handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult(), "Better Radio launch handoff");
     handoff.OnGameExited(new());
@@ -140,6 +145,10 @@ void Hang(string id)
     Send(id, "hang");
     Check(Ready(id + ".blocked") && !Gone(int.Parse(File.ReadAllText(Marker(id)))), id + " entered hung callback");
 }
+Check(Observer(Find(Main), "Legacy") is ILaunchObserver && Observer(Find(Main), "Handoff") is null,
+    "plain observer excluded from resource handoff");
+((ILaunchObserver)Observer(Find(Main), "Legacy")!).OnGameLaunching(new());
+Check(Ready(Main + ".launch"), "plain observer still receives launch events");
 var idle = Find("probe.idle");
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
@@ -253,12 +262,15 @@ Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
 Call(badList, "Shutdown");
 Console.WriteLine($"{count} plugin host checks passed");
 
-public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
+public sealed class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
 {
     // Each load has its own AssemblyLoadContext. Use a counter shared by this test process.
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
     private string _file = "";
+    public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
+    public void OnGameStarted(LaunchSessionInfo session) { }
+    public void OnGameExited(GameExitInfo session) { }
     public void Initialize(IPluginHost host)
     {
         AppContext.SetData(Counter, Starts + 1);
