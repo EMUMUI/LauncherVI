@@ -9,7 +9,7 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record HistoryRow(HitBox Box, string Like, bool Likeable, string Quote, bool Quotable);
+    private sealed record HistoryRow(HitBox Box, string Like, bool Likeable, string Quote, bool Quotable, string? Moderate);
 
     private sealed partial class NativeViews
     {
@@ -25,7 +25,7 @@ internal sealed partial class PluginWorker
                 _clear.Parent is Grid { Parent: Border { Visibility: Visibility.Visible } } ? bounds(_clear) : null;
         }
 
-        private void ReadHistory(Func<FrameworkElement?, HitBox?> bounds)
+        private void ReadHistory(Func<FrameworkElement?, HitBox?> bounds, bool authorized)
         {
             if (PanelScroll is not { Content: StackPanel list } scroll || _panel?.Child is ScrollViewer ||
                 bounds(scroll) is not { } clip)
@@ -41,9 +41,11 @@ internal sealed partial class PluginWorker
                     bounds(row) is not { } hit || hit.Y + hit.H <= clip.Y || hit.Y >= clip.Y + clip.H ||
                     menu.Items.Count < 2 || menu.Items[0] is not MenuFlyoutItem like ||
                     menu.Items[1] is not MenuFlyoutItem quote) continue;
+                string? moderate = authorized ? menu.Items.OfType<MenuFlyoutItem>().FirstOrDefault(item =>
+                    item.IsEnabled && AutomationProperties.GetAutomationId(item) == "DanmakuHistoryItemModerate")?.Text : null;
                 double top = Math.Max(hit.Y, clip.Y);
                 rows.Add(new(hit with { Y = top, H = Math.Min(clip.Y + clip.H, hit.Y + hit.H) - top },
-                    like.Text, like.IsEnabled, quote.Text, quote.IsEnabled));
+                    like.Text, like.IsEnabled, quote.Text, quote.IsEnabled, moderate));
                 targets.Add(row);
             }
             if (_rows.SequenceEqual(rows) && _rowTargets.SequenceEqual(targets)) return;
@@ -62,7 +64,14 @@ internal sealed partial class PluginWorker
             }
             if (action.Layout != _listVersion || (uint)action.Delta >= (uint)_rows.Length) return;
             var row = _rows[action.Delta];
-            if (!(action.Kind == "quote" ? row.Quotable : row.Likeable)) return;
+            bool allowed = action.Kind switch
+            {
+                "quote" => row.Quotable,
+                "like" => row.Likeable,
+                "moderate" => row.Moderate != null,
+                _ => false
+            };
+            if (!allowed) return;
             if (_rowTargets[action.Delta].Resources.TryGetValue("LauncherVI.Danmaku.HistoryAction", out var callback)
                 && callback is Action<string> invoke) invoke(action.Kind);
         }
@@ -112,6 +121,11 @@ internal sealed partial class PluginWorker
             }
             Add(row.Like, row.Likeable, "like");
             Add(row.Quote, row.Quotable, "quote");
+            if (row.Moderate is { } label)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                Add(label, true, "moderate");
+            }
             return menu;
         }
 
@@ -134,14 +148,20 @@ internal sealed partial class PluginWorker
         }
 
 #if MODULE_FAULT_TESTS
-        internal async Task ProbeHistoryAsync(Grid panel, bool quote)
+        internal async Task ProbeHistoryAsync(Grid panel, string kind)
         {
             if (_historyState is not { } state || panel.Children[7] is not Border { Tag: PanelAction action } shield)
                 throw new InvalidOperationException("History inactive");
-            var box = state.Rows.First(row => row.Box.H > 10 && (quote ? row.Quotable : row.Likeable)).Box;
+            var box = state.Rows.First(row => row.Box.H > 10 && (kind switch
+            {
+                "moderate" => row.Moderate != null,
+                "quote" => row.Quotable,
+                _ => row.Likeable
+            })).Box;
             var point = new Point(box.X + box.W / 2, box.Y + box.H / 2);
             var menu = HistoryMenu(panel, action, state, point) ?? throw new InvalidOperationException("History miss");
-            var item = (MenuFlyoutItem)menu.Items[quote ? 1 : 0];
+            if (!ProbeAdmin && menu.Items.Count != 2) throw new InvalidOperationException("Unexpected history action");
+            var item = (MenuFlyoutItem)menu.Items[kind switch { "moderate" => 3, "quote" => 1, _ => 0 }];
             try
             {
                 menu.ShowAt(shield, panel.TransformToVisual(shield).TransformPoint(point));
@@ -161,7 +181,7 @@ internal sealed partial class PluginWorker
 #endif
     }
 #if MODULE_FAULT_TESTS
-    internal Task ProbeHistoryAsync(Grid panel, bool quote) => _overlay!.ProbeHistoryAsync(panel, quote);
+    internal Task ProbeHistoryAsync(Grid panel, string kind) => _overlay!.ProbeHistoryAsync(panel, kind);
     internal object? ProbeQuote(Grid panel) => _overlay?.QuoteAction(panel);
 #endif
 }

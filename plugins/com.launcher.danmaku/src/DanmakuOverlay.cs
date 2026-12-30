@@ -4084,6 +4084,7 @@ internal sealed class DanmakuOverlay : IDisposable
                     !ReferenceEquals(current, visual)) return;
                 if (kind == "quote" && CanQuoteFromHistory(message)) OnQuoteFromHistory(message);
                 else if (kind == "like" && visual.Likeable) _ = LikeAsync(message);
+                else if (kind == "moderate") _ = ModerateMessageAsync(message);
             });
         if (visual.Likeable)
         {

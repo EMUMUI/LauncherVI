@@ -35,6 +35,11 @@ internal sealed class OverlayReplay(
             return;
         }
         string marker = PluginWorker.StyleFile(pid);
+        Click((Button)panel.Children[4]);
+        await Until(() => worker.ProbePanelOffset > 20, "history opened");
+        await worker.ProbeHistoryAsync(panel, "moderate");
+        await Until(() => Find("DanmakuModerationCancel") != null, "history confirmation");
+        Click(Find("DanmakuModerationCancel")!);
         await Until(() => Find(entry) != null, "entry");
         Click(Find(entry)!);
         await Until(() => Find("DanmakuAdminTabMutes") != null && System.IO.File.Exists(marker + ".word-review"), "review");
@@ -280,7 +285,7 @@ internal sealed class OverlayReplay(
                             worker.ReplayPanel(staleQuote);
                             if (originalGroup >= 0)
                             {
-                                await worker.ProbeHistoryAsync(panel, quote: true);
+                                await worker.ProbeHistoryAsync(panel, "quote");
                                 for (int i = 0; i < 30 && panel.Children[9].Visibility != Visibility.Visible; i++)
                                     await Task.Delay(100, token);
                                 if (shield.Visibility == Visibility.Visible || panel.Children[9].Visibility != Visibility.Visible)
@@ -295,7 +300,7 @@ internal sealed class OverlayReplay(
                         }
                         if (index == 4)
                         {
-                            await worker.ProbeHistoryAsync(panel, quote: false);
+                            await worker.ProbeHistoryAsync(panel, "like");
                             string marker = PluginWorker.StyleFile(System.IO.File.ReadAllText(path)) + ".like";
                             for (int i = 0; i < 30 && !System.IO.File.Exists(marker); i++)
                                 await Task.Delay(100, token);
@@ -398,6 +403,7 @@ internal sealed class OverlayReplay(
                             throw new InvalidOperationException($"Closing {name} failed");
                     }
                     await CheckAdminAsync(panel, System.IO.File.ReadAllText(path), worker);
+                    if (!PluginWorker.DraftMatches(editor, expected)) throw new InvalidOperationException("Moderation lost draft");
                     var send = (Button)panel.Children[3];
                     for (int i = 0; i < 30 && !send.IsEnabled; i++)
                         await Task.Delay(100, token);

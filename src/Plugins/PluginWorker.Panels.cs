@@ -139,7 +139,7 @@ internal sealed partial class PluginWorker
                 _parts = [];
                 _targets = [];
             }
-            ReadHistory(Bounds);
+            ReadHistory(Bounds, authorized);
             bool expanded = _dock?.Visibility == Visibility.Visible && panel == null;
             return new(_panelGeneration, expanded ? Bounds(_history) : null, expanded ? Bounds(_style) : null, Bounds(panel), PanelScroll?.VerticalOffset ?? 0, group, _parts, _controlLayout, _rows, _listVersion, expanded ? ClearBounds(Bounds, root) : null);
         }
@@ -156,7 +156,7 @@ internal sealed partial class PluginWorker
             var state = ReadPanels(_root);
             if (state.Generation != action.Generation) return;
             if (action.Kind == "close" && state.Open != null) DismissPanel();
-            else if (action.Kind is "quote" or "like" or "clear") HandleHistory(action, state);
+            else if (action.Kind is "quote" or "like" or "moderate" or "clear") HandleHistory(action, state);
             else if (action.Kind == "group" && action.Delta is >= 0 and <= 8 && state.Group != null && _group != null)
                 _group.SelectedIndex = action.Delta;
             else if (action.Kind == "preference" && action.Layout == _controlLayout &&
