@@ -475,6 +475,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             Thread.Sleep(Timeout.Infinite);
                         }
 #endif
+                        if (first.Danmaku && request.Op == "danmaku.visible") native?.SetVisible(request.Active);
                         if (first.Danmaku && request.Op == "danmaku.edit") native?.EditDraft(request.Id, request.Argument);
                         if (first.Danmaku && request.Op == "danmaku.toggle") native?.ToggleBubble(request.Id);
                         if (first.Danmaku && request.Op == "danmaku.style") native?.UpdateDanmaku(request.Argument!);

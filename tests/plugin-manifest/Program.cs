@@ -1246,6 +1246,26 @@ internal static class Program
 
     private static void ModCacheAndMatrixChecks()
     {
+        var frames = new WorkerFrameCache<string>();
+        frames.Prepare(800 * 480 * 4)[0] = 42;
+        frames.Accept(1, 800, "idle");
+        frames.Prepare(800 * 480 * 4)[0] = 42;
+        Check("相同帧复用", frames.Unchanged(1, 800, "idle"));
+        Check("交互或几何变化仍更新", !frames.Unchanged(1, 800, "edited") && !frames.Unchanged(2, 800, "idle"));
+        long beforeFrames = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            frames.Prepare(800 * 480 * 4)[0] = 42;
+            frames.Accept(1, 800, "idle");
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - beforeFrames;
+        Check($"100 次帧缓冲轮换分配 {allocated} 字节", allocated < 1024);
+        frames.Prepare(800 * 480 * 4)[0] = 43;
+        Check("未确认画面保留旧基线", !frames.Unchanged(1, 800, "idle"));
+        frames.Reset();
+        frames.Prepare(800 * 480 * 4)[0] = 42;
+        Check("恢复可见后强制刷新", !frames.Unchanged(1, 800, "idle"));
+
         var workerNetwork = new WorkerNetworkSession();
         var hostNetwork = new WorkerNetworkSession();
         using var childSession = new CancellationTokenSource();

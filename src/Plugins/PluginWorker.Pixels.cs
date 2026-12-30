@@ -20,6 +20,7 @@ internal sealed partial class PluginWorker
         bool Enabled, bool ReadOnly, long Applied);
 
 #if MODULE_FAULT_TESTS
+    internal int PresentedFrames { get; private set; }
     internal static bool DraftMatches(TextBox editor, string expected) =>
         editor.Tag is Draft { Applied: > 0 } draft && draft.Text == expected && editor.Text == expected;
 #endif
@@ -32,6 +33,8 @@ internal sealed partial class PluginWorker
         var edit = new Request("danmaku.edit", sequence.ToString(), text);
         if (Interlocked.Exchange(ref _pendingDraft, edit) == null) Notify(new("draft.pending"));
     }
+
+    internal void SetCaptureVisible(bool visible) => Notify(new("danmaku.visible", Active: visible));
 
     private const int MaxEdge = 2048;
     private const int MaxPacket = 360 * 1024;
@@ -98,17 +101,33 @@ internal sealed partial class PluginWorker
                 ((IInvokeProvider)new ButtonAutomationPeer(_bubble!)).Invoke();
         }
 
+        private bool _visible = true;
+        private long _visibilityRevision;
+        internal void SetVisible(bool visible)
+        {
+            _visible = visible;
+            _visibilityRevision++;
+        }
+
         private async Task StreamFramesAsync(WorkerHost host, FrameworkElement root)
         {
             var bitmap = new RenderTargetBitmap();
             double quality = 1;
+            var cache = new WorkerFrameCache<Bubble>();
+            long shown = -1;
             while (_renderWindow != null)
             {
                 await Task.Delay(50);
-                if (_captureArea is not { } area || !root.IsLoaded || host.IsMinimized ||
+                if (!_visible || _captureArea is not { } area || !root.IsLoaded || host.IsMinimized ||
                     root.ActualWidth <= 0 || root.ActualHeight <= 0) continue;
                 try
                 {
+                    long visibility = _visibilityRevision;
+                    if (shown != visibility)
+                    {
+                        cache.Reset();
+                        shown = visibility;
+                    }
                     double scale = Math.Min(area.Scale, MaxEdge / Math.Max(area.Width, area.Height)) * quality;
                     int targetWidth = Math.Max(1, (int)(area.Width * scale));
                     int targetHeight = Math.Max(1, (int)(area.Height * scale));
@@ -119,20 +138,29 @@ internal sealed partial class PluginWorker
                     if (h == targetHeight + 1) h--;
                     if (w is <= 0 or > MaxEdge || h is <= 0 or > MaxEdge) continue;
                     var pixels = await bitmap.GetPixelsAsync();
+                    var bubble = ReadBubble(root);
                     var packet = await Task.Run(() =>
                     {
+                        var bytes = cache.Prepare(w * h * 4);
+                        using (var input = pixels.AsStream())
+                        {
+                            if (stride == w * 4) input.ReadExactly(bytes);
+                            else for (int row = 0; row < h; row++)
+                            {
+                                input.Position = row * stride;
+                                input.ReadExactly(bytes, row * w * 4, w * 4);
+                            }
+                        }
+                        if (cache.Unchanged(area.Revision, w, bubble)) return Array.Empty<byte>();
                         using var data = new MemoryStream();
                         using (var encoder = new BrotliStream(data, CompressionLevel.Fastest, leaveOpen: true))
-                        {
-                            var bytes = pixels.ToArray();
-                            if (stride == w * 4) encoder.Write(bytes, 0, stride * h);
-                            else for (int row = 0; row < h; row++) encoder.Write(bytes, row * stride, w * 4);
-                        }
+                            encoder.Write(bytes);
                         return data.Length <= MaxPacket ? data.ToArray() : null;
                     });
                     if (packet == null) { quality = Math.Max(0.125, quality * 0.75); continue; }
-                    if (ReferenceEquals(area, _captureArea))
-                        await host.FrameAsync(area.Revision, w, h, packet, ReadBubble(root));
+                    if (packet.Length != 0 && visibility == _visibilityRevision && ReferenceEquals(area, _captureArea) &&
+                        await host.FrameAsync(area.Revision, w, h, packet, bubble))
+                        cache.Accept(area.Revision, w, bubble);
                 }
                 catch (Exception e)
                 {
@@ -189,6 +217,7 @@ internal sealed partial class PluginWorker
             editor.Visibility = Visibility.Visible;
         }
 
+        private byte[] _buffer = [];
         private Grid CreatePanel()
         {
             var panel = new Grid();
@@ -219,7 +248,9 @@ internal sealed partial class PluginWorker
             var pixels = await Task.Run(() =>
             {
                 using var decoder = new BrotliStream(new MemoryStream(packet), CompressionMode.Decompress);
-                var bytes = new byte[width * height * 4];
+                int length = width * height * 4;
+                var bytes = Interlocked.Exchange(ref _buffer, []);
+                if (bytes.Length != length) bytes = new byte[length];
                 decoder.ReadExactly(bytes);
                 if (decoder.ReadByte() != -1) throw new InvalidDataException();
                 return bytes;
@@ -229,7 +260,11 @@ internal sealed partial class PluginWorker
             if (image.Source is not WriteableBitmap bitmap || bitmap.PixelWidth != width || bitmap.PixelHeight != height)
                 image.Source = bitmap = new WriteableBitmap(width, height);
             using (var buffer = bitmap.PixelBuffer.AsStream()) buffer.Write(pixels);
+            Interlocked.Exchange(ref _buffer, pixels);
             bitmap.Invalidate();
+#if MODULE_FAULT_TESTS
+            owner.PresentedFrames++;
+#endif
             var toggle = (Button)panel.Children[1];
             if (JsonSerializer.Deserialize<Bubble>(call.D!) is { W: > 0 and <= 256, H: > 0 and <= 256 } bubble)
             {

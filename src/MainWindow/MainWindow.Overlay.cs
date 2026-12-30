@@ -371,6 +371,26 @@ public sealed partial class MainWindow
             for (int i = 0; i < 40 && !HasPixels(); i++)
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!HasPixels()) throw new InvalidOperationException("Missing transparent danmaku frame");
+            bool wasOpen = _overlayPanelsOpen;
+            try
+            {
+                _overlayPanelsOpen = true;
+                ApplyOverlayVisibility();
+                await Task.Delay(300, _modules.Widgets.Token);
+                int baseline = worker.PresentedFrames;
+                await Task.Delay(600, _modules.Widgets.Token);
+                LauncherLog.Write("modules", $"Hidden danmaku frames {worker.PresentedFrames - baseline}");
+                if (worker.PresentedFrames != baseline) throw new InvalidOperationException("Hidden frames");
+            }
+            finally
+            {
+                _overlayPanelsOpen = wasOpen;
+                ApplyOverlayVisibility();
+            }
+            int last = worker.PresentedFrames;
+            for (int i = 0; i < 40 && worker.PresentedFrames == last; i++)
+                await Task.Delay(100, _modules.Widgets.Token);
+            if (last == worker.PresentedFrames) throw new InvalidOperationException("No frame after restore");
             var toggle = (Button)panel.Children[1];
             const string sample = "VI 草稿 🎮";
             bool edited = false;
@@ -707,6 +727,7 @@ public sealed partial class MainWindow
             if (visible != mount.AppliedVisible)
             {
                 mount.AppliedVisible = visible;
+                if (mount.Plugin.IsDanmakuWidget) mount.Plugin.Worker?.SetCaptureVisible(visible);
                 mount.Element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             }
 
