@@ -63,6 +63,22 @@ internal static class RenewalChecks
         Check(await switching.ForAiAsync(session, default) && updates == 1, "renewal resumes on new network");
         updates = 0;
 
+        using var oldNetwork = new CancellationTokenSource();
+        var link = oldNetwork.Token;
+        int attempts = 0;
+        var interrupted = new TaskCompletionSource<LauncherRenewalOutcome>();
+        var reconnect = new AccountRenewal(() => profile, () => session, () => false,
+            (_, _, _) => ++attempts == 1 ? interrupted.Task : Task.FromResult(LauncherRenewalOutcome.Renewed),
+            (_, _, _) => { }, default, TimeProvider.System, () => link);
+        var first = reconnect.ForPluginAsync(session.Token!, default);
+        link = default;
+        oldNetwork.Cancel();
+        var retry = reconnect.ForPluginAsync(session.Token!, default);
+        Check(!retry.IsCompleted && attempts == 1, "reconnect keeps one renewal per login");
+        interrupted.SetResult(LauncherRenewalOutcome.Renewed);
+        Check(!await first && await retry && attempts == 2, "reconnect clears plugin cooldown");
+        Check(!await reconnect.ForPluginAsync(session.Token!, default) && attempts == 2, "same network cooldown");
+
         var busy = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         coordinator = new AccountRenewal(() => profile, () => session, () => false, (_, _, _) => busy.Task,
             (_, _, _) => updates++, stop.Token, TimeProvider.System, () => default);

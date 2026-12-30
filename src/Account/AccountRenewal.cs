@@ -13,7 +13,7 @@ internal sealed class AccountRenewal(
     private sealed class Pending
     {
         internal readonly SemaphoreSlim Gate = new(1, 1);
-        internal long? LastRejection;
+        internal (CancellationToken Network, long Timestamp)? LastRejection;
     }
 
     private readonly ConditionalWeakTable<object, Pending> _logins = new();
@@ -54,9 +54,9 @@ internal sealed class AccountRenewal(
                 {
                     if (!string.Equals(active.Token, failedToken, StringComparison.Ordinal)) return true;
                     long now = clock.GetTimestamp();
-                    if (state.LastRejection is long previous &&
-                        clock.GetElapsedTime(previous, now) < TimeSpan.FromSeconds(15)) return false;
-                    state.LastRejection = now;
+                    if (state.LastRejection is { } previous && previous.Network == connection &&
+                        clock.GetElapsedTime(previous.Timestamp, now) < TimeSpan.FromSeconds(15)) return false;
+                    state.LastRejection = (connection, now);
                 }
 
                 var result = await renew(profile, active, token).ConfigureAwait(false);
