@@ -917,16 +917,10 @@ internal sealed class LauncherPluginHost
         if (EntryBlocked()) return;
         try
         {
-            bool isolated = !loaded.NativeWidget && (_pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity));
-#if MODULE_FAULT_TESTS
-            if (loaded.NativeWidget && Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+            if (loaded.NativeWidget || _pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity))
             {
-                isolated = true;
-                loaded.DanmakuHttp = new DanmakuHttpAccess();
-            }
-#endif
-            if (isolated)
-            {
+                if (loaded.NativeWidget)
+                    loaded.DanmakuHttp = new DanmakuHttpAccess();
                 loaded.Enabled = true;
                 var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
                 _capabilitySessions.Activate(loaded, loaded.Identity);
@@ -972,8 +966,6 @@ internal sealed class LauncherPluginHost
 
             loaded.Instance = instance;
             loaded.Enabled = true;
-            if (loaded.IsBuiltIn && loaded.IsDanmakuWidget)
-                loaded.DanmakuHttp = new DanmakuHttpAccess();
 
             var widgetProvider = instance as IWidgetProvider;
             if (widgetProvider is not null)

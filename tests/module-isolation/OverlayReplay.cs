@@ -111,7 +111,12 @@ internal sealed class OverlayReplay(
         {
             for (int i = 0; i < 100; i++)
             {
-                if (Current() is { Element.IsLoaded: true } loaded) return loaded;
+                if (Current() is { Element.IsLoaded: true } loaded)
+                {
+                    if (loaded.Plugin.Worker == null || loaded.Plugin.Instance != null)
+                        throw new InvalidOperationException("Danmaku mounted in launcher process");
+                    return loaded;
+                }
                 await Task.Delay(100, token);
             }
             throw new InvalidOperationException("Danmaku did not mount");

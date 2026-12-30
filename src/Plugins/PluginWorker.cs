@@ -239,6 +239,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         Reply reply;
                         try { reply = await budget.WaitAsync(Exchange(request), _token); }
                         finally { _budget = null; }
+                        if (request.Op == "start" && _plugin.NativeWidget)
+                            LauncherLog.Write("plugins", $"Danmaku worker ready pid={child.Id}");
                         native = reply.Native;
                         if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null || reply.Surface != null)
                         {
