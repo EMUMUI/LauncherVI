@@ -903,7 +903,7 @@ public sealed partial class MainWindow
     private async Task FinishLaunchUiAsync(LauncherJob job, string repo, LaunchStep destination)
     {
         _modules.Repository.TryRun("launch.resume-content", ResumeDeferredContentCheck);
-        if (_resumeSilentUpdate) _modules.Update.TryRun("launch.resume-update", ResumeSilentUpdate);
+        if (_startupUpdate.ResumePending) _modules.Update.TryRun("launch.resume-update", ResumeSilentUpdate);
         if (_closed || _exitRequested) return;
         _modules.GameLaunch.TryRun("launch.stop-stage", StopStage);
         await _modules.GameLaunch.RunAsync("launch.restore", () => ReturnFromLaunchLoadingAsync());

@@ -5,6 +5,33 @@ internal sealed class StartupUpdateCheck
 {
     internal readonly record struct State(object? Release, bool Closing, bool Manual, bool Prepared,
         bool GameActive, bool Preparing);
+    internal enum Next { None, Prepare, Download }
+    internal bool ResumePending { get; private set; }
+    internal void Defer() => ResumePending = true;
+    internal void ModeChanged(bool automatic, bool playing) => ResumePending = automatic && Waiting && playing;
+
+    internal static bool Eligible(bool silent, bool required, bool rollback, string? skipped, string version) =>
+        silent && !required && !rollback && !string.Equals(skipped, version, StringComparison.OrdinalIgnoreCase);
+
+    internal Next Resume(bool playing, bool busy, bool eligible, bool preparing, bool verified, bool prepared, bool offline)
+    {
+        if (Waiting && !playing)
+        {
+            ResumePending = false;
+            Wake();
+        }
+        if (busy || Restoring || !eligible) return Next.None;
+        if (playing)
+        {
+            Defer();
+            return Next.None;
+        }
+        if (preparing) return Next.None;
+        ResumePending = false;
+        if (verified) return prepared ? Next.None : Next.Prepare;
+        return offline ? Next.None : Next.Download;
+    }
+
     private bool _pending;
     private TaskCompletionSource? _idle;
     internal bool Restoring { get; private set; }

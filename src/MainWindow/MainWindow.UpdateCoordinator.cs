@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     private Task ScheduleStartupUpdateCheckAsync(TimeSpan delay) =>
         _modules.Update.RunAsync("startup-update", () => _startupUpdate.RunAsync(
             delay, _modules.Token, LoadStagedUpdateOnStartupAsync, ReadUpdateState,
-            interactive => CheckForUpdatesAsync(interactive), ResumeSilentUpdate, () => _resumeSilentUpdate = true));
+            interactive => CheckForUpdatesAsync(interactive), ResumeSilentUpdate, _startupUpdate.Defer));
 
     /// <summary>
     /// 检查只刷新原位状态。用户主动查看详情时才打开说明对话框。
@@ -209,36 +209,21 @@ public sealed partial class MainWindow
         && EligibleForSilentUpdate(release) && _verifiedUpdatePackage?.Matches(release) == true;
 
     private bool EligibleForSilentUpdate(UpdateRelease release) =>
-        RequiredReleaseFilter is null && !RequiredUpdateBlocking && EffectiveUpdateMode() == UpdateSettings.ModeSilent && !_updateBlockedByRollback
-        && !string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase);
+        StartupUpdateCheck.Eligible(EffectiveUpdateMode() == UpdateSettings.ModeSilent,
+            RequiredReleaseFilter is not null || RequiredUpdateBlocking, _updateBlockedByRollback,
+            _settingsSession.Current.Updates.SkippedTag, release.Version);
 
     private void ResumeSilentUpdate()
     {
-        if (_startupUpdate.Waiting && !GameOrLaunchActive)
-        {
-            _resumeSilentUpdate = false;
-            _startupUpdate.Wake();
-        }
-        if (_closed || _exitRequested || _updateHandoffInProgress || _updateOperation.Busy || _backgroundDownload.Busy || _startupUpdate.Restoring
-            || _availableUpdate is not { } release || !EligibleForSilentUpdate(release))
-            return;
-
-        if (GameOrLaunchActive)
-        {
-            _resumeSilentUpdate = true;
-            return;
-        }
-
-        // If the previous preparation is still unwinding, its finally block will resume.
-        if (_preparingUpdate.Busy) return;
-        _resumeSilentUpdate = false;
-        if (_verifiedUpdatePackage is { } package && package.Matches(release))
-        {
-            if (_preparedUpdate is null)
-                _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package));
-            return;
-        }
-        if (!LauncherOnlineStatus.ManualOffline)
+        bool busy = _closed || _exitRequested || _updateHandoffInProgress || _updateOperation.Busy || _backgroundDownload.Busy;
+        var release = _availableUpdate;
+        var package = _verifiedUpdatePackage;
+        bool eligible = !busy && !_startupUpdate.Restoring && release is not null && EligibleForSilentUpdate(release);
+        var next = _startupUpdate.Resume(GameOrLaunchActive, busy, eligible, _preparingUpdate.Busy,
+            eligible && package?.Matches(release!) == true, _preparedUpdate is not null, LauncherOnlineStatus.ManualOffline);
+        if (next == StartupUpdateCheck.Next.Prepare && package is not null)
+            _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package));
+        else if (next == StartupUpdateCheck.Next.Download && release is not null)
             _ = _modules.Update.RunAsync("update.download", () => StartBackgroundDownloadAsync(release));
     }
 }

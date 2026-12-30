@@ -22,7 +22,6 @@ public sealed partial class MainWindow
     private UpdateHelperLauncher.PreparedUpdate? _preparedUpdate;
     private readonly UpdateOperation _preparingUpdate = new();
     private bool _updateHandoffInProgress;
-    private bool _resumeSilentUpdate;
     private bool _closingForExplicitUpdate;
     private readonly UpdateOperation _backgroundDownload = new();
     // 上一次检查拿到的 release 日志（markdown 原文）：弹窗和设置页共用，不重复抓取。
@@ -105,12 +104,12 @@ public sealed partial class MainWindow
         {
             if (_backgroundDownload.Busy || _preparingUpdate.Busy)
             {
-                _resumeSilentUpdate = true;
+                _startupUpdate.Defer();
                 _backgroundDownload.CancelAutomatic();
                 _preparingUpdate.CancelAutomatic();
             }
         }
-        else if (_resumeSilentUpdate)
+        else if (_startupUpdate.ResumePending)
             DispatcherQueue.TryEnqueue(ResumeSilentUpdate);
     }
 
@@ -165,7 +164,7 @@ public sealed partial class MainWindow
                 if (_preparingUpdate.End(cts))
                 {
                     _startupUpdate.Wake();
-                    if (!_closed && _resumeSilentUpdate && !GameOrLaunchActive) ResumeSilentUpdate();
+                    if (!_closed && _startupUpdate.ResumePending && !GameOrLaunchActive) ResumeSilentUpdate();
                 }
             }
         }
@@ -225,7 +224,7 @@ public sealed partial class MainWindow
         }
         if (normalized != UpdateSettings.ModeSilent)
         {
-            _resumeSilentUpdate = normalized != UpdateSettings.ModeManual && _startupUpdate.Waiting && GameOrLaunchActive;
+            _startupUpdate.ModeChanged(normalized != UpdateSettings.ModeManual, GameOrLaunchActive);
             InvalidatePreparedUpdate();
             CancelBackgroundDownload();
             if (_lastUpdateSnapshot.Activity == UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload && _availableUpdate is not null)
@@ -353,7 +352,7 @@ public sealed partial class MainWindow
         {
             if (_backgroundDownload.End(cts))
             {
-                if (!_closed && (_resumeSilentUpdate || _verifiedUpdatePackage?.Matches(release) == true))
+                if (!_closed && (_startupUpdate.ResumePending || _verifiedUpdatePackage?.Matches(release) == true))
                     ResumeSilentUpdate();
             }
         }

@@ -163,6 +163,25 @@ static void Check(bool ok, string name)
 
 await StartupChecks.RunAsync(Check);
 await CoreChecks.RunAsync(Check);
+{
+    var update = new StartupUpdateCheck();
+    Check(!StartupUpdateCheck.Eligible(true, false, false, "V2", "v2") &&
+        !StartupUpdateCheck.Eligible(true, true, false, null, "v2") &&
+        !StartupUpdateCheck.Eligible(true, false, true, null, "v2") &&
+        !StartupUpdateCheck.Eligible(false, false, false, null, "v2") &&
+        StartupUpdateCheck.Eligible(true, false, false, null, "v2"), "silent update eligibility");
+    Check(update.Resume(true, false, true, false, true, false, true) == StartupUpdateCheck.Next.None &&
+        update.ResumePending, "active game defers update");
+    Check(update.Resume(false, true, true, false, false, false, false) == StartupUpdateCheck.Next.None &&
+        update.Resume(false, false, true, true, false, false, false) == StartupUpdateCheck.Next.None &&
+        update.ResumePending, "busy or preparing keeps deferred update");
+    Check(update.Resume(false, false, true, false, true, false, true) == StartupUpdateCheck.Next.Prepare &&
+        !update.ResumePending, "verified package prepares offline");
+    Check(update.Resume(false, false, true, false, true, true, false) == StartupUpdateCheck.Next.None &&
+        update.Resume(false, false, true, false, false, false, true) == StartupUpdateCheck.Next.None &&
+        update.Resume(false, false, true, false, false, false, false) == StartupUpdateCheck.Next.Download,
+        "prepared package and offline mode prevent a new download");
+}
 await LaunchFlowChecks.RunAsync(Check);
 using var rootBus = new PluginEventBus();
 using var abandoned = new PluginEventBus(rootBus);

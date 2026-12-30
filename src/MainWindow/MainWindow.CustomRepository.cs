@@ -513,7 +513,7 @@ public sealed partial class MainWindow
         {
             _preparation.Finish(() => EnsureStartupWatcher(attempt));
             ResumeDeferredContentCheck();
-            if (_resumeSilentUpdate) ResumeSilentUpdate();
+            if (_startupUpdate.ResumePending) ResumeSilentUpdate();
             if (!_closed)
             {
                 StopStage();
