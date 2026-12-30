@@ -450,7 +450,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
 
     private IFilePickerService? _files;
     private IPluginBus? _bus;
-    private IModBridgeService? _modBridge;
+    private PluginModBridgeService? _modBridge;
     private IPluginDialogService? _dialogs;
 
     public IFilePickerService Files => _files ??= new PluginFilePickerService(Bridge);
@@ -458,7 +458,7 @@ internal sealed class PluginHostFacade : IPluginHost, IPluginHostV8
     public IPluginBus Bus => _bus ??= new PluginBusHandle(_owner.Bus, Manifest.Id);
 
     /// <summary>Contract v10 Workshop Mod bridge, resolved through <see cref="Services"/>.</summary>
-    internal IModBridgeService ModBridge =>
+    internal PluginModBridgeService ModBridge =>
         _modBridge ??= new PluginModBridgeService(() => _services.Bridge, _services.ModBridgeBus);
 
     /// <summary>Contract v10 native dialog service, resolved through <see cref="Services"/>.</summary>

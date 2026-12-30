@@ -124,26 +124,34 @@ public sealed partial class MainWindow : IPluginHostBridge
 
     MachineLoad IPluginHostBridge.ReadMachineLoad() => SampleMachineLoad();
 
+    private (string Repo, string Version, bool Running, bool Busy,
+        (GameProcessEvent Session, System.Diagnostics.Process Process)? Target) ModSelection()
+    {
+        var ui = _settingsSession.Current.Ui;
+        bool onUi = DispatcherQueue.HasThreadAccess;
+        return (((onUi ? SelectedRepository : null) ?? ui.SelectedRepo ?? string.Empty).Trim(),
+            ((onUi ? RepositoryPickerPanel?.SelectedVersion : null) ?? ui.SelectedVersion ?? string.Empty).Trim(),
+            _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump),
+            _portOperation.IsBusy, Sessions.VisibleGame);
+    }
+
     ModBridgeSnapshot IPluginHostBridge.GetModStatus(string modId)
     {
-        string normalizedId = (modId ?? string.Empty).Trim();
-        string selectedRepo;
-        string selectedVersion;
-        if (DispatcherQueue.HasThreadAccess)
-        {
-            selectedRepo = (SelectedRepository ?? _settingsSession.Current.Ui.SelectedRepo ?? string.Empty).Trim();
-            selectedVersion = (RepositoryPickerPanel?.SelectedVersion ?? _settingsSession.Current.Ui.SelectedVersion ?? string.Empty).Trim();
-        }
-        else
-        {
-            var ui = _settingsSession.Current.Ui;
-            selectedRepo = (ui.SelectedRepo ?? string.Empty).Trim();
-            selectedVersion = (ui.SelectedVersion ?? string.Empty).Trim();
-        }
+        var state = ModSelection();
+        return _modStatus.Read((modId ?? string.Empty).Trim(), state.Repo, state.Version, state.Running, state.Busy,
+            build => GamePlaybackTarget.VerifiedGamePid(state.Target, build));
+    }
 
-        return _modStatus.Read(normalizedId, selectedRepo, selectedVersion,
-            _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump),
-            _portOperation.IsBusy, Sessions.VerifiedGamePid);
+    async Task<ModBridgeSnapshot> IPluginHostBridge.GetModStatusAsync(string modId, CancellationToken cancellation)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _modules.Mod.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        var state = ModSelection();
+        var snapshot = await Task.Run(() => _modStatus.Read(modId, state.Repo, state.Version, state.Running, state.Busy,
+            build => GamePlaybackTarget.VerifiedGamePid(state.Target, build)), linked.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        return !_closed && state == ModSelection() ? snapshot :
+            new ModBridgeSnapshot { ModId = modId, Busy = true, HealthStatus = "conflict" };
     }
 
     void IPluginHostBridge.OpenWorkshopMod(string modId)

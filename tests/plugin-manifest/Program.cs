@@ -1321,6 +1321,21 @@ internal static class Program
         catch (IOException) { }
         Check("Mod 查询异常后可重试", cache.Read("retry", _ => new() { GamePid = 13 }, 2801).GamePid == 13);
 
+        var delayed = new TaskCompletionSource<ModBridgeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingRead = cache.ReadAsync("pending", (_, _) => delayed.Task, 3000, default);
+        Check("慢查询期间其他 Mod 可读", !pendingRead.IsCompleted &&
+            cache.Read("peer", Load, 3000).GamePid != null);
+        cache.Clear();
+        delayed.SetResult(new() { GamePid = 123 });
+        Check("跨代异步查询拒绝旧进程", pendingRead.GetAwaiter().GetResult() is { Busy: true, GamePid: null });
+        using var cancelledRead = new CancellationTokenSource();
+        var interrupted = cache.ReadAsync("cancel", (_, _) =>
+        {
+            cancelledRead.Cancel();
+            return Task.FromResult(new ModBridgeSnapshot { GamePid = 123 });
+        }, 3100, cancelledRead.Token);
+        Check("取消后不缓存旧进程", interrupted.IsCanceled && cache.Read("cancel", Load, 3101).GamePid != 123);
+
         static string[] Rows(int size)
         {
             var rows = Enumerable.Repeat(new string('0', size), size).ToArray();

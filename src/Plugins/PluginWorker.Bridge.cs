@@ -139,7 +139,7 @@ internal sealed partial class PluginWorker
             case "route": return PluginHttpAccess.CurrentRoute();
             case "load": return _facade.System.ReadLoad();
             case "definitions": return _facade.Mods;
-            case "status": return _facade.ModBridge.GetModStatus(call.A);
+            case "status": return await _facade.ModBridge.GetModStatusAsync(call.A, _token);
             case "workshop": _facade.ModBridge.OpenWorkshopMod(call.A); break;
             case "installed": _facade.ModBridge.OpenInstalledMods(call.A); break;
             case "repair": return await _facade.ModBridge.RequestRepairModAsync(call.A, _token);

@@ -14,17 +14,42 @@ internal sealed class PluginModStatusCache
 
     private readonly Dictionary<string, Entry> _values = new(StringComparer.OrdinalIgnoreCase);
 
-    internal ModBridgeSnapshot Read(string modId, Func<string, ModBridgeSnapshot> load, long now)
+    private Entry Begin(string modId, long now, out ModBridgeSnapshot? hit)
     {
-        Entry pending;
+        hit = null;
         lock (_gate)
         {
             if (_values.TryGetValue(modId, out var item) && item.Value is { } cached &&
                 now - item.Stamp is >= 0 and < 1500)
-                return cached;
+            {
+                hit = cached;
+                return item;
+            }
             if (_values.Count >= 128 && item is null) _values.Clear();
-            _values[modId] = pending = new Entry(now);
+            return _values[modId] = new Entry(now);
         }
+    }
+
+    internal async Task<ModBridgeSnapshot> ReadAsync(string modId, Func<string, CancellationToken, Task<ModBridgeSnapshot>> load,
+        long now, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var pending = Begin(modId, now, out var hit);
+        if (hit != null) return hit;
+        var value = await load(modId, cancellation).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (_values.GetValueOrDefault(modId) != pending)
+                return new ModBridgeSnapshot { ModId = modId, Busy = true, HealthStatus = "conflict" };
+            return pending.Value = value;
+        }
+    }
+
+    internal ModBridgeSnapshot Read(string modId, Func<string, ModBridgeSnapshot> load, long now)
+    {
+        var pending = Begin(modId, now, out var hit);
+        if (hit != null) return hit;
 
         // A newer read or Clear detaches this entry, so a late result cannot replace it.
         var value = load(modId);

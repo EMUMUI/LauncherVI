@@ -47,6 +47,8 @@ internal interface IPluginHostBridge
 
     /// <summary>Inspects Workshop Mod status relative to the currently selected repository (v10).</summary>
     ModBridgeSnapshot GetModStatus(string modId);
+    Task<ModBridgeSnapshot> GetModStatusAsync(string modId, CancellationToken cancellation) =>
+        Task.FromResult(GetModStatus(modId));
 
     /// <summary>Opens Settings → Workshop focused on <paramref name="modId"/> (v10).</summary>
     void OpenWorkshopMod(string modId);

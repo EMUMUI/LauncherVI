@@ -6,9 +6,9 @@ namespace LauncherVI;
 internal static class GamePlaybackTarget
 {
     // A script host, intermediary, old PID or another repository is never a playback target.
-    internal static int? VerifiedGamePid(this LaunchSessions sessions, ModTargetBuild build)
+    internal static int? VerifiedGamePid((Plugins.GameProcessEvent Session, System.Diagnostics.Process Process)? target, ModTargetBuild build)
     {
-        if (sessions.VisibleGame is not { } game) return null;
+        if (target is not { } game) return null;
         var (session, process) = game;
         if (session.ProcessId <= 0 ||
             !session.RepositoryId.Equals(build.Repo, StringComparison.OrdinalIgnoreCase))
