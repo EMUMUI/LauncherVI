@@ -140,11 +140,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 {
                     try { await writer.Send(new(Request: new("stop"))).WaitAsync(TimeSpan.FromMilliseconds(150)); }
                     catch (Exception) { }
-                    if (!child.WaitForExit(400))
+                    var exited = child.WaitForExitAsync();
+                    try { await exited.WaitAsync(TimeSpan.FromMilliseconds(400)); }
+                    catch (TimeoutException)
                     {
-                        try { child.Kill(entireProcessTree: true); }
-                        catch (Exception) when (!child.HasExited) { child.Kill(); }
-                        child.WaitForExit(1000);
+                        // A worker may have started an independent application, including the game.
+                        try { child.Kill(); }
+                        catch (InvalidOperationException) when (child.HasExited) { }
+                        await exited.WaitAsync(TimeSpan.FromSeconds(1));
                     }
                 }
             }

@@ -11,6 +11,16 @@ string data = Path.Combine(scratch, $"plugin-fixture-{Guid.NewGuid():N}");
 if (!output.StartsWith(Path.Combine(scratch, "plugin-host") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
     || Directory.Exists(Path.Combine(output, "widgets")) || Directory.Exists(Path.Combine(output, "plugins")))
     throw new InvalidOperationException("Expected isolated output with no bundled plugins.");
+if (args is ["--independent-probe"])
+{
+    string marker = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "independent");
+    File.WriteAllText(marker, Environment.ProcessId.ToString());
+    if (SpinWait.SpinUntil(() => File.Exists(marker + ".ping"), 30000))
+        File.WriteAllText(marker + ".reply", "ok");
+    return;
+}
+Environment.SetEnvironmentVariable("VI_HOST_PROBE_EXE", Environment.ProcessPath);
+Environment.SetEnvironmentVariable("VI_HOST_PROBE_DLL", Assembly.GetExecutingAssembly().Location);
 Directory.CreateDirectory(data);
 foreach (string name in new[] { "LAUNCHER_VI_DATA", "LAUNCHER_APPEARANCE_DIR", "LAUNCHER_CONNECTION_DIR" })
     Environment.SetEnvironmentVariable(name, data);
@@ -140,6 +150,11 @@ bool Gone(int pid)
 }
 Check(Gone(int.Parse(File.ReadAllText(Marker("probe.command")))) &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.hang.entered")))), "timed-out processes gone");
+Check(Ready("independent"), "independent program started by worker");
+File.WriteAllText(Marker("independent.ping"), "ping");
+Check(Ready("independent.reply"), "independent program survives worker timeout");
+Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
+    "independent probe exits by itself");
 int previous = int.Parse(File.ReadAllText(Marker(Main)));
 Check((bool)Call(host, "Reload", Main), "DLL plugin reload");
 Check(SpinWait.SpinUntil(() => Gone(previous), 4000), "old process reclaimed after reload");
@@ -236,7 +251,15 @@ public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
         if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
-        if (id == "probe.hang") Thread.Sleep(12000);
+        if (id == "probe.hang")
+        {
+            using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Environment.GetEnvironmentVariable("VI_HOST_PROBE_EXE")!)
+            {
+                UseShellExecute = false, CreateNoWindow = true, ArgumentList = { Environment.GetEnvironmentVariable("VI_HOST_PROBE_DLL")!, "--independent-probe" }
+            });
+            Thread.Sleep(12000);
+        }
         if (id == "probe.crash" && Environment.ProcessPath!.EndsWith("LauncherVI.exe")) Environment.Exit(7);
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file, Environment.ProcessId.ToString());
