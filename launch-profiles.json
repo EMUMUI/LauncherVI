@@ -77688,6 +77688,1926 @@
           ]
         }
       ]
+    },
+    {
+      "id": "enginehook",
+      "matchRepos": [
+        "SavageCore/EngineHook"
+      ],
+      "matchPatterns": [
+        "(^|/)enginehook$"
+      ],
+      "title": {
+        "zh-CN": "EngineHook 专属配置",
+        "zh-Hant": "EngineHook 專屬設定",
+        "en": "EngineHook Launch Profile",
+        "ja": "EngineHook 専用プロファイル"
+      },
+      "description": {
+        "zh-CN": "需要约 200 GB 额外磁盘空间用于首次资产转换与着色器缓存。直写数据目录 enginehook\\enginehook-settings.ini，支持内部分辨率、FSR/原生缩放、帧率与防延迟、主机配置、语言与字幕、快速启动及性能覆盖层设置。",
+        "zh-Hant": "需要約 200 GB 額外磁碟空間用於首次資產轉換與著色器快取。直寫資料目錄 enginehook\\enginehook-settings.ini，支援內部分辨率、FSR/原生縮放、幀率與防延遲、主機配置、語言與字幕、快速啟動及效能覆蓋層設定。",
+        "en": "Requires ~200 GB of extra disk space for initial asset conversion and shader cache. Writes directly to enginehook\\enginehook-settings.ini in the data directory with resolution, FSR/upscaler, FPS cap, Anti-Lag, console profile, language, fast startup, and performance overlay options.",
+        "ja": "初回のアセット変換とシェーダーキャッシュのため、約 200 GB の追加ディスク空き容量が必要です。データフォルダ内の enginehook\\enginehook-settings.ini に直接書き込み、内部解像度・FSR/アップスケーラー・FPS上限・Anti-Lag・コンソールプロファイル・言語・高速起動・性能オーバーレイを設定できます。"
+      },
+      "badge": {
+        "zh-CN": "需 200 GB 额外空间 · AMD",
+        "zh-Hant": "需 200 GB 額外空間 · AMD",
+        "en": "Needs ~200 GB Extra · AMD",
+        "ja": "約 200 GB 空き容量必須 · AMD"
+      },
+      "storage": {
+        "dataLayout": "direct",
+        "titleId": "7952987A",
+        "settingsIni": {
+          "relativePath": "enginehook\\enginehook-settings.ini",
+          "baseDir": "dataDir",
+          "defaultKeyword": "default",
+          "elideDefault": true,
+          "sectionless": true,
+          "delimiter": " = ",
+          "sections": []
+        }
+      },
+      "pages": [
+        {
+          "id": "display",
+          "title": {
+            "zh-CN": "画面与渲染",
+            "zh-Hant": "畫面與算繪",
+            "en": "Display & Graphics",
+            "ja": "映像とレンダリング"
+          },
+          "description": {
+            "zh-CN": "需要约 200 GB 额外磁盘空间。调整内部分辨率、FSR/缩放比例、纹理细节、帧率上限、垂直同步、Anti-Lag 与主机配置。",
+            "zh-Hant": "需要約 200 GB 額外磁碟空間。調整內部分辨率、FSR/縮放比例、貼圖細節、幀率上限、垂直同步、Anti-Lag 與主機配置。",
+            "en": "Requires ~200 GB of extra disk space. Configure internal resolution, FSR/render scale, texture detail, FPS cap, VSync, Anti-Lag, and console profile.",
+            "ja": "約 200 GB の追加空き容量が必要です。内部解像度、FSR/レンダースケール、テクスチャ詳細度、FPS上限、同期方式、Anti-Lag、コンソールプロファイルを設定します。"
+          },
+          "iconGlyph": "",
+          "searchable": true,
+          "firstLaunch": true,
+          "sections": [
+            {
+              "id": "picture",
+              "title": {
+                "zh-CN": "分辨率与超采样",
+                "zh-Hant": "解析度與超取樣",
+                "en": "Resolution & Upscaling",
+                "ja": "解像度とアップスケーリング"
+              },
+              "description": {
+                "zh-CN": "写入 enginehook-settings.ini，下次启动立即生效。",
+                "zh-Hant": "寫入 enginehook-settings.ini，下次啟動立即生效。",
+                "en": "Written to enginehook-settings.ini and applied on next launch.",
+                "ja": "enginehook-settings.ini に保存され、次回起動時に反映されます。"
+              },
+              "collapsible": false,
+              "defaultExpanded": true,
+              "options": [
+                {
+                  "key": "internal_resolution",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "内部分辨率",
+                    "zh-Hant": "內部解析度",
+                    "en": "Internal Resolution",
+                    "ja": "内部解像度"
+                  },
+                  "description": {
+                    "zh-CN": "选择游戏向渲染器请求的内部渲染分辨率（1080p–2880p）。",
+                    "zh-Hant": "選擇遊戲向算繪器請求的內部算繪解析度（1080p–2880p）。",
+                    "en": "Internal target resolution requested by the game (1080p–2880p).",
+                    "ja": "ゲームが要求する内部レンダリング解像度（1080p〜2880p）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "1080p",
+                      "label": {
+                        "zh-CN": "1080p (1920×1080)",
+                        "zh-Hant": "1080p (1920×1080)",
+                        "en": "1080p (1920×1080)",
+                        "ja": "1080p (1920×1080)"
+                      }
+                    },
+                    {
+                      "value": "1440p",
+                      "label": {
+                        "zh-CN": "1440p (2560×1440)",
+                        "zh-Hant": "1440p (2560×1440)",
+                        "en": "1440p (2560×1440)",
+                        "ja": "1440p (2560×1440)"
+                      }
+                    },
+                    {
+                      "value": "2160p",
+                      "label": {
+                        "zh-CN": "2160p (3840×2160)",
+                        "zh-Hant": "2160p (3840×2160)",
+                        "en": "2160p (3840×2160)",
+                        "ja": "2160p (3840×2160)"
+                      }
+                    },
+                    {
+                      "value": "2880p",
+                      "label": {
+                        "zh-CN": "2880p (5120×2880)",
+                        "zh-Hant": "2880p (5120×2880)",
+                        "en": "2880p (5120×2880)",
+                        "ja": "2880p (5120×2880)"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "internal_resolution",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "upscaler",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "超采样方式",
+                    "zh-Hant": "超取樣方式",
+                    "en": "Upscaler",
+                    "ja": "アップスケーラー"
+                  },
+                  "description": {
+                    "zh-CN": "选择原生渲染、游戏内 Rockstar 缩放或 AMD FidelityFX FSR。",
+                    "zh-Hant": "選擇原生算繪、遊戲內 Rockstar 縮放或 AMD FidelityFX FSR。",
+                    "en": "Choose native rendering, Rockstar built-in scaling, or AMD FidelityFX FSR.",
+                    "ja": "ネイティブ描画、Rockstar 内蔵スケーリング、または AMD FidelityFX FSR を選択します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "native",
+                      "label": {
+                        "zh-CN": "原生渲染 (Native)",
+                        "zh-Hant": "原生算繪 (Native)",
+                        "en": "Native",
+                        "ja": "ネイティブ (Native)"
+                      }
+                    },
+                    {
+                      "value": "rockstar",
+                      "label": {
+                        "zh-CN": "Rockstar 原生缩放",
+                        "zh-Hant": "Rockstar 原生縮放",
+                        "en": "Rockstar",
+                        "ja": "Rockstar"
+                      }
+                    },
+                    {
+                      "value": "fsr",
+                      "label": {
+                        "zh-CN": "AMD FSR",
+                        "zh-Hant": "AMD FSR",
+                        "en": "AMD FSR",
+                        "ja": "AMD FSR"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "upscaler",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "render_scale",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "渲染缩放比例",
+                    "zh-Hant": "算繪縮放比例",
+                    "en": "Render Scale",
+                    "ja": "レンダースケール"
+                  },
+                  "description": {
+                    "zh-CN": "超采样开启时的内部缩放百分比（100% 原生 / 67% 质量 / 59% 平衡 / 50% 性能）。",
+                    "zh-Hant": "超取樣開啟時的內部縮放百分比（100% 原生 / 67% 品質 / 59% 平衡 / 50% 效能）。",
+                    "en": "Internal render scale percentage (100% Native / 67% Quality / 59% Balanced / 50% Performance).",
+                    "ja": "アップスケーリング時の内部スケール比率（100% ネイティブ / 67% 品質 / 59% バランス / 50% 性能）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "100",
+                      "label": {
+                        "zh-CN": "100%（原生）",
+                        "zh-Hant": "100%（原生）",
+                        "en": "100% (Native)",
+                        "ja": "100%（ネイティブ）"
+                      }
+                    },
+                    {
+                      "value": "77",
+                      "label": {
+                        "zh-CN": "77%（超高质量）",
+                        "zh-Hant": "77%（超高品質）",
+                        "en": "77% (Ultra Quality)",
+                        "ja": "77%（ウルトラ品質）"
+                      }
+                    },
+                    {
+                      "value": "67",
+                      "label": {
+                        "zh-CN": "67%（质量）",
+                        "zh-Hant": "67%（品質）",
+                        "en": "67% (Quality)",
+                        "ja": "67%（品質）"
+                      }
+                    },
+                    {
+                      "value": "59",
+                      "label": {
+                        "zh-CN": "59%（平衡）",
+                        "zh-Hant": "59%（平衡）",
+                        "en": "59% (Balanced)",
+                        "ja": "59%（バランス）"
+                      }
+                    },
+                    {
+                      "value": "50",
+                      "label": {
+                        "zh-CN": "50%（性能）",
+                        "zh-Hant": "50%（效能）",
+                        "en": "50% (Performance)",
+                        "ja": "50%（パフォーマンス）"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "render_scale",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "fsr4_model",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "FSR4 推理模型",
+                    "zh-Hant": "FSR4 推論模型",
+                    "en": "FSR4 Model",
+                    "ja": "FSR4 モデル"
+                  },
+                  "description": {
+                    "zh-CN": "RDNA 3/4 上选择 FSR4 神经网络模型变体（自动 / INT8 / INT8-Lite）。",
+                    "zh-Hant": "RDNA 3/4 上選擇 FSR4 神經網路模型變體（自動 / INT8 / INT8-Lite）。",
+                    "en": "Select FSR4 neural upscaler model variant (Auto / INT8 / INT8-Lite).",
+                    "ja": "FSR4 アップスケールモデルを選択します（自動 / INT8 / INT8-Lite）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动选择",
+                        "zh-Hant": "自動選擇",
+                        "en": "Auto",
+                        "ja": "自動"
+                      }
+                    },
+                    {
+                      "value": "int8",
+                      "label": {
+                        "zh-CN": "INT8",
+                        "zh-Hant": "INT8",
+                        "en": "INT8",
+                        "ja": "INT8"
+                      }
+                    },
+                    {
+                      "value": "int8-lite",
+                      "label": {
+                        "zh-CN": "INT8-Lite（轻量）",
+                        "zh-Hant": "INT8-Lite（輕量）",
+                        "en": "INT8-Lite",
+                        "ja": "INT8-Lite（軽量）"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "fsr4_model",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "texture_detail",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "纹理细节等级",
+                    "zh-Hant": "貼圖細節等級",
+                    "en": "Texture Detail",
+                    "ja": "テクスチャ詳細度"
+                  },
+                  "description": {
+                    "zh-CN": "按百分比限制流式纹理细节以降低显存占用（默认 100%）。",
+                    "zh-Hant": "按百分比限制串流貼圖細節以降低顯示記憶體佔用（預設 100%）。",
+                    "en": "Scale streamed texture detail percentage to reduce VRAM usage (100% default).",
+                    "ja": "VRAM 消費を抑えるためストリーミングテクスチャの詳細度を割合で調整します（既定 100%）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "100",
+                      "label": {
+                        "zh-CN": "100%",
+                        "zh-Hant": "100%",
+                        "en": "100%",
+                        "ja": "100%"
+                      }
+                    },
+                    {
+                      "value": "90",
+                      "label": {
+                        "zh-CN": "90%",
+                        "zh-Hant": "90%",
+                        "en": "90%",
+                        "ja": "90%"
+                      }
+                    },
+                    {
+                      "value": "80",
+                      "label": {
+                        "zh-CN": "80%",
+                        "zh-Hant": "80%",
+                        "en": "80%",
+                        "ja": "80%"
+                      }
+                    },
+                    {
+                      "value": "70",
+                      "label": {
+                        "zh-CN": "70%",
+                        "zh-Hant": "70%",
+                        "en": "70%",
+                        "ja": "70%"
+                      }
+                    },
+                    {
+                      "value": "60",
+                      "label": {
+                        "zh-CN": "60%",
+                        "zh-Hant": "60%",
+                        "en": "60%",
+                        "ja": "60%"
+                      }
+                    },
+                    {
+                      "value": "50",
+                      "label": {
+                        "zh-CN": "50%",
+                        "zh-Hant": "50%",
+                        "en": "50%",
+                        "ja": "50%"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "texture_detail",
+                  "emitWhen": "nonDefault"
+                }
+              ]
+            },
+            {
+              "id": "pacing",
+              "title": {
+                "zh-CN": "帧率、同步与主机档位",
+                "zh-Hant": "幀率、同步與主機檔位",
+                "en": "Frame Pacing & Console Profile",
+                "ja": "フレーム制御とコンソール"
+              },
+              "description": {
+                "zh-CN": "控制垂直同步/可变刷新率撕裂模式、帧率上限、AMD Anti-Lag 与模拟主机档位。",
+                "zh-Hant": "控制垂直同步/可變更新率撕裂模式、幀率上限、AMD Anti-Lag 與模擬主機檔位。",
+                "en": "Configure present mode, FPS cap, AMD Anti-Lag, and simulated console profile.",
+                "ja": "表示同期モード、FPS上限、AMD Anti-Lag、模擬コンソールプロファイルを設定します。"
+              },
+              "collapsible": false,
+              "defaultExpanded": true,
+              "options": [
+                {
+                  "key": "present",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "画面同步模式",
+                    "zh-Hant": "畫面同步模式",
+                    "en": "Present Mode",
+                    "ja": "同期モード"
+                  },
+                  "description": {
+                    "zh-CN": "选择允许撕裂（更低延迟 / VRR）或垂直同步（VSync）。",
+                    "zh-Hant": "選擇允許撕裂（更低延遲 / VRR）或垂直同步（VSync）。",
+                    "en": "Choose tearing (lower latency / VRR) or VSync.",
+                    "ja": "テアリング許可（低遅延/VRR）または垂直同期（VSync）を選択します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "tearing",
+                      "label": {
+                        "zh-CN": "允许撕裂 / 低延迟 (Tearing)",
+                        "zh-Hant": "允許撕裂 / 低延遲 (Tearing)",
+                        "en": "Tearing (Low Latency)",
+                        "ja": "テアリング許可（低遅延）"
+                      }
+                    },
+                    {
+                      "value": "vsync",
+                      "label": {
+                        "zh-CN": "垂直同步 (VSync)",
+                        "zh-Hant": "垂直同步 (VSync)",
+                        "en": "VSync",
+                        "ja": "垂直同期 (VSync)"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "present",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "fps_cap",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "帧率上限",
+                    "zh-Hant": "幀率上限",
+                    "en": "FPS Cap",
+                    "ja": "FPS 上限"
+                  },
+                  "description": {
+                    "zh-CN": "限制目标帧率或设为自动 / 不限帧率。",
+                    "zh-Hant": "限制目標幀率或設為自動 / 不限幀率。",
+                    "en": "Limit frame rate or choose auto / uncapped.",
+                    "ja": "フレームレート上限を指定します（自動 / 無制限も選択可能）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动",
+                        "zh-Hant": "自動",
+                        "en": "Auto",
+                        "ja": "自動"
+                      }
+                    },
+                    {
+                      "value": "uncapped",
+                      "label": {
+                        "zh-CN": "不限帧率",
+                        "zh-Hant": "不限幀率",
+                        "en": "Uncapped",
+                        "ja": "無制限"
+                      }
+                    },
+                    {
+                      "value": "30",
+                      "label": {
+                        "zh-CN": "30 FPS",
+                        "zh-Hant": "30 FPS",
+                        "en": "30 FPS",
+                        "ja": "30 FPS"
+                      }
+                    },
+                    {
+                      "value": "60",
+                      "label": {
+                        "zh-CN": "60 FPS",
+                        "zh-Hant": "60 FPS",
+                        "en": "60 FPS",
+                        "ja": "60 FPS"
+                      }
+                    },
+                    {
+                      "value": "75",
+                      "label": {
+                        "zh-CN": "75 FPS",
+                        "zh-Hant": "75 FPS",
+                        "en": "75 FPS",
+                        "ja": "75 FPS"
+                      }
+                    },
+                    {
+                      "value": "90",
+                      "label": {
+                        "zh-CN": "90 FPS",
+                        "zh-Hant": "90 FPS",
+                        "en": "90 FPS",
+                        "ja": "90 FPS"
+                      }
+                    },
+                    {
+                      "value": "100",
+                      "label": {
+                        "zh-CN": "100 FPS",
+                        "zh-Hant": "100 FPS",
+                        "en": "100 FPS",
+                        "ja": "100 FPS"
+                      }
+                    },
+                    {
+                      "value": "120",
+                      "label": {
+                        "zh-CN": "120 FPS",
+                        "zh-Hant": "120 FPS",
+                        "en": "120 FPS",
+                        "ja": "120 FPS"
+                      }
+                    },
+                    {
+                      "value": "144",
+                      "label": {
+                        "zh-CN": "144 FPS",
+                        "zh-Hant": "144 FPS",
+                        "en": "144 FPS",
+                        "ja": "144 FPS"
+                      }
+                    },
+                    {
+                      "value": "165",
+                      "label": {
+                        "zh-CN": "165 FPS",
+                        "zh-Hant": "165 FPS",
+                        "en": "165 FPS",
+                        "ja": "165 FPS"
+                      }
+                    },
+                    {
+                      "value": "180",
+                      "label": {
+                        "zh-CN": "180 FPS",
+                        "zh-Hant": "180 FPS",
+                        "en": "180 FPS",
+                        "ja": "180 FPS"
+                      }
+                    },
+                    {
+                      "value": "240",
+                      "label": {
+                        "zh-CN": "240 FPS",
+                        "zh-Hant": "240 FPS",
+                        "en": "240 FPS",
+                        "ja": "240 FPS"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "fps_cap",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "anti_lag",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "AMD Anti-Lag 低延迟",
+                    "zh-Hant": "AMD Anti-Lag 低延遲",
+                    "en": "AMD Anti-Lag",
+                    "ja": "AMD Anti-Lag"
+                  },
+                  "description": {
+                    "zh-CN": "启用或关闭 AMD Anti-Lag 输入延迟优化（需 AMD AGS 构建与兼容驱动）。",
+                    "zh-Hant": "啟用或關閉 AMD Anti-Lag 輸入延遲最佳化（需 AMD AGS 建置與相容驅動）。",
+                    "en": "Enable or disable AMD Anti-Lag latency reduction (requires AMD AGS build).",
+                    "ja": "AMD Anti-Lag の低遅延最適化を切り替えます（AMD AGS ビルド対応）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "anti_lag",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "console",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "主机配置档位",
+                    "zh-Hant": "主機配置檔位",
+                    "en": "Console Profile",
+                    "ja": "コンソールプロファイル"
+                  },
+                  "description": {
+                    "zh-CN": "向游戏报告的目标主机配置档位（Series X / Series S / PS5 / PS5 Pro）。",
+                    "zh-Hant": "向遊戲回報的目標主機配置檔位（Series X / Series S / PS5 / PS5 Pro）。",
+                    "en": "Console profile reported to the game (Series X / Series S / PS5 / PS5 Pro).",
+                    "ja": "ゲームに通知するコンソールプロファイル（Series X / Series S / PS5 / PS5 Pro）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "none",
+                      "label": {
+                        "zh-CN": "不覆盖 (None)",
+                        "zh-Hant": "不覆蓋 (None)",
+                        "en": "None",
+                        "ja": "指定なし (None)"
+                      }
+                    },
+                    {
+                      "value": "series-x",
+                      "label": {
+                        "zh-CN": "Xbox Series X",
+                        "zh-Hant": "Xbox Series X",
+                        "en": "Xbox Series X",
+                        "ja": "Xbox Series X"
+                      }
+                    },
+                    {
+                      "value": "series-s",
+                      "label": {
+                        "zh-CN": "Xbox Series S",
+                        "zh-Hant": "Xbox Series S",
+                        "en": "Xbox Series S",
+                        "ja": "Xbox Series S"
+                      }
+                    },
+                    {
+                      "value": "ps5",
+                      "label": {
+                        "zh-CN": "PlayStation 5",
+                        "zh-Hant": "PlayStation 5",
+                        "en": "PlayStation 5",
+                        "ja": "PlayStation 5"
+                      }
+                    },
+                    {
+                      "value": "ps5-pro",
+                      "label": {
+                        "zh-CN": "PlayStation 5 Pro",
+                        "zh-Hant": "PlayStation 5 Pro",
+                        "en": "PlayStation 5 Pro",
+                        "ja": "PlayStation 5 Pro"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": true,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "console_profile",
+                  "emitWhen": "nonDefault"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gameplay",
+          "title": {
+            "zh-CN": "游戏与体验",
+            "zh-Hant": "遊戲與體驗",
+            "en": "Gameplay & Language",
+            "ja": "ゲームと体験"
+          },
+          "description": {
+            "zh-CN": "设置游戏语音文本语言、覆盖层语言、字幕、快速启动、暂停菜单退出游戏、第一人称视野及扩展内容解锁。",
+            "zh-Hant": "設定遊戲語音文字語言、覆蓋層語言、字幕、快速啟動、暫停選單退出遊戲、第一人稱視野及擴充內容解鎖。",
+            "en": "Configure game language, UI language, subtitles, fast startup, Exit Game menu item, first-person FOV, and content unlocks.",
+            "ja": "ゲーム言語、UI言語、字幕、高速起動、ポーズメニュー終了、一人称FOV、拡張アンロックを設定します。"
+          },
+          "iconGlyph": "",
+          "searchable": true,
+          "firstLaunch": false,
+          "sections": [
+            {
+              "id": "language",
+              "title": {
+                "zh-CN": "语言与字幕",
+                "zh-Hant": "語言與字幕",
+                "en": "Language & Subtitles",
+                "ja": "言語と字幕"
+              },
+              "description": {
+                "zh-CN": "控制游戏内语言、EngineHook 覆盖层界面语言与字幕开关。",
+                "zh-Hant": "控制遊戲內語言、EngineHook 覆蓋層介面語言與字幕開關。",
+                "en": "Control in-game locale, EngineHook overlay language, and subtitles.",
+                "ja": "ゲーム内言語、EngineHook オーバーレイ言語、字幕表示を設定します。"
+              },
+              "collapsible": false,
+              "defaultExpanded": true,
+              "options": [
+                {
+                  "key": "language",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "游戏语言",
+                    "zh-Hant": "遊戲語言",
+                    "en": "Game Language",
+                    "ja": "ゲーム言語"
+                  },
+                  "description": {
+                    "zh-CN": "指定游戏使用的语言（默认跟随系统）。",
+                    "zh-Hant": "指定遊戲使用的語言（預設跟隨系統）。",
+                    "en": "Language used by the game (auto follows system).",
+                    "ja": "ゲーム内で使用する言語を指定します（auto はシステムに従う）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动（跟随系统）",
+                        "zh-Hant": "自動（跟隨系統）",
+                        "en": "Auto",
+                        "ja": "自動"
+                      }
+                    },
+                    {
+                      "value": "zh-cn",
+                      "label": {
+                        "zh-CN": "简体中文",
+                        "zh-Hant": "簡體中文",
+                        "en": "Simplified Chinese",
+                        "ja": "簡体字中国語"
+                      }
+                    },
+                    {
+                      "value": "zh-tw",
+                      "label": {
+                        "zh-CN": "繁體中文",
+                        "zh-Hant": "繁體中文",
+                        "en": "Traditional Chinese",
+                        "ja": "繁体字中国語"
+                      }
+                    },
+                    {
+                      "value": "en",
+                      "label": {
+                        "zh-CN": "English",
+                        "zh-Hant": "English",
+                        "en": "English",
+                        "ja": "英語"
+                      }
+                    },
+                    {
+                      "value": "ja",
+                      "label": {
+                        "zh-CN": "日本語",
+                        "zh-Hant": "日本語",
+                        "en": "Japanese",
+                        "ja": "日本語"
+                      }
+                    },
+                    {
+                      "value": "ko",
+                      "label": {
+                        "zh-CN": "한국어",
+                        "zh-Hant": "한국어",
+                        "en": "Korean",
+                        "ja": "韓国語"
+                      }
+                    },
+                    {
+                      "value": "fr",
+                      "label": {
+                        "zh-CN": "Français",
+                        "zh-Hant": "Français",
+                        "en": "French",
+                        "ja": "フランス語"
+                      }
+                    },
+                    {
+                      "value": "de",
+                      "label": {
+                        "zh-CN": "Deutsch",
+                        "zh-Hant": "Deutsch",
+                        "en": "German",
+                        "ja": "ドイツ語"
+                      }
+                    },
+                    {
+                      "value": "it",
+                      "label": {
+                        "zh-CN": "Italiano",
+                        "zh-Hant": "Italiano",
+                        "en": "Italian",
+                        "ja": "イタリア語"
+                      }
+                    },
+                    {
+                      "value": "es",
+                      "label": {
+                        "zh-CN": "Español",
+                        "zh-Hant": "Español",
+                        "en": "Spanish",
+                        "ja": "スペイン語"
+                      }
+                    },
+                    {
+                      "value": "es-mx",
+                      "label": {
+                        "zh-CN": "Español (MX)",
+                        "zh-Hant": "Español (MX)",
+                        "en": "Spanish (MX)",
+                        "ja": "スペイン語 (MX)"
+                      }
+                    },
+                    {
+                      "value": "pt",
+                      "label": {
+                        "zh-CN": "Português",
+                        "zh-Hant": "Português",
+                        "en": "Portuguese",
+                        "ja": "ポルトガル語"
+                      }
+                    },
+                    {
+                      "value": "pt-br",
+                      "label": {
+                        "zh-CN": "Português (BR)",
+                        "zh-Hant": "Português (BR)",
+                        "en": "Portuguese (BR)",
+                        "ja": "ポルトガル語 (BR)"
+                      }
+                    },
+                    {
+                      "value": "pl",
+                      "label": {
+                        "zh-CN": "Polski",
+                        "zh-Hant": "Polski",
+                        "en": "Polish",
+                        "ja": "ポーランド語"
+                      }
+                    },
+                    {
+                      "value": "ru",
+                      "label": {
+                        "zh-CN": "Русский",
+                        "zh-Hant": "Русский",
+                        "en": "Russian",
+                        "ja": "ロシア語"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": true,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "language",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "interface_language",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "EngineHook 界面语言",
+                    "zh-Hant": "EngineHook 介面語言",
+                    "en": "EngineHook UI Language",
+                    "ja": "EngineHook UI 言語"
+                  },
+                  "description": {
+                    "zh-CN": "EngineHook 游戏内菜单与提示的显示语言。",
+                    "zh-Hant": "EngineHook 遊戲內選單與提示的顯示語言。",
+                    "en": "Display language for EngineHook's built-in overlay menu.",
+                    "ja": "EngineHook 内蔵オーバーレイメニューの表示言語。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "zh-cn",
+                      "label": {
+                        "zh-CN": "简体中文",
+                        "zh-Hant": "簡體中文",
+                        "en": "Simplified Chinese",
+                        "ja": "簡体字中国語"
+                      }
+                    },
+                    {
+                      "value": "zh-tw",
+                      "label": {
+                        "zh-CN": "繁體中文",
+                        "zh-Hant": "繁體中文",
+                        "en": "Traditional Chinese",
+                        "ja": "繁体字中国語"
+                      }
+                    },
+                    {
+                      "value": "en",
+                      "label": {
+                        "zh-CN": "English",
+                        "zh-Hant": "English",
+                        "en": "English",
+                        "ja": "英語"
+                      }
+                    },
+                    {
+                      "value": "ja",
+                      "label": {
+                        "zh-CN": "日本語",
+                        "zh-Hant": "日本語",
+                        "en": "Japanese",
+                        "ja": "日本語"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "interface_language",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "subtitles",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "游戏字幕",
+                    "zh-Hant": "遊戲字幕",
+                    "en": "Subtitles",
+                    "ja": "字幕"
+                  },
+                  "description": {
+                    "zh-CN": "开启或关闭游戏内对话字幕。",
+                    "zh-Hant": "開啟或關閉遊戲內對話字幕。",
+                    "en": "Enable or disable in-game dialogue subtitles.",
+                    "ja": "ゲーム内会話の字幕表示を切り替えます。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "subtitles",
+                  "emitWhen": "nonDefault"
+                }
+              ]
+            },
+            {
+              "id": "qol",
+              "title": {
+                "zh-CN": "启动优化与游戏特性",
+                "zh-Hant": "啟動最佳化與遊戲特性",
+                "en": "Startup & Gameplay Features",
+                "ja": "起動最適化とゲーム機能"
+              },
+              "description": {
+                "zh-CN": "EngineHook 3.3 新增的快速启动、暂停菜单退出、第一人称视野与解锁项。",
+                "zh-Hant": "EngineHook 3.3 新增的快速啟動、暫停選單退出、第一人稱視野與解鎖項。",
+                "en": "EngineHook 3.3 fast startup, pause-menu Exit Game, first-person FOV, and unlock toggles.",
+                "ja": "EngineHook 3.3 の高速起動、ポーズメニュー終了、一人称FOV、各種アンロック設定。"
+              },
+              "collapsible": false,
+              "defaultExpanded": true,
+              "options": [
+                {
+                  "key": "fast_startup",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "快速启动",
+                    "zh-Hant": "快速啟動",
+                    "en": "Fast Startup",
+                    "ja": "高速起動"
+                  },
+                  "description": {
+                    "zh-CN": "跳过片头过场以缩短进入游戏时间。",
+                    "zh-Hant": "跳過片頭過場以縮短進入遊戲時間。",
+                    "en": "Skip intro sequences for faster startup.",
+                    "ja": "イントロをスキップして起動時間を短縮します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "fast_startup",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "exit_game",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "暂停菜单「退出游戏」按钮",
+                    "zh-Hant": "暫停選單「退出遊戲」按鈕",
+                    "en": "Pause Menu Exit Game",
+                    "ja": "ポーズメニュー終了ボタン"
+                  },
+                  "description": {
+                    "zh-CN": "在游戏暂停菜单内显示可直接退出的 Exit Game 选项。",
+                    "zh-Hant": "在遊戲暫停選單內顯示可直接退出的 Exit Game 選項。",
+                    "en": "Add an Exit Game entry directly in the in-game pause menu.",
+                    "ja": "ゲーム内ポーズメニューに終了項目を追加します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "exit_game",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "first_person",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "第一人称模式",
+                    "zh-Hant": "第一人稱模式",
+                    "en": "First-Person Mode",
+                    "ja": "一人称モード"
+                  },
+                  "description": {
+                    "zh-CN": "开启或关闭第一人称视角增强。",
+                    "zh-Hant": "開啟或關閉第一人稱視角增強。",
+                    "en": "Enable or disable first-person camera support.",
+                    "ja": "一人称視点サポートを切り替えます。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "first_person",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "first_person_fov",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "第一人称视场角 (FOV)",
+                    "zh-Hant": "第一人稱視場角 (FOV)",
+                    "en": "First-Person FOV",
+                    "ja": "一人称視野角 (FOV)"
+                  },
+                  "description": {
+                    "zh-CN": "调整第一人称视场角（title 保持游戏默认，或 90–120°）。",
+                    "zh-Hant": "調整第一人稱視場角（title 保持遊戲預設，或 90–120°）。",
+                    "en": "First-person field of view (title keeps game default, or 90–120°).",
+                    "ja": "一人称の視野角（title はゲーム既定値、または 90〜120°）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "title",
+                      "label": {
+                        "zh-CN": "游戏默认 (Title)",
+                        "zh-Hant": "遊戲預設 (Title)",
+                        "en": "Title Default",
+                        "ja": "ゲーム既定 (Title)"
+                      }
+                    },
+                    {
+                      "value": "90",
+                      "label": {
+                        "zh-CN": "90°",
+                        "zh-Hant": "90°",
+                        "en": "90°",
+                        "ja": "90°"
+                      }
+                    },
+                    {
+                      "value": "95",
+                      "label": {
+                        "zh-CN": "95°",
+                        "zh-Hant": "95°",
+                        "en": "95°",
+                        "ja": "95°"
+                      }
+                    },
+                    {
+                      "value": "100",
+                      "label": {
+                        "zh-CN": "100°",
+                        "zh-Hant": "100°",
+                        "en": "100°",
+                        "ja": "100°"
+                      }
+                    },
+                    {
+                      "value": "105",
+                      "label": {
+                        "zh-CN": "105°",
+                        "zh-Hant": "105°",
+                        "en": "105°",
+                        "ja": "105°"
+                      }
+                    },
+                    {
+                      "value": "110",
+                      "label": {
+                        "zh-CN": "110°",
+                        "zh-Hant": "110°",
+                        "en": "110°",
+                        "ja": "110°"
+                      }
+                    },
+                    {
+                      "value": "120",
+                      "label": {
+                        "zh-CN": "120°",
+                        "zh-Hant": "120°",
+                        "en": "120°",
+                        "ja": "120°"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "first_person_fov",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "unlock_dlc_packs",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "解锁 DLC 内容包",
+                    "zh-Hant": "解鎖 DLC 內容包",
+                    "en": "Unlock DLC Packs",
+                    "ja": "DLC パック解放"
+                  },
+                  "description": {
+                    "zh-CN": "启用 EngineHook 3.3 的 DLC 内容包解锁。",
+                    "zh-Hant": "啟用 EngineHook 3.3 的 DLC 內容包解鎖。",
+                    "en": "Enable EngineHook 3.3 DLC pack unlocks.",
+                    "ja": "EngineHook 3.3 の DLC パック解放を有効化します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": true,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "unlock_dlc_packs",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "unlock_gta_plus",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "解锁 GTA+ 特权内容",
+                    "zh-Hant": "解鎖 GTA+ 特權內容",
+                    "en": "Unlock GTA+ Content",
+                    "ja": "GTA+ コンテンツ解放"
+                  },
+                  "description": {
+                    "zh-CN": "启用 EngineHook 3.3 的 GTA+ 内容解锁。",
+                    "zh-Hant": "啟用 EngineHook 3.3 的 GTA+ 內容解鎖。",
+                    "en": "Enable EngineHook 3.3 GTA+ content unlock.",
+                    "ja": "EngineHook 3.3 の GTA+ 特典解放を有効化します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": true,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "unlock_gta_plus",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "unlock_rsg_reward",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "解锁 Rockstar 奖励内容",
+                    "zh-Hant": "解鎖 Rockstar 獎勵內容",
+                    "en": "Unlock Rockstar Rewards",
+                    "ja": "Rockstar リワード解放"
+                  },
+                  "description": {
+                    "zh-CN": "启用 EngineHook 3.3 的 Rockstar 奖励解锁。",
+                    "zh-Hant": "啟用 EngineHook 3.3 的 Rockstar 獎勵解鎖。",
+                    "en": "Enable EngineHook 3.3 Rockstar reward unlocks.",
+                    "ja": "EngineHook 3.3 の Rockstar リワード解放を有効化します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "on",
+                      "label": {
+                        "zh-CN": "开启",
+                        "zh-Hant": "開啟",
+                        "en": "On",
+                        "ja": "オン"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    }
+                  ],
+                  "advanced": true,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "unlock_rsg_reward",
+                  "emitWhen": "nonDefault"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overlay",
+          "title": {
+            "zh-CN": "覆盖层与转换",
+            "zh-Hant": "覆蓋層與轉換",
+            "en": "Overlay & Prewarm",
+            "ja": "オーバーレイと変換"
+          },
+          "description": {
+            "zh-CN": "配置游戏内性能覆盖层样式、位置以及首次资产转换/预编译并行线程数。",
+            "zh-Hant": "配置遊戲內效能覆蓋層樣式、位置以及首次資產轉換/預編譯並行執行緒數。",
+            "en": "Configure in-game performance HUD style, corner placement, and asset conversion thread count.",
+            "ja": "ゲーム内性能オーバーレイの表示形式・位置とアセット変換スレッド数を設定します。"
+          },
+          "iconGlyph": "",
+          "searchable": true,
+          "firstLaunch": false,
+          "sections": [
+            {
+              "id": "perf",
+              "title": {
+                "zh-CN": "性能覆盖层与转换线程",
+                "zh-Hant": "效能覆蓋層與轉換執行緒",
+                "en": "Performance HUD & Conversion Threads",
+                "ja": "性能表示と変換スレッド"
+              },
+              "description": {
+                "zh-CN": "调整游戏内 FPS/性能显示与资产转换线程数。",
+                "zh-Hant": "調整遊戲內 FPS/效能顯示與資產轉換執行緒數。",
+                "en": "Adjust performance overlay layout and conversion thread concurrency.",
+                "ja": "FPS/性能表示と変換スレッド並列数を設定します。"
+              },
+              "collapsible": false,
+              "defaultExpanded": true,
+              "options": [
+                {
+                  "key": "perf_overlay",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "性能覆盖层模式",
+                    "zh-Hant": "效能覆蓋層模式",
+                    "en": "Performance Overlay",
+                    "ja": "性能オーバーレイ"
+                  },
+                  "description": {
+                    "zh-CN": "在游戏画面角落显示帧率或完整性能指标。",
+                    "zh-Hant": "在遊戲畫面角落顯示幀率或完整效能指標。",
+                    "en": "Show FPS or full performance metrics on screen.",
+                    "ja": "画面隅に FPS または詳細な性能指標を表示します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "off",
+                      "label": {
+                        "zh-CN": "关闭",
+                        "zh-Hant": "關閉",
+                        "en": "Off",
+                        "ja": "オフ"
+                      }
+                    },
+                    {
+                      "value": "fps",
+                      "label": {
+                        "zh-CN": "仅帧率 (FPS)",
+                        "zh-Hant": "僅幀率 (FPS)",
+                        "en": "FPS Only",
+                        "ja": "FPS のみ"
+                      }
+                    },
+                    {
+                      "value": "compact",
+                      "label": {
+                        "zh-CN": "精简信息 (Compact)",
+                        "zh-Hant": "精簡資訊 (Compact)",
+                        "en": "Compact",
+                        "ja": "コンパクト"
+                      }
+                    },
+                    {
+                      "value": "full",
+                      "label": {
+                        "zh-CN": "完整监控 (Full)",
+                        "zh-Hant": "完整監控 (Full)",
+                        "en": "Full",
+                        "ja": "詳細"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "perf_overlay",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "overlay_corner",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "覆盖层位置",
+                    "zh-Hant": "覆蓋層位置",
+                    "en": "Overlay Corner",
+                    "ja": "オーバーレイ位置"
+                  },
+                  "description": {
+                    "zh-CN": "选择性能覆盖层停靠在屏幕的哪个角落。",
+                    "zh-Hant": "選擇效能覆蓋層停靠在螢幕的哪個角落。",
+                    "en": "Corner of the screen where the performance overlay appears.",
+                    "ja": "性能オーバーレイを表示する画面の角を選択します。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "top_left",
+                      "label": {
+                        "zh-CN": "左上角",
+                        "zh-Hant": "左上角",
+                        "en": "Top Left",
+                        "ja": "左上"
+                      }
+                    },
+                    {
+                      "value": "top_right",
+                      "label": {
+                        "zh-CN": "右上角",
+                        "zh-Hant": "右上角",
+                        "en": "Top Right",
+                        "ja": "右上"
+                      }
+                    },
+                    {
+                      "value": "bottom_left",
+                      "label": {
+                        "zh-CN": "左下角",
+                        "zh-Hant": "左下角",
+                        "en": "Bottom Left",
+                        "ja": "左下"
+                      }
+                    },
+                    {
+                      "value": "bottom_right",
+                      "label": {
+                        "zh-CN": "右下角",
+                        "zh-Hant": "右下角",
+                        "en": "Bottom Right",
+                        "ja": "右下"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "overlay_corner",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "counter_size",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "覆盖层字号",
+                    "zh-Hant": "覆蓋層字號",
+                    "en": "Counter Size",
+                    "ja": "表示サイズ"
+                  },
+                  "description": {
+                    "zh-CN": "调整性能覆盖层的文字尺寸。",
+                    "zh-Hant": "調整效能覆蓋層的文字尺寸。",
+                    "en": "Text size of the performance counter overlay.",
+                    "ja": "性能カウンターの文字サイズ。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "small",
+                      "label": {
+                        "zh-CN": "小",
+                        "zh-Hant": "小",
+                        "en": "Small",
+                        "ja": "小"
+                      }
+                    },
+                    {
+                      "value": "medium",
+                      "label": {
+                        "zh-CN": "中",
+                        "zh-Hant": "中",
+                        "en": "Medium",
+                        "ja": "中"
+                      }
+                    },
+                    {
+                      "value": "large",
+                      "label": {
+                        "zh-CN": "大",
+                        "zh-Hant": "大",
+                        "en": "Large",
+                        "ja": "大"
+                      }
+                    }
+                  ],
+                  "advanced": false,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "counter_size",
+                  "emitWhen": "nonDefault"
+                },
+                {
+                  "key": "conversion_threads",
+                  "kind": "select",
+                  "label": {
+                    "zh-CN": "资产转换线程数",
+                    "zh-Hant": "資產轉換執行緒數",
+                    "en": "Conversion Threads",
+                    "ja": "アセット変換スレッド数"
+                  },
+                  "description": {
+                    "zh-CN": "控制 EngineHook 首次资产转换与预编译的并行线程数（auto 由程序自动决定）。",
+                    "zh-Hant": "控制 EngineHook 首次資產轉換與預編譯的並行執行緒數（auto 由程式自動決定）。",
+                    "en": "Worker thread count for initial asset conversion and prewarm (auto lets EngineHook choose).",
+                    "ja": "アセット変換およびプリウォームの並列スレッド数（auto は自動決定）。"
+                  },
+                  "default": "default",
+                  "choices": [
+                    {
+                      "value": "default",
+                      "label": {
+                        "zh-CN": "跟随默认",
+                        "zh-Hant": "跟隨預設",
+                        "en": "Default",
+                        "ja": "デフォルト"
+                      }
+                    },
+                    {
+                      "value": "auto",
+                      "label": {
+                        "zh-CN": "自动 (Auto)",
+                        "zh-Hant": "自動 (Auto)",
+                        "en": "Auto",
+                        "ja": "自動 (Auto)"
+                      }
+                    },
+                    {
+                      "value": "2",
+                      "label": {
+                        "zh-CN": "2 线程",
+                        "zh-Hant": "2 執行緒",
+                        "en": "2 threads",
+                        "ja": "2 スレッド"
+                      }
+                    },
+                    {
+                      "value": "4",
+                      "label": {
+                        "zh-CN": "4 线程",
+                        "zh-Hant": "4 執行緒",
+                        "en": "4 threads",
+                        "ja": "4 スレッド"
+                      }
+                    },
+                    {
+                      "value": "6",
+                      "label": {
+                        "zh-CN": "6 线程",
+                        "zh-Hant": "6 執行緒",
+                        "en": "6 threads",
+                        "ja": "6 スレッド"
+                      }
+                    },
+                    {
+                      "value": "8",
+                      "label": {
+                        "zh-CN": "8 线程",
+                        "zh-Hant": "8 執行緒",
+                        "en": "8 threads",
+                        "ja": "8 スレッド"
+                      }
+                    },
+                    {
+                      "value": "12",
+                      "label": {
+                        "zh-CN": "12 线程",
+                        "zh-Hant": "12 執行緒",
+                        "en": "12 threads",
+                        "ja": "12 スレッド"
+                      }
+                    },
+                    {
+                      "value": "16",
+                      "label": {
+                        "zh-CN": "16 线程",
+                        "zh-Hant": "16 執行緒",
+                        "en": "16 threads",
+                        "ja": "16 スレッド"
+                      }
+                    },
+                    {
+                      "value": "24",
+                      "label": {
+                        "zh-CN": "24 线程",
+                        "zh-Hant": "24 執行緒",
+                        "en": "24 threads",
+                        "ja": "24 スレッド"
+                      }
+                    },
+                    {
+                      "value": "32",
+                      "label": {
+                        "zh-CN": "32 线程",
+                        "zh-Hant": "32 執行緒",
+                        "en": "32 threads",
+                        "ja": "32 スレッド"
+                      }
+                    }
+                  ],
+                  "advanced": true,
+                  "atLaunch": false,
+                  "firstLaunch": false,
+                  "target": "ini",
+                  "section": "",
+                  "targetKey": "conversion_threads",
+                  "emitWhen": "nonDefault"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ]
 }

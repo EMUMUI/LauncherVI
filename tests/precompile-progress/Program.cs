@@ -230,5 +230,37 @@ Check("VODKA 缺少 LARP_GAME_DIR 翻译为人话提示",
     LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: no paths given and LARP_GAME_DIR is not set"]).Contains("LARP_GAME_DIR"),
     "LARP_GAME_DIR");
 
+// EngineHook prewarm 四阶段日志与计数匹配
+var ehPiecesCheck = LauncherPrecompileParsing.ParseProgress("pieces           checking update.rpf (1/12)");
+Check("EngineHook pieces checking 解析为阶段 1 进度", ehPiecesCheck is { Percent: > 0 and < 15 } && ehPiecesCheck.Value.Note.Contains("1/4"), $"got={ehPiecesCheck}");
+var ehPiecesItem = LauncherPrecompileParsing.ParseProgress("pieces           update.rpf (2/12): 600 / 1200");
+var ehPiecesCounts = LauncherPrecompileParsing.ParseCounts("pieces           update.rpf (2/12): 600 / 1200");
+Check("EngineHook pieces 进度在 0–15% 且准确加权", ehPiecesItem is { Percent: > 1.5 and < 2.5 } && ehPiecesCounts is { Current: 600, Total: 1200 }, $"got={ehPiecesItem}, counts={ehPiecesCounts}");
+Check("EngineHook pieces 完成映射为 15%", LauncherPrecompileParsing.ParseProgress("pieces         converted for these archives") is { Percent: 15 }, "15%");
+
+var ehTexItem = LauncherPrecompileParsing.ParseProgress("textures         x64a.rpf: 4250 / 8500");
+var ehTexCounts = LauncherPrecompileParsing.ParseCounts("textures         x64a.rpf: 4250 / 8500");
+Check("EngineHook textures 进度在 15–65%（50% 处应为 40%）", ehTexItem is { Percent: 40 } && ehTexCounts is { Current: 4250, Total: 8500 }, $"got={ehTexItem}, counts={ehTexCounts}");
+Check("EngineHook textures 完成映射为 65%", LauncherPrecompileParsing.ParseProgress("textures       done in 42.3 s") is { Percent: 65 }, "65%");
+
+var ehShItem = LauncherPrecompileParsing.ParseProgress("shaders          dxil: 9000 / 18000");
+var ehShCounts = LauncherPrecompileParsing.ParseCounts("shaders          dxil: 9000 / 18000");
+Check("EngineHook shaders 进度在 65–85%（50% 处应为 75%）", ehShItem is { Percent: 75 } && ehShCounts is { Current: 9000, Total: 18000 }, $"got={ehShItem}, counts={ehShCounts}");
+Check("EngineHook shaders 完成映射为 85%", LauncherPrecompileParsing.ParseProgress("shaders        precompiled for this image and translator") is { Percent: 85 }, "85%");
+
+var ehPipeItem = LauncherPrecompileParsing.ParseProgress("pipelines        7250 / 14500");
+var ehPipeCounts = LauncherPrecompileParsing.ParseCounts("pipelines        7250 / 14500");
+Check("EngineHook pipelines 进度在 85–99%（50% 处应为 92%）", ehPipeItem is { Percent: 92 } && ehPipeCounts is { Current: 7250, Total: 14500 }, $"got={ehPipeItem}, counts={ehPipeCounts}");
+Check("EngineHook prewarm pipelines 汇总映射为 99%", LauncherPrecompileParsing.ParseProgress("prewarm        pipelines: 14500 listed, 1200 created, 13300 cached") is { Percent: 99 }, "99%");
+
+// EngineHook 典型退出报错人话翻译
+Check("EngineHook ENGINEHOOK_DATA_DIR 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: ENGINEHOOK_DATA_DIR is no longer read: ENGINEHOOK_HOME names the whole data folder"]).Contains("ENGINEHOOK_HOME"), "ENGINEHOOK_DATA_DIR");
+Check("EngineHook data-folder-in-game-folder 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["[data-folder-in-game-folder] cannot nest"]).Contains("游戏目录内"), "data-folder-in-game-folder");
+Check("EngineHook ags-library-missing 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["[ags-library-missing] amd_ags_x64.dll"]).Contains("amd_ags_x64.dll"), "ags-library-missing");
+Check("EngineHook ags-device-not-amd 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["[ags-device-not-amd]"]).Contains("AMD"), "ags-device-not-amd");
+Check("EngineHook gpu-upload-required 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["[gpu-upload-required]"]).Contains("Resizable BAR"), "gpu-upload-required");
+Check("EngineHook prewarm-driver-cache-new 报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["[prewarm-driver-cache-new]"]).Contains("驱动着色器缓存"), "prewarm-driver-cache-new");
+Check("EngineHook 磁盘空间不足报错翻译", LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: No space left on device (os error 112)"]).Contains("200 GB"), "os error 112");
+
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;

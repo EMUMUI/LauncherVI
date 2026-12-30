@@ -699,12 +699,16 @@ internal static class LauncherVersionContract
             env[variable] = cacheDir;
 
         string dataDir = !string.IsNullOrWhiteSpace(contextDataDir) ? contextDataDir : LauncherPaths.DataDir;
+        bool isEngineHook = LauncherEngineHook.IsContract(version)
+            || string.Equals(Path.GetFileName(portExe), "enginehook.exe", StringComparison.OrdinalIgnoreCase);
+
         string homeKey = HomeEnvKey(portExe);
         if (homeKey.Length > 0 && !env.ContainsKey(homeKey))
-            env[homeKey] = dataDir;
+            env[homeKey] = isEngineHook ? LauncherEngineHook.ResolveHomeDir(dataDir) : dataDir;
 
+        // EngineHook 3.3+ 明确拒绝 ENGINEHOOK_DATA_DIR，数据与存档统一由 ENGINEHOOK_HOME 管理。
         string dataDirKey = DataDirEnvKey(portExe);
-        if (dataDirKey.Length > 0 && !env.ContainsKey(dataDirKey))
+        if (!isEngineHook && dataDirKey.Length > 0 && !env.ContainsKey(dataDirKey))
             env[dataDirKey] = Path.Combine(dataDir, "data");
     }
 

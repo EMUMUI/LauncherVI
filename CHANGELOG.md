@@ -8,6 +8,12 @@
 
 - 窄窗下，AI 接入页的服务模式选项会按可用宽度换行。
 - 修复「关于」页部分 GitHub 头像因原图过大只显示首字母的问题。按实际显示尺寸请求 128 或 256 像素缩略图，缩放变化时按需切换，保留原有缓存大小限制。
+## 未发布（2.1.0）
+
+### 新增
+
+- **EngineHook 启动契约（`enginehook-v1`，最低要求 2.1.0）**：支持 SavageCore/EngineHook 3.3+（AMD AGS / Standard 双构建），按 `play` / `prewarm` 契约隔离 `ENGINEHOOK_HOME` 数据与存档目录、禁用已废弃的 `ENGINEHOOK_DATA_DIR`、跨版本共享 ~190 GB 转换资产缓存，并在首次转换前预检约 200 GB 额外磁盘空间。
+- **EngineHook 预编译与专项设置集成**：完整接入启动前自动预编译与「设置 → 预编译」手动预热，实时解析 `pieces` / `textures` / `shaders` / `pipelines` 四阶段进度、自动处理 `prewarm-driver-cache-new` 驱动缓存重建复跑并翻译常见失败原因；在 `launch-profiles.json` 新增 `enginehook` 四语专项配置档，直写无分节的 `enginehook-settings.ini`。
 
 ## 2.0.0.1 · 2026-12-30
 

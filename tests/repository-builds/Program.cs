@@ -89,6 +89,19 @@ if (args is ["--nerr-native", ..])
     finally { Directory.Delete(removalRoot, recursive: true); }
 }
 
+if (args is ["--enginehook", ..])
+{
+    try
+    {
+        if (args.Length > 2)
+            throw new ArgumentException("Usage: --enginehook [repos.json]");
+        EngineHookChecks.Run(removalRoot, Check, args.ElementAtOrDefault(1));
+        Console.WriteLine($"EngineHook: {passed} passed, {failures} failed");
+        return failures == 0 ? 0 : 1;
+    }
+    finally { Directory.Delete(removalRoot, recursive: true); }
+}
+
 if (args is ["--local-lmb"])
 {
     try
@@ -182,6 +195,49 @@ if (args.Length == 0 || args is ["--launcher-requirements"])
         Check(!Allows(native), "native entry requires one switch");
         node.Remove("launchContract");
         Check(!Allows(native), "no implicit native contract for gated versions");
+
+        var ehNode = JsonNode.Parse("""
+            {
+              "name": "3.3",
+              "minLauncherVersion": "2.1.0",
+              "launchContract": "enginehook-v1",
+              "executable": { "assetId": "eh", "fileName": "enginehook.exe", "entryPoint": "enginehook.exe", "sizeBytes": 100 },
+              "launch": {
+                "executable": "{installDir}/enginehook.exe",
+                "workingDirectory": "{installDir}",
+                "arguments": ["play", "{gameDir}/game_scarlett_master.exe"],
+                "environment": { "ENGINEHOOK_HOME": "{dataDir}/enginehook", "ENGINEHOOK_GAME_DIR": "{gameDir}" }
+              },
+              "shaderCache": {
+                "supported": true,
+                "environmentVariable": "ENGINEHOOK_CACHE_DIR",
+                "defaultPath": "{cacheDir}",
+                "precompile": {
+                  "workingDirectory": "{installDir}",
+                  "arguments": ["prewarm", "{gameDir}/game_scarlett_master.exe"],
+                  "environment": { "ENGINEHOOK_HOME": "{dataDir}/enginehook", "ENGINEHOOK_GAME_DIR": "{gameDir}" }
+                }
+              }
+            }
+            """)!.AsObject();
+        const string ehRepo = "SavageCore/EngineHook";
+        Check(RepositoryLaunchRequirement.Read(ehRepo, ehNode, new Version(2, 1, 0, 0)).Allowed,
+            "enginehook-v1 allowed at 2.1.0");
+        Check(!RepositoryLaunchRequirement.Read(ehRepo, ehNode, new Version(2, 0, 0, 1)).Allowed,
+            "enginehook-v1 blocked below 2.1.0");
+        Check(!RepositoryLaunchRequirement.Read("owner/demo", ehNode, new Version(2, 1, 0, 0)).Allowed,
+            "enginehook-v1 belongs only to EngineHook repos");
+        ehNode["minLauncherVersion"] = "2.0.0";
+        Check(!RepositoryLaunchRequirement.Read(ehRepo, ehNode, new Version(2, 1, 0, 0)).Allowed,
+            "enginehook-v1 rejects minimum below 2.1.0");
+        ehNode["minLauncherVersion"] = "2.1.0";
+        ehNode["launch"]!["environment"]!["ENGINEHOOK_DATA_DIR"] = "{dataDir}/data";
+        Check(!RepositoryLaunchRequirement.Read(ehRepo, ehNode, new Version(2, 1, 0, 0)).Allowed,
+            "enginehook-v1 rejects forbidden ENGINEHOOK_DATA_DIR");
+        ehNode["launch"]!["environment"]!.AsObject().Remove("ENGINEHOOK_DATA_DIR");
+        ehNode.Remove("launchContract");
+        Check(!RepositoryLaunchRequirement.Read(ehRepo, ehNode, new Version(2, 1, 0, 0)).Allowed,
+            "no implicit enginehook contract for gated versions");
         if (args.Length > 0)
         {
             Console.WriteLine($"Launcher requirements: {passed} passed, {failures} failed");
