@@ -30,21 +30,22 @@ internal sealed partial class PluginWorker
 
     private void Unsubscribe()
     {
-        _facade.Account.Changed -= AccountChanged;
-        CloseAccount();
+        Cleanup(() => _facade.Account.Changed -= AccountChanged);
+        Cleanup(CloseAccount);
+        IDisposable[] subscriptions;
         lock (_subscriptions)
         {
-            foreach (var subscription in _subscriptions.Values) subscription.Dispose();
+            subscriptions = _subscriptions.Values.ToArray();
             _subscriptions.Clear();
         }
-        _facade.Window.ActiveChanged -= Active;
-        _facade.Window.MinimizedChanged -= Minimized;
-        _facade.Events.LanguageChanged -= Language;
-        _facade.Events.RepositoryChanged -= Repository;
-        _facade.ModBridge.Changed -= Mods;
-        _facade.Theme.Changed -= ThemeChanged;
-        _qr?.Close();
-        _qr = null;
+        foreach (var subscription in subscriptions) Cleanup(subscription.Dispose);
+        Cleanup(() => _facade.Window.ActiveChanged -= Active);
+        Cleanup(() => _facade.Window.MinimizedChanged -= Minimized);
+        Cleanup(() => _facade.Events.LanguageChanged -= Language);
+        Cleanup(() => _facade.Events.RepositoryChanged -= Repository);
+        Cleanup(() => _facade.ModBridge.Changed -= Mods);
+        Cleanup(() => _facade.Theme.Changed -= ThemeChanged);
+        Cleanup(() => Interlocked.Exchange(ref _qr, null)?.Close());
     }
 
     private void Active(object? sender, bool value) => _queue.Writer.TryWrite(new("active", value.ToString()));

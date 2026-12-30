@@ -580,9 +580,26 @@ object? WorkerFrom(object owner)
 }
 Call(host, "RequestLegacy", Find(Main), true);
 Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null, "regrant still requires restart");
+var cleanupWorker = WorkerFrom(other)!;
+var cleanupSubscriptions = (Dictionary<int, IDisposable>)cleanupWorker.GetType()
+    .GetField("_subscriptions", Members)!.GetValue(cleanupWorker)!;
+int cleanupCount = 0;
+lock (cleanupSubscriptions)
+{
+    cleanupSubscriptions.Add(-1, new CleanupFixture(() => throw new IOException("cleanup")));
+    cleanupSubscriptions.Add(-2, new CleanupFixture(() => cleanupCount++));
+}
 Call(other, "Shutdown");
+Call(other, "Shutdown");
+Check(cleanupCount == 1 && cleanupSubscriptions.Count == 0, "failed cleanup cannot strand other subscriptions");
 Call(host, "Shutdown");
 Call(host, "Shutdown");
+foreach (var owner in new[] { host, other })
+{
+    var registry = hostType.GetField("_capabilitySessions", Members)!.GetValue(owner)!;
+    Check(((System.Collections.IDictionary)registry.GetType().GetField("_active", Members)!.GetValue(registry)!).Count == 0,
+        "shutdown retires all capability sessions");
+}
 Check(PluginFixture.Stops == 2, "each legacy instance stopped exactly once");
 var consent = Directory.GetFiles(Path.Combine(data, "plugin-compatibility"), "plugins-dll-consent.v1", SearchOption.AllDirectories).Single();
 File.WriteAllBytes(consent, [1, 1]);
@@ -1025,4 +1042,9 @@ public sealed class TargetFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
             id + "/" + argument + ",");
         return true;
     }
+}
+
+sealed class CleanupFixture(Action dispose) : IDisposable
+{
+    public void Dispose() => dispose();
 }

@@ -1831,8 +1831,10 @@ internal sealed class LauncherPluginHost
 
     internal void Shutdown()
     {
+        var plugins = _plugins.ToArray();
+        foreach (var plugin in plugins) _capabilitySessions.Deactivate(plugin);
         StopWorkers();
-        foreach (var plugin in _plugins.ToArray())
+        foreach (var plugin in plugins)
             PluginCallbacks.Run(plugin.Stop, ReportCallbackFailure);
     }
 }

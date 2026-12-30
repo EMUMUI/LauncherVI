@@ -101,11 +101,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Revoke();
-        _overlay?.Detach();
-        _surface?.Detach();
-        try { Unsubscribe(); }
-        catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
+        Cleanup(() => _overlay?.Detach());
+        Cleanup(() => _surface?.Detach());
+        Unsubscribe();
     }
+
+    private void Cleanup(Action action) => PluginCallbacks.Run(action, error =>
+        LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} cleanup: {error.Message}"));
 
     private void Revoke()
     {
