@@ -53,7 +53,7 @@ internal sealed record LaunchDeployment(RepositoryInstallResult Result, Installe
             using var coordTask = updateCoordinator.Track("repo", repoLabel, wanted ?? string.Empty, repo,
                 isUpdate: false, parent: token);
             onDownload(coordTask.Id);
-            using var downloadScope = LauncherDownloadGate.Bind(coordTask.Id);
+            using var downloadScope = coordTask.BindDownload();
             coordTask.ReportStatus(text.Get("workshopDownloading"));
             using var coordCts = CancellationTokenSource.CreateLinkedTokenSource(token, coordTask.Token);
             var combinedProgress = new Progress<(long Received, long Total)>(p =>

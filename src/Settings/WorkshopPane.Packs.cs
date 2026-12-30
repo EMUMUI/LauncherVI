@@ -326,7 +326,7 @@ public sealed partial class WorkshopPane
         using var transfer = StartTransfer();
         using var task = _updateTracker.Track("mod", name, build.Repo, build.Repo,
             isUpdate: previous is not null);
-        using var gate = LauncherDownloadGate.Bind(task.Id);
+        using var gate = task.BindDownload();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, task.Token);
         using var progress = LauncherWorkshopStore.PushByteProgress((received, total) =>
         {

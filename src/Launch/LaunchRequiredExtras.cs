@@ -97,7 +97,7 @@ internal sealed class LaunchRequiredExtras(
                     loading(caption);
                     using var extraTask = updates.Track("extra", name, repo, repo,
                         isUpdate: false, parent: token);
-                    using var downloadScope = LauncherDownloadGate.Bind(extraTask.Id);
+                    using var downloadScope = extraTask.BindDownload();
                     extraTask.ReportStatus(caption);
                     using var extraCts = CancellationTokenSource.CreateLinkedTokenSource(token, extraTask.Token);
                     var result = await RepositoryExtras.EnsureAsync(extra, target, Path.Combine(installed.PortDir, installed.Exe),

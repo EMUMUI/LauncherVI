@@ -7,30 +7,61 @@ void Check(bool condition, string description)
     ++checks;
 }
 
-using (var left = new LauncherUpdateCoordinator(() => 1).Track("repo", "A"))
-using (var right = new LauncherUpdateCoordinator(() => 1).Track("repo", "B"))
+var leftOwner = new LauncherUpdateCoordinator(() => 1);
+var rightOwner = new LauncherUpdateCoordinator(() => 1);
+int leftEvents = 0, rightEvents = 0;
+leftOwner.Downloads.ActivityChanged += () => leftEvents++;
+rightOwner.Downloads.ActivityChanged += () => rightEvents++;
+using (var left = leftOwner.Track("repo", "A"))
+using (var right = rightOwner.Track("repo", "B"))
 using (var idleA = new CancellationTokenSource())
 using (var idleB = new CancellationTokenSource())
-using (LauncherDownloadGate.Bind(left.Id))
+using (left.BindDownload())
 using (var bodyA = new LauncherDownloadGate.Body(idleA, TimeSpan.FromSeconds(10)))
 {
-    using (LauncherDownloadGate.Bind(right.Id))
+    using (right.BindDownload())
     using (var bodyB = new LauncherDownloadGate.Body(idleB, TimeSpan.FromSeconds(10)))
     {
-        LauncherDownloadGate.SetPaused(left.Id, true);
-        Check(LauncherDownloadGate.IsPaused(left.Id) && !LauncherDownloadGate.IsPaused(right.Id),
+        leftOwner.Downloads.SetPaused(right.Id, true);
+        Check(!rightOwner.Downloads.IsPaused(right.Id) && leftEvents == 1 && rightEvents == 1,
+            "foreign task ID cannot control another coordinator");
+        leftOwner.Downloads.SetPaused(left.Id, true);
+        Check(leftOwner.Downloads.IsPaused(left.Id) && !rightOwner.Downloads.IsPaused(right.Id),
             "first coordinator pause must not affect second");
-        LauncherDownloadGate.SetPaused(left.Id, false);
-        LauncherDownloadGate.SetPaused(right.Id, true);
-        Check(!LauncherDownloadGate.IsPaused(left.Id) && LauncherDownloadGate.IsPaused(right.Id),
+        leftOwner.Downloads.SetPaused(left.Id, false);
+        rightOwner.Downloads.SetPaused(right.Id, true);
+        Check(!leftOwner.Downloads.IsPaused(left.Id) && rightOwner.Downloads.IsPaused(right.Id),
             "second coordinator pause must not affect first");
-        LauncherDownloadGate.SetPaused(left.Id, true);
+        leftOwner.Downloads.SetPaused(left.Id, true);
     }
-    Check(!LauncherDownloadGate.CanPause(right.Id) && LauncherDownloadGate.IsPaused(left.Id),
+    Check(!rightOwner.Downloads.CanPause(right.Id) && leftOwner.Downloads.IsPaused(left.Id),
         "closing second transfer preserves first pause");
-    LauncherDownloadGate.SetPaused(left.Id, false);
-    Check(LauncherDownloadGate.CanPause(left.Id) && !LauncherDownloadGate.IsPaused(left.Id),
+    leftOwner.Downloads.SetPaused(left.Id, false);
+    Check(leftOwner.Downloads.CanPause(left.Id) && !leftOwner.Downloads.IsPaused(left.Id),
         "first transfer can resume independently");
+}
+
+Check(leftEvents == 2 && rightEvents == 2, "transfer events go only to their owning coordinator");
+using (var idle = new CancellationTokenSource())
+{
+    var old = leftOwner.Downloads.Bind("shared");
+    using var oldBody = new LauncherDownloadGate.Body(idle, TimeSpan.FromSeconds(10));
+    ExecutionContext? captured = ExecutionContext.Capture();
+    leftOwner.Downloads.SetPaused("shared", true);
+    var pendingRead = oldBody.ReadAsync(Stream.Null, new byte[1]).AsTask();
+    Check(!pendingRead.IsCompleted, "old response paused before rebinding");
+    using var current = leftOwner.Downloads.Bind("shared");
+    using var currentBody = new LauncherDownloadGate.Body(idle, TimeSpan.FromSeconds(10));
+    Check(await pendingRead.WaitAsync(TimeSpan.FromSeconds(2)) == 0, "replacement releases old waiter");
+    leftOwner.Downloads.SetPaused("shared", true);
+    old.Dispose();
+    oldBody.Dispose();
+    ExecutionContext.Run(captured!, _ =>
+    {
+        using var late = new LauncherDownloadGate.Body(idle, TimeSpan.FromSeconds(10));
+        Check(!LauncherDownloadGate.IsBound, "late context cannot reopen disposed binding");
+    }, null);
+    Check(leftOwner.Downloads.IsPaused("shared"), "stale stream cannot remove a new binding");
 }
 
 var batch = new LauncherUpdateCoordinator(() => 1);

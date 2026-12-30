@@ -58,7 +58,7 @@ internal static class WorkshopBatch
         {
             var (item, itemIndex, title, rootTask, _) = entry;
             using var rootScope = rootTask;
-            using var downloadScope = LauncherDownloadGate.Bind(rootTask.Id);
+            using var downloadScope = rootTask.BindDownload();
             using var itemCts = CancellationTokenSource.CreateLinkedTokenSource(token, rootTask.Token);
             IDisposable? slot = null;
             try
@@ -136,7 +136,7 @@ internal static class WorkshopBatch
                 {
                     using var handle = coordinator.Track("mod", step.LocalizedTitle(language), target.Repo, target.Repo,
                         isUpdate: false, parent: token);
-                    using var scope = LauncherDownloadGate.Bind(handle.Id);
+                    using var scope = handle.BindDownload();
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, handle.Token);
                     try
                     {
@@ -426,7 +426,7 @@ public sealed partial class WorkshopPane
                                 var stepProgress = transfer.StartStep(stepLabel, offset, count);
                                 using var pluginTask = _updateTracker.Track("plugin", compTitle,
                                     T("workshopCompanionHeading", "配套启动器插件"), isUpdate: false);
-                                using var scope = LauncherDownloadGate.Bind(pluginTask.Id);
+                                using var scope = pluginTask.BindDownload();
                                 using var bytes = LauncherWorkshopStore.PushByteProgress(pluginTask.ReportBytes);
                                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, pluginTask.Token);
                                 WorkshopOperationResult compRes;

@@ -18,7 +18,7 @@
     <Compile Include="../../src/Core/*.cs" />
     <Compile Include="../../src/Connection/OnlineOperation.cs" />
     <Compile Include="../../src/Updates/StartupUpdateCheck.cs;../../src/Updates/UpdateOperation.cs;../../src/Updates/UpdateDiscovery.cs" />
-    <Compile Include="../../src/Updates/UpdateInstall.cs;../../src/Engine/LauncherPortOperation.cs;../../src/Updates/UpdatePackageTransfer.cs;../../src/Engine/LauncherUpdateCoordinator.cs;UpdateTransferChecks.cs.in" />
+    <Compile Include="../../src/Updates/UpdateInstall.cs;../../src/Engine/LauncherPortOperation.cs;../../src/Updates/UpdatePackageTransfer.cs;../../src/Engine/LauncherUpdateCoordinator.cs;../../src/Engine/LauncherDownloadGate.cs;UpdateTransferChecks.cs.in" />
     <Compile Include="../UpdateHelper/UpdateParentProcess.cs" />
     <Compile Include="../UpdateHelperLauncher.cs" />
     <Compile Include="../UpdateRuntimeIdentity.cs" />

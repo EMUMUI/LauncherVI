@@ -584,15 +584,16 @@ Check(!preparation.Active && preparation.Job == null, "preparation released");
 int activity = 0;
 void Broken() => throw new InvalidOperationException();
 void Count() => activity++;
-LauncherDownloadGate.ActivityChanged += Broken;
-LauncherDownloadGate.ActivityChanged += Count;
-using (LauncherDownloadGate.Bind("transfer"))
+var transfers = new LauncherDownloadGate();
+transfers.ActivityChanged += Broken;
+transfers.ActivityChanged += Count;
+using (transfers.Bind("transfer"))
 using (var idle = new CancellationTokenSource())
 using (new LauncherDownloadGate.Body(idle, TimeSpan.FromSeconds(30)))
-    Check(LauncherDownloadGate.CanPause("transfer"), "download active despite observer");
-LauncherDownloadGate.ActivityChanged -= Broken;
-LauncherDownloadGate.ActivityChanged -= Count;
-Check(activity == 2 && !LauncherDownloadGate.CanPause("transfer"), "transfer released despite observer");
+    Check(transfers.CanPause("transfer"), "download active despite observer");
+transfers.ActivityChanged -= Broken;
+transfers.ActivityChanged -= Count;
+Check(activity == 2 && !transfers.CanPause("transfer"), "transfer released despite observer");
 
 System.Diagnostics.Trace.Listeners.Remove(brokenSink);
 Check(brokenSink.Calls > 0, "throwing diagnostic sink was exercised");

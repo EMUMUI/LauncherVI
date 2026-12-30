@@ -32,6 +32,9 @@ internal sealed record UpdateTaskSnapshot(
 /// </summary>
 internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
 {
+    internal LauncherDownloadGate Downloads { get; } = new();
+    internal int BandwidthLimit { get => LauncherDownloadGate.LimitMbps; set => LauncherDownloadGate.LimitMbps = value; }
+
     private readonly object _slotGate = new();
     private readonly Queue<SlotWaiter> _waiters = new();
     private int _activeSlots;
@@ -245,6 +248,7 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
         }
 
         internal string Id => _entry.Id;
+        internal IDisposable BindDownload() => _owner.Downloads.Bind(Id);
         internal CancellationToken Token => _entry.Token;
 
         internal void ReportQueued(string status)

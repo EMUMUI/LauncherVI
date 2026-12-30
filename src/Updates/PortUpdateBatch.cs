@@ -33,7 +33,7 @@ internal sealed class PortUpdateBatch(LauncherPortOperation ports, LauncherUpdat
             var (repo, targetVersion) = target;
             string repoLabel = repo.Contains('/') ? repo.Split('/')[^1] : repo;
             using var taskHandle = coordinator.Track("repo", repoLabel, targetVersion ?? string.Empty, repo);
-            using var downloadScope = LauncherDownloadGate.Bind(taskHandle.Id);
+            using var downloadScope = taskHandle.BindDownload();
             taskHandle.ReportQueued(text("updatesQueued"));
             IDisposable? slot = null;
             LauncherJob? job = null;

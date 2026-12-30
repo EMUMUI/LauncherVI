@@ -149,7 +149,7 @@ internal sealed class WorkshopInstallPreview
         using var task = _coordinator.Track("mod", item.LocalizedTitle(_language),
             _loc("workshopInstallPreview", "安装预览"), isUpdate: false);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Token, request.Token);
-        using var scope = LauncherDownloadGate.Bind(task.Id);
+        using var scope = task.BindDownload();
         using var bytes = LauncherWorkshopStore.PushByteProgress(task.ReportBytes);
         bool Current() => ReferenceEquals(_check?.Source, request) && View.IsLoaded && _current();
         try

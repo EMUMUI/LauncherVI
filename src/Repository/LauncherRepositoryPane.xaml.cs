@@ -798,7 +798,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
         string repoLabel = repository.Repo.Contains('/') ? repository.Repo.Split('/')[^1] : repository.Repo;
         using var coordTask = _transfers.Track("repo", repoLabel, version.Name, repository.Repo, isUpdate: false, parent: token);
-        using var downloadScope = LauncherDownloadGate.Bind(coordTask.Id);
+        using var downloadScope = coordTask.BindDownload();
         coordTask.ReportStatus(Get("workshopDownloading"));
         using var coordCts = CancellationTokenSource.CreateLinkedTokenSource(token, coordTask.Token);
         var coordProgress = new Progress<(long Received, long Total)>(p =>

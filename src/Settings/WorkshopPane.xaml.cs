@@ -2097,7 +2097,7 @@ public sealed partial class WorkshopPane : UserControl
                 picker.InstallTargets[0].Repo,
                 isUpdate: false)
             : null;
-        using var modDownloadScope = ownCoordTask is null ? null : LauncherDownloadGate.Bind(ownCoordTask.Id);
+        using var modDownloadScope = ownCoordTask is null ? null : ownCoordTask.BindDownload();
         ownCoordTask?.ReportStatus(T("workshopDownloading", "正在下载并校验安装包…"));
         using var ownCoordCts = ownCoordTask is null
             ? null
@@ -2538,7 +2538,7 @@ public sealed partial class WorkshopPane : UserControl
             _installedRecords.Any(r => r.Kind == item.Kind && r.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
         using var task = _updateTracker.Track(item.Kind, item.LocalizedTitle(_language),
             KindLabel(item.Kind), isUpdate: isUpdate);
-        using var downloadScope = LauncherDownloadGate.Bind(task.Id);
+        using var downloadScope = task.BindDownload();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, task.Token);
         using var bytes = LauncherWorkshopStore.PushByteProgress(task.ReportBytes);
         bool cancelled = false;

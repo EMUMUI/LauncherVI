@@ -18,7 +18,7 @@ internal sealed class LaunchExtraDownloads(LauncherUpdateCoordinator coordinator
         {
             var (extra, target, extraTask) = entry;
             using var extraHandleScope = extraTask;
-            using var downloadScope = LauncherDownloadGate.Bind(extraTask.Id);
+            using var downloadScope = extraTask.BindDownload();
             using var extraCts = CancellationTokenSource.CreateLinkedTokenSource(token, extraTask.Token);
             IDisposable? slot = null;
             try
