@@ -56,6 +56,15 @@ internal sealed partial class PluginWorker
                 System.IO.File.AppendAllText(marker + ".release", "1");
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"status":"released"}""") };
             }
+            const string mute = "00000000-0000-4000-8000-000000000102";
+            if (ProbeAdmin && request.Method == HttpMethod.Delete &&
+                request.RequestUri?.AbsolutePath == "/api/launcher/danmaku/admin/mutes/" + mute)
+            {
+                string marker = StyleFile(Environment.ProcessId.ToString());
+                if (System.IO.File.Exists(marker + ".revoke")) return new(HttpStatusCode.Forbidden);
+                System.IO.File.AppendAllText(marker + ".lift", "1");
+                return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            }
             if (request.Method != HttpMethod.Get) return new(HttpStatusCode.MethodNotAllowed);
             var path = request.RequestUri?.AbsolutePath;
             if (ProbeAdmin && path != null && path.StartsWith("/api/launcher/danmaku/", StringComparison.Ordinal))
@@ -71,6 +80,11 @@ internal sealed partial class PluginWorker
                 {
                     if (!granted) return new(HttpStatusCode.Forbidden);
                     System.IO.File.WriteAllText(marker + "." + System.IO.Path.GetFileName(path), "read");
+                    if (path.EndsWith("/mutes", StringComparison.Ordinal) && !System.IO.File.Exists(marker + ".lift"))
+                        return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
+                        {
+                            mutes = new[] { new { id = mute, nickname = "Offline", duration = "1h" } }
+                        })) };
                     if (path.EndsWith("/word-review", StringComparison.Ordinal) && !System.IO.File.Exists(marker + ".release"))
                         return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
                         {

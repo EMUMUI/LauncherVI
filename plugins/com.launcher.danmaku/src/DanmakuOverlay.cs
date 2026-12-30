@@ -2589,6 +2589,9 @@ internal sealed class DanmakuOverlay : IDisposable
         });
         var no = MakeModerationButton(DanmakuLocale.ModerationLiftNo(lang), primary: false, danger: false);
         var yes = MakeModerationButton(DanmakuLocale.ModerationLiftYes(lang), primary: true, danger: true);
+        AutomationProperties.SetAutomationId(lift, "DanmakuAdminLift");
+        AutomationProperties.SetAutomationId(no, "DanmakuAdminLiftCancel");
+        AutomationProperties.SetAutomationId(yes, "DanmakuAdminLiftConfirm");
         confirm.Children.Add(no);
         confirm.Children.Add(yes);
 
@@ -2604,7 +2607,12 @@ internal sealed class DanmakuOverlay : IDisposable
             confirm.Visibility = Visibility.Collapsed;
             liftRow.Visibility = Visibility.Visible;
         };
-        yes.Click += (_, _) => _ = LiftMuteAsync(record);
+        yes.Click += (_, _) =>
+        {
+            if (_adminOpen && confirm.Visibility == Visibility.Visible && yes.IsLoaded &&
+                _adminMutes.Any(current => ReferenceEquals(current, record)))
+                _ = LiftMuteAsync(record);
+        };
 
         stack.Children.Add(liftRow);
         stack.Children.Add(confirm);

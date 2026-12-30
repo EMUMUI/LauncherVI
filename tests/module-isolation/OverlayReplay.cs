@@ -50,6 +50,19 @@ internal sealed class OverlayReplay(
         System.IO.File.Delete(marker + ".mutes");
         Click(Find("DanmakuAdminRefresh")!);
         await Until(() => System.IO.File.Exists(marker + ".mutes"), "reload");
+        const string lift = "DanmakuAdminLift", confirm = "DanmakuAdminLiftConfirm", cancel = "DanmakuAdminLiftCancel";
+        await Until(() => Find(lift) != null, "lift available");
+        Click(Find(lift)!);
+        await Until(() => Find(cancel) != null && Find(confirm) != null, "lift confirmation");
+        object staleConfirm = Find(confirm)!.Tag;
+        Click(Find(cancel)!);
+        await Until(() => Find(lift) != null && Find(confirm) == null, "lift cancelled");
+        worker.ReplayPanel(staleConfirm);
+        Click(Find(lift)!);
+        await Until(() => Find(confirm) != null, "lift reopened");
+        if (System.IO.File.Exists(marker + ".lift")) throw new InvalidOperationException("Unconfirmed lift");
+        Click(Find(confirm)!);
+        await Until(() => Find(confirm) == null && System.IO.File.Exists(marker + ".lift"), "lifted");
         object oldRefresh = Find("DanmakuAdminRefresh")!.Tag;
         Click((Button)panel.Children[6]);
         await Until(() => Find(entry) != null, "close");
@@ -57,6 +70,8 @@ internal sealed class OverlayReplay(
         Click(Find(entry)!);
         await Until(() => Find(entry) == null && panel.Children[7].Visibility == Visibility.Collapsed, "revoked");
         worker.ReplayPanel(oldRefresh);
+        worker.ReplayPanel(staleConfirm);
+        if (System.IO.File.ReadAllText(marker + ".lift") != "1") throw new InvalidOperationException("Duplicate lift");
         worker.ReplayPanel(staleRelease);
         if (System.IO.File.ReadAllText(marker + ".release") != "1")
             throw new InvalidOperationException("Duplicate release");

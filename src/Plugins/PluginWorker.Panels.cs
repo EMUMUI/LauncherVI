@@ -50,6 +50,7 @@ internal sealed partial class PluginWorker
                 if (id.StartsWith("DanmakuColor_", StringComparison.Ordinal) ||
                     id.StartsWith("DanmakuBadge_", StringComparison.Ordinal) ||
                     id.StartsWith("DanmakuAdminFilter_", StringComparison.Ordinal) ||
+                    id is "DanmakuAdminLift" or "DanmakuAdminLiftCancel" or "DanmakuAdminLiftConfirm" ||
                     id is "DanmakuAdminRelease" or "DanmakuAdminTabReview" or "DanmakuAdminTabMutes" or "DanmakuAdminRefresh" or "DanmakuAdminRetry" ||
                     id is "DanmakuUseAccount" or "DanmakuSponsorFollowCheck")
                     yield return control;
@@ -106,7 +107,7 @@ internal sealed partial class PluginWorker
                     if (Bounds(control) is not { } hit || hit.Y < clip.Y - 1 ||
                         hit.Y + hit.H > clip.Y + clip.H + 1) continue;
                     string id = AutomationProperties.GetAutomationId(control);
-                    if (id == "DanmakuAdminRelease" && (Bounds(PanelScroll) is not { } view ||
+                    if ((id == "DanmakuAdminRelease" || id.StartsWith("DanmakuAdminLift", StringComparison.Ordinal)) && (Bounds(PanelScroll) is not { } view ||
                         hit.Y < view.Y || hit.Y + hit.H > view.Y + view.H)) continue;
                     parts.Add(new(id, hit, (control as CheckBox)?.IsChecked));
                     targets.Add(control);
