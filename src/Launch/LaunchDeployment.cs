@@ -8,7 +8,7 @@ internal sealed record LaunchDeployment(RepositoryInstallResult Result, Installe
     bool Local, bool Cancelled)
 {
     internal static async Task<LaunchDeployment?> InstallAsync(LauncherJob job, string repo, string wanted,
-        LauncherSettings settings, WindowSettings settingsSession, RepositoryAccess repositories,
+        LauncherSettings settings, (string Repo, string Version) selection, WindowSettings settingsSession, RepositoryAccess repositories,
         LauncherUpdateCoordinator updateCoordinator, LauncherText text, RepositoryDownloadTrace download,
         RepositoryProgress progress, Func<string?> accessToken, Func<IDisposable> beginBatch,
         Action<string> onDownload, Func<Exception, Task> catalogFailure, Action<Exception> timeout,
@@ -20,7 +20,7 @@ internal sealed record LaunchDeployment(RepositoryInstallResult Result, Installe
         InstalledBuild? local;
         InstalledPort? registered = null;
         void Register(InstalledBuild build) =>
-            registered = repositories.Registration.Commit(build, select: true, resetExtras: true);
+            registered = repositories.Registration.Commit(build, select: true, resetExtras: true, expectedSelection: selection);
         using (await updateCoordinator.AcquireRepoWriteLockAsync(repo, token))
         {
             local = await LauncherRepositoryInstall.FindVerifiedLocalAsync(repositories.Current, settingsSession.Current,

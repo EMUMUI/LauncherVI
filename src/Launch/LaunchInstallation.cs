@@ -11,7 +11,8 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
     Func<string, string, RepositoryVersion?> VersionFor, Func<string?> accessToken)
 {
     internal async Task<InstalledPort?> EnsureAsync(LauncherJob job, string repo, string wanted,
-        CancellationToken token, Action onDeployment, Func<bool> current, Func<string, RepositoryProgress> beginProgress,
+        CancellationToken token, Action onDeployment, Func<bool> current,
+        (string Repo, string Version) selection, Func<string, RepositoryProgress> beginProgress,
         Func<IDisposable> beginBatch, Action<string> onDownload, Action verifiedProgress, Action<InstalledPort> adopt,
         Func<InstalledPort, InstalledBuild?, Task<bool>> extras, InstallFailureReport report,
         Func<RepositoryInstallResult, string> describe, Func<string, (string Repo, string Version)?, Task> fail)
@@ -50,7 +51,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
         // A same-version repair also follows the deployment / one-click setting.
         onDeployment();
         var progress = beginProgress(_text.Get(LaunchRequest.Deployment(installed, wanted) ?? "launchDeployNow"));
-        var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, _settingsSession,
+        var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, selection, _settingsSession,
             _repositories, _updateCoordinator, _text, download, progress, accessToken,
             beginBatch, onDownload, async error =>
             {
@@ -83,6 +84,11 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
 
         var port = registered ?? throw new IOException("仓库安装登记未完成");
         settings = _settingsSession.Current;
+        if ((settings.Ui.SelectedRepo, settings.Ui.SelectedVersion) != (repo, port.Version))
+        {
+            job.Finish(LauncherJobState.Cancelled);
+            return null;
+        }
         // 更新版本后按契约与本地已有缓存判断是否可直接复用，避免无谓提示重跑着色器。
         bool unsupported = VersionFor(repo, port.Version) is { ShaderCache.Supported: false };
         if (unsupported || (settings.Precompile.CacheMode != "perPort" && _shaderPreflight.HasReusableLocalCache(settings, repo)))

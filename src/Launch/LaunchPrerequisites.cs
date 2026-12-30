@@ -41,7 +41,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
                     return (PrecompileOutcome.Skipped, check.Translated);
                 compiled = true;
                 await prepareMemory();
-                token.ThrowIfCancellationRequested();
+                stages.EnsureCurrent(token);
                 return (await compile(access.Current, Port()), check.Translated);
             }, token);
         if (step != LaunchStep.Ready) return (step, installed, null);

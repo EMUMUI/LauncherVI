@@ -295,13 +295,14 @@ Assert(!playback.Contains("LauncherThemePreview.Open(") && !playback.Contains("S
 
 string installation = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchInstallation.cs"));
 string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
-Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment)") &&
+Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,") &&
+    launchCs.Contains("LaunchCurrent, guard)") && launchCs.Contains("guard.Adopt(port.Version)") &&
     launchCs.Contains("new LaunchStages(oneClick, trial is not null, installAction is not null") &&
     Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
     Regex.IsMatch(installation, @"InstallPolicy.For\([\s\S]*?installed\?\.IsAdopted == true[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(decision == InstallDecision.VerifyOnly\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?beginProgress\(") &&
     launchCs.Contains("action => BeginInstallProgress(job, action, token)") &&
     MethodBody(launchCs, "private RepositoryProgress BeginInstallProgress(").Contains("StartStage(action);") &&
-    Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*token\.ThrowIfCancellationRequested\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
+    Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*EnsureCurrent\(token\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
     launchCs.Contains("deployed: RenderRepositorySelection") &&
     launchCs.Contains("await flow.CompletePreparationAsync(step, port,") &&
     Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:[\s\S]*?prerequisites.NeedsCompile[\s\S]*?return;"),

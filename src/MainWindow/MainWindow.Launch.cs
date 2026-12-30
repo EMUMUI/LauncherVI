@@ -440,13 +440,19 @@ public sealed partial class MainWindow
             return;
         }
 
+        var ui = _settingsSession.Current.Ui;
+        var guard = new LaunchSelectionGuard(() => new(SelectedRepository, RepositoryPickerPanel.SelectedVersion),
+            (ui.SelectedRepo, ui.SelectedVersion));
         var adapter = _repositories.AdapterFor(repo);
         var requiredExtras = new RequiredExtraPolicy();
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
         var job = _jobs.Start("launch", repo, repo);
+        bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped &&
+            !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job) &&
+            guard.Current();
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
-            _text.Get("recoverySelectionChanged"));
+            _text.Get("recoverySelectionChanged"), LaunchCurrent);
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
         var destination = LaunchStep.Ready;
         GameRunSampling? sampling = null;
@@ -484,6 +490,7 @@ public sealed partial class MainWindow
             token.ThrowIfCancellationRequested();
             // 每次启动前轻量对比云端契约（If-None-Match + 短超时）：有变更立刻更新，404/断网优雅沿用本地。
             await LaunchCatalog.RefreshAsync(_repositories.Catalog, job, token, installAction is null).ConfigureAwait(true);
+            stages.EnsureCurrent(token);
             if (BlockedLaunchVersion(repo, requestedVersion) is { } blocked)
             {
                 string reason = blocked.LauncherRequirementLabel(_text.Language);
@@ -503,7 +510,8 @@ public sealed partial class MainWindow
                     if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
                     return ready;
                 },
-                install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment),
+                install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
+                    LaunchCurrent, guard),
                 deployed: RenderRepositorySelection,
                 cacheReady: item => PreflightCacheDirAsync(job, repo, item, token),
                 extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
@@ -559,8 +567,6 @@ public sealed partial class MainWindow
                 () => SetLaunchHint(_text.Get("launchCancelled")), token);
             if (selection is not { } selected) return;
             var plan = selected.Plan;
-            bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped
-                && !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job);
             Task<bool> ApplySaveAsync() => LaunchSavePreparation.PrepareAsync(settings, repo, plan.Env, plan.Exe,
                 () => _settingsSession.PersistSaveSelection(settings, false),
                 selected.Current,
@@ -689,15 +695,14 @@ public sealed partial class MainWindow
     /// 校验通过后登记，同时补一条旧版启动路径需要的 InstalledPort。
     /// </summary>
     private async Task<InstalledPort?> EnsureInstalledAsync(LauncherJob job, string repo,
-        string wanted, RequiredExtraPolicy requiredExtras, CancellationToken token, Action onDeployment)
+        string wanted, RequiredExtraPolicy requiredExtras, CancellationToken token, Action onDeployment,
+        Func<bool> current, LaunchSelectionGuard guard)
     {
-        int generation = _preparation.Generation;
-        bool Current() => CanContinueGameExit(generation) && ReferenceEquals(_preparation.Job, job);
         var installation = new LaunchInstallation(_settingsSession, _repositories, _updateCoordinator,
             _shaderPreflight, _text, VersionFor, _identity.ForDownload());
-        return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, Current,
+        return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, current, guard.Saved,
             action => BeginInstallProgress(job, action, token), BeginUnifiedDownloadBatch,
-            id => { if (Current()) _buttonDownloadId = id; },
+            id => { if (current()) _buttonDownloadId = id; },
             () =>
             {
                 _buttonDownloadId = null;
@@ -706,6 +711,7 @@ public sealed partial class MainWindow
             },
             port =>
             {
+                guard.Adopt(port.Version);
                 RepositoryPickerPanel.AdoptSelection(repo, port.Version);
                 NotifyModBridgeChanged();
                 _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
@@ -714,7 +720,7 @@ public sealed partial class MainWindow
             (port, build) => EnsureExtrasAsync(job, port, repo, requiredExtras, token, build),
             (stage, detail, error, operation, download) =>
                 ReportLaunchJobFailure(job, stage, detail, error, operation: operation, download: download),
-            DescribeInstallFailure, (message, missing) => Current()
+            DescribeInstallFailure, (message, missing) => current()
                 ? FailAsync(_text.Get("launchDeployFailedTitle"), message, missing) : Task.CompletedTask);
     }
 

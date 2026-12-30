@@ -1,6 +1,16 @@
 namespace LauncherVI;
 
 internal readonly record struct LaunchSelection(string? Repo, string Version);
+
+// The picker may have an implicit version while the settings retain an explicit one.
+internal sealed class LaunchSelectionGuard(Func<LaunchSelection> picker, (string Repo, string Version) saved)
+{
+    private LaunchSelection _expected = picker();
+    internal (string Repo, string Version) Saved => saved;
+    internal bool Current() => picker() == _expected;
+    internal void Adopt(string version) => _expected = _expected with { Version = version };
+}
+
 internal enum LaunchAdmissionResult { Blocked, Clearing, Ready }
 
 // UI-thread owner. The shared notice refresh may outlive a launch click.

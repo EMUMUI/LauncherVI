@@ -55,6 +55,14 @@ internal static class LaunchFlowChecks
 
     internal static async Task RunAsync(Action<bool, string> check)
     {
+        var picker = new LaunchSelection("original", "");
+        var guard = new LaunchSelectionGuard(() => picker, ("original", "v1"));
+        picker = new("original", "v2");
+        check(!guard.Current(), "unrequested version change stops preparation");
+        guard.Adopt("v2");
+        check(guard.Current() && guard.Saved == ("original", "v1"), "deployment accepts version without losing initial settings");
+        picker = new("different", "v2");
+        check(!guard.Current(), "same version in a different repository is stale");
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);
@@ -244,16 +252,19 @@ internal static class LaunchFlowChecks
             check(true, "cancelled profile check cannot publish a stale rejection");
         }
         string[] order = ["path", "install", "deployed", "recheck", "cache", "extras", "compile"];
+        foreach (bool replaced in new[] { false, true })
         foreach (bool success in new[] { true, false })
         foreach (var stop in order)
         {
-            var stages = new LaunchStages(true, false, false, "trial");
+            bool active = true;
+            var stages = new LaunchStages(true, false, false, "trial", () => active);
             using var cancellation = new CancellationTokenSource();
             List<string> steps = [];
             Task<bool> Visit(string name)
             {
                 steps.Add(name);
-                if (stop == name) cancellation.Cancel();
+                if (stop == name && replaced) active = false;
+                else if (stop == name) cancellation.Cancel();
                 return Task.FromResult(stop != name || success);
             }
             try
@@ -267,9 +278,9 @@ internal static class LaunchFlowChecks
                     }, cancellation.Token);
                 throw new Exception($"missed cancellation after {stop}");
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            catch (OperationCanceledException error) when (replaced ? error is LaunchSupersededException : cancellation.IsCancellationRequested)
             {
-                check(steps.SequenceEqual(order.Take(Array.IndexOf(order, stop) + 1)), $"no work after {stop} cancellation, success={success}");
+                check(steps.SequenceEqual(order.Take(Array.IndexOf(order, stop) + 1)), $"no work after {stop} cancellation, success={success}, replaced={replaced}");
             }
         }
     }

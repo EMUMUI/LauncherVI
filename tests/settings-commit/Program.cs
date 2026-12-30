@@ -378,6 +378,10 @@ using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualR
         && settings.Ui.SelectedRepo == repo && settings.Ui.SelectedVersion == "v2";
     Check(RegisteredOnly(Store.Current) && RegisteredOnly(Store.Load(false)),
         "late cancellation registers published files without changing selection");
+    registration.Commit(manualBuild with { Version = "v3-late" }, select: true, expectedSelection: (repo, "v1"));
+    Check(Store.Current.FindInstalled(manualRepo)?.Version == "v3-late" &&
+        Store.Current.Ui.SelectedRepo == repo && Store.Load(false).Ui.SelectedVersion == "v2",
+        "obsolete deployment registers without overwriting a newer selection");
     registration.Commit(manualBuild with { Version = "v4" }, select: false);
     Check(Store.Current.FindInstalled(manualRepo)?.Version == "v4" && Store.Load(false).Ui.SelectedRepo == repo,
         "superseded job updates registration only");

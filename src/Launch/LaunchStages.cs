@@ -5,14 +5,20 @@ internal enum LaunchStep { Ready, Deployed, Compiled, Aborted, ExtrasCancelled, 
 internal enum PortProfileFirstLaunchAction { SaveAndLaunch, OpenFullSettings, AskAi, SkipAndLaunch }
 
 // One run owns the stage and the decision to stop between deployment, compilation and launch.
-internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, string trialError)
+internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, string trialError, Func<bool>? active = null)
 {
     internal string FailureStage { get; set; } = "launch-preflight";
 
-    // A late rejection belongs to the cancelled run, just like a late success.
-    private static bool Current(bool value, CancellationToken token)
+    internal void EnsureCurrent(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (active?.Invoke() == false) throw new LaunchSupersededException(token);
+    }
+
+    // A late rejection belongs to the cancelled run, just like a late success.
+    private bool Current(bool value, CancellationToken token)
+    {
+        EnsureCurrent(token);
         return value;
     }
 
@@ -21,7 +27,7 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
     {
         void Check()
         {
-            token.ThrowIfCancellationRequested();
+            EnsureCurrent(token);
             if (!current()) throw new OperationCanceledException(token);
         }
 
@@ -46,9 +52,9 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         Action deployed, Func<Task<bool>> cacheReady, Func<Task<bool>> extrasReady,
         Func<Task<(PrecompileOutcome Outcome, bool Translated)>> compile, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         if (!deploy && !Current(await pathReady(false), token)) return LaunchStep.PathFailed;
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         FailureStage = "deploy-install";
         deploy |= missing();
         if (trial && deploy) throw new InvalidOperationException(trialError);
@@ -60,18 +66,18 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         if (deploy)
         {
             deployed();
-            token.ThrowIfCancellationRequested();
+            EnsureCurrent(token);
             if (!oneClick && !trial) return LaunchStep.Deployed;
             if (!Current(await pathReady(true), token)) return LaunchStep.PathFailed;
         }
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         FailureStage = "launch-cache";
         if (!Current(await cacheReady(), token)) return LaunchStep.Aborted;
         FailureStage = "launch-plan";
         if (!Current(await extrasReady(), token)) return LaunchStep.ExtrasCancelled;
         FailureStage = "precompile";
         var (outcome, translated) = await compile();
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         if (outcome == PrecompileOutcome.Aborted) return LaunchStep.Aborted;
         if (outcome == PrecompileOutcome.Succeeded && !translated && !oneClick && !trial)
             return LaunchStep.Compiled;
@@ -85,20 +91,22 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         Func<Task<PortProfileFirstLaunchAction>>? prompt, Func<bool> contractChanged,
         Func<Task<bool>> checkExtras, CancellationToken token, Func<bool>? contractCurrent = null)
     {
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         bool prompted = false;
         if (!trial && prompt is not null)
         {
             prompted = true;
             var action = await prompt();
-            token.ThrowIfCancellationRequested();
+            EnsureCurrent(token);
             if (action == PortProfileFirstLaunchAction.OpenFullSettings) return LaunchStep.OpenFullSettings;
             if (action == PortProfileFirstLaunchAction.AskAi) return LaunchStep.AskAi;
         }
         if ((compiled || prompted || contractChanged()) && !Current(await checkExtras(), token))
             return LaunchStep.ExtrasCancelled;
-        token.ThrowIfCancellationRequested();
+        EnsureCurrent(token);
         if (contractCurrent?.Invoke() == false) throw new InvalidOperationException(trialError);
         return LaunchStep.Ready;
     }
 }
+
+internal sealed class LaunchSupersededException(CancellationToken token) : OperationCanceledException(token);

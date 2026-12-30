@@ -88,7 +88,7 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
             await launch(token);
             return null;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || stages.FailureStage != "deploy-install")
+        catch (OperationCanceledException error) when (error is LaunchSupersededException || token.IsCancellationRequested || stages.FailureStage != "deploy-install")
         {
             job.Finish(LauncherJobState.Cancelled);
             return new LaunchInterruption(stages.FailureStage, null);
