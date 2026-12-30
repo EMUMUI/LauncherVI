@@ -35,15 +35,26 @@ Check("Window grants follow renewal but never cross login boundaries", () =>
     var profile = new LauncherAccount("name", "", "", []) { Uid = 11 };
     var current = new LauncherSessionState.Snapshot(11, "first", null);
     var first = current;
-    var identity = new WindowAccount(() => current, _ => current.Token, (_, _, _) => true,
+    bool disabled = false;
+    var identity = new WindowAccount(() => current, _ => disabled ? null : current.Token, (_, _, _) => true,
         (_, _, _) => throw new Exception(), TimeSpan.FromHours(1));
+    var guestDownload = identity.ForDownload();
     if (identity.CanEdit || !identity.Bind(profile, first) || !identity.NeedsRenewal) throw new Exception("binding");
+    var download = identity.ForDownload();
     current = new(11, "renewed", DateTimeOffset.UtcNow.AddHours(4), first.Login);
     if (!identity.CanEdit || identity.NeedsRenewal || identity.TokenFor(first) != "renewed" ||
         identity.Expire(first, profile)) throw new Exception("renewal");
+    if (guestDownload() != null || download() != "renewed" || !identity.SignedIn) throw new Exception("download login");
+    disabled = true;
+    if (download() != null || identity.SignedIn) throw new Exception("disabled account");
+    disabled = false;
     current = new(11, "second", null);
     if (identity.Active != null || identity.TokenFor(first) != null || identity.Bind(profile, first))
         throw new Exception("replacement");
+    if (!identity.Bind(profile, current) || download() != null) throw new Exception("download crossed login");
+    var activeDownload = identity.ForDownload();
+    identity.Clear();
+    if (activeDownload() != null || identity.SignedIn) throw new Exception("late download after logout");
     current = new(22, "other", null);
     if (identity.Bind(profile, current)) throw new Exception("foreign account");
     current = new(11, null, null);

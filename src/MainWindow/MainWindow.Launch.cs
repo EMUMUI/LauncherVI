@@ -628,7 +628,7 @@ public sealed partial class MainWindow
         if (!CanContinueGameExit(generation)) return;
         if (destination == LaunchStep.OpenFullSettings)
             OpenLaunchParamsSettingsForRepo(repo);
-        else if (destination == LaunchStep.AskAi && LauncherAuth.IsSignedIn)
+        else if (destination == LaunchStep.AskAi && _identity.SignedIn)
         {
             FlushToolPalette();
             AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
@@ -683,7 +683,7 @@ public sealed partial class MainWindow
         int generation = _preparation.Generation;
         bool Current() => CanContinueGameExit(generation) && ReferenceEquals(_preparation.Job, job);
         var installation = new LaunchInstallation(_settingsSession, _repositories, _updateCoordinator,
-            _shaderPreflight, _text, VersionFor, () => LauncherAuth.AccessToken);
+            _shaderPreflight, _text, VersionFor, _identity.ForDownload());
         return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, Current,
             action => BeginInstallProgress(job, action, token), BeginUnifiedDownloadBatch,
             id => { if (Current()) _buttonDownloadId = id; },
@@ -730,7 +730,7 @@ public sealed partial class MainWindow
 
     private string DescribeInstallFailure(RepositoryInstallResult result) => result.Failure switch
     {
-        RepositoryInstallFailure.Quota => LauncherAuth.IsSignedIn
+        RepositoryInstallFailure.Quota => _identity.SignedIn
             ? string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryQuotaFormat"), result.RetryAfterSeconds)
             : $"{string.Format(CultureInfo.CurrentCulture, _text.Get("repositoryQuotaFormat"), result.RetryAfterSeconds)} {_text.Get("repositoryQuotaGuestHint")}",
         RepositoryInstallFailure.Authorization => _text.Get("repositoryAuthExpired"),

@@ -29,6 +29,16 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     internal long? DisplayedUid(LauncherAccount? profile) =>
         profile != null && Active?.Uid == profile.Uid ? profile.Uid : null;
     internal bool CanEdit => Active?.Token != null;
+    internal bool SignedIn => Active is { } login && !string.IsNullOrWhiteSpace(TokenFor(login));
+
+    // A pending installation can follow renewal, but cannot borrow a later login.
+    internal Func<string?> ForDownload()
+    {
+        if (Active is not { Token: not null } session) return static () => null;
+        var login = session.Login;
+        return () => Active is { } live && ReferenceEquals(live.Login, login) ? token(live) : null;
+    }
+
     internal bool NeedsRenewal => Active is { Token: not null } live &&
         (live.ExpiresAt is not { } expiry || expiry - DateTimeOffset.UtcNow < renewalLead);
     internal string? TokenFor(Snapshot login) => Active is { } live && live.SameLogin(login) ? token(login) : null;

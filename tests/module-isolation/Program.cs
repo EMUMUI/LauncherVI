@@ -491,7 +491,7 @@ Directory.Delete(LauncherPaths.DataDir, true);
 
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow.*.cs"))
 {
-    Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges)\b");
+    Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
     if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");

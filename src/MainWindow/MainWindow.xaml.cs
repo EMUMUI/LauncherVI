@@ -436,6 +436,7 @@ public sealed partial class MainWindow : Window
         _modules.Repository.OnClose("port.updates", DisposePortUpdates);
         _modules.Repository.OnClose("icons", DisposeIconPrefetch);
         _modules.Core.OnClose("info", () => _infoWindowClient.Dispose());
+        _modules.Account.OnClose("account.identity", _identity.Clear);
         _modules.Account.OnClose("greeting", () => _greetingTimer?.Stop());
         _modules.Account.OnClose("account", () => _accountTimer?.Stop());
         Closed += (_, _) =>
