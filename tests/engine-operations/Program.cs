@@ -215,7 +215,7 @@ void Check(bool condition, string name)
     Console.WriteLine("PASS: " + name);
 }
 
-void TestGameDirectoryProbe()
+async Task TestGameDirectoryProbeAsync()
 {
     string box = Path.Combine(root, "game-dir-probe");
     Directory.CreateDirectory(box);
@@ -260,6 +260,30 @@ void TestGameDirectoryProbe()
     string twin = Path.Combine(outer, "copy");
     Directory.CreateDirectory(twin);
     File.WriteAllBytes(Path.Combine(twin, exe), [0]);
+    {
+        var flow = new LauncherVI.GameDirectorySelection();
+        var writes = new List<string?>();
+        var pendingPick = new TaskCompletionSource<string?>();
+        var pendingSelection = flow.ChooseAsync(() => pendingPick.Task, () => true, writes.Add, default);
+        Check(await flow.ChooseAsync(() => throw new InvalidOperationException(), () => true, writes.Add, default) is null,
+            "game folder picker prevents reentry");
+        pendingPick.SetResult(ready);
+        await pendingSelection;
+        Check(writes.SequenceEqual([ready]), "game folder applied once");
+        await flow.ChooseAsync(() => Task.FromResult<string?>(outer), () => true, writes.Add, default);
+        Check(writes.Count == 1, "ambiguous folder not persisted");
+        int checks = 0;
+        Check(await flow.ChooseAsync(() => Task.FromResult<string?>(ready), () => ++checks < 3, writes.Add, default) is null
+            && writes.Count == 1, "late folder probe discarded");
+        using var stop = new CancellationTokenSource();
+        Check(await flow.ChooseAsync(() => { stop.Cancel(); return Task.FromResult<string?>(ready); },
+            () => true, writes.Add, stop.Token) is null && writes.Count == 1, "folder cancellation prevents persistence");
+        var parent = Directory.CreateDirectory(Path.Combine(box, "single"));
+        string child = parent.CreateSubdirectory("唯一").FullName;
+        File.WriteAllBytes(Path.Combine(child, exe), [0]);
+        await flow.ChooseAsync(() => Task.FromResult<string?>(parent.FullName), () => true, writes.Add, default);
+        Check(writes.SequenceEqual([ready, child]), "unique nested folder applied after cancellation");
+    }
     Check(LauncherGameDirProbe.Inspect(outer).State == GameDirectoryState.Ambiguous,
         "two nested copies are reported as ambiguous instead of guessed");
 
@@ -649,7 +673,7 @@ try
         Console.WriteLine($"PASS: {passed} shader checks");
         return;
     }
-    TestGameDirectoryProbe();
+    await TestGameDirectoryProbeAsync();
     string download = Path.Combine(root, "optional.zip");
     await ServeDownloadAsync(async url =>
     {
