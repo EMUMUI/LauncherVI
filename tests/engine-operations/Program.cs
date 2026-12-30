@@ -597,6 +597,7 @@ try
         {
             using var peer = gate.TryEnterUpdate();
             Check(update != null && peer != null && gate.IsBusy, "updates share the installation");
+            Check(gate.TryEnterLaunchWrite(update!) is null, "an update cannot authorize a launch save write");
             Check(gate.TryEnter() is null, "exclusive migration cannot overlap updates");
             peer!.Dispose();
             peer.Dispose();
@@ -606,6 +607,18 @@ try
         using var afterCancel = gate.TryEnter();
         Check(afterCancel is not null, "unwound cancellation releases installation");
         Check(gate.TryEnterUpdate() is null, "updates cannot overlap an exclusive operation");
+        using var other = new LauncherPortOperation().TryEnter();
+        Check(gate.TryEnterLaunchWrite(firstOwner) is null && gate.TryEnterLaunchWrite(other!) is null,
+            "only the current owner of this installation can authorize a save write");
+        using (var write = gate.TryEnterLaunchWrite(afterCancel!))
+        {
+            Check(write is not null && gate.TryEnterLaunchWrite(afterCancel!) is null,
+                "only one save transaction can use the launch lease");
+            afterCancel!.Dispose();
+            Check(gate.IsBusy && gate.TryEnterUpdate() is null && gate.TryEnter() is null,
+                "closing the launcher cannot end exclusivity during a save rollback");
+        }
+        Check(!gate.IsBusy, "launch write releases the installation after rollback");
         if (portOnly)
         {
             Console.WriteLine($"PASS: {passed} port operation checks");

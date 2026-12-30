@@ -46,6 +46,9 @@ The release badge above tracks the latest GitHub release tag automatically.
   - **Declarative & Code Plugins** powered by `LauncherVI.PluginApi` with per-plugin capability grants and drag-and-drop hot discovery ([Plugin Guide](plugins/README.md)), plus the built-in live **Danmaku** widget.
   - **Themes 2.0** managed in **Workshop → Manage themes** with static gallery previews and local `.vitheme` import ([Theme Authoring Guide](docs/theme-v2.md)).
 - **Slot-Based Save Management** — Manage autosave and manual slots `01–15` independently, add local notes, reserve empty slots, start from the built-in prologue save, batch-import folders / ZIPs / SARC containers with conflict backups, switch save profiles ([Save Profiles Guide](docs/save-profiles.md)), and export or restore full backups.
+  - Export one slot as a ZIP or import one into a manual slot without signing in. Use a full backup to include the player profile.
+- **Cloud Saves** — Sign in and opt in before the first launch or from Game Saves. Each online launch compares the SHA-256 of your latest local progress with your most recent backup. You can review both saves before replacing anything. Keeping local progress is the default, and offline play remains available.
+  - A normal exit backs up the latest changed slot. You can also back up a slot manually, download it from the [account dashboard](https://console.ramirinko.top/admin/#/launcher/cloud-saves), or restore it to a manual slot. Existing progress is backed up before replacement. Each account can store 20 backups of up to 32 MiB each. Disabling cloud saves keeps existing backups.
 - **Jingjing AI Diagnostics & Built-In MCP** — Built-in assistant (**Jingjing**) supporting official and custom OpenAI-compatible APIs for evidence-first crash investigation (including targeted guidance for exit codes `1`, `2`, `78`, and `0x887A0004`), redacted issue drafting and public issue follow-ups, plus a zero-port stdio JSON-RPC 2.0 MCP server (`LauncherVI.exe --mcp`, see [AI & Local Files](docs/ai-local-files.md)).
 - **Multi-Source Routing, Connection Health & Signed Updates** — Select independent origins for website access, repository downloads (Cloudflare R2 & CC with automatic R2 fallback), and 8-source auto-probed launcher updates verified with RSA-PSS signatures and out-of-process `UpdateHelper` rollback protection. Degraded and offline states surface beside the account badge with automatic 60-second recovery probes and a one-click stay-offline mode for the current session.
 - **Configuration Transfer** — Export, import, share via readable transfer codes, or synchronize launcher preferences, general graphics settings, and per-port profiles across devices without ever carrying credentials, local paths, or game saves.
@@ -143,7 +146,7 @@ Launcher VI 2.0 organizes its desktop runtime around a WinUI-free **`Core`** bac
 
 ## License
 
-Source code is licensed under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Third-party dependencies and assets remain under their respective licenses — see [InfoHost/THIRD-PARTY-NOTICES.txt](./InfoHost/THIRD-PARTY-NOTICES.txt) and [`licenses/`](./licenses/).
+Source code is licensed under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Third-party dependencies and assets remain under their [respective licenses](./licenses/).
 
 ## Links
 
