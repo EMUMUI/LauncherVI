@@ -91,7 +91,19 @@ internal static class LaunchFlowChecks
 
     private static async Task CheckCancellationAsync(Action<bool, string> check)
     {
+        using var changed = new CancellationTokenSource();
+        try
+        {
+            await new LaunchStages(true, false, false, "trial").ConfirmProfileAsync(true, null, () => false,
+                () => { changed.Cancel(); return Task.FromResult(false); }, changed.Token);
+            throw new Exception("stale profile rejection");
+        }
+        catch (OperationCanceledException) when (changed.IsCancellationRequested)
+        {
+            check(true, "cancelled profile check cannot publish a stale rejection");
+        }
         string[] order = ["path", "install", "deployed", "recheck", "cache", "extras", "compile"];
+        foreach (bool success in new[] { true, false })
         foreach (var stop in order)
         {
             var stages = new LaunchStages(true, false, false, "trial");
@@ -101,7 +113,7 @@ internal static class LaunchFlowChecks
             {
                 steps.Add(name);
                 if (stop == name) cancellation.Cancel();
-                return Task.FromResult(true);
+                return Task.FromResult(stop != name || success);
             }
             try
             {
@@ -110,13 +122,13 @@ internal static class LaunchFlowChecks
                     () => Visit("extras"), async () =>
                     {
                         await Visit("compile");
-                        return (PrecompileOutcome.Succeeded, false);
+                        return (stop == "compile" && !success ? PrecompileOutcome.Aborted : PrecompileOutcome.Succeeded, false);
                     }, cancellation.Token);
                 throw new Exception($"missed cancellation after {stop}");
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
-                check(steps.SequenceEqual(order.Take(Array.IndexOf(order, stop) + 1)), $"no work after {stop} cancellation");
+                check(steps.SequenceEqual(order.Take(Array.IndexOf(order, stop) + 1)), $"no work after {stop} cancellation, success={success}");
             }
         }
     }

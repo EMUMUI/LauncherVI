@@ -112,17 +112,6 @@ public sealed partial class MainWindow
     /// </para>
     /// </summary>
     /// <param name="decoys">false 时只显示弹窗本身（给 UI 验证留一个对照组）。</param>
-    private readonly record struct NvidiaProfileCrashFix(
-        string Repo,
-        string Exe,
-        string Workdir,
-        NvidiaProfileProtocol Protocol,
-        int TargetMiB);
-
-    private readonly record struct Rdna4UpscalerCrashFix(
-        string Repo,
-        PortLaunchProfile? Profile);
-
     private async Task ShowGameCrashDialogAsync(string reason, int exitCode, string diagnosticReport,
         bool decoys = true, NvidiaProfileCrashFix? nvidiaProfileFix = null,
         Rdna4UpscalerCrashFix? rdna4UpscalerFix = null,

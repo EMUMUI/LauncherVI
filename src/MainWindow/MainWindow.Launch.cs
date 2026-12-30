@@ -1750,135 +1750,28 @@ public sealed partial class MainWindow
         !_closingForExplicitUpdate && !_modules.Token.IsCancellationRequested && generation == _launchFlowGeneration;
 
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
-    private async Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,
+    private Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,
         LauncherLarpLaunch.Output? larpOutput = null, GpuAdapter? larpGpu = null, bool retried = false,
         GameRunSampling? sampling = null,
         FallbackFpsCollector? benchmarkFpsObserver = null, bool exitedBeforeWindow = false, string? runVersion = null,
         RepositoryVersion? runContract = null, string? runPortDir = null,
         Task<KnownGoodRun?>? recoveryCapture = null)
     {
-        var lifetime = _modules.GameLaunch;
         int generation = _launchFlowGeneration;
-        void PublishSample(int? exitCode, bool forced, string? summary)
-        {
-            if (sampling is null) return;
-            if (summary is null && exitCode is int failure && failure != 0 && !forced)
-                lifetime.TryRun("game.sample-summary", () => summary = LaunchCrashDiagnostics.BuildTelemetryCrashSummary(
-                    failure, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, larpOutput?.LastPipelineHash,
-                    null, null, null, benchmarkFpsObserver?.DetectedErrorSummary));
-            sampling.Publish(exitCode, forced, summary);
-        }
-
-        bool custom = repo == CustomRepositoryId;
-        using var flow = new GameExitFlow(attempt, lifetime, _deferredExit,
-            () => CanContinueGameExit(generation), PublishSample, retried, sampling?.PreparationCompleted ?? true);
-        var observed = await flow.ObserveAsync(plan?.Exe, custom, exitedBeforeWindow, () => benchmarkFpsObserver?.EnteredWorld,
-            run =>
-            {
-                runVersion ??= _settingsSession.Current.FindInstalled(repo)?.Version;
-                return RecordPersonalRun(attempt, repo, runVersion, run.Evidence.Code, run.Evidence.Seconds,
-                    run.Evidence.Ended, run.Forced, exitedBeforeWindow, plan);
-            },
-            run => LaunchRecovery.CompleteAsync(recoveryCapture, run.Evidence.Code, run.Evidence.Seconds,
-                run.Forced, attempt.Settings.SafeMode),
-            ReleaseGameProcess);
-        if (observed is not { } result) return;
-        var outcome = result.Evidence;
-        int code = outcome.Code;
-
-        // Recovery launches skip the normal window wait. Keep the original build even on deferred quit.
-        if (result.PreparationCompleted && !result.Forced && code == 0 && runPortDir != null && !exitedBeforeWindow)
-            _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
-
-        if (!flow.CanPresent) return;
-        if (!result.Crashed)
-        {
-            SetLaunchHint(result.Forced ? _text.Get("launchForceStopped") : null);
-            RestoreFromGameMinimize();
-            return;
-        }
-
-        var nativeExit = LaunchCrashDiagnostics.NativeFault(outcome);
-        bool startupReported = false;
-        void ReportStartupExit(string? detail)
-        {
-            if (startupReported || !result.StartupFailure || !flow.CanPresent) return;
-            startupReported = true;
-            lifetime.TryRun("game.failure-report", () => OperationReports.ReportLaunchFailure(
-                "launch-early-exit", custom ? null : detail, exitCode: code, repo: repo,
-                operation: custom ? "Custom" : exitedBeforeWindow ? "BeforeWindow" : "EarlyExit",
-                elapsedSeconds: outcome.Seconds, nativeExit: nativeExit, runVersion: runVersion));
-        }
-
-        if (result.CanRetry && plan is not null)
-        {
-            GameExitRetry? retry = null;
-            await lifetime.RunAsync("game.retry-plan", async () =>
-            {
-                bool seriesEnabled = repo.Length > 0 && _settingsSession.Current.Launch.AutoRetrySeriesS;
-                var adapter = larpOutput is null ? _repositories.AdapterFor(repo) : null;
-                retry = await Task.Run(() => GameExitRetry.Select(result, plan, larpOutput, larpGpu,
-                    seriesEnabled, adapter), lifetime.Token);
-            });
-            if (retry is not null && await flow.TryRestartAsync(() =>
-                RestartGameAsync(retry, repo, larpGpu, runPortDir, runVersion, runContract))) return;
-        }
-
-        if (!flow.CanPresent) return;
-        RestoreFromGameMinimize();
-        SetLaunchHint(null);
-        GameCrashAnalysis? analysis = null;
-        if (plan is not null)
-            await lifetime.RunAsync("game.crash-analysis", async () =>
-                analysis = await GameCrashAnalysis.CollectAsync(outcome, plan, repo, result.StartupFailure, larpOutput,
-                    larpGpu, runContract, runPortDir, benchmarkFpsObserver?.DetectedErrorSummary, _text.Get,
-                    flow.PublishSample, ReportStartupExit, lifetime.Token));
-        if (!flow.CanPresent) return;
-        if (analysis is null || plan is null)
-        {
-            flow.PublishSample();
-            ReportStartupExit(benchmarkFpsObserver?.DetectedErrorSummary);
-            string summary = $"0x{code:X8}";
-            string report = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(_settingsSession.Current, repo, code, summary, null);
-            await ShowErrorDialogAsync(_text.Get("launchExitTitle"), summary, report, canShow: () => flow.CanPresent);
-            return;
-        }
-
-        lifetime.TryRun("game.crash-cleanup", () => ScheduleAutoCleanCrashDumps("crash-collect"));
-        var (reason, detail, offerUpscalerFix, dialogEvidence) = analysis;
-        Rdna4UpscalerCrashFix? rdna4Fix = offerUpscalerFix
-            ? new(repo, LauncherPortProfiles.ResolveForRepo(repo, portDir: _settingsSession.Current.FindInstalled(repo)?.PortDir))
-            : null;
-        string diagnosticReport = LaunchCrashDiagnostics.BuildCrashDiagnosticReport(
-            _settingsSession.Current, repo, code, detail, custom ? null : plan);
-        NvidiaProfileCrashFix? nvFix = null;
-        if (LauncherNvidiaProfile.IsDeviceRemovedCrash(code, larpOutput?.Failures ?? LauncherLarpLaunch.Failure.None, detail)
-            && LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
-        {
-            await lifetime.RunAsync("game.nvidia-probe", async () =>
-            {
-                var probe = await LauncherNvidiaProfile.ProbeAsync(repo, plan.Exe, plan.Workdir, adapters: null, lifetime.Token);
-                if (probe.Status == NvidiaProfileStatus.NeedsApply)
-                    nvFix = new NvidiaProfileCrashFix(repo, plan.Exe, plan.Workdir, probe.Protocol, probe.TargetMiB);
-            });
-        }
-        if (!flow.CanPresent) return;
-        // Defer Event 1000 lookup until an authorized check matches this exact process exit.
-        if (nativeExit is { } identity)
-            LauncherVI.Mcp.McpRunEvidence.RememberNative(repo, runVersion, new DateTimeOffset(identity.ExitedUtc), code,
-                async token =>
-                {
-                    var reading = await identity.InspectAsync(token).ConfigureAwait(false);
-                    return new LauncherVI.Mcp.McpRunEvidence.NativeReading(reading.Status,
-                        reading.Fault?.Module, reading.Fault?.Offset);
-                },
-                processId: identity.ProcessId);
-        if (!await flow.WaitForReportAsync()) return;
-        await ShowGameCrashDialogAsync(reason, code, diagnosticReport,
-            nvidiaProfileFix: nvFix, rdna4UpscalerFix: rdna4Fix,
-            runRepo: repo, runVersion: runVersion, runtimeSeconds: outcome.Seconds,
-            occurredAt: outcome.Ended, dialogEvidence: outcome.Ended is null ? null : dialogEvidence,
-            canShow: () => flow.CanPresent);
+        var exit = new GameExitCoordinator(_modules.GameLaunch, _deferredExit, () => CanContinueGameExit(generation),
+            () => _settingsSession.Current, _repositories.AdapterFor, _launchWrites.RecordLaunchedDirectory,
+            _text.Get, ReleaseGameProcess, () => ScheduleAutoCleanCrashDumps("crash-collect"),
+            hint => SetLaunchHint(hint), RestoreFromGameMinimize,
+            (summary, report, current) => ShowErrorDialogAsync(_text.Get("launchExitTitle"), summary, report, canShow: current),
+            (crash, current) => ShowGameCrashDialogAsync(crash.Reason, crash.Code, crash.Report,
+                nvidiaProfileFix: crash.Nvidia, rdna4UpscalerFix: crash.Rdna4,
+                runRepo: repo, runVersion: crash.Version, runtimeSeconds: crash.Seconds,
+                occurredAt: crash.Ended, dialogEvidence: crash.Evidence, canShow: current));
+        return exit.WatchAsync(attempt, plan, repo, larpOutput, larpGpu, retried, sampling, benchmarkFpsObserver,
+            exitedBeforeWindow, runVersion, runContract, runPortDir, recoveryCapture,
+            (run, version) => RecordPersonalRun(attempt, repo, version, run.Evidence.Code, run.Evidence.Seconds,
+                run.Evidence.Ended, run.Forced, exitedBeforeWindow, plan),
+            (retry, version) => RestartGameAsync(retry, repo, larpGpu, runPortDir, version, runContract));
     }
 
     /// <summary>取消部署或预编译。游戏已启动时先请求正常关闭，再由用户决定是否强停。</summary>

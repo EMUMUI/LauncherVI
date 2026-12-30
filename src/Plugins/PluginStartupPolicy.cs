@@ -101,69 +101,13 @@ internal static class PluginStartupPolicy
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    // internal static bool Strict(bool forced, bool optedIn, bool readFailed) =>
-    //     forced || !optedIn || readFailed;
-    internal static bool Strict(bool forced, bool optedIn, bool readFailed) => false;
-
     internal static bool IsDeclarative(PluginManifest manifest) =>
         string.IsNullOrWhiteSpace(manifest.EntryAssembly) && string.IsNullOrWhiteSpace(manifest.EntryType);
 
-    // 严格模式已暂时注释停用：会话保持非严格状态并放行 DLL 入口。
-    internal sealed class Session
+    internal sealed class Session(bool declarativeOnly, bool readFailed)
     {
-        /*
-        private readonly Func<string> _directory;
-        private readonly bool _readFailed;
-        private readonly Consent? _startup;
-
-        internal bool StrictForced { get; }
-        internal bool StrictMode { get; }
-        internal bool CompatibilityRequested { get; private set; }
-        internal bool DllEntryBlocked { get; private set; }
-
-        internal Session(Func<string> directory, bool forced, bool readFailed)
-        {
-            _directory = directory;
-            _readFailed = readFailed;
-            _startup = ReadConsent(directory());
-            CompatibilityRequested = _startup.HasValue;
-            StrictForced = forced;
-            StrictMode = DllEntryBlocked = Strict(forced, CompatibilityRequested, readFailed);
-        }
-
-        internal bool TrySetCompatibility(bool allowed)
-        {
-            if (StrictForced || (allowed && _readFailed)) return false;
-            if (!allowed) DllEntryBlocked = true;
-            if (!TrySetConsent(_directory(), allowed)) return false;
-            CompatibilityRequested = allowed;
-            return true;
-        }
-
-        internal bool AllowsEntry(PluginManifest manifest)
-        {
-            if (IsDeclarative(manifest)) return true;
-            if (DllEntryBlocked) return false;
-            var current = ReadConsent(_directory());
-            if (current.HasValue && current == _startup) return true;
-            DllEntryBlocked = true;
-            CompatibilityRequested = current.HasValue;
-            return false;
-        }
-        */
-
-        internal bool StrictForced => false;
-        internal bool StrictMode => false;
-        internal bool CompatibilityRequested => true;
-        internal bool DllEntryBlocked => false;
-
-        internal Session(Func<string> directory, bool forced, bool readFailed)
-        {
-        }
-
-        internal bool TrySetCompatibility(bool allowed) => true;
-
-        internal bool AllowsEntry(PluginManifest manifest) => true;
+        internal bool AllowsEntry(PluginManifest manifest) =>
+            IsDeclarative(manifest) || (!declarativeOnly && !readFailed);
     }
 
     // File.Exists also returns false for access errors. Only absence is a clean first run.

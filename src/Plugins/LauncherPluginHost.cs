@@ -71,12 +71,6 @@ internal sealed class LauncherPluginHost
     internal PluginBus Bus { get; } = new();
 
     private readonly PluginStartupPolicy.Session _entryPolicy;
-    internal bool CompatibilityRequested => _entryPolicy.CompatibilityRequested;
-    internal bool StrictMode => _entryPolicy.StrictMode;
-    internal bool StrictForced => _entryPolicy.StrictForced;
-    internal bool DllEntryBlocked => _entryPolicy.DllEntryBlocked;
-    internal bool PluginSettingsReadFailed => _pluginSettingsReadFailed;
-
     internal LauncherPluginHost(LauncherPluginServices services)
     {
         _services = services;
@@ -86,8 +80,7 @@ internal sealed class LauncherPluginHost
         _account = new PluginAccountService();
         LoadDisabledList();
         LoadPreferences();
-        _entryPolicy = new(static () => LauncherPaths.DataDir,
-            Environment.GetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY") == "1", _pluginSettingsReadFailed);
+        _entryPolicy = new(Environment.GetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY") == "1", _pluginSettingsReadFailed);
         _capabilityPolicy = new PluginCapabilityPolicyStore(
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.json"),
             Path.Combine(LauncherPaths.DataDir, "plugins-capabilities.fail-closed"));
@@ -257,7 +250,6 @@ internal sealed class LauncherPluginHost
         }
     }
 
-    internal bool TrySetCompatibility(bool allowed) => _entryPolicy.TrySetCompatibility(allowed);
 
     private void SavePreferences()
     {
@@ -287,7 +279,7 @@ internal sealed class LauncherPluginHost
     internal bool LegacyRequested(LoadedPlugin plugin) => _legacy.Requested(plugin.Identity);
 
     internal bool RequestLegacy(LoadedPlugin plugin, bool allow) =>
-        _plugins.Contains(plugin) && !plugin.NativeWidget && (!allow || !_pluginSettingsReadFailed) &&
+        _plugins.Contains(plugin) && !plugin.NativeWidget && (!allow || _entryPolicy.AllowsEntry(plugin.Manifest)) &&
         _legacy.Set(plugin.Identity, allow);
 
     internal bool GetPreference(string key, bool fallback) =>

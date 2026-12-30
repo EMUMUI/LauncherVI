@@ -91,6 +91,12 @@ if (radioDll != null)
     File.Copy(radioDll, Path.Combine(radio, "BetterRadio.Quick.dll"));
     File.Copy("plugins/com.betterradio.quick/plugin.json", Path.Combine(radio, "plugin.json"));
 }
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", "1");
+var forced = Start();
+Check(PluginFlag(forced, Main, "EntryBlocked") && PluginFlag(forced, Widget, "Enabled"), "forced mode keeps data widgets only");
+Check(!(bool)Call(forced, "Reload", Main) && PluginFlag(forced, Main, "EntryBlocked"), "forced mode blocks DLL reload");
+Call(forced, "Shutdown");
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
 var host = Start();
 object Find(string id) => Call(host, "FindPlugin", id);
 string Marker(string id) => Path.Combine(data, id);

@@ -9,41 +9,45 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
 {
     internal string FailureStage { get; set; } = "launch-preflight";
 
+    // A late rejection belongs to the cancelled run, just like a late success.
+    private static bool Current(bool value, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return value;
+    }
+
     internal async Task<LaunchStep> PrepareAsync(
         Func<bool> missing, Func<bool, Task<bool>> pathReady, Func<Action, Task<bool>> install,
         Action deployed, Func<Task<bool>> cacheReady, Func<Task<bool>> extrasReady,
         Func<Task<(PrecompileOutcome Outcome, bool Translated)>> compile, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!deploy && !await pathReady(false)) return LaunchStep.PathFailed;
+        if (!deploy && !Current(await pathReady(false), token)) return LaunchStep.PathFailed;
         token.ThrowIfCancellationRequested();
         FailureStage = "deploy-install";
         deploy |= missing();
         if (trial && deploy) throw new InvalidOperationException(trialError);
-        if (!await install(() =>
+        if (!Current(await install(() =>
         {
             if (trial) throw new InvalidOperationException(trialError);
             deploy = true;
-        })) return LaunchStep.Aborted;
-        token.ThrowIfCancellationRequested();
+        }), token)) return LaunchStep.Aborted;
         if (deploy)
         {
             deployed();
             token.ThrowIfCancellationRequested();
             if (!oneClick && !trial) return LaunchStep.Deployed;
-            if (!await pathReady(true)) return LaunchStep.PathFailed;
+            if (!Current(await pathReady(true), token)) return LaunchStep.PathFailed;
         }
         token.ThrowIfCancellationRequested();
         FailureStage = "launch-cache";
-        if (!await cacheReady()) return LaunchStep.Aborted;
-        token.ThrowIfCancellationRequested();
+        if (!Current(await cacheReady(), token)) return LaunchStep.Aborted;
         FailureStage = "launch-plan";
-        if (!await extrasReady()) return LaunchStep.ExtrasCancelled;
-        token.ThrowIfCancellationRequested();
+        if (!Current(await extrasReady(), token)) return LaunchStep.ExtrasCancelled;
         FailureStage = "precompile";
         var (outcome, translated) = await compile();
-        if (outcome == PrecompileOutcome.Aborted) return LaunchStep.Aborted;
         token.ThrowIfCancellationRequested();
+        if (outcome == PrecompileOutcome.Aborted) return LaunchStep.Aborted;
         if (outcome == PrecompileOutcome.Succeeded && !translated && !oneClick && !trial)
             return LaunchStep.Compiled;
         FailureStage = "launch-plan";
@@ -66,7 +70,7 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
             if (action == PortProfileFirstLaunchAction.OpenFullSettings) return LaunchStep.OpenFullSettings;
             if (action == PortProfileFirstLaunchAction.AskAi) return LaunchStep.AskAi;
         }
-        if ((compiled || prompted || contractChanged()) && !await checkExtras())
+        if ((compiled || prompted || contractChanged()) && !Current(await checkExtras(), token))
             return LaunchStep.ExtrasCancelled;
         token.ThrowIfCancellationRequested();
         return LaunchStep.Ready;
