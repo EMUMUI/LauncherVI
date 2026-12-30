@@ -346,7 +346,7 @@ internal sealed class DanmakuOverlay : IDisposable
         BuildReviewPeek();
         _root.Children.Add(_reviewPeek);
 
-        _muteWatch = DanmakuMuteHub.Observe(OnMuteChanged);
+        _muteWatch = _actions.Mutes.Observe(OnMuteChanged);
 
         _geometryChangedHandler = (_, args) => OnGeometryChanged(args);
         context.GeometryChanged += _geometryChangedHandler;

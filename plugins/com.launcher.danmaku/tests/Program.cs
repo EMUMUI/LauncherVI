@@ -15,6 +15,26 @@ void Assert(bool condition, string message)
     passed++;
 }
 
+using (var http = new StreamFixture())
+using (var first = new DanmakuStream(http, http, () => "https://fixture.test/api/danmaku/events"))
+using (var second = new DanmakuStream(http, http, () => "https://fixture.test/api/danmaku/events"))
+{
+    int a = 0, b = 0;
+    using var broken = first.Mutes.Observe(_ => throw new InvalidOperationException());
+    using var previousWatch = first.Mutes.Observe(_ => a++);
+    using var nextWatch = second.Mutes.Observe(_ => b++);
+    first.Mutes.Publish(new(true, null, false));
+    Assert(a == 2 && b == 1 && !second.Mutes.Current.Muted, "muting first overlay isolates observer failure");
+    second.Mutes.Publish(new(true, null, true));
+    Assert(b == 2 && a == 2 && !first.Mutes.Current.Community, "second overlay cannot overwrite first");
+    previousWatch.Dispose();
+    first.Dispose();
+    first.Mutes.Publish(DanmakuMuteState.Clean);
+    Assert(a == 2 && b == 2 && second.Mutes.Current.Muted, "late old request and disposal do not clear new mute");
+    second.Mutes.Publish(DanmakuMuteState.Clean);
+    Assert(b == 3 && !second.Mutes.Current.Muted, "new overlay still receives unmute");
+}
+
 {
     var previous = new ModerationConnection { Failures = 5, Degraded = true };
     var next = new ModerationConnection { Mode = DanmakuModerationStreamMode.Streaming };
