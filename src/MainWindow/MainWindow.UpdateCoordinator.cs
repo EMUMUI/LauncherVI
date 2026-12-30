@@ -103,12 +103,16 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task CompleteUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation)
-    {
-        if (await _updateNotesRequest.ReadAsync(cancellation, () => _network.NetworkToken,
+    private Task<UpdateNotesResult?> ReadUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation) =>
+        _updateNotesRequest.ReadAsync(cancellation, () => _network.NetworkToken,
             token => FetchUpdateNotesAsync(release.Version, release.FeedUri, token),
             () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
-            error => LauncherLog.Write("update", $"读取版本说明失败：{error.GetType().Name}")) is not { } result)
+            error => LauncherLog.Write("update", $"读取版本说明失败：{error.GetType().Name}"));
+
+    private async Task CompleteUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation)
+    {
+        if (await ReadUpdateNotesAsync(release, cancellation) is not { } result ||
+            _closed || _exitRequested || cancellation.IsCancellationRequested || !ReferenceEquals(release, _availableUpdate))
             return;
         _availableUpdateNotes = result.Notes;
         _availableUpdateNotesFailed = result.Failed;

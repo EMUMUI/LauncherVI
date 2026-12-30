@@ -349,9 +349,11 @@ public sealed partial class MainWindow
         bool notesFailed = notesFailedOverride;
         if (notesOverride is null && !notesFailed && !_updateNotesRequest.Busy && _availableUpdate is { } currentRelease)
         {
-            UpdateNotesResult fetched = await FetchUpdateNotesAsync(version, currentRelease.FeedUri, action.Token).ConfigureAwait(true);
-            notes = fetched.Notes ?? string.Empty;
-            notesFailed = fetched.Failed;
+            if (version != currentRelease.Version) return;
+            var fetched = await ReadUpdateNotesAsync(currentRelease, action.Token);
+            if (!ReferenceEquals(currentRelease, _availableUpdate)) return;
+            notes = fetched?.Notes ?? string.Empty;
+            notesFailed = fetched?.Failed ?? false;
         }
         if (string.IsNullOrWhiteSpace(notes))
             notes = _text.Get(notesFailed ? "updateDialogNotesFailed" : "updateDialogNotesUnavailable");

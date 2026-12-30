@@ -403,6 +403,31 @@ namespace LauncherVI
             Check(await Read(Task.FromException<UpdateNotesResult>(new IOException())) is { Failed: true }
                 && await Read(latest.Task) is { Notes: "new" }, "notes retry after failure");
             var first = window._availableUpdate!;
+            foreach (var scenario in new[] { "offline", "reconnect", "replace", "normal" })
+            {
+                var dialog = new MainWindow(() => throw new Exception("unexpected feed")) { _availableUpdate = first };
+                try
+                {
+                    LauncherOnlineStatus.ManualOffline = scenario == "offline";
+                    var pending = dialog.ReadUpdateNotesAsync(first, default);
+                    Check(pending.IsCompleted == (scenario == "offline"), $"notes admission {scenario}");
+                    if (scenario == "reconnect")
+                    {
+                        LauncherOnlineStatus.ManualOffline = true;
+                        LauncherOnlineStatus.ManualOffline = false;
+                    }
+                    if (scenario == "replace")
+                    {
+                        using var duplicate = window.CreateUpdateOperationClient();
+                        dialog._availableUpdate = await duplicate.CheckAsync(LauncherBuildInfo.Version, false, "", default);
+                        Check(dialog._availableUpdate?.Version == first.Version, "replacement version changed");
+                    }
+                    dialog._notes.SetResult(new("ready", false));
+                    Check((await pending)?.Notes == (scenario == "normal" ? "ready" : null) &&
+                        !dialog._updateNotesRequest.Busy, $"dialog notes {scenario}");
+                }
+                finally { LauncherOnlineStatus.ManualOffline = false; }
+            }
             await UpdateTransferChecks.RunAsync(root, first, publicKey, feeds, contents);
             string source = Path.Combine(root, "coordinator-source.zip");
             File.WriteAllBytes(source, contents);
