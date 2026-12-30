@@ -255,12 +255,26 @@ Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.idle", "Enabled")
     && Worker("probe.idle") is null && idle.GetType().GetProperty("CommandProviderV10", Members)!.GetValue(idle) is null,
     5000), "idle crash detaches worker and command provider");
 Check(!(bool)Call(host, "Reload", "probe.idle"), "inactive worker rejects live reload");
-Check((bool)Call(host, "SetEnabled", "probe.idle", true), "re-enable failed worker");
+var held = new HeldUi();
+var previousUi = SynchronizationContext.Current;
+try
+{
+    SynchronizationContext.SetSynchronizationContext(held);
+    Check((bool)Call(host, "SetEnabled", "probe.idle", true), "re-enable failed worker");
+}
+finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
 var fresh = Find("probe.idle");
 var restored = (List<PluginCommand>)fresh.GetType().GetProperty("Commands", Members)!.GetValue(fresh)!;
-Check(SpinWait.SpinUntil(() => restored.Count == 2, 5000), "new worker publishes commands");
+Check(SpinWait.SpinUntil(() => { held.Drain(); return restored.Count == 2; }, 5000), "new worker publishes commands");
 Send("probe.idle", "ping");
 Check(Ready("probe.idle.reply"), "re-enabled worker responds");
+var idleWorker = Worker("probe.idle");
+var lifetime = (CancellationToken)idleWorker.GetType().GetField("_token", Members)!.GetValue(idleWorker)!;
+Hang("probe.idle");
+Check(SpinWait.SpinUntil(() => lifetime.IsCancellationRequested, 8000) && PluginFlag(host, "probe.idle", "Enabled"),
+    "worker revoked before UI processes pending callbacks");
+Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 4000),
+    "delayed failure still detaches the worker");
 Hang("probe.command");
 Send(Main, "ping");
 Check(Ready(Main + ".reply"), "healthy command survives both failures");
@@ -460,5 +474,15 @@ public sealed class ModFixture : PluginFixture, IModProvider
             Arguments = { "--worker" }, Environment = { ["VI_PROBE"] = context.RepositoryId },
             ActiveMods = { Path.GetFileName(_file) }, Notes = { "worker-note" }
         };
+    }
+}
+
+sealed class HeldUi : SynchronizationContext
+{
+    private readonly global::System.Collections.Concurrent.ConcurrentQueue<Action> _pending = new();
+    public override void Post(SendOrPostCallback callback, object? state) => _pending.Enqueue(() => callback(state));
+    internal void Drain()
+    {
+        while (_pending.TryDequeue(out var work)) work();
     }
 }

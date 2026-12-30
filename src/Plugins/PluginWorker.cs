@@ -88,13 +88,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (TimeoutException) { ack.TrySetResult(false); return false; }
     }
 
+    private int _disposed;
     public void Dispose()
     {
-        if (_token.IsCancellationRequested) return;
-        _queue.Writer.TryComplete();
-        _ = CancelAsync();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Revoke();
         try { Unsubscribe(); }
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
+    }
+
+    private void Revoke()
+    {
+        _queue.Writer.TryComplete();
+        _ = CancelAsync();
     }
 
     private async Task CancelAsync()
@@ -103,11 +109,11 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
     }
 
-    private void Publish(Action update)
+    private void Publish(Action update, bool failure = false)
     {
         void Apply(object? state)
         {
-            if (_token.IsCancellationRequested) return;
+            if (Volatile.Read(ref _disposed) != 0 || (!failure && _token.IsCancellationRequested)) return;
             try { update(); _changed(); }
             catch (Exception e) { LauncherLog.Write("plugins", e.Message); }
         }
@@ -180,6 +186,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             }
             finally
             {
+                Revoke();
                 if (!child.HasExited)
                 {
                     try { await writer.Send(new(Request: new("stop"))).WaitAsync(TimeSpan.FromMilliseconds(150)); }
@@ -198,14 +205,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         }
         catch (Exception e)
         {
-            _queue.Writer.TryComplete();
+            Revoke();
             Publish(() =>
             {
                 _plugin.Enabled = false;
                 _plugin.ReleaseReferences();
                 _plugin.Error = $"Plugin worker: {e.GetType().Name}";
                 LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} {_plugin.Error}");
-            });
+            }, failure: true);
         }
     }
 
