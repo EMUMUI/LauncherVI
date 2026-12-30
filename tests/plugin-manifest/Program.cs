@@ -158,6 +158,38 @@ internal static class Program
             [ready, new Observer(_ => Task.FromResult(false))]));
         Check("交接异常隔离", !await handoff.ReleaseAsync(
             [new Observer(_ => throw new InvalidOperationException())]));
+        using (var cancel = new CancellationTokenSource())
+        {
+            var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls = 0;
+            var slow = new Observer(token =>
+            {
+                Interlocked.Increment(ref calls);
+                token.Register(() =>
+                {
+                    cancelling.TrySetResult();
+                    resume.Task.GetAwaiter().GetResult();
+                });
+                joined.TrySetResult();
+                return resume.Task;
+            });
+            try
+            {
+                var pending = handoff.ReleaseAsync([slow], 30000, cancel.Token);
+                await joined.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                cancel.Cancel();
+                try { await pending.WaitAsync(TimeSpan.FromSeconds(5)); Check("停止后仍交接成功", false); }
+                catch (OperationCanceledException ex) { Check("停止交接保留调用方令牌", ex.CancellationToken == cancel.Token); }
+                await cancelling.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check("阻塞取消期间独立插件仍可交接", await handoff.ReleaseAsync([ready]));
+                Check("阻塞插件不会重入", !await handoff.ReleaseAsync([slow]) && calls == 1);
+                try { await handoff.ReleaseAsync([ready], cancellation: cancel.Token); Check("预取消未生效", false); }
+                catch (OperationCanceledException) { Check("预取消终止交接", true); }
+            }
+            finally { resume.TrySetResult(true); }
+        }
         var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int stuckCalls = 0, healthyCalls = 0;

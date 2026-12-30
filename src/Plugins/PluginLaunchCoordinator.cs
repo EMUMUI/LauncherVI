@@ -16,13 +16,13 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost,
 
     private static void NotifyPlugin(Action notify)
     {
-        try { notify(); }
-        catch (Exception error) { LauncherLog.Write("plugins", $"启动会话通知失败：{error.Message}"); }
+        PluginCallbacks.Run(notify, error => LauncherLog.Write("plugins", $"启动会话通知失败：{error.Message}"));
     }
 
     internal async Task<LaunchSessions.Attempt> BeginAsync(LaunchPlan plan, string repositoryId,
         string repositoryVersion, Action<string>? log, bool recovery, GpuAdapter? recoveryGpu, Action pending, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         Sessions.ClosePlugin();
         var host = getHost();
         if (host is not null)
@@ -32,7 +32,8 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost,
                 foreach (string note in await host.ApplyModsAsync(plan, repositoryId, repositoryId, repositoryVersion, token))
                     log?.Invoke(note);
             }
-            catch (Exception error) { LauncherLog.Write("plugins", $"应用插件配置失败：{error.Message}"); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception error) { NotifyPlugin(() => LauncherLog.Write("plugins", $"应用插件配置失败：{error.Message}")); }
         }
 
         token.ThrowIfCancellationRequested();
@@ -47,20 +48,28 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost,
             WorkingDirectory = plan.Workdir,
             Environment = new Dictionary<string, string>(plan.Env, StringComparer.Ordinal),
         }, recovery);
-        if (host is null) return attempt;
+
         try
         {
-            var observers = host.Plugins.Where(p => p.Enabled)
+            var observers = host?.Plugins.Where(p => p.Enabled)
                 .Select(p => p.LaunchNotifications?.Handoff).OfType<ILaunchHandoffObserver>().ToArray();
-            if (observers.Length > 0 && !await _handoff.ReleaseAsync(observers))
+            if (observers is { Length: > 0 } && !await _handoff.ReleaseAsync(observers, cancellation: token)
+                && attempt.IsVisible && !token.IsCancellationRequested)
             {
                 log?.Invoke("插件未确认释放离线资源，游戏将继续启动。");
-                if (attempt.IsVisible) pending();
+                if (attempt.IsVisible && !token.IsCancellationRequested) pending();
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
         {
-            LauncherLog.Write("plugins", $"启动通知失败：{error.Message}");
+            NotifyPlugin(() => LauncherLog.Write("plugins", $"启动通知失败：{error.Message}"));
+        }
+        // The caller cannot own the attempt until BeginAsync returns.
+        if (token.IsCancellationRequested)
+        {
+            attempt.AbortPreparation();
+            token.ThrowIfCancellationRequested();
         }
         return attempt;
     }
