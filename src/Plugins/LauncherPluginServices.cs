@@ -265,11 +265,11 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     }
 
     /// <summary>Set by the window so pointer / visibility requests reach the container.</summary>
-    internal Action<bool>? HitTestRequested { get; init; }
+    internal Action<bool>? HitTestRequested { get; set; }
 
-    internal Action<bool>? VisibleRequested { get; init; }
+    internal Action<bool>? VisibleRequested { get; set; }
 
-    internal Action<string>? SoundRequested { get; init; }
+    internal Action<string>? SoundRequested { get; set; }
 
     public Brush Brush(string key) => _brush(key);
 
@@ -305,6 +305,18 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     private Func<double, Windows.Foundation.Rect>? _boundsAt;
     public Windows.Foundation.Rect WidgetBoundsAt(double xRatio) =>
         _boundsAt is not null && double.IsFinite(xRatio) ? _boundsAt(Math.Clamp(xRatio, 0, 1)) : WidgetBounds;
+
+    internal void Detach()
+    {
+        HitTestRequested = null;
+        VisibleRequested = null;
+        SoundRequested = null;
+        _saveWidgetPosition = null;
+        _resetWidgetPosition = null;
+        _boundsAt = null;
+        GeometryChanged = null;
+        WidgetLayoutChanged = null;
+    }
 
     internal void ConfigureWidgetLayout(Action<double, double> save, Action reset,
         Func<double, Windows.Foundation.Rect>? boundsAt = null)

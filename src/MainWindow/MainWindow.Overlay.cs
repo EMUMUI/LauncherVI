@@ -49,6 +49,12 @@ public sealed partial class MainWindow
     /// </summary>
     private void InitializePluginOverlays()
     {
+        _modules.Widgets.OnClose("overlays.detach", () =>
+        {
+            foreach (var mount in _overlayMounts.ToArray())
+                _modules.Widgets.Cleanup("overlay.detach", () => UnmountOverlay(mount));
+            _overlayMounts.Clear();
+        });
         // 插件的 ShowNotice 走启动器自己的通知窗，和账号、更新用的是同一处。
         _hostWindowState.NoticeHandler = (title, detail) => ShowLauncherNotice("plugins.general", title, detail);
 
@@ -106,7 +112,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void ApplyPluginOverlays()
     {
-        if (_pluginHost is null || PluginOverlayHost is null)
+        if (_closed || _modules.Widgets.Token.IsCancellationRequested || _pluginHost is null || PluginOverlayHost is null)
             return;
 
         var live = _pluginHost.OverlayPlugins().ToList();
@@ -240,7 +246,10 @@ public sealed partial class MainWindow
             // 类注释里"反复失败的插件会被记下来"就只是句空话）。
             var element = _pluginHost.Guard(plugin, () => plugin.OverlayProvider!.CreateOverlay(context));
             if (element is null)
+            {
+                context.Detach();
                 return null;
+            }
 
             mount.Element = element;
             SyncDanmakuWidgetStyle(mount);
@@ -250,6 +259,7 @@ public sealed partial class MainWindow
         }
         catch (Exception error)
         {
+            mount.Context?.Detach();
             // 浮层建不起来只是少一层画面，不能把主页带走。
             LauncherLog.Write("plugins", $"{plugin.Manifest.Id} 浮层构建失败：{error}");
             try
@@ -267,6 +277,7 @@ public sealed partial class MainWindow
 
     private void UnmountOverlay(OverlayMount mount)
     {
+        mount.Context.Detach();
         try
         {
             PluginOverlayHost?.Children.Remove(mount.Element);
@@ -278,6 +289,38 @@ public sealed partial class MainWindow
 
         // The plugin host owns shutdown. Removing a visual does not end the plugin session.
     }
+
+#if MODULE_FAULT_TESTS
+    private async Task ProbeOverlayAsync()
+    {
+        OverlayMount? Current() => _overlayMounts.SingleOrDefault(m => m.Plugin.IsDanmakuWidget);
+        async Task<OverlayMount> LoadedAsync()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                if (Current() is { Element.IsLoaded: true } loaded) return loaded;
+                await Task.Delay(100, _modules.Widgets.Token);
+            }
+            throw new InvalidOperationException("Danmaku did not mount");
+        }
+
+        var old = await LoadedAsync();
+        _overlayMounts.Remove(old);
+        UnmountOverlay(old);
+        ApplyPluginOverlays();
+        var next = await LoadedAsync();
+        old.Context.SetHitTestVisible(!old.WantsHitTest);
+        old.Context.SetOverlayVisible(old.HiddenByPlugin);
+        bool hit = next.WantsHitTest;
+        next.Context.SetHitTestVisible(!hit);
+        if (old.Element.IsLoaded || ReferenceEquals(old.Element, next.Element) ||
+            old.Context.HitTestRequested != null || old.Context.VisibleRequested != null ||
+            old.Context.SoundRequested != null || next.WantsHitTest == hit)
+            throw new InvalidOperationException("Overlay remount failed");
+        next.Context.SetHitTestVisible(hit);
+        LauncherLog.Write("modules", "overlay remount passed");
+    }
+#endif
 
     private bool _overlayGeometrySyncQueued;
 

@@ -991,6 +991,13 @@ public sealed partial class MainWindow : Window
         {
             if (_closed)
                 return;
+#if MODULE_FAULT_TESTS
+            if (probe == "overlay")
+            {
+                _ = _modules.Widgets.RunAsync("overlay.probe", ProbeOverlayAsync);
+                return;
+            }
+#endif
             if (string.Equals(probe, "repository", StringComparison.OrdinalIgnoreCase))
                 RepositoryPickerPanel.Show(SelectedRepository);
             else if (string.Equals(probe, "console", StringComparison.OrdinalIgnoreCase))

@@ -1,6 +1,7 @@
 # Build Debug win-x64 with -p:LauncherModuleFaultTests=true before running.
 [CmdletBinding(DefaultParameterSetName='Startup')]
 param(
+    [Parameter(ParameterSetName='Overlay', Mandatory)][switch]$Overlay,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
     [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
@@ -35,6 +36,7 @@ if ($ModuleName) {
     }
     $modules = $modules | Where-Object { $_ -cin $ModuleName }
 }
+if ($Overlay) { $modules = @('overlay') }
 foreach ($module in $modules) {
     $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -46,7 +48,12 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_CONNECTION_DIR'] = $data.FullName
     $info.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data.FullName 'webview'
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
-    $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
+    if ($Overlay) {
+        $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'overlay'
+        $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
+    } else {
+        $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
+    }
     $proc = [Diagnostics.Process]::Start($info)
     try {
         # A cold XAML startup can exceed five seconds under build load. Wait for
@@ -54,17 +61,23 @@ foreach ($module in $modules) {
         $log = Join-Path $data.FullName 'logs/launcher.log'
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $ready = $false
+        $expected = if ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
         $account = $module.StartsWith('account.')
         while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
             Start-Sleep -Milliseconds 250
             $proc.Refresh()
             if ($timer.Elapsed.TotalSeconds -lt 5 -or $proc.HasExited -or $proc.MainWindowHandle -eq 0 -or ![IO.File]::Exists($log)) { continue }
-            if (!(Select-String -LiteralPath $log -SimpleMatch "[modules] $module failed" -Quiet)) { continue }
+            if (!(Select-String -LiteralPath $log -SimpleMatch $expected -Quiet)) { continue }
             if ($account -and !(Select-String -LiteralPath $log -SimpleMatch 'account.ai received' -Quiet)) { continue }
             if ($proc.Responding) { $ready = $true; break }
         }
         $closed = $ready -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
         $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
+        if ($Overlay) {
+            if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
+            Write-Output "PASS overlay remount"
+            continue
+        }
         $delivered = $true
         if ($account -and $errors.Count -eq 1) {
             $receipt = Select-String -LiteralPath $log -SimpleMatch "account.ai received" | Select-Object -First 1
