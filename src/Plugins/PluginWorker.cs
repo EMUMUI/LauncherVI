@@ -50,9 +50,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     public void OnGameExited(GameExitInfo session) => _queue.Writer.TryWrite(new("exit", Exit: session));
     public async Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
         var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_queue.Writer.TryWrite(new("release", Ack: ack))) return false;
-        return await ack.Task.WaitAsync(TimeSpan.FromSeconds(3), cancellation);
+        using var stopped = _token.Register(() => ack.TrySetResult(false));
+        using var cancelled = cancellation.Register(() => ack.TrySetCanceled(cancellation));
+        try { return await ack.Task.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
+        catch (TimeoutException) { ack.TrySetResult(false); return false; }
     }
 
     public void Dispose()
@@ -122,9 +126,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                 Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
                     });
-                    var next = _queue.Reader.WaitToReadAsync(_token).AsTask();
-                    if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
-                    if (!await next || !_queue.Reader.TryRead(out request!)) return;
+                    do
+                    {
+                        var next = _queue.Reader.WaitToReadAsync(_token).AsTask();
+                        if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
+                        if (!await next || !_queue.Reader.TryRead(out request!)) return;
+                    } while (request.Ack?.Task.IsCompleted == true);
                 }
             }
             finally
