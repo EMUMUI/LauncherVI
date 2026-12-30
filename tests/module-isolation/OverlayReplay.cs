@@ -38,6 +38,12 @@ internal sealed class OverlayReplay(
         await Until(() => Find(entry) != null, "entry");
         Click(Find(entry)!);
         await Until(() => Find("DanmakuAdminTabMutes") != null && System.IO.File.Exists(marker + ".word-review"), "review");
+        const string release = "DanmakuAdminRelease";
+        await Until(() => Find(release) != null, "release visible");
+        object staleRelease = Find(release)!.Tag;
+        Click(Find(release)!);
+        await Until(() => System.IO.File.Exists(marker + ".release") && Find(release) == null, "released");
+        worker.ReplayPanel(staleRelease);
         Click(Find("DanmakuAdminTabMutes")!);
         await Until(() => System.IO.File.Exists(marker + ".mutes"), "mutes");
         await Until(() => Find("DanmakuAdminRefresh") != null, "refresh");
@@ -51,6 +57,9 @@ internal sealed class OverlayReplay(
         Click(Find(entry)!);
         await Until(() => Find(entry) == null && panel.Children[7].Visibility == Visibility.Collapsed, "revoked");
         worker.ReplayPanel(oldRefresh);
+        worker.ReplayPanel(staleRelease);
+        if (System.IO.File.ReadAllText(marker + ".release") != "1")
+            throw new InvalidOperationException("Duplicate release");
     }
 
     internal async Task RunAsync()

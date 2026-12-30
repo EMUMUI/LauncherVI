@@ -36,6 +36,10 @@ internal sealed partial class PluginWorker
                     foreach (var target in PanelControls(child))
                         yield return target;
             }
+            else if (node is Border { Child: { } inside })
+            {
+                foreach (var target in PanelControls(inside)) yield return target;
+            }
             else if (node is ScrollViewer { Content: UIElement body })
             {
                 foreach (var target in PanelControls(body)) yield return target;
@@ -46,7 +50,7 @@ internal sealed partial class PluginWorker
                 if (id.StartsWith("DanmakuColor_", StringComparison.Ordinal) ||
                     id.StartsWith("DanmakuBadge_", StringComparison.Ordinal) ||
                     id.StartsWith("DanmakuAdminFilter_", StringComparison.Ordinal) ||
-                    id is "DanmakuAdminTabReview" or "DanmakuAdminTabMutes" or "DanmakuAdminRefresh" or "DanmakuAdminRetry" ||
+                    id is "DanmakuAdminRelease" or "DanmakuAdminTabReview" or "DanmakuAdminTabMutes" or "DanmakuAdminRefresh" or "DanmakuAdminRetry" ||
                     id is "DanmakuUseAccount" or "DanmakuSponsorFollowCheck")
                     yield return control;
             }
@@ -101,7 +105,10 @@ internal sealed partial class PluginWorker
                 {
                     if (Bounds(control) is not { } hit || hit.Y < clip.Y - 1 ||
                         hit.Y + hit.H > clip.Y + clip.H + 1) continue;
-                    parts.Add(new(AutomationProperties.GetAutomationId(control), hit, (control as CheckBox)?.IsChecked));
+                    string id = AutomationProperties.GetAutomationId(control);
+                    if (id == "DanmakuAdminRelease" && (Bounds(PanelScroll) is not { } view ||
+                        hit.Y < view.Y || hit.Y + hit.H > view.Y + view.H)) continue;
+                    parts.Add(new(id, hit, (control as CheckBox)?.IsChecked));
                     targets.Add(control);
                 }
                 if (!_parts.SequenceEqual(parts) || !_targets.SequenceEqual(targets))

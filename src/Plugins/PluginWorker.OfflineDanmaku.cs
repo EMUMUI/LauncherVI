@@ -43,6 +43,19 @@ internal sealed partial class PluginWorker
                 System.IO.File.WriteAllText(StyleFile(Environment.ProcessId.ToString()) + ".like", id.ToString());
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"count":1}""") };
             }
+            const string sample = "00000000-0000-4000-8000-000000000101";
+            if (ProbeAdmin && request.Method == HttpMethod.Post &&
+                request.RequestUri?.AbsolutePath == "/api/launcher/danmaku/admin/word-review" && request.Content != null)
+            {
+                string marker = StyleFile(Environment.ProcessId.ToString());
+                if (System.IO.File.Exists(marker + ".revoke")) return new(HttpStatusCode.Forbidden);
+                using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+                if (body.RootElement.GetProperty("messageId").GetString() != sample ||
+                    body.RootElement.GetProperty("action").GetString() != "release")
+                    return new(HttpStatusCode.BadRequest);
+                System.IO.File.AppendAllText(marker + ".release", "1");
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"status":"released"}""") };
+            }
             if (request.Method != HttpMethod.Get) return new(HttpStatusCode.MethodNotAllowed);
             var path = request.RequestUri?.AbsolutePath;
             if (ProbeAdmin && path != null && path.StartsWith("/api/launcher/danmaku/", StringComparison.Ordinal))
@@ -52,10 +65,17 @@ internal sealed partial class PluginWorker
                 if (path.EndsWith("/status", StringComparison.Ordinal))
                     return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
                         { canModerate = granted, staff = granted ? "moderator" : "", muted = false })) };
+                if (granted && path.EndsWith("/nonce", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"nonce":"offline-review"}""") };
                 if (path.EndsWith("/mutes", StringComparison.Ordinal) || path.EndsWith("/word-review", StringComparison.Ordinal))
                 {
                     if (!granted) return new(HttpStatusCode.Forbidden);
                     System.IO.File.WriteAllText(marker + "." + System.IO.Path.GetFileName(path), "read");
+                    if (path.EndsWith("/word-review", StringComparison.Ordinal) && !System.IO.File.Exists(marker + ".release"))
+                        return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
+                        {
+                            records = new[] { new { id = sample, status = "pending", message = new { text = "Offline review" } } }
+                        })) };
                     return new(HttpStatusCode.OK) { Content = new StringContent("""{"mutes":[],"records":[]}""") };
                 }
             }

@@ -2438,7 +2438,12 @@ internal sealed class DanmakuOverlay : IDisposable
         if (record.IsPending)
         {
             var release = MakeModerationButton(DanmakuLocale.ModerationRelease(lang), primary: false, danger: false);
-            release.Click += (_, _) => _ = DecideReviewAsync(record, ban: false, null);
+            AutomationProperties.SetAutomationId(release, "DanmakuAdminRelease");
+            release.Click += (_, _) =>
+            {
+                if (_adminOpen && _adminReviews.Contains(record))
+                    _ = DecideReviewAsync(record, ban: false, null);
+            };
             var ban = MakeModerationButton(DanmakuLocale.ModerationBan(lang), primary: true, danger: true);
             ban.Click += (_, _) => _ = ModerateReviewAsync(record);
             var actions = new StackPanel
