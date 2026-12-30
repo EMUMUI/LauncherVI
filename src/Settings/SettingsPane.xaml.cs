@@ -98,7 +98,12 @@ public sealed partial class SettingsPane : UserControl
     internal void SetPageMotionSuppressed(bool suppressed)
     {
         _reduceMotion = suppressed;
-        if (SuppressSettingsMotion) FinishPageTransition();
+        if (SuppressSettingsMotion)
+        {
+            FinishPageTransition();
+            StopDialAnimations();
+        }
+        if (DialOpen) UpdateDialFeather();
         _savesPane?.SetMotionSuppressed(SuppressSettingsMotion);
     }
     private bool _isOpen;
@@ -314,6 +319,9 @@ public sealed partial class SettingsPane : UserControl
             (ThemeManagementButton, ThemeManagementIcon, ThemeManagementText, ThemeManagementMarker)
         ];
         InitializeOverview();
+        DialHost.AddHandler(UIElement.RightTappedEvent, new RightTappedEventHandler(Dial_RightTapped), true);
+        DialHost.LostFocus += (_, _) => ScheduleDialHide();
+        Unloaded += (_, _) => HideDial(immediate: true);
         LauncherButtonMotion.AttachFade(SettingResults);
         LauncherButtonMotion.AttachFade(ResultsHeading);
         LauncherButtonMotion.AttachFade(DetailOptions);
@@ -1727,6 +1735,7 @@ public sealed partial class SettingsPane : UserControl
                 SkinSectionChanged?.Invoke();
             }
         }
+        SyncCategoryDial();
     }
 
     private IEnumerable<Button> NavigationButtons()
@@ -1913,12 +1922,29 @@ public sealed partial class SettingsPane : UserControl
             // Align settings with the centered index while letting the backdrop fill the window.
             double inset = Math.Max(detailHostWidth < 640 ? 16 : 24, (detailHostWidth - 1000) / 2);
             double leftMargin = IsSettingsDetail ? inset : compactNavigation ? 12 : detailHostWidth < 900 ? 24 : 32;
+            // Keep the entire hit area inside the empty gutter, including at high zoom.
+            if (IsSettingsDetail) DialEdge.Width = SettingsDialLayout.RevealWidth(inset);
+            double extraGutter = IsSettingsDetail && !HasDetailCategories
+                ? MeasureCategoryDial().ExtraGutter(inset) : 0;
+            if (DialOpen) LayoutCategoryDial();
+            DialGutter.Width = DialOpen ? extraGutter : 0;
             double rightMargin = IsSettingsDetail ? inset : compactNavigation ? 6 : detailHostWidth < 900 ? 28 : detailHostWidth < 1300 ? 44 : 68;
             var contentMargin = new Thickness(leftMargin, InWorkshop ? 4 : ShellPageHeader.DetailTop(shortPane), rightMargin, shortPane ? 10 : 22);
             if (ContentArea.Margin != contentMargin)
                 ContentArea.Margin = contentMargin;
-            double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin);
+            RefreshDialPixelGrid();
+            // Pick one field arrangement for both dial states. Widths must not
+            // switch between 132 and 168 DIP in the middle of a reveal.
+            double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin - extraGutter);
             bool stackCards = detailWidth < 450;
+            _minimumDetailWidth = detailWidth;
+            UpdateControl.SetLayoutWidthLimit(detailWidth - UpdatesPageScrollViewer.Padding.Right);
+            // Reserve the toggle, gap and card padding even with the dial closed.
+            // Otherwise a wrapped description can move all subsequent controls.
+            const double toggleAndSpacing = 64 + 12 + 5;
+            RememberWindowBoundsText.MaxWidth = extraGutter > 0
+                ? Math.Max(0, detailWidth - GeneralSettingsScrollViewer.Padding.Right - toggleAndSpacing)
+                : double.PositiveInfinity;
             UpdateAboutAndPortResponsiveLayout(detailWidth);
             GeneralSettingsContent.Spacing = PersonalizationContent.Spacing = shortPane ? 4 : 6;
             // 通用页的两张外观卡片（左侧快捷栏、窗口比例）沿用同样的内边距与窄屏堆叠规则。
@@ -2102,6 +2128,7 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_isOpen || _isClosing)
             return;
+        if (DismissDial()) return;
         if (IsSettingsOverview && (_showRecentSettings || NavSearchBox.Text.Length > 0))
         {
             ClearSettingResults();
@@ -2147,6 +2174,7 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_isOpen || _isClosing)
             return;
+        HideDial(immediate: true);
         NavigateBackOrDismiss(BackButton.FocusState == FocusState.Keyboard);
     }
 
@@ -2743,6 +2771,11 @@ public sealed partial class SettingsPane : UserControl
 
         var focused = FocusManager.GetFocusedElement(root);
         var key = args.Key;
+        if (key == VirtualKey.Escape && _dialPointer != null && DismissDial())
+        {
+            args.Handled = true;
+            return;
+        }
         if (_selectedIndex == Array.IndexOf(_categories, LaunchParamsButton) &&
             LaunchParamsControl.IsCapturingKeybind &&
             LaunchParamsControl.TryHandleCaptureKeyDown(args))
@@ -2762,6 +2795,11 @@ public sealed partial class SettingsPane : UserControl
             _savesPane?.IsMenuOpen == true;
         if (repositoryMenuOpen || _themeRemovalMenu is not null || _preferenceMenu is not null)
             return;
+        if (openCombo is null && HandleDialKey(focused, key))
+        {
+            args.Handled = true;
+            return;
+        }
         if (key == VirtualKey.Enter && focused is ToggleSwitch toggleSwitch)
         {
             args.Handled = true;
@@ -2786,6 +2824,7 @@ public sealed partial class SettingsPane : UserControl
                 openCombo.IsDropDownOpen = false;
                 return;
             }
+            if (DismissDial()) return;
             NavigateBackOrDismiss();
             return;
         }
@@ -3186,6 +3225,7 @@ public sealed partial class SettingsPane : UserControl
         var stops = new List<Control>();
         if (BackButton.Visibility == Visibility.Visible) stops.Add(BackButton);
         if (IsSettingsDetail) stops.AddRange([DetailSearchButton, DetailOptions]);
+        if (DialFocusStop is { } dial) stops.Add(dial);
         if (NavSearchHost.Visibility == Visibility.Visible && NavSearchBox.IsEnabled)
             stops.Add(NavSearchBox);
         if (NavSearchHost.Visibility == Visibility.Visible) stops.Add(OverviewOptions);
@@ -3206,7 +3246,8 @@ public sealed partial class SettingsPane : UserControl
             _lastCategoryIndex = categoryIndex;
             UpdateSelectionVisuals();
         }
-        FocusControl(stops[next]);
+        if (stops[next] == DialEdge) ShowDial(keyboard: true);
+        else FocusControl(stops[next]);
     }
     private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args)
     {
@@ -3295,6 +3336,7 @@ public sealed partial class SettingsPane : UserControl
         StopSliderRepeatSound();
         CancelPageTransition();
         _isClosing = true;
+        HideDial(immediate: true);
         ClearPreferenceNavigation();
         _personalizationDialog?.Hide();
         Closing?.Invoke(this, EventArgs.Empty);
