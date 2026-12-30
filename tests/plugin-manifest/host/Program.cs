@@ -93,6 +93,7 @@ Install(Widget, false);
 Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
+Install("probe.idle", true);
 const string Radio = "com.betterradio.quick";
 var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
 if (radioDll != null)
@@ -139,6 +140,20 @@ void Hang(string id)
     Send(id, "hang");
     Check(Ready(id + ".blocked") && !Gone(int.Parse(File.ReadAllText(Marker(id)))), id + " entered hung callback");
 }
+var idle = Find("probe.idle");
+var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
+Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
+File.WriteAllText(Marker("probe.idle.exit"), "stop");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.idle", "Enabled")
+    && Worker("probe.idle") is null && idle.GetType().GetProperty("CommandProviderV10", Members)!.GetValue(idle) is null,
+    5000), "idle crash detaches worker and command provider");
+Check(!(bool)Call(host, "Reload", "probe.idle"), "inactive worker rejects live reload");
+Check((bool)Call(host, "SetEnabled", "probe.idle", true), "re-enable failed worker");
+var fresh = Find("probe.idle");
+var restored = (List<PluginCommand>)fresh.GetType().GetProperty("Commands", Members)!.GetValue(fresh)!;
+Check(SpinWait.SpinUntil(() => restored.Count == 2, 5000), "new worker publishes commands");
+Send("probe.idle", "ping");
+Check(Ready("probe.idle.reply"), "re-enabled worker responds");
 Hang("probe.command");
 Send(Main, "ping");
 Check(Ready(Main + ".reply"), "healthy command survives both failures");
@@ -251,6 +266,14 @@ public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
         if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
+        if (id == "probe.idle" && Environment.ProcessPath!.EndsWith("LauncherVI.exe"))
+        {
+            if (File.Exists(_file + ".exit")) File.WriteAllText(_file + ".reloaded", "ready");
+            else _ = Task.Run(() =>
+            {
+                if (SpinWait.SpinUntil(() => File.Exists(_file + ".exit"), 30000)) Environment.Exit(8);
+            });
+        }
         if (id == "probe.hang")
         {
             using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(

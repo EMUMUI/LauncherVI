@@ -25,7 +25,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     private readonly Action _changed;
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private readonly CancellationToken _token;
-    internal Task Completion { get; }
+
 
     private readonly Request _first;
     internal PluginWorker(LoadedPlugin plugin, PluginHostFacade facade, string language, Action changed)
@@ -38,8 +38,10 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         Subscribe();
         _changed = changed;
         _token = _stop.Token;
-        Completion = Task.Run(RunAsync);
+
     }
+
+    internal void Start() => _ = Task.Run(RunAsync);
 
     public bool TryExecuteCommand(string commandId, string? argument) =>
         _queue.Writer.TryWrite(new("command", commandId, argument));
@@ -158,13 +160,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             Publish(() =>
             {
                 _plugin.Enabled = false;
-                _plugin.LaunchNotifications = null;
-                _plugin.Notifications.Dispose();
-                _plugin.Events?.Dispose();
-                Dispose();
+                _plugin.ReleaseReferences();
                 _plugin.Error = $"Plugin worker: {e.GetType().Name}";
-                _plugin.Commands.Clear();
-                _plugin.CodeWidgets.Clear();
                 LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} {_plugin.Error}");
             });
         }

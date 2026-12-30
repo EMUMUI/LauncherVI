@@ -903,6 +903,7 @@ internal sealed class LauncherPluginHost
                 });
                 loaded.CommandProviderV10 = loaded.Worker;
                 _plugins.Add(loaded);
+                loaded.Worker.Start();
                 return;
             }
             var context = new PluginLoadContext(assemblyPath, hotReplace ? IsPluginFile : null);
