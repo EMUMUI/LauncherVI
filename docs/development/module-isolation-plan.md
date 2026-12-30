@@ -3714,3 +3714,5 @@ LaunchSaveSession.ApplyAsync 在 await 返回前未占用会话，允许重复�
 GameProcessHandoff 在 current 回调前检查取消，回调内取消后仍可能调用 start。验收要求模拟检查中途取消、进程替换及停止请求，失效时启动次数为零，正常路径保持退出观察和清理。
 
 **16W 验证**　游戏退出 217、设置会话 105、隔离 376 项通过。覆盖启动最终检查期间取消、进程归属、关闭请求和退出失效。Debug win-x64 跳过原生引导零警告零错误，未运行真实游戏。
+
+**ad5bdc9 窗口回放**　隔离目录下 verify-startup.ps1 常规故障注入 31/31 通过，PortBatch 的排队、离线取消及租约恢复通过，Overlay、RemoteOverlay 和 WorkerDanmaku 覆盖几何、显隐、点击、崩溃、重启、超时和重新挂载。已恢复普通 Debug 构建，跳过原生引导零警告零错误。未覆盖真实游戏、长时间输入法交互或正式升级。
