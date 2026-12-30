@@ -211,7 +211,23 @@ internal sealed class PluginThemeService : IThemeService
 
     public IReadOnlyDictionary<string, Color> BrushOverrides => _owner.OverridesOf(_manifest.Id);
 
-    public bool OverrideBrush(string brushKey, Color color)
+    public bool OverrideBrush(string brushKey, Color color) => ApplyBrush(brushKey, color, null);
+
+    internal async Task<bool> EditBrushAsync(string? key, Color? color, CancellationToken token)
+    {
+        if (_settings is not PluginSettingsStore store || !await store.LoadAsync(token)) return false;
+        token.ThrowIfCancellationRequested();
+        Task write = Task.CompletedTask;
+        void Persist() => write = store.SaveAsync(token);
+        bool applied = true;
+        if (key == null) _owner.ClearBrushOverrides(_manifest.Id, store, Persist);
+        else if (color is { } value) applied = ApplyBrush(key, value, Persist);
+        else applied = _owner.ClearBrushOverride(_manifest.Id, key, store, Persist);
+        await write;
+        return applied;
+    }
+
+    private bool ApplyBrush(string brushKey, Color color, Action? persist)
     {
         if (!_owner.CanThemeOverride(_manifest, _identity, _session, out string reason))
         {
@@ -229,7 +245,7 @@ internal sealed class PluginThemeService : IThemeService
             return false;
         }
 
-        return _owner.SetBrushOverride(_manifest.Id, brushKey, color, _settings);
+        return _owner.SetBrushOverride(_manifest.Id, brushKey, color, _settings, persist);
     }
 
     public bool ClearBrushOverride(string brushKey) =>

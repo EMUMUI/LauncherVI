@@ -129,9 +129,9 @@ internal sealed partial class PluginWorker
             case "keys": return _facade.Theme.OverridableBrushKeys;
             case "brushes": return _facade.Theme.BrushOverrides;
             case "override": return call.B != null && LauncherPluginHost.TryParseColor(call.B, out var color)
-                && _facade.Theme.OverrideBrush(call.A, color);
-            case "clearBrush": return _facade.Theme.ClearBrushOverride(call.A);
-            case "clearBrushes": _facade.Theme.ClearBrushOverrides(); break;
+                && await _facade.ThemeService.EditBrushAsync(call.A, color, _token);
+            case "clearBrush": return await _facade.ThemeService.EditBrushAsync(call.A, null, _token);
+            case "clearBrushes": await _facade.ThemeService.EditBrushAsync(null, null, _token); break;
             case "account": return AccountInfo();
             case "account.send": return await SendAccountAsync(call.HttpRequest!);
             case "account.close": CloseRequest(call.A); break;

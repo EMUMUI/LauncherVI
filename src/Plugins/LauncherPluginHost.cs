@@ -1481,7 +1481,7 @@ internal sealed class LauncherPluginHost
             return _brushOverrides.TryGetValue(brushKey, out var entry) ? entry.Color : null;
     }
 
-    internal bool SetBrushOverride(string pluginId, string brushKey, Windows.UI.Color color, IPluginSettings settings)
+    internal bool SetBrushOverride(string pluginId, string brushKey, Windows.UI.Color color, IPluginSettings settings, Action? persist = null)
     {
         lock (_overridesGate)
         {
@@ -1507,12 +1507,12 @@ internal sealed class LauncherPluginHost
         // Persisting and repainting stay outside the lock: both can be slow and neither may run
         // while another plugin is reading the table.
         settings.Set(OverrideSettingKey(brushKey), FormatColor(color));
-        settings.Save();
+        (persist ?? settings.Save)();
         RequestRepaint();
         return true;
     }
 
-    internal bool ClearBrushOverride(string pluginId, string brushKey, IPluginSettings settings)
+    internal bool ClearBrushOverride(string pluginId, string brushKey, IPluginSettings settings, Action? persist = null)
     {
         lock (_overridesGate)
         {
@@ -1525,7 +1525,7 @@ internal sealed class LauncherPluginHost
         }
 
         settings.Set(OverrideSettingKey(brushKey), string.Empty);
-        settings.Save();
+        (persist ?? settings.Save)();
         RequestRepaint();
         return true;
     }
@@ -1559,7 +1559,7 @@ internal sealed class LauncherPluginHost
         RequestRepaint();
     }
 
-    internal void ClearBrushOverrides(string pluginId, IPluginSettings settings)
+    internal void ClearBrushOverrides(string pluginId, IPluginSettings settings, Action? persist = null)
     {
         string[] mine;
         lock (_overridesGate)
@@ -1580,7 +1580,7 @@ internal sealed class LauncherPluginHost
 
         foreach (string key in mine)
             settings.Set(OverrideSettingKey(key), string.Empty);
-        settings.Save();
+        (persist ?? settings.Save)();
         RequestRepaint();
     }
 

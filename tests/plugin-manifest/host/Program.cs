@@ -683,6 +683,28 @@ Send("probe.command", "paint");
 Check(Ready("probe.command.painted"), "worker theme ARGB roundtrip");
 {
     const string themeId = "probe.command";
+    var initial = Call(host, "SettingsFor", themeId);
+    var publish = initial.GetType().GetField("_publish", Members)!.GetValue(initial)!;
+    foreach (string operation in new[] { "clear-one", "paint", "clear-all", "paint" })
+    {
+        string marker = Marker(themeId + "." + (operation == "paint" ? "painted" : operation));
+        File.Delete(marker);
+        lock (publish)
+        {
+            Send(themeId, operation);
+            Check(SpinWait.SpinUntil(() => Directory.EnumerateFiles(Path.Combine(data, "plugin-settings"),
+                themeId + ".json.*.tmp").Any(), 2000) && !File.Exists(marker), operation + " pending disk write");
+            Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
+                .GetAwaiter().GetResult(), operation + " peer responsive");
+        }
+        Check(Ready(themeId + "." + (operation == "paint" ? "painted" : operation)), operation + " completed");
+    }
+    lock (publish)
+    {
+        File.Delete(Marker(themeId + ".painted"));
+        Send(themeId, "paint");
+        Check(Ready(themeId + ".painted"), "same color avoids disk commit");
+    }
     var stores = (IDictionary<string, IPluginSettings>)hostType.GetField("_settings", Members)!.GetValue(host)!;
     stores.Remove(themeId);
     var coldTheme = Call(host, "SettingsFor", themeId);
@@ -1079,6 +1101,16 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
                 bridge.Bus.Publish("example", "sample");
                 if (bridge.Bus.KnownTopics.Contains("example"))
                     File.WriteAllText(_file + (File.Exists(_file + ".sent1") ? ".sent2" : ".sent1"), "ok");
+            }};
+            yield return new() { Id = "clear-one", Execute = () =>
+            {
+                if (bridge.Theme.ClearBrushOverride(bridge.Theme.OverridableBrushKeys.First()))
+                    File.WriteAllText(_file + ".clear-one", "ok");
+            }};
+            yield return new() { Id = "clear-all", Execute = () =>
+            {
+                bridge.Theme.ClearBrushOverrides();
+                if (bridge.Theme.BrushOverrides.Count == 0) File.WriteAllText(_file + ".clear-all", "ok");
             }};
             yield return new() { Id = "paint", Execute = () =>
             {
