@@ -1,0 +1,48 @@
+using LauncherVI.Engine;
+
+namespace LauncherVI;
+
+internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings access, ShaderPreflight shaders,
+    LaunchSettingsWrites writes, Func<string, string, RepositoryVersion?> versionFor)
+{
+    internal async Task<(LaunchStep Step, InstalledPort? Port, RepositoryVersion? Contract)> PrepareAsync(
+        LauncherJob job, string repo, string requestedVersion, LauncherAdapter? adapter,
+        Func<bool, string, Task<bool>> pathReady, Func<Action, Task<InstalledPort?>> install,
+        Action deployed, Func<InstalledPort, Task<bool>> cacheReady, Func<InstalledPort, Task<bool>> extrasReady,
+        Func<Task> prepareMemory, Func<LauncherSettings, InstalledPort, Task<PrecompileOutcome>> compile,
+        CancellationToken token)
+    {
+        InstalledPort? installed = null;
+        bool compiled = false;
+        ShaderPreflight.Check check = default;
+        InstalledPort Port() => installed ?? throw new InvalidOperationException("Installation not completed");
+        var step = await stages.PrepareAsync(
+            missing: () => LaunchInstallation.InstallAction(access.Current.FindInstalled(repo), requestedVersion) != null,
+            pathReady: afterDeploy => pathReady(afterDeploy, afterDeploy ? Port().Version : requestedVersion),
+            install: async notify => (installed = await install(notify)) != null,
+            deployed: deployed,
+            cacheReady: () =>
+            {
+                check = shaders.BeforeExtras(job, access.Current, Port(), adapter, access, writes);
+                return cacheReady(Port());
+            },
+            extrasReady: () => extrasReady(Port()),
+            compile: async () =>
+            {
+                if (!shaders.AfterExtras(check, job, access.Current, Port(), writes))
+                    return (PrecompileOutcome.Skipped, check.Translated);
+                compiled = true;
+                await prepareMemory();
+                token.ThrowIfCancellationRequested();
+                return (await compile(access.Current, Port()), check.Translated);
+            }, token);
+        if (step != LaunchStep.Ready) return (step, installed, null);
+
+        var port = Port();
+        var contract = versionFor(repo, port.Version);
+        step = await stages.ConfirmProfileAsync(compiled, null,
+            () => !ReferenceEquals(check.Contract, contract), () => extrasReady(port), token,
+            () => ReferenceEquals(contract, versionFor(repo, port.Version)));
+        return (step, port, contract);
+    }
+}

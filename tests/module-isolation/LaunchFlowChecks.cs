@@ -91,6 +91,20 @@ internal static class LaunchFlowChecks
 
     private static async Task CheckCancellationAsync(Action<bool, string> check)
     {
+        var catalog = new object();
+        var snapshot = catalog;
+        try
+        {
+            await new LaunchStages(true, false, false, "changed").ConfirmProfileAsync(true, null, () => false,
+                () => { catalog = new object(); return Task.FromResult(true); }, default,
+                () => ReferenceEquals(snapshot, catalog));
+            throw new Exception("stale catalog accepted");
+        }
+        catch (InvalidOperationException error) when (error.Message == "changed")
+        {
+            check(true, "contract replacement during extras prevents stale launch");
+        }
+
         using var changed = new CancellationTokenSource();
         try
         {

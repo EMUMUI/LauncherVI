@@ -609,42 +609,30 @@ public sealed partial class MainWindow
             _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths);
 
             using var cacheBatch = DownloadPackageCache.BeginBatch();
-            InstalledPort installed = null!;
-            bool compiled = false;
-            ShaderPreflight.Check shaderCheck = default;
-            var step = await stages.PrepareAsync(
-                missing: () => LaunchInstallation.InstallAction(_settingsSession.Current.FindInstalled(repo), requestedVersion) is not null,
-                pathReady: async afterDeploy =>
+            var prerequisites = new LaunchPrerequisites(stages, _settingsSession, _shaderPreflight, _launchWrites, VersionFor);
+            var (step, port, contractVersion) = await prerequisites.PrepareAsync(job, repo, requestedVersion, adapter,
+                pathReady: async (afterDeploy, version) =>
                 {
                     if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
-                    bool ready = await PreflightGamePathAsync(job, repo, adapter,
-                        afterDeploy ? installed.Version : requestedVersion, token);
-                    if (afterDeploy && ready) StartStage(_text.Get("launchStarting"));
+                    bool ready = await PreflightGamePathAsync(job, repo, adapter, version, token);
+                    if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
                     return ready;
                 },
-                install: async onDeployment =>
-                {
-                    var port = await EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment);
-                    if (port is null) return false;
-                    installed = port;
-                    settings = _settingsSession.Current;
-                    return true;
-                },
+                install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment),
                 deployed: RenderRepositorySelection,
-                cacheReady: () =>
-                {
-                    shaderCheck = _shaderPreflight.BeforeExtras(job, settings, installed, adapter, _settingsSession, _launchWrites);
-                    return PreflightCacheDirAsync(job, repo, installed, token);
-                },
-                extrasReady: () => EnsureExtrasAsync(job, installed, repo, requiredExtras, token),
-                compile: async () =>
-                {
-                    if (!_shaderPreflight.AfterExtras(shaderCheck, job, settings, installed, _launchWrites))
-                        return (PrecompileOutcome.Skipped, shaderCheck.Translated);
-                    compiled = true;
-                    await memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token);
-                    return (await CompileShadersAsync(job, adapter, settings, installed, token), shaderCheck.Translated);
-                }, token);
+                cacheReady: item => PreflightCacheDirAsync(job, repo, item, token),
+                extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
+                prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
+                compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token);
+            settings = _settingsSession.Current;
+            if (step is LaunchStep.OpenFullSettings or LaunchStep.AskAi)
+            {
+                destination = step;
+                job.Finish(LauncherJobState.Cancelled);
+                SetLaunchHint(null);
+                return;
+            }
+            var installed = port!;
             switch (step)
             {
                 case LaunchStep.Aborted:
@@ -683,22 +671,8 @@ public sealed partial class MainWindow
             }
 
             stages.FailureStage = "launch-plan";
-            RepositoryVersion? contractVersion = VersionFor(repo, installed.Version);
-            RepositoryRecord? repoRecord = ActiveRepositoryCatalog?.Find(repo);
-            PortLaunchProfile? portProfile = LauncherPortProfiles.ResolveForRepo(
-                repo, contractVersion, repoRecord, installed.PortDir);
-
-            destination = await stages.ConfirmProfileAsync(compiled,
-                prompt: null,
-                () => !ReferenceEquals(shaderCheck.Contract, VersionFor(repo, installed.Version)),
-                () => EnsureExtrasAsync(job, installed, repo, requiredExtras, token), token);
-            if (destination != LaunchStep.Ready)
-            {
-                job.Finish(LauncherJobState.Cancelled);
-                SetLaunchHint(null);
-                if (destination == LaunchStep.ExtrasCancelled) UpdateLaunchAvailability();
-                return;
-            }
+            var portProfile = LauncherPortProfiles.ResolveForRepo(repo, contractVersion,
+                ActiveRepositoryCatalog?.Find(repo), installed.PortDir);
 
             token.ThrowIfCancellationRequested();
             StartStage(_text.Get("launchStarting"));

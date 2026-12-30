@@ -58,7 +58,7 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
     // changed dependencies or the selected contract requires a second extras check.
     internal async Task<LaunchStep> ConfirmProfileAsync(bool compiled,
         Func<Task<PortProfileFirstLaunchAction>>? prompt, Func<bool> contractChanged,
-        Func<Task<bool>> checkExtras, CancellationToken token)
+        Func<Task<bool>> checkExtras, CancellationToken token, Func<bool>? contractCurrent = null)
     {
         token.ThrowIfCancellationRequested();
         bool prompted = false;
@@ -73,6 +73,7 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         if ((compiled || prompted || contractChanged()) && !Current(await checkExtras(), token))
             return LaunchStep.ExtrasCancelled;
         token.ThrowIfCancellationRequested();
+        if (contractCurrent?.Invoke() == false) throw new InvalidOperationException(trialError);
         return LaunchStep.Ready;
     }
 }
