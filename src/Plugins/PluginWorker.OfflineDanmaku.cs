@@ -8,6 +8,7 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
+    internal static bool ProbeAdmin => Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_ADMIN") == "1";
     internal static bool ProbeSignedIn => Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_STYLE") == "1";
     internal static string StyleFile(string pid) => System.IO.Path.Combine(Engine.LauncherPaths.DataDir, "probe-style-" + pid);
     private sealed class OfflineDanmaku : HttpMessageHandler
@@ -44,6 +45,20 @@ internal sealed partial class PluginWorker
             }
             if (request.Method != HttpMethod.Get) return new(HttpStatusCode.MethodNotAllowed);
             var path = request.RequestUri?.AbsolutePath;
+            if (ProbeAdmin && path != null && path.StartsWith("/api/launcher/danmaku/", StringComparison.Ordinal))
+            {
+                string marker = StyleFile(Environment.ProcessId.ToString());
+                bool granted = !System.IO.File.Exists(marker + ".revoke");
+                if (path.EndsWith("/status", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
+                        { canModerate = granted, staff = granted ? "moderator" : "", muted = false })) };
+                if (path.EndsWith("/mutes", StringComparison.Ordinal) || path.EndsWith("/word-review", StringComparison.Ordinal))
+                {
+                    if (!granted) return new(HttpStatusCode.Forbidden);
+                    System.IO.File.WriteAllText(marker + "." + System.IO.Path.GetFileName(path), "read");
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"mutes":[],"records":[]}""") };
+                }
+            }
             if (path == "/api/danmaku/events")
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             if (path == "/api/danmaku/mentions")

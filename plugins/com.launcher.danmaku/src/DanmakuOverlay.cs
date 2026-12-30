@@ -385,7 +385,7 @@ internal sealed class DanmakuOverlay : IDisposable
             }
             // The context menu can open these even with the editor closed.
             HidePanel(_styleFlyout);
-            _adminFlyout?.Hide();
+            HidePanel(_adminFlyout);
         }
     }
 
@@ -408,7 +408,7 @@ internal sealed class DanmakuOverlay : IDisposable
             CloseMentionPopup();
             HideNoticePopup();
             HidePanel(_styleFlyout);
-            _adminFlyout?.Hide();
+            HidePanel(_adminFlyout);
         }
 
         bool animate = _root.Visibility == Visibility.Visible && _context.Settings.GetFlag(DanmakuCanvas.EffectsSettingKey, true) &&
@@ -1531,6 +1531,8 @@ internal sealed class DanmakuOverlay : IDisposable
         _adminShell.VerticalAlignment = VerticalAlignment.Center;
         _adminShell.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAutomationId(_adminShell, "DanmakuAdminEntry");
+        _adminShell.Resources["LauncherVI.Danmaku.CanModerate"] = (Func<bool>)(() =>
+            !_disposed && _actions.CanModerate);
 
         ConfigureSubtleIconButton(_adminButton, _adminIcon, "DanmakuAdminButton",
             DanmakuLocale.ModerationEntryTitle(lang), DanmakuLocale.ModerationEntryTitle(lang));
@@ -1807,7 +1809,7 @@ internal sealed class DanmakuOverlay : IDisposable
         _adminBody?.Children.Clear();
         try
         {
-            _adminFlyout?.Hide();
+            HidePanel(_adminFlyout);
         }
         catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
         {
@@ -2049,7 +2051,10 @@ internal sealed class DanmakuOverlay : IDisposable
             {
                 _adminScroll.MaxHeight = Math.Clamp(FlyoutSpace - 62, 88, 460);
             }
-            _adminFlyout.ShowAt(_dock, new FlyoutShowOptions { Placement = DockFlyoutPlacement });
+            if (ShowInline(_adminFlyout, "Admin", AdminClosed))
+                AdminOpened();
+            else
+                _adminFlyout.ShowAt(_dock, new FlyoutShowOptions { Placement = DockFlyoutPlacement });
             // 每次打开都对一次权限：服务端随时可能把这个人降权；顺手清掉「接口未开放」的旧标记。
             _actions.ClearAdminEndpointMarker();
             _ = _actions.RefreshStatusAsync(_cancel);
@@ -2189,23 +2194,26 @@ internal sealed class DanmakuOverlay : IDisposable
         root.Children.Add(footer);
 
         var flyout = new Flyout { Placement = FlyoutPlacementMode.Top, Content = root };
-        flyout.Opened += (_, _) =>
-        {
-            _adminOpen = true;
-            UpdateThinkingDockVisibility();
-            LayoutEverything();
-            _ = RefreshAdminAsync(force: true);
-        };
-        flyout.Closed += (_, _) =>
-        {
-            _adminOpen = false;
-            _adminNote = string.Empty;
-            UpdateThinkingDockVisibility();
-            LayoutEverything();
-        };
-
+        flyout.Opened += (_, _) => AdminOpened();
+        flyout.Closed += (_, _) => AdminClosed();
         RenderAdminHeader();
         return flyout;
+    }
+
+    private void AdminOpened()
+    {
+        _adminOpen = true;
+        UpdateThinkingDockVisibility();
+        LayoutEverything();
+        _ = RefreshAdminAsync(force: true);
+    }
+
+    private void AdminClosed()
+    {
+        _adminOpen = false;
+        _adminNote = string.Empty;
+        UpdateThinkingDockVisibility();
+        LayoutEverything();
     }
 
     private void SwitchAdminTab(int tab)
@@ -2860,7 +2868,7 @@ internal sealed class DanmakuOverlay : IDisposable
                 _ = error;
             }
             HidePanel(_styleFlyout);
-            _adminFlyout?.Hide();
+            HidePanel(_adminFlyout);
             _noticeFlyout?.Hide();
             UpdateThinkingDockVisibility();
 
@@ -3686,7 +3694,7 @@ internal sealed class DanmakuOverlay : IDisposable
         try
         {
             CloseMentionPopup();
-            _adminFlyout?.Hide();   // 与右侧栏「管理」互斥：同一时刻只开一个
+            HidePanel(_adminFlyout);   // 与右侧栏「管理」互斥：同一时刻只开一个
             if (_historyFlyout is null)
                 _historyFlyout = BuildHistoryFlyout();
             if (_historyScroll is not null)
@@ -4563,7 +4571,7 @@ internal sealed class DanmakuOverlay : IDisposable
         try
         {
             CloseMentionPopup();
-            _adminFlyout?.Hide();   // 与右侧栏「管理」互斥
+            HidePanel(_adminFlyout);   // 与右侧栏「管理」互斥
             var rootPanel = new StackPanel { Spacing = 10, MinWidth = 240, MaxWidth = 300 };
             var statusText = new TextBlock
             {
@@ -5949,7 +5957,7 @@ internal sealed class DanmakuOverlay : IDisposable
         }
         try
         {
-            _adminFlyout?.Hide();
+            HidePanel(_adminFlyout);
         }
         catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
         {

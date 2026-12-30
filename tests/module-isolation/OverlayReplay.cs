@@ -15,6 +15,44 @@ internal sealed class OverlayReplay(
     Func<object?> content, Func<FrameworkElement> surface, Func<FrameworkElement?> widgets,
     FrameworkElement controls, FrameworkElement greeting, Action refreshSurface)
 {
+    private async Task CheckAdminAsync(Grid panel, string pid, PluginWorker worker)
+    {
+        Button? Find(string id) => panel.Children.OfType<Button>().FirstOrDefault(button =>
+            button.Visibility == Visibility.Visible &&
+            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(button) == id);
+        async Task Until(Func<bool> condition, string stage)
+        {
+            for (int i = 0; i < 30 && !condition(); i++) await Task.Delay(100, token);
+            LauncherLog.Write("modules", $"Admin {stage} {condition()}");
+            if (!condition()) throw new InvalidOperationException(stage);
+        }
+        static void Click(Button button) => ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
+        const string entry = "DanmakuAdminButton";
+        if (!PluginWorker.ProbeAdmin)
+        {
+            if (Find(entry) != null) throw new InvalidOperationException("Unexpected admin entry");
+            return;
+        }
+        string marker = PluginWorker.StyleFile(pid);
+        await Until(() => Find(entry) != null, "entry");
+        Click(Find(entry)!);
+        await Until(() => Find("DanmakuAdminTabMutes") != null && System.IO.File.Exists(marker + ".word-review"), "review");
+        Click(Find("DanmakuAdminTabMutes")!);
+        await Until(() => System.IO.File.Exists(marker + ".mutes"), "mutes");
+        await Until(() => Find("DanmakuAdminRefresh") != null, "refresh");
+        System.IO.File.Delete(marker + ".mutes");
+        Click(Find("DanmakuAdminRefresh")!);
+        await Until(() => System.IO.File.Exists(marker + ".mutes"), "reload");
+        object oldRefresh = Find("DanmakuAdminRefresh")!.Tag;
+        Click((Button)panel.Children[6]);
+        await Until(() => Find(entry) != null, "close");
+        System.IO.File.WriteAllText(marker + ".revoke", "");
+        Click(Find(entry)!);
+        await Until(() => Find(entry) == null && panel.Children[7].Visibility == Visibility.Collapsed, "revoked");
+        worker.ReplayPanel(oldRefresh);
+    }
+
     internal async Task RunAsync()
     {
         OverlayMount? Current() => mounts.SingleOrDefault(m => m.Plugin.IsDanmakuWidget);
@@ -302,6 +340,7 @@ internal sealed class OverlayReplay(
                         if (shield.Visibility == Visibility.Visible || !PluginWorker.DraftMatches(editor, expected))
                             throw new InvalidOperationException($"Closing {name} failed");
                     }
+                    await CheckAdminAsync(panel, System.IO.File.ReadAllText(path), worker);
                     var send = (Button)panel.Children[3];
                     for (int i = 0; i < 30 && !send.IsEnabled; i++)
                         await Task.Delay(100, token);
