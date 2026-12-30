@@ -10,8 +10,10 @@ internal sealed partial class PluginWorker
 {
     private sealed record SharedCard(string Plugin, string Id, string Title, string Glyph,
         double Width, double Height, bool HideHeader, UiNode? Body);
-    private sealed record SurfaceInput(long Generation, double Width, double Height, SharedCard[] Cards);
-    private sealed record SurfaceFrame(long Generation, UiNode? Body, bool Interactive);
+    private sealed record SurfaceInput(long Generation, double Width, double Height, SharedCard[] Cards, string[] Movables);
+    private sealed record Offset(double X, double Y);
+    private sealed record SurfaceFrame(long Generation, UiNode? Body, bool Interactive,
+        Dictionary<string, Offset>? Positions = null);
 
     private SurfaceProxy? _surface;
     private SurfaceInput? _pendingSurface;
@@ -42,7 +44,7 @@ internal sealed partial class PluginWorker
             if (_context is not { } context || owner.Lifetime.IsCancellationRequested) return;
             var cards = context.Widgets.Select(c => new SharedCard(c.PluginId, c.WidgetId, c.Title,
                 c.Glyph, c.PreferredWidth, c.PreferredHeight, c.HideHeader, c.Body)).ToArray();
-            var input = new SurfaceInput(++_generation, context.StageWidth, context.StageHeight, cards);
+            var input = new SurfaceInput(++_generation, context.StageWidth, context.StageHeight, cards, context.Movables.Select(m => m.Id).ToArray());
             if (Interlocked.Exchange(ref owner._pendingSurface, input) == null)
                 owner.Notify(new("surface"));
         }
@@ -65,6 +67,11 @@ internal sealed partial class PluginWorker
                 }
             });
             root.Child = renderer.Render(frame.Body);
+            if (frame.Positions is { Count: > 0 } positions)
+                foreach (var movable in context.Movables)
+                    if (positions.TryGetValue(movable.Id, out var offset) &&
+                        Math.Abs(offset.X) <= context.StageWidth && Math.Abs(offset.Y) <= context.StageHeight)
+                        movable.Move?.Invoke(offset.X, offset.Y);
             if (_locked != !frame.Interactive)
             {
                 _locked = !frame.Interactive;
@@ -99,7 +106,8 @@ internal sealed partial class PluginWorker
         public double StageWidth { get; private set; }
         public double StageHeight { get; private set; }
         public IReadOnlyList<HostWidgetContribution> Widgets { get; private set; } = [];
-        public IReadOnlyList<HostMovableElement> Movables => [];
+        public IReadOnlyList<HostMovableElement> Movables { get; private set; } = [];
+        internal readonly Dictionary<string, Offset> Positions = [];
         public void SetShellInteractive(bool enabled) => Interactive = enabled;
 
         internal void Apply(SurfaceInput input)
@@ -107,6 +115,16 @@ internal sealed partial class PluginWorker
             Generation = input.Generation;
             StageWidth = input.Width;
             StageHeight = input.Height;
+            if (Movables.Count == 0)
+                Movables = input.Movables.Select(id => new HostMovableElement
+                {
+                    Id = id,
+                    Move = (x, y) =>
+                    {
+                        if (Math.Abs(x) <= StageWidth && Math.Abs(y) <= StageHeight)
+                            Positions[id] = new(x, y);
+                    }
+                }).ToArray();
             Widgets = input.Cards.Select(card => new HostWidgetContribution
             {
                 PluginId = card.Plugin, WidgetId = card.Id, Title = card.Title, Glyph = card.Glyph,
@@ -131,7 +149,7 @@ internal sealed partial class PluginWorker
                 else provider.RefreshWidgets();
             }
             if (_surfaceContext == null) return new(0, null, true);
-            return new(_surfaceContext.Generation, _stage == null ? null : Capture(_stage), _surfaceContext.Interactive);
+            return new(_surfaceContext.Generation, _stage == null ? null : Capture(_stage), _surfaceContext.Interactive, new(_surfaceContext.Positions));
         }
     }
 }

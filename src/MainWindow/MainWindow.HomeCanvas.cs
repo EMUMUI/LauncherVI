@@ -22,6 +22,7 @@ public sealed partial class MainWindow
     private LauncherPluginServices? _pluginServices;
     private FrameworkElement? _pluginSurfaceElement;
     private ISurfaceProvider? _mountedSurfaceProvider;
+    private SurfaceShellBinding? _surfaceShell;
     private PortWatchClient? _portWatchClient;
     private LauncherWidgetsSurface? _widgetsSurface;
     private FileSystemWatcher? _workshopRegistryWatcher;
@@ -181,6 +182,7 @@ public sealed partial class MainWindow
         PreferencesPane.Dismissed += (_, _) => QueueModBridgeChanged();
         StartWorkshopRegistryWatcher();
 
+        _modules.Widgets.OnClose("surface.detach", DetachSurface);
         InitializePluginOverlays();
         ApplyPluginSurface();
         ApplyPluginOverlays();
@@ -236,10 +238,7 @@ public sealed partial class MainWindow
 
         var provider = _pluginHost.SurfacePlugins().FirstOrDefault();
         if (!ReferenceEquals(_mountedSurfaceProvider, provider?.SurfaceProvider))
-        {
-            PluginWorker.DetachSurface(_mountedSurfaceProvider);
-            _mountedSurfaceProvider = null;
-        }
+            DetachSurface();
         if (provider?.SurfaceProvider is null)
         {
             MountDefaultSurface();
@@ -261,6 +260,8 @@ public sealed partial class MainWindow
             var services = _pluginServices ??= new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
             services.AttachLoadSampler(SampleMachineLoad);
             services.Bridge = this;
+            DetachSurface();
+            var shell = _surfaceShell = new SurfaceShellBinding(ControlPanel, GreetingProfileRow, AiTitleButton);
             var context = new PluginSurfaceContext(
                 key => (Brush)ResolvePaletteBrush(key),
                 _text.Get,
@@ -272,10 +273,10 @@ public sealed partial class MainWindow
                 CanvasStageWidth,
                 CanvasStageHeight,
                 () => CollectWidgetContributions(builtIn: false),
-                CollectMovables)
+                () => shell.Movables)
             {
                 // The surface can lock the shell while it is being edited.
-                ShellInteractive = SetShellControlsEnabled,
+                ShellInteractive = shell.SetInteractive,
             };
 
             _mountedSurfaceProvider = provider.SurfaceProvider;
@@ -305,8 +306,17 @@ public sealed partial class MainWindow
         }
     }
 
+    private void DetachSurface()
+    {
+        _surfaceShell?.Dispose();
+        _surfaceShell = null;
+        PluginWorker.DetachSurface(_mountedSurfaceProvider);
+        _mountedSurfaceProvider = null;
+    }
+
     private void MountDefaultSurface()
     {
+        DetachSurface();
         if (_widgetsSurface is null)
         {
             _widgetsSurface = CreateBuiltInWidgetsSurface();
@@ -366,32 +376,6 @@ public sealed partial class MainWindow
     {
         var load = _systemMonitor.Sample();
         return new MachineLoad(load.Cpu, load.Gpu, load.Memory);
-    }
-
-    /// <summary>
-    /// Enable or disable every interactive control in the shell.
-    ///
-    /// Disabling (rather than swallowing pointer events) keeps a drag that starts on the
-    /// launch button from firing it, while the elements themselves stay draggable.
-    /// </summary>
-    private void SetShellControlsEnabled(bool enabled)
-    {
-        SetControlsEnabled(ControlPanel, enabled);
-        SetControlsEnabled(GreetingProfileRow, enabled);
-        if (AiTitleButton is not null)
-            AiTitleButton.IsEnabled = enabled;
-    }
-
-    private static void SetControlsEnabled(DependencyObject root, bool enabled)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is Control control && child is not Panel)
-                control.IsEnabled = enabled;
-            SetControlsEnabled(child, enabled);
-        }
     }
 
     /// <summary>Widgets other plugins contribute, handed to the surface plugin.</summary>
@@ -573,23 +557,6 @@ public sealed partial class MainWindow
             LauncherLog.Write("plugins", $"刷新画布小组件失败：{error.Message}");
         }
     }
-
-    /// <summary>Shell elements the surface plugin may reposition.</summary>
-    private IReadOnlyList<HostMovableElement> CollectMovables() =>
-    [
-        new HostMovableElement
-        {
-            Id = "account",
-            Element = GreetingProfileRow,
-            Move = (x, y) => GreetingProfileRow.RenderTransform = new TranslateTransform { X = x, Y = y },
-        },
-        new HostMovableElement
-        {
-            Id = "dock",
-            Element = ControlPanel,
-            Move = (x, y) => ControlPanel.RenderTransform = new TranslateTransform { X = x, Y = y },
-        },
-    ];
 
     private void LogPluginSummary()
     {

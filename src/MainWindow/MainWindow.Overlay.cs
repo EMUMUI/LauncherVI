@@ -339,6 +339,9 @@ public sealed partial class MainWindow
             Microsoft.UI.Xaml.Controls.Button? StageButton() =>
                 (PluginSurfaceHost.Content as Microsoft.UI.Xaml.Controls.Border)?.Child as Microsoft.UI.Xaml.Controls.Button;
             await WaitAsync(() => StageButton()?.Content?.ToString() is "initial" or "refreshed");
+            if (ControlPanel.IsHitTestVisible || GreetingProfileRow.IsHitTestVisible ||
+                GreetingProfileRow.RenderTransform is not TranslateTransform { X: 17, Y: 13 })
+                throw new InvalidOperationException("Surface edit state");
             var oldStage = _pluginSurfaceElement!;
             var previousButton = StageButton();
             RefreshPluginSurfaceWidgets();
@@ -348,6 +351,13 @@ public sealed partial class MainWindow
                 new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
             await WaitAsync(() => !oldStage.IsLoaded && _widgetsSurface is { IsLoaded: true }
                 && ReferenceEquals(PluginSurfaceHost.Content, _widgetsSurface));
+            if (!ControlPanel.IsHitTestVisible || !GreetingProfileRow.IsHitTestVisible ||
+                GreetingProfileRow.RenderTransform is TranslateTransform { X: 17, Y: 13 })
+                throw new InvalidOperationException("Surface state leaked");
+            var disabled = new Microsoft.UI.Xaml.Controls.Button { IsEnabled = false };
+            using (var shell = new SurfaceShellBinding(new Grid(), new Grid(), disabled))
+                shell.SetInteractive(false);
+            if (disabled.IsEnabled) throw new InvalidOperationException("Business state overwritten");
             var remote = Remote()!;
             var border = (Microsoft.UI.Xaml.Controls.Border)remote.Element;
             var button = () => border.Child as Microsoft.UI.Xaml.Controls.Button;

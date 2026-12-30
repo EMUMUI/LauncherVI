@@ -973,6 +973,11 @@ public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetP
             context.Widgets.Any(w => w.WidgetId == "private" || w.CreateView != null) ||
             !context.Widgets.Any(w => w.PluginId == "probe.shared" && w.Body?.Text == "public"))
             throw new InvalidOperationException("Surface contribution boundary");
+        context.SetShellInteractive(false);
+        var account = context.Movables.Single(m => m.Id == "account");
+        if (account.Element != null) throw new InvalidOperationException("Leaked host element");
+        account.Move!(17, 13);
+        account.Move!(double.MaxValue, 0);
         _button = new Microsoft.UI.Xaml.Controls.Button { Content = "initial" };
         _button.Click += (_, _) =>
         {
