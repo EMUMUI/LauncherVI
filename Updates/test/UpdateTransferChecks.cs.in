@@ -120,6 +120,55 @@ namespace LauncherVI
             Console.WriteLine("PASS: exit lease, withdrawal, replacement, path, package change, failure and one-shot handoff");
         }
 
+        private static async Task CheckPackageSelectionAsync(string staging, UpdateRelease release, byte[] contents)
+        {
+            foreach (var mode in new[] { "cancel", "obsolete", "busy", "offline", "reuse", "changed",
+                "replace", "download", "disconnect", "withdraw" })
+            {
+                using var network = new CancellationTokenSource();
+                if (mode is "offline" or "reuse") network.Cancel();
+                string zip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
+                bool reuse = mode is "reuse" or "changed" or "replace";
+                VerifiedUpdatePackage? staged = reuse ? new(release, zip) : null;
+                if (reuse) File.WriteAllBytes(zip, contents);
+                int stopped = 0, cleared = 0, downloads = 0, installs = 0;
+                bool active = mode != "obsolete";
+                try
+                {
+                    var result = await UpdateInstall.SelectAsync(release, new CancellationToken(mode == "cancel"),
+                        () => active, () => mode == "busy", () => { if (mode == "withdraw") active = false; },
+                        () => stopped++, () => staged, () => cleared++, () => network.Token, () => staging,
+                        _ =>
+                        {
+                            downloads++;
+                            File.WriteAllBytes(zip, contents);
+                            if (mode == "disconnect") network.Cancel();
+                            return Task.FromResult(zip);
+                        }, (folder, path, session) =>
+                        {
+                            installs++;
+                            Check(folder == staging && path == zip && (session is null) == reuse, "package identity");
+                            if (mode == "replace") staged = new(release, zip);
+                            if (mode is "changed" or "replace") throw new UpdatePackageChangedException("changed");
+                            return Task.FromResult(UpdateInstall.Result.Started);
+                        });
+                    Check(result == (mode switch
+                    {
+                        "busy" => UpdateInstall.Result.Busy,
+                        "offline" => UpdateInstall.Result.Offline,
+                        "download" or "reuse" => UpdateInstall.Result.Started,
+                        _ => UpdateInstall.Result.Stale
+                    }), $"selection result {mode}");
+                }
+                catch (UpdatePackageChangedException) when (mode is "changed" or "replace") { }
+                Check(stopped == (mode is "cancel" or "obsolete" or "busy" or "withdraw" ? 0 : 1) &&
+                    cleared == (mode == "changed" ? 1 : 0) && installs == (reuse || mode == "download" ? 1 : 0) &&
+                    downloads == (mode is "download" or "disconnect" ? 1 : 0) &&
+                    File.Exists(zip) == (reuse || mode == "download"), $"selection side effects {mode}");
+            }
+            Console.WriteLine("PASS: manual selection, offline reuse, withdrawal, package replacement and stale ZIP cleanup");
+        }
+
         private static async Task CheckInstallAsync()
         {
             var ports = new LauncherPortOperation();
@@ -232,6 +281,7 @@ namespace LauncherVI
             string staging = Directory.CreateDirectory(Path.Combine(root, "transfer", "staging")).FullName;
             string unrelated = Path.Combine(staging, "unrelated.zip");
             File.WriteAllText(unrelated, "keep");
+            await CheckPackageSelectionAsync(Directory.CreateDirectory(Path.Combine(root, "selection", "staging")).FullName, release, contents);
             var staleZip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
             File.WriteAllBytes(staleZip, contents);
             var staleInstall = new UpdateInstall(new LauncherPortOperation(), () => true, () => false,

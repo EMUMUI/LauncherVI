@@ -10,7 +10,46 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
     private bool Current() => current() && (downloadSession is not { } session ||
         (!session.IsCancellationRequested && session == network()));
 
-    internal enum Result { Stale, Busy, Started }
+    internal enum Result { Stale, Busy, Offline, Started }
+
+    internal static async Task<Result> SelectAsync(UpdateRelease release, CancellationToken token,
+        Func<bool> current, Func<bool> busy, Action validateRuntime, Action stopBackground,
+        Func<VerifiedUpdatePackage?> staged, Action clear, Func<CancellationToken> network,
+        Func<string> directory, Func<string, Task<string>> download,
+        Func<string, string, CancellationToken?, Task<Result>> install)
+    {
+        bool Active() => !token.IsCancellationRequested && current();
+        if (!Active()) return Result.Stale;
+        if (busy()) return Result.Busy;
+        validateRuntime();
+        if (!Active()) return Result.Stale;
+        stopBackground();
+        if (!Active()) return Result.Stale;
+
+        var package = staged();
+        if (package?.Matches(release) == true)
+        {
+            try { return await install(directory(), package.FilePath, null); }
+            catch (UpdatePackageChangedException)
+            {
+                if (Active() && ReferenceEquals(package, staged())) clear();
+                throw;
+            }
+        }
+
+        var session = network();
+        if (session.IsCancellationRequested) return Result.Offline;
+        string staging = directory();
+        string path;
+        try { path = await download(staging); }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { return Result.Stale; }
+        if (!Active() || session.IsCancellationRequested || session != network())
+        {
+            UpdatePackageCleanup.Release(staging, path);
+            return Result.Stale;
+        }
+        return await install(staging, path, session);
+    }
 
     internal async Task<Result> InstallAsync(UpdateRelease release, string staging, string package,
         bool reused, string installedVersion, Action validateLocation, CancellationToken token)

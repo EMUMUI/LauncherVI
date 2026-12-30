@@ -656,57 +656,34 @@ public sealed partial class MainWindow
     private async Task<bool> DownloadAndStartUpdateAsync(UpdateRelease release, CancellationToken token,
         Action<int> progress, Action startingHelper)
     {
-        if (_exitRequested || GameOrLaunchActive || _portOperation.IsBusy)
-        {
+        bool Current() => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate);
+        var result = await UpdateInstall.SelectAsync(release, token, Current,
+            () => GameOrLaunchActive || _portOperation.IsBusy, () => EnsureUpdateRuntimeMatches(release),
+            CancelBackgroundDownload, () => _verifiedUpdatePackage, ClearStagedUpdate, () => _network.NetworkToken,
+            _staging.UpdateStagingDirectory, DownloadAsync, InstallAsync);
+        if (result == UpdateInstall.Result.Busy)
             ShowLauncherNotice("launcher.busy", _text.Get("updates"), _text.Get("shaderCleanupBusy"));
-            return false;
-        }
-        EnsureUpdateRuntimeMatches(release);
-        CancelBackgroundDownload();
-        string staging = _staging.UpdateStagingDirectory();
-        string package;
-        var staged = _verifiedUpdatePackage;
-        bool reusedStaged = staged?.Matches(release) == true;
-        var network = _network.NetworkToken;
-        if (reusedStaged)
+        else if (result == UpdateInstall.Result.Offline)
+            ShowLauncherNotice("launcher.offline", _text.Get("updates"), _text.Get("contentCheckOffline"));
+        return result == UpdateInstall.Result.Started;
+
+        async Task<string> DownloadAsync(string staging)
         {
-            package = staged!.FilePath;
-            LauncherLog.Write("update", $"复用已验签的后台暂存更新包：{release.Version}");
-        }
-        else
-        {
-            if (network.IsCancellationRequested)
-            {
-                ShowLauncherNotice("launcher.offline", _text.Get("updates"), _text.Get("contentCheckOffline"));
-                return false;
-            }
             using var feed = CreateUpdateOperationClient();
-            try
-            {
-                package = await TrackPackageDownloadAsync(feed, release, staging, token, progress, background: false);
-            }
-            catch (OperationCanceledException) when (network.IsCancellationRequested) { return false; }
+            var path = await TrackPackageDownloadAsync(feed, release, staging, token, progress, background: false);
             if (feed.LastDownloadFeedUri is { } dlFeed)
                 LauncherLog.Write("update", $"更新包下载并验签通过：来源 {UpdateFeedClient.FormatSourceLabel(dlFeed)} ({dlFeed.Host})");
+            return path;
         }
-        try
+
+        Task<UpdateInstall.Result> InstallAsync(string staging, string package, CancellationToken? session)
         {
-            var install = new UpdateInstall(_portOperation,
-                () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
-                () => GameOrLaunchActive, active => _updateHandoffInProgress = active, startingHelper,
-                reusedStaged ? null : network, () => _network.NetworkToken);
-            var result = await install.InstallAsync(release, staging, package, reusedStaged,
-                LauncherBuildInfo.Version, _staging.EnsureUpdateDataOutsideInstallation, token);
-            if (result == UpdateInstall.Result.Busy)
-                ShowLauncherNotice("launcher.busy", _text.Get("updates"), _text.Get("shaderCleanupBusy"));
-            return result == UpdateInstall.Result.Started;
-        }
-        catch (UpdatePackageChangedException)
-        {
-            if (reusedStaged && !_closed && !_exitRequested && !token.IsCancellationRequested
-                && ReferenceEquals(release, _availableUpdate) && ReferenceEquals(_verifiedUpdatePackage, staged))
-                ClearStagedUpdate();
-            throw;
+            if (session is null)
+                LauncherLog.Write("update", $"复用已验签的后台暂存更新包：{release.Version}");
+            var install = new UpdateInstall(_portOperation, Current, () => GameOrLaunchActive,
+                active => _updateHandoffInProgress = active, startingHelper, session, () => _network.NetworkToken);
+            return install.InstallAsync(release, staging, package, session is null, LauncherBuildInfo.Version,
+                _staging.EnsureUpdateDataOutsideInstallation, token);
         }
     }
 
