@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
-using System.Security;
 using System.Text.Json;
 using LauncherVI.Engine;
 using LauncherVI.Updates;
@@ -16,8 +15,8 @@ public sealed partial class MainWindow
 {
     // The notice feed is deliberately not cached on disk. Only locally acknowledged IDs survive a restart.
     private LauncherNotices _notices = new(null, null);
-    private readonly List<string> _acknowledgedNotices = [];
-    private bool _noticeHistoryLoaded;
+    private readonly NoticeHistory _noticeHistory = new(Path.Combine(LauncherPaths.DataDir, "launcher-notices.seen"),
+        LauncherPaths.WriteAllTextAtomic, error => LauncherLog.Write("notices", $"公告历史读写失败：{error.GetType().Name}"));
     private bool _noticeTickBusy;
     private DateTimeOffset _noticeRefreshAt, _noticeVerifyAt, _noticeDisplayAt;
     private Task<bool>? _noticeRead;
@@ -32,8 +31,6 @@ public sealed partial class MainWindow
     private Action? _withdrawRequiredDialog;
     private string? _requiredDialogId;
 
-    private static string NoticeHistoryPath => Path.Combine(LauncherPaths.DataDir, "launcher-notices.seen");
-
     private LauncherNotice? CurrentNotice(LauncherNotice? notice) =>
         notice?.AppliesTo(LauncherBuildInfo.Version, DateTimeOffset.UtcNow) == true ? notice : null;
 
@@ -45,6 +42,11 @@ public sealed partial class MainWindow
 
     private void InitializeLauncherNotices()
     {
+        _ = _modules.Update.RunAsync("notice-history", async () =>
+        {
+            await _noticeHistory.LoadAsync(_modules.Update.Token);
+            ProcessNotices();
+        });
         LauncherAnnouncementBar.Closing += (sender, args) =>
         {
             if (args.Reason != InfoBarCloseReason.CloseButton || _barNotice is not { } notice) return;
@@ -81,7 +83,7 @@ public sealed partial class MainWindow
         bool refresh = now >= _noticeRefreshAt && !_network.ManualOffline;
         if (!refresh && _notices.RequiredUpdate is null &&
             (_notices.Announcement is null || _barNotice is not null || _announcementDialog is not null ||
-                _acknowledgedNotices.Contains(_notices.Announcement.Id))) return;
+                _noticeHistory.Contains(_notices.Announcement.Id))) return;
         if (GameOrLaunchActive || _launchLoadingScreenOpen ||
             (!refresh && (_hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized())))
             return;
@@ -147,7 +149,7 @@ public sealed partial class MainWindow
                 }
             }
             var announcement = CurrentNotice(_notices.Announcement);
-            if (announcement is null || IsNoticeAcknowledged(announcement.Id)) return;
+            if (announcement is null || !_noticeHistory.Loaded || _noticeHistory.Contains(announcement.Id)) return;
             if (announcement.Kind == LauncherNoticeKind.Home)
                 SetAnnouncementBar(announcement);
             else if (_visiblePage == ShellPage.Home && !MainInteractionBlocked && _announcementDialog is null
@@ -199,32 +201,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private bool IsNoticeAcknowledged(string id)
-    {
-        if (!_noticeHistoryLoaded)
-        {
-            _noticeHistoryLoaded = true;
-            try
-            {
-                var file = new FileInfo(NoticeHistoryPath);
-                if (file is { Exists: true, Length: <= 16 * 1024 } && !file.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    _acknowledgedNotices.AddRange(File.ReadLines(file.FullName).Where(LauncherNotices.ValidId).TakeLast(128));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
-            { LauncherLog.Write("notices", $"公告已读记录不可用：{error.GetType().Name}"); }
-        }
-        return _acknowledgedNotices.Contains(id);
-    }
-
-    private void AcknowledgeNotice(string id)
-    {
-        if (IsNoticeAcknowledged(id)) return;
-        _acknowledgedNotices.Add(id);
-        if (_acknowledgedNotices.Count > 128) _acknowledgedNotices.RemoveAt(0);
-        try { LauncherPaths.WriteAllTextAtomic(NoticeHistoryPath, string.Join('\n', _acknowledgedNotices)); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
-        { LauncherLog.Write("notices", $"公告已读记录未保存：{error.GetType().Name}"); }
-    }
+    private void AcknowledgeNotice(string id) =>
+        _ = _modules.Update.RunAsync("notice-acknowledge", () => _noticeHistory.AcknowledgeAsync(id, _modules.Update.Token));
 
     private void LocalizeAnnouncementBar()
     {

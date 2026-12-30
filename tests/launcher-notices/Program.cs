@@ -11,6 +11,45 @@ void Check(bool condition, string description)
     checks++;
 }
 
+{
+    string path = Path.GetTempFileName();
+    try
+    {
+        File.WriteAllLines(path, Enumerable.Range(0, 129).Select(i => $"id{i}").Append("invalid id"));
+        int errors = 0, writes = 0;
+        using var gate = new ManualResetEventSlim(false);
+        var history = new LauncherVI.Updates.NoticeHistory(path, (file, contents) =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+            {
+                if (!gate.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                throw new IOException();
+            }
+            File.WriteAllText(file, contents);
+        }, _ => Interlocked.Increment(ref errors));
+        await history.LoadAsync(default);
+        Check(history.Loaded && !history.Contains("id0") && history.Contains("id1") && !history.Contains("invalid id"), "bounded history");
+        var first = history.AcknowledgeAsync("first", default);
+        var second = history.AcknowledgeAsync("second", default);
+        Check(history.Contains("first") && !history.Contains("id1") && !second.IsCompleted, "independent UI while writing");
+        gate.Set();
+        await Task.WhenAll(first, second);
+        await history.AcknowledgeAsync("second", default);
+        await history.AcknowledgeAsync("invalid id", default);
+        Check(errors == 1 && writes == 2 && File.ReadAllLines(path) is { Length: 128 } lines &&
+            lines[^2] == "first" && lines[^1] == "second", "later write retains acknowledgments");
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await history.AcknowledgeAsync("late", stop.Token);
+        Check(!history.Contains("late"), "close rejects new acknowledgments");
+        File.WriteAllText(path, "id1\n" + new string('x', 16384));
+        var large = new LauncherVI.Updates.NoticeHistory(path, File.WriteAllText, _ => { });
+        await large.LoadAsync(default);
+        Check(large.Loaded && !large.Contains("id1"), "oversize notice history ignored");
+    }
+    finally { File.Delete(path); }
+}
+
 JsonObject Source() => JsonNode.Parse("""
 {
   "schemaVersion":1,
