@@ -25,6 +25,7 @@ if (args is ["--observe-game-event"])
 }
 
 {
+    await MigrationRestartChecks.RunAsync(Check);
     using var life = new CancellationTokenSource();
     using var view = new CancellationTokenSource();
     var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
