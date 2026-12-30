@@ -193,10 +193,10 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
         if (removed) RaiseChanged();
     }
 
-    private void CompleteEntry(TaskEntry entry, bool ok, string? status, bool cancelled = false)
+    private bool CompleteEntry(TaskEntry entry, bool ok, string? status, bool cancelled = false, bool requirePending = false)
     {
-        if (!entry.TryComplete(ok, status, cancelled))
-            return;
+        if (!entry.TryComplete(ok, status, cancelled, requirePending))
+            return false;
         if (entry.RepoKey.Length > 0)
         {
             _activeRepos.AddOrUpdate(entry.RepoKey, 0, (_, c) => Math.Max(0, c - 1));
@@ -211,6 +211,7 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
                 _tasks.TryRemove(old.Id, out _);
         }
         RaiseChanged();
+        return true;
     }
 
     private static void Warn(string source, Exception error)
@@ -281,6 +282,14 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
         {
             _entry.ReportStatus(status, percent);
             _owner.RaiseChanged();
+        }
+
+        // A verified download is still disposable until it wins the race with Cancel.
+        internal bool TryHandoff(string status)
+        {
+            if (!_owner.CompleteEntry(_entry, true, status, requirePending: true)) return false;
+            _disposed = true;
+            return true;
         }
 
         internal void Complete(bool ok = true, string? status = null)
@@ -426,11 +435,11 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
             }
         }
 
-        internal bool TryComplete(bool ok, string? status, bool cancelled)
+        internal bool TryComplete(bool ok, string? status, bool cancelled, bool requirePending)
         {
             lock (_gate)
             {
-                if (!_isActive) return false;
+                if (!_isActive || (requirePending && _isCancelling)) return false;
                 _isActive = false;
                 _finishedAt = DateTime.UtcNow;
                 _cancelled = !ok && (cancelled || _isCancelling);

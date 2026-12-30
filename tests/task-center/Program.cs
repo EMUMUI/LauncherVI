@@ -193,6 +193,10 @@ try
     await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
     Check(await cancelling.WaitAsync(TimeSpan.FromSeconds(2)) && slow.Token.IsCancellationRequested,
         "cancel returns while subscriber is blocked");
+    Check(!slow.TryHandoff("verified"), "blocked cancellation rejects verified handoff");
+    using var accepted = pool.Track("launcher", "accepted");
+    Check(accepted.TryHandoff("verified") && !pool.Cancel(accepted.Id),
+        "handoff rejects later cancellation");
     Check(pool.Cancel(peer.Id) && peer.Token.IsCancellationRequested, "peer remains cancellable");
 }
 finally { resume.Set(); }

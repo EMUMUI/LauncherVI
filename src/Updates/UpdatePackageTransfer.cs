@@ -48,8 +48,8 @@ internal sealed class UpdatePackageTransfer(LauncherUpdateCoordinator coordinato
             network.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             linked.Token.ThrowIfCancellationRequested();
+            if (!task.TryHandoff(text("taskCenterVerified"))) throw new OperationCanceledException(task.Token);
             online.Complete(true);
-            task.Complete(true, text("taskCenterVerified"));
             string verified = package;
             package = null;
             return verified;
