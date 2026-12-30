@@ -17,7 +17,7 @@ public sealed partial class MainWindow
 
     private void RefreshAvatarAvailability()
     {
-        bool disabled = LauncherOnlineStatus.AccountsDisabled;
+        bool disabled = _network.AccountsDisabled;
         GreetingSignInItem.IsEnabled = GreetingPersonalCenterItem.IsEnabled = !disabled;
         string label = _text.Get(disabled ? "accountIpDisabled" : "accountMenu");
         var badges = string.Join(" · ", _nicknameRankBadges.Select(badge => badge.Label));

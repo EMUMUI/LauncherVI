@@ -35,6 +35,13 @@ namespace LauncherVI
             _closed = _exitRequested = _updateHandoffInProgress = false;
         }
 
+        private readonly TestNetwork _network = new();
+        private sealed class TestNetwork
+        {
+            internal CancellationToken NetworkToken => LauncherOnlineStatus.NetworkToken;
+            internal bool ManualOffline => LauncherOnlineStatus.ManualOffline;
+        }
+
         internal static class LauncherOnlineStatus
         {
             private static CancellationTokenSource? _network = new();

@@ -204,10 +204,10 @@ public sealed partial class MainWindow
 
         if (leavingLowPower)
         {
-            LauncherOnlineStatus.Tick();
+            _network.Tick();
             ProcessNotices();
             if (_greetingTimerEnabled &&
-                LauncherOnlineStatus.Current.Mode == OnlineMode.Normal &&
+                _network.Current.Mode == OnlineMode.Normal &&
                 DateTimeOffset.UtcNow - _lastGreetingTickUtc >= TimeSpan.FromSeconds(30))
             {
                 _lastGreetingTickUtc = DateTimeOffset.UtcNow;

@@ -77,8 +77,8 @@ public sealed partial class MainWindow
         if (_barNotice is not null && (CurrentNotice(_notices.Announcement)?.Id != _barNotice.Id || RequiredUpdateBlocking))
             SetAnnouncementBar(null);
         if (_noticeTickBusy) return;
-        if (LauncherOnlineStatus.ManualOffline) _noticeRefreshAt = DateTimeOffset.MinValue;
-        bool refresh = now >= _noticeRefreshAt && !LauncherOnlineStatus.ManualOffline;
+        if (_network.ManualOffline) _noticeRefreshAt = DateTimeOffset.MinValue;
+        bool refresh = now >= _noticeRefreshAt && !_network.ManualOffline;
         if (!refresh && _notices.RequiredUpdate is null &&
             (_notices.Announcement is null || _barNotice is not null || _announcementDialog is not null ||
                 _acknowledgedNotices.Contains(_notices.Announcement.Id))) return;
@@ -99,7 +99,7 @@ public sealed partial class MainWindow
     private async Task CheckNoticePolicyCoreAsync(bool refresh)
     {
         if (refresh) await ReadNoticesAsync();
-        if (_closed || _exitRequested || _updateHandoffInProgress || LauncherOnlineStatus.ManualOffline ||
+        if (_closed || _exitRequested || _updateHandoffInProgress || _network.ManualOffline ||
             RequiredReleaseFilter is null || RequiredUpdateBlocking || _updateFeed is null ||
             DateTimeOffset.UtcNow < _noticeVerifyAt) return;
 
@@ -119,7 +119,7 @@ public sealed partial class MainWindow
 
     private Task RefreshLaunchNoticesAsync()
     {
-        if (LauncherOnlineStatus.ManualOffline) return Task.CompletedTask;
+        if (_network.ManualOffline) return Task.CompletedTask;
         var now = DateTimeOffset.UtcNow;
         bool refresh = now >= _noticeRefreshAt;
         if (!refresh && _noticePolicyCheck is not { IsCompleted: false } &&
@@ -167,14 +167,14 @@ public sealed partial class MainWindow
 
     private async Task<bool> ReadNoticesCoreAsync()
     {
-        if (_closed || _exitRequested || LauncherOnlineStatus.ManualOffline) return false;
+        if (_closed || _exitRequested || _network.ManualOffline) return false;
         _noticeRefreshAt = DateTimeOffset.UtcNow.AddMinutes(2);
         try
         {
             // This public GET carries no identity. The shared handler opts out of cookies and redirects.
             var handler = LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
             var feed = await LauncherNotices.FetchAsync(OnlineOperation.Guard(handler), _modules.Token);
-            if (_closed || _exitRequested || LauncherOnlineStatus.ManualOffline) return false;
+            if (_closed || _exitRequested || _network.ManualOffline) return false;
 
             bool previouslyBlocking = RequiredUpdateBlocking;
             if (_notices.RequiredUpdate?.Id != feed.RequiredUpdate?.Id)

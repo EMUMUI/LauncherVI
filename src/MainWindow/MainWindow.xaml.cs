@@ -78,13 +78,14 @@ public sealed partial class MainWindow : Window
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
-        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck)
+        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network)
     {
         _settingsSession = settings;
         _preferences = new(preferences);
         _personalCenter = personalCenter;
         _signIn = signIn;
         _recheck = recheck;
+        _network = network;
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
@@ -93,7 +94,7 @@ public sealed partial class MainWindow : Window
         _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
             settings.Current.Cloud.DashboardUrl, token), _modules.Token);
         _renewal = new(() => _account, () => LauncherAccountClient.CurrentSession,
-            () => _closed || LauncherOnlineStatus.AccountsDisabled || LauncherOnlineStatus.ManualOffline,
+            () => _closed || _network.AccountsDisabled || _network.ManualOffline,
             LauncherAccountClient.RenewWithOutcomeAsync, PublishRenewal, _modules.Token, TimeProvider.System);
         _launchWrites = launchWrites;
         _extraChoices = new(launchWrites.EditExtras);
@@ -148,7 +149,7 @@ public sealed partial class MainWindow : Window
             _onlineStatusTimer.Interval = TimeSpan.FromSeconds(5);
             _onlineStatusTimer.Tick += (_, _) =>
             {
-                LauncherOnlineStatus.Tick();
+                _network.Tick();
                 RequestOnlineRefresh(false);
             };
             _modules.Connection.Start("onlineStatusTimer", _onlineStatusTimer.Start);
@@ -330,7 +331,7 @@ public sealed partial class MainWindow : Window
             _greetingTimer.Tick += (_, _) =>
             {
                 // Limited and offline modes retry every 60 seconds, independent of the greeting.
-                if (LauncherOnlineStatus.Current.Mode != OnlineMode.Normal) return;
+                if (_network.Current.Mode != OnlineMode.Normal) return;
                 _lastGreetingTickUtc = DateTimeOffset.UtcNow;
                 _ = RefreshGreetingPresenceAsync();
                 // 同一拍顺便把账号弹幕偏好拉齐（默认 ≥120 秒才真发请求，设置页开着时是 10 秒）：

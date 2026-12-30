@@ -34,12 +34,12 @@ public sealed partial class MainWindow
     }
 
     private readonly OnlineRecheck _recheck;
+    private readonly WindowNetwork _network;
     private LauncherConnectionRuntime.SiteSnapshot? _displayedSiteRoutes;
 
     private void InitializeOnlineStatusUi()
     {
-        _ = LauncherOnlineStatus.AccountRouting;
-        LauncherOnlineStatus.Changed += OnlineStatusChanged;
+        _network.Subscribe(_modules.Connection, OnlineStatusChanged);
         ApplyOnlineStatusUi();
     }
 
@@ -81,7 +81,6 @@ public sealed partial class MainWindow
 
     private void DisposeOnlineStatusUi()
     {
-        LauncherOnlineStatus.Changed -= OnlineStatusChanged;
         if (_onlineStatusTimer is { } timer) timer.Tick -= UpdateVisibleOnlineRoutes;
         Root.SizeChanged -= OnlineStatusRoot_SizeChanged;
         Root.ActualThemeChanged -= OnlineStatusRoot_ActualThemeChanged;
@@ -100,7 +99,7 @@ public sealed partial class MainWindow
     private void RenderOnlineStatus()
     {
         if (_closed) return;
-        var status = LauncherOnlineStatus.Current;
+        var status = _network.Current;
         bool network = status.Mode != OnlineMode.Normal;
         bool offline = status.Mode == OnlineMode.Offline;
         bool show = network || _showPermissionWarning;
@@ -290,7 +289,7 @@ public sealed partial class MainWindow
     {
         // A fresh measurement need not change the mode. Reuse the shell timer and
         // the published snapshot only, without issuing new probes from the UI.
-        if (_closed || !OnlineStatusFlyout.IsOpen || _onlineTransitions.Mode == OnlineMode.Normal || LauncherOnlineStatus.ManualOffline) return;
+        if (_closed || !OnlineStatusFlyout.IsOpen || _onlineTransitions.Mode == OnlineMode.Normal || _network.ManualOffline) return;
         var routes = LauncherConnectionRuntime.SiteRouting;
         if (ReferenceEquals(_displayedSiteRoutes, routes)) return;
         _displayedSiteRoutes = routes;
@@ -307,7 +306,7 @@ public sealed partial class MainWindow
 
     private void OnlineStatusFlyout_Opened(object? sender, object args)
     {
-        if (_closed || (!_showPermissionWarning && LauncherOnlineStatus.Current.Mode == OnlineMode.Normal))
+        if (_closed || (!_showPermissionWarning && _network.Current.Mode == OnlineMode.Normal))
         {
             OnlineStatusFlyout.Hide();
             return;

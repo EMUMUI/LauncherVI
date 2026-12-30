@@ -256,7 +256,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (_closed || LauncherOnlineStatus.ManualOffline || (startup && !_settingsSession.Current.Updates.AutoCheck))
+            if (_closed || _network.ManualOffline || (startup && !_settingsSession.Current.Updates.AutoCheck))
                 return;
             if (GameOrLaunchActive)
             {

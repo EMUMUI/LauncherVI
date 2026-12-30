@@ -29,11 +29,11 @@ public sealed partial class MainWindow
     {
         if (cancellation.IsCancellationRequested || _modules.Token.IsCancellationRequested) return;
         if (_startupUpdate.DeferDuringRestore(interactive)) return;
-        var network = LauncherOnlineStatus.NetworkToken;
+        var network = _network.NetworkToken;
         switch (UpdateDiscovery.Admit(interactive, verifyRequiredUpdate,
             _closed || _exitRequested || _backgroundDownload.Busy || _updateHandoffInProgress || _updateOperation.Busy,
             _requiredDialogId is not null, EffectiveUpdateMode() == UpdateSettings.ModeManual,
-            network.IsCancellationRequested || LauncherOnlineStatus.ManualOffline,
+            network.IsCancellationRequested || _network.ManualOffline,
             _updateFeed is not null && UpdateTrustConfiguration.Compiled.IsConfigured))
         {
             case UpdateDiscovery.Admission.Skip:
@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         {
             required = null;
             if (_closed || _exitRequested || action.IsCancellationRequested
-                || network != LauncherOnlineStatus.NetworkToken) return false;
+                || network != _network.NetworkToken) return false;
             var live = _settingsSession.Current.Updates;
             required = RequiredReleaseFilter;
             return query.StillApplies(EffectiveUpdateMode() == UpdateSettings.ModeManual, live.AutoProbeSource,
@@ -155,7 +155,7 @@ public sealed partial class MainWindow
 
     private async Task CompleteUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation)
     {
-        var network = LauncherOnlineStatus.NetworkToken;
+        var network = _network.NetworkToken;
         if (network.IsCancellationRequested) return;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation, network);
         _updateNotesRequest.Stop();
@@ -176,7 +176,7 @@ public sealed partial class MainWindow
         {
             _updateNotesRequest.End(request);
         }
-        if (_closed || _exitRequested || request.IsCancellationRequested || network != LauncherOnlineStatus.NetworkToken
+        if (_closed || _exitRequested || request.IsCancellationRequested || network != _network.NetworkToken
             || !ReferenceEquals(release, _availableUpdate))
             return;
         _availableUpdateNotes = result.Notes;
@@ -207,7 +207,7 @@ public sealed partial class MainWindow
         var package = _verifiedUpdatePackage;
         bool eligible = !busy && !_startupUpdate.Restoring && release is not null && EligibleForSilentUpdate(release);
         var next = _startupUpdate.Resume(GameOrLaunchActive, busy, eligible, _preparingUpdate.Busy,
-            eligible && package?.Matches(release!) == true, PreparationReady, LauncherOnlineStatus.ManualOffline);
+            eligible && package?.Matches(release!) == true, PreparationReady, _network.ManualOffline);
         if (next == StartupUpdateCheck.Next.Prepare && package is not null)
             _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package));
         else if (next == StartupUpdateCheck.Next.Download && release is not null)

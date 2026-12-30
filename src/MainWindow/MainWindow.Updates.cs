@@ -264,7 +264,7 @@ public sealed partial class MainWindow
 
     private async Task StartBackgroundDownloadAsync(UpdateRelease release)
     {
-        if (_closed || _exitRequested || _backgroundDownload.Busy || _updateOperation.Busy || LauncherOnlineStatus.ManualOffline
+        if (_closed || _exitRequested || _backgroundDownload.Busy || _updateOperation.Busy || _network.ManualOffline
             || !ReferenceEquals(_availableUpdate, release) || !EligibleForSilentUpdate(release) || GameOrLaunchActive)
             return;
 
@@ -708,7 +708,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            var network = LauncherOnlineStatus.NetworkToken;
+            var network = _network.NetworkToken;
             if (network.IsCancellationRequested)
             {
                 ShowLauncherNotice("launcher.offline", _text.Get("updates"), _text.Get("contentCheckOffline"));

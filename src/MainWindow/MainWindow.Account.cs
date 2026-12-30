@@ -42,7 +42,7 @@ public sealed partial class MainWindow
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
             _ = _modules.Account.RunAsync("account.revoke", _signIn.SignOutAsync);
-            LauncherOnlineStatus.Clear(OnlineFeature.Account);
+            _network.Clear(OnlineFeature.Account);
             _infoWindowClient.ResetAccount();
             _account = null;
             _rememberedAccount = null;

@@ -104,9 +104,9 @@ public sealed partial class MainWindow
 
     private async Task RefreshGreetingPresenceAsync(bool alreadyProbed = false)
     {
-        if (_closed || _greetingPresenceInFlight || LauncherOnlineStatus.Current.Mode == OnlineMode.Offline) return;
+        if (_closed || _greetingPresenceInFlight || _network.Current.Mode == OnlineMode.Offline) return;
         _ = RefreshRankStylesAsync();
-        var network = LauncherOnlineStatus.NetworkToken;
+        var network = _network.NetworkToken;
         _greetingPresenceInFlight = true;
         try
         {
@@ -155,7 +155,7 @@ public sealed partial class MainWindow
                     if (sample?.Online is >= 0)
                     {
                         if (network.IsCancellationRequested) return;
-                        LauncherOnlineStatus.Success(OnlineFeature.Presence, network);
+                        _network.Success(OnlineFeature.Presence, network);
                         _preferredTrafficOrigin = origin;
                         if (!_closed) ShowGreetingPresence(sample.Online);
                         return;
@@ -173,11 +173,11 @@ public sealed partial class MainWindow
             }
             if (!_closed && !network.IsCancellationRequested)
             {
-                LauncherOnlineStatus.Failure(OnlineFeature.Presence, network);
+                _network.Failure(OnlineFeature.Presence, network);
                 ShowGreetingPresence(null);
                 // A failed heartbeat alone cannot distinguish a site error from a lost route.
                 // Recheck once after all candidates failed, unless a newer round already finished.
-                if (!alreadyProbed && LauncherOnlineStatus.Current.Mode == OnlineMode.Normal &&
+                if (!alreadyProbed && _network.Current.Mode == OnlineMode.Normal &&
                     LauncherSiteRoutes.IsOfficialSiteHost(primary.Host) &&
                     ReferenceEquals(probeAtStart, LauncherConnectionRuntime.LastSiteProbeResults))
                     await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_modules.Token, force: true);
@@ -188,7 +188,7 @@ public sealed partial class MainWindow
 
     private void ShowGreetingPresence(int? online, bool loading = false)
     {
-        if (LauncherOnlineStatus.Current.Mode == OnlineMode.Offline)
+        if (_network.Current.Mode == OnlineMode.Offline)
         {
             online = null;
             loading = false;
@@ -198,7 +198,7 @@ public sealed partial class MainWindow
         var description = formatted is null ? _text.Get(loading ? "greetingOnlineLoading" : "greetingOnlineUnavailable")
             : string.Format(CultureInfo.CurrentCulture, _text.Get("greetingOnlineDescription"), formatted);
         GreetingPresenceText.Text = formatted ?? (loading ? "…" : _text.Get("greetingPresenceOffline"));
-        UpdatePresenceDot(LauncherOnlineStatus.Current.Mode);
+        UpdatePresenceDot(_network.Current.Mode);
         GreetingPresenceText.Foreground = _profileInk ?? (Brush)Root.Resources[online.HasValue ? "GreetingOnlineBrush" : "MutedBrush"];
         AutomationProperties.SetName(GreetingPresenceText, description);
         ToolTipService.SetToolTip(GreetingPresenceRow, description);

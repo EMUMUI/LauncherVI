@@ -68,6 +68,28 @@ foreach (string outcome in new[] { "ok", "network", "close", "preferences", "pro
         updates == (outcome is "ok" or "preferences" ? 1 : 0), "reconnect completion " + outcome);
 }
 
+{
+    var shared = new OnlineStatusTracker(TimeProvider.System);
+    var separate = new OnlineStatusTracker(TimeProvider.System);
+    var left = new WindowNetwork(shared, () => shared.Current);
+    var right = new WindowNetwork(shared, () => shared.Current);
+    var other = new WindowNetwork(separate, () => separate.Current);
+    using var firstWindow = new ModuleManager(_ => { });
+    using var secondWindow = new ModuleManager(_ => { });
+    int firstCalls = 0, secondCalls = 0;
+    left.Subscribe(firstWindow.Connection, () => firstCalls++);
+    right.Subscribe(secondWindow.Connection, () => secondCalls++);
+    shared.SetManualOffline(true);
+    Check(firstCalls == 1 && secondCalls == 1 && left.ManualOffline && !other.ManualOffline,
+        "shared connection reaches both windows only");
+    firstWindow.Dispose();
+    shared.SetManualOffline(false);
+    Check(firstCalls == 1 && secondCalls == 2 && !right.ManualOffline, "closing one window preserves peer");
+    secondWindow.Dispose();
+    shared.SetManualOffline(true);
+    Check(secondCalls == 2, "last window detached");
+}
+
 string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
 Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);

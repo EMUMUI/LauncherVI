@@ -8,7 +8,7 @@ public sealed partial class MainWindow
 
     private async Task LoadSelectedIconAsync(string repo, string logo)
     {
-        if (_closed || LauncherOnlineStatus.ManualOffline) return;
+        if (_closed || _network.ManualOffline) return;
         try
         {
             string path = await _icons.LoadAsync(repo, logo, _modules.Token);

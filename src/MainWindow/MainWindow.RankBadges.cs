@@ -11,11 +11,11 @@ public sealed partial class MainWindow
 
     private async Task RefreshRankStylesAsync()
     {
-        if (_closed || LauncherOnlineStatus.ManualOffline || DateTimeOffset.UtcNow < _nextRankStyleRefresh) return;
+        if (_closed || _network.ManualOffline || DateTimeOffset.UtcNow < _nextRankStyleRefresh) return;
         _nextRankStyleRefresh = DateTimeOffset.UtcNow.AddMinutes(10);
         try
         {
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, LauncherOnlineStatus.NetworkToken);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, _network.NetworkToken);
             cancel.CancelAfter(TimeSpan.FromSeconds(6));
             var client = LauncherConnectionHttp.GetSharedClient(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
             using var response = await client.GetAsync("https://vi.ramirinko.top/api/launcher/rank-styles",

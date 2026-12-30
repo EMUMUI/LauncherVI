@@ -67,7 +67,7 @@ public sealed partial class MainWindow
                 // and an already signed, staged fix is still installable without reconnecting.
                 await ReadNoticesAsync().WaitAsync(action.Token);
                 if (!Active() || action.IsCancellationRequested) return;
-                if (retry && !LauncherOnlineStatus.ManualOffline)
+                if (retry && !_network.ManualOffline)
                     await CheckForUpdatesAsync(interactive: false, verifyRequiredUpdate: true, cancellation: action.Token);
                 if (!Active() || action.IsCancellationRequested || _availableUpdate is not { } release) return;
                 if (_updateOperation.Busy || GameOrLaunchActive || _portOperation.IsBusy)

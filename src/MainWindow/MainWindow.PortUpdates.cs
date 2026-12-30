@@ -144,7 +144,7 @@ public sealed partial class MainWindow
                 PreferencesPane.ShowContentCheckStatus(_text.Get(_portUpdates.Checking ? "contentChecking" : "updatesInProgress"));
             return;
         }
-        if (!automatic && LauncherOnlineStatus.ManualOffline)
+        if (!automatic && _network.ManualOffline)
         {
             PreferencesPane.ShowContentCheckStatus(_text.Get("contentCheckOffline"));
             return;

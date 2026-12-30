@@ -261,7 +261,8 @@ public partial class App : Application
                 LauncherAccountClient.SignInAsync, LauncherAccountClient.OpenAuthorizationPageAsync,
                 LauncherAccountClient.RevokeAsync, AccountRestore.RunAsync),
             new(() => LauncherOnlineStatus.Current, preferences.Network, LauncherOnlineStatus.SetManualOffline,
-                LauncherOnlineStatus.TryBeginReconnect, token => LauncherConnectionRuntime.RecheckSiteRoutesAsync(token, force: true)));
+                LauncherOnlineStatus.TryBeginReconnect, token => LauncherConnectionRuntime.RecheckSiteRoutesAsync(token, force: true)),
+            LauncherOnlineStatus.ForWindow());
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

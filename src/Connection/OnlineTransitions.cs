@@ -65,3 +65,31 @@ internal sealed class OnlineRecheck(Func<OnlineStatusSnapshot> read, Func<Cancel
         }
     }
 }
+
+internal sealed class WindowNetwork(OnlineStatusTracker tracker, Func<OnlineStatusSnapshot> routing)
+{
+    internal OnlineStatusSnapshot Current => tracker.Current;
+    internal CancellationToken NetworkToken => tracker.NetworkToken;
+    internal bool ManualOffline => Current.ManualOffline;
+    internal bool AccountsDisabled => routing().AccountsDisabled;
+    internal void Tick() => tracker.Tick();
+    internal void Clear(OnlineFeature feature) => tracker.Report(feature, false);
+    internal void Success(OnlineFeature feature, CancellationToken token) => tracker.Report(feature, false, token);
+    internal void Failure(OnlineFeature feature, CancellationToken token) => tracker.Report(feature, true, token);
+
+    internal void Subscribe(ModuleLifetime lifetime, Action changed)
+    {
+        _ = routing();
+        void Receive()
+        {
+            if (!lifetime.Token.IsCancellationRequested) changed();
+        }
+        tracker.Changed += Receive;
+        lifetime.OnClose("network.subscription", () => tracker.Changed -= Receive);
+    }
+}
+
+internal static partial class LauncherOnlineStatus
+{
+    internal static WindowNetwork ForWindow() => new(Tracker, () => AccountRouting);
+}
