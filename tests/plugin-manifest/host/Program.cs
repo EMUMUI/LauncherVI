@@ -208,7 +208,17 @@ Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].T
 Check(((ILaunchHandoffObserver)Worker("probe.native")).PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(),
     "native handoff yields on background thread");
 Check((bool)Call(host, "SetEnabled", "probe.native", false) && Ready("probe.native.disposed"), "native view disposed on its dispatcher");
-Check(Ready("probe.native.shutdown") && File.ReadAllText(Marker("probe.native.shutdown")) == "True",
+string? shutdownResult = null;
+Check(SpinWait.SpinUntil(() =>
+{
+    try
+    {
+        shutdownResult = File.ReadAllText(Marker("probe.native.shutdown"));
+        return true;
+    }
+    catch (FileNotFoundException) { return false; }
+    catch (IOException ex) when (ex.HResult == unchecked((int)0x80070020)) { return false; }
+}, 8000) && shutdownResult == "True",
     "native shutdown runs on view thread");
 Check(File.ReadAllText(Marker("probe.native.commands")) == "action/参数,legacy,launcher.native.click/own,",
     "native commands preserve arguments and legacy fallback, ignore stale and disposed contexts");

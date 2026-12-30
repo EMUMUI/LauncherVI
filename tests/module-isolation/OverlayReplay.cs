@@ -42,8 +42,25 @@ internal sealed class OverlayReplay(
         await Until(() => Find(release) != null, "release visible");
         object staleRelease = Find(release)!.Tag;
         Click(Find(release)!);
-        await Until(() => System.IO.File.Exists(marker + ".release") && Find(release) == null, "released");
+        await Until(() => System.IO.File.Exists(marker + ".release") && Find(release) is { } nextRelease &&
+            !Equals(nextRelease.Tag, staleRelease), "released");
         worker.ReplayPanel(staleRelease);
+        const string ban = "DanmakuAdminBan", submit = "DanmakuModerationSubmit", dismiss = "DanmakuModerationCancel";
+        Click(Find(ban)!);
+        await Until(() => Find(dismiss) != null && Find(submit) != null, "ban confirmation");
+        var oldSubmit = Find(submit)!.Tag;
+        Click(Find(dismiss)!);
+        await Until(() => Find(ban) != null, "ban cancelled");
+        Click(Find(ban)!);
+        await Until(() => Find("DanmakuMutePreset_24h") != null && Find(submit) != null, "ban reopened");
+        worker.ReplayPanel(oldSubmit);
+        var initial = Find(submit)!.Tag;
+        Click(Find("DanmakuMutePreset_24h")!);
+        await Until(() => Find(submit) is { } current && !Equals(initial, current.Tag), "duration updated");
+        if (System.IO.File.Exists(marker + ".ban")) throw new InvalidOperationException("Unconfirmed ban");
+        Click(Find(submit)!);
+        await Until(() => System.IO.File.Exists(marker + ".ban") && Find("DanmakuAdminTabMutes") != null, "ban confirmed");
+        if (System.IO.File.ReadAllText(marker + ".ban") != "1") throw new InvalidOperationException("Duplicate ban");
         Click(Find("DanmakuAdminTabMutes")!);
         await Until(() => System.IO.File.Exists(marker + ".mutes"), "mutes");
         await Until(() => Find("DanmakuAdminRefresh") != null, "refresh");
@@ -78,6 +95,16 @@ internal sealed class OverlayReplay(
     }
 
     internal async Task RunAsync()
+    {
+        try { await ReplayAsync(); }
+        catch (InvalidOperationException ex)
+        {
+            LauncherLog.Write("modules", $"Overlay replay failed {ex.StackTrace}");
+            throw;
+        }
+    }
+
+    private async Task ReplayAsync()
     {
         OverlayMount? Current() => mounts.SingleOrDefault(m => m.Plugin.IsDanmakuWidget);
         async Task<OverlayMount> LoadedAsync()
@@ -280,7 +307,7 @@ internal sealed class OverlayReplay(
                                     foreach (string id in new[] { "DanmakuColor_sky", "DanmakuBadge_sponsor" })
                                     {
                                         int Find() => panel.Children.ToList().FindIndex(element =>
-                                            element.Visibility == Visibility.Visible &&
+                                            element is FrameworkElement { Visibility: Visibility.Visible, ActualWidth: > 0, ActualHeight: > 0 } &&
                                             Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
                                         for (int i = 0; i < 20 && Find() < 0; i++)
                                             await Task.Delay(100, token);
@@ -310,15 +337,16 @@ internal sealed class OverlayReplay(
                                 foreach (bool target in new[] { !before, before })
                                 {
                                     int AccountSwitch() => panel.Children.ToList().FindIndex(element =>
-                                        element.Visibility == Visibility.Visible &&
+                                        element is FrameworkElement { Visibility: Visibility.Visible, ActualWidth: > 0, ActualHeight: > 0 } &&
                                         Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == "DanmakuUseAccount");
                                     for (int i = 0; i < 30 && AccountSwitch() < 0; i++)
                                         await Task.Delay(100, token);
                                     if (AccountSwitch() < 0) throw new InvalidOperationException("Missing account toggle");
                                     ClickPanel(AccountSwitch());
-                                    for (int i = 0; i < 30 && settings.GetFlag("useAccount", true) != target; i++)
+                                    bool Applied() => worker.ProbeUseAccount == target && settings.GetFlag("useAccount", true) == target;
+                                    for (int i = 0; i < 30 && !Applied(); i++)
                                         await Task.Delay(100, token);
-                                    if (settings.GetFlag("useAccount", true) != target)
+                                    if (!Applied())
                                         throw new InvalidOperationException("Account toggle failed");
                                 }
                             }

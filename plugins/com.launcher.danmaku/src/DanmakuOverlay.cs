@@ -1807,6 +1807,7 @@ internal sealed class DanmakuOverlay : IDisposable
         _reviewPeek.Visibility = Visibility.Collapsed;
         _adminOpen = false;
         _adminBody?.Children.Clear();
+        if (_moderationDialog?.IsOpen == true) HidePanel(_inlineFlyout);
         try
         {
             HidePanel(_adminFlyout);
@@ -2445,7 +2446,12 @@ internal sealed class DanmakuOverlay : IDisposable
                     _ = DecideReviewAsync(record, ban: false, null);
             };
             var ban = MakeModerationButton(DanmakuLocale.ModerationBan(lang), primary: true, danger: true);
-            ban.Click += (_, _) => _ = ModerateReviewAsync(record);
+            AutomationProperties.SetAutomationId(ban, "DanmakuAdminBan");
+            ban.Click += (_, _) =>
+            {
+                if (_adminOpen && ban.IsLoaded && _adminReviews.Any(current => ReferenceEquals(record, current)))
+                    _ = ModerateReviewAsync(record);
+            };
             var actions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -2863,6 +2869,15 @@ internal sealed class DanmakuOverlay : IDisposable
             HideReviewPeek();
     }
 
+    private bool ShowModeration(Flyout flyout, Action closed)
+    {
+        if (!_root.Resources.ContainsKey("LauncherVI.Danmaku.Offscreen")) return false;
+        var body = (FrameworkElement)flyout.Content;
+        flyout.Content = null;
+        flyout.Content = new ScrollViewer { Content = body, MaxHeight = Math.Max(1, _height - 40) };
+        return ShowInline(flyout, "Moderation", closed);
+    }
+
     private async Task<DanmakuModerationOutcome?> RunModerationDialogAsync(DanmakuModerationTarget target,
         bool reopenAdmin)
     {
@@ -2888,7 +2903,7 @@ internal sealed class DanmakuOverlay : IDisposable
             _moderationDialog ??= new DanmakuModerationDialog(_theme, _actions, _context.Log,
                 () => _context.Language);
             DanmakuModerationOutcome outcome =
-                await _moderationDialog.ShowAsync(target, _dock, _cancel).ConfigureAwait(true);
+                await _moderationDialog.ShowAsync(target, _dock, _cancel, ShowModeration, HidePanel).ConfigureAwait(true);
             if (_disposed)
                 return null;
 
@@ -6018,6 +6033,7 @@ internal sealed class DanmakuOverlay : IDisposable
 
         _context.SetHitTestVisible(false);
         _boardWindow.Children.Clear();
+        HidePanel(_inlineFlyout);
         _root.Children.Clear();
     }
 }

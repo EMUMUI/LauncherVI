@@ -434,8 +434,9 @@ public sealed partial class MainWindow
             var settingsRun = attempt.Settings;
             var dispatcher = DispatcherQueue;
             int generation = _stageGeneration;
+            var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
             var run = await CustomGameRun.StartAsync(localPlan, attempt, mode, output, custom.AutoLmb,
-                settings.Ui.LogMode, line => ApplyGameStartupLine(line, generation),
+                settings.Ui.LogMode, line => ApplyGameStartupLine(line, generation, startupProgress),
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun)), UpdateForceStopButton, token);
             process = run.Game;
             if (run.Error is { } detail)

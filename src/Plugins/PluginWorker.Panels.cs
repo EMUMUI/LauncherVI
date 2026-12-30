@@ -44,11 +44,13 @@ internal sealed partial class PluginWorker
             {
                 foreach (var target in PanelControls(body)) yield return target;
             }
-            else if (node is Button or CheckBox && node is Control { IsEnabled: true } control)
+            else if (node is Button or CheckBox or RadioButton && node is Control { IsEnabled: true } control)
             {
                 string id = AutomationProperties.GetAutomationId(control);
                 if (id.StartsWith("DanmakuColor_", StringComparison.Ordinal) ||
                     id.StartsWith("DanmakuBadge_", StringComparison.Ordinal) ||
+                    id.StartsWith("DanmakuMutePreset_", StringComparison.Ordinal) ||
+                    id is "DanmakuModerationSubmit" or "DanmakuModerationCancel" or "DanmakuAdminBan" ||
                     id.StartsWith("DanmakuAdminFilter_", StringComparison.Ordinal) ||
                     id is "DanmakuAdminLift" or "DanmakuAdminLiftCancel" or "DanmakuAdminLiftConfirm" ||
                     id is "DanmakuAdminRelease" or "DanmakuAdminTabReview" or "DanmakuAdminTabMutes" or "DanmakuAdminRefresh" or "DanmakuAdminRetry" ||
@@ -69,7 +71,7 @@ internal sealed partial class PluginWorker
                 _adminEntry.Resources.TryGetValue("LauncherVI.Danmaku.CanModerate", out var capability) &&
                 capability is Func<bool> canModerate && canModerate();
             var panel = (root as Canvas)?.Children.OfType<Border>().FirstOrDefault(b =>
-                AutomationProperties.GetAutomationId(b) is "DanmakuPanelHistory" or "DanmakuPanelStyle" or "DanmakuPanelAdmin");
+                AutomationProperties.GetAutomationId(b) is "DanmakuPanelHistory" or "DanmakuPanelStyle" or "DanmakuPanelAdmin" or "DanmakuPanelModeration");
             if (!ReferenceEquals(_panel, panel))
             {
                 _panel = panel;
@@ -96,7 +98,8 @@ internal sealed partial class PluginWorker
                 }
             }
             bool adminPanel = panel != null && AutomationProperties.GetAutomationId(panel) == "DanmakuPanelAdmin";
-            var content = panel?.Child is ScrollViewer scroller ? scroller.Content as UIElement :
+            bool moderation = panel != null && AutomationProperties.GetAutomationId(panel) == "DanmakuPanelModeration";
+            var content = moderation && !authorized ? null : panel?.Child is ScrollViewer scroller ? scroller.Content as UIElement :
                 adminPanel && authorized ? panel?.Child : null;
             if (content != null && Bounds(panel?.Child as FrameworkElement) is { } clip)
             {
@@ -107,9 +110,9 @@ internal sealed partial class PluginWorker
                     if (Bounds(control) is not { } hit || hit.Y < clip.Y - 1 ||
                         hit.Y + hit.H > clip.Y + clip.H + 1) continue;
                     string id = AutomationProperties.GetAutomationId(control);
-                    if ((id == "DanmakuAdminRelease" || id.StartsWith("DanmakuAdminLift", StringComparison.Ordinal)) && (Bounds(PanelScroll) is not { } view ||
+                    if ((id is "DanmakuAdminRelease" or "DanmakuAdminBan" || id.StartsWith("DanmakuAdminLift", StringComparison.Ordinal)) && (Bounds(PanelScroll) is not { } view ||
                         hit.Y < view.Y || hit.Y + hit.H > view.Y + view.H)) continue;
-                    parts.Add(new(id, hit, (control as CheckBox)?.IsChecked));
+                    parts.Add(new(id, hit, (control as Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)?.IsChecked));
                     targets.Add(control);
                 }
                 if (!_parts.SequenceEqual(parts) || !_targets.SequenceEqual(targets))
@@ -160,7 +163,8 @@ internal sealed partial class PluginWorker
                 (uint)action.Delta < (uint)_targets.Length)
             {
                 var target = _targets[action.Delta];
-                if (target is CheckBox check) check.IsChecked = check.IsChecked != true;
+                if (target is RadioButton radio) radio.IsChecked = true;
+                else if (target is CheckBox check) check.IsChecked = check.IsChecked != true;
                 else if (target is Button swatch) ((IInvokeProvider)new ButtonAutomationPeer(swatch)).Invoke();
             }
             else if (action.Kind == "scroll" && _panel != null)
@@ -181,6 +185,7 @@ internal sealed partial class PluginWorker
 #if MODULE_FAULT_TESTS
     internal double ProbePanelOffset { get; private set; }
     internal void ReplayPanel(object tag) => Notify(new("danmaku.panel", Panel: (PanelAction)tag));
+    internal bool? ProbeUseAccount { get; private set; }
     internal void ProbePanelAction(object tag, int delta = 0) =>
         Notify(new("danmaku.panel", Panel: ((PanelAction)tag) with { Delta = delta }));
 #endif
@@ -306,6 +311,7 @@ internal sealed partial class PluginWorker
             Place(6, state?.Open, "close");
             Place(7, state?.Open, "scroll");
 #if MODULE_FAULT_TESTS
+            owner.ProbeUseAccount = state?.Controls.FirstOrDefault(part => part.Id == "DanmakuUseAccount")?.Checked;
             owner.ProbePanelOffset = state?.Offset ?? 0;
 #endif
         }

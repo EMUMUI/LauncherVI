@@ -44,12 +44,20 @@ internal sealed partial class PluginWorker
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"count":1}""") };
             }
             const string sample = "00000000-0000-4000-8000-000000000101";
+            const string second = "00000000-0000-4000-8000-000000000103";
             if (ProbeAdmin && request.Method == HttpMethod.Post &&
                 request.RequestUri?.AbsolutePath == "/api/launcher/danmaku/admin/word-review" && request.Content != null)
             {
                 string marker = StyleFile(Environment.ProcessId.ToString());
                 if (System.IO.File.Exists(marker + ".revoke")) return new(HttpStatusCode.Forbidden);
                 using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+                if (body.RootElement.GetProperty("messageId").GetString() == second &&
+                    body.RootElement.GetProperty("action").GetString() == "ban" &&
+                    body.RootElement.GetProperty("duration").GetString() == "24h")
+                {
+                    System.IO.File.AppendAllText(marker + ".ban", "1");
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"status":"banned","muted":true}""") };
+                }
                 if (body.RootElement.GetProperty("messageId").GetString() != sample ||
                     body.RootElement.GetProperty("action").GetString() != "release")
                     return new(HttpStatusCode.BadRequest);
@@ -85,10 +93,10 @@ internal sealed partial class PluginWorker
                         {
                             mutes = new[] { new { id = mute, nickname = "Offline", duration = "1h" } }
                         })) };
-                    if (path.EndsWith("/word-review", StringComparison.Ordinal) && !System.IO.File.Exists(marker + ".release"))
+                    if (path.EndsWith("/word-review", StringComparison.Ordinal) && !System.IO.File.Exists(marker + ".ban"))
                         return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
                         {
-                            records = new[] { new { id = sample, status = "pending", message = new { text = "Offline review" } } }
+                            records = new[] { new { id = System.IO.File.Exists(marker + ".release") ? second : sample, status = "pending", message = new { text = "Offline review" } } }
                         })) };
                     return new(HttpStatusCode.OK) { Content = new StringContent("""{"mutes":[],"records":[]}""") };
                 }

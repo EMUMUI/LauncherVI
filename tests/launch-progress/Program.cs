@@ -8,6 +8,22 @@ static void Assert(bool condition, string message)
         throw new InvalidOperationException("Assertion failed: " + message);
 }
 
+var receiptStreamClock = new StartupClock();
+var receiptStream = new LauncherVI.GameStartupProgress(95, receiptStreamClock);
+const string receipt = "file 1 of 4";
+Assert(receiptStream.Read(receipt) is { Overall: 96, Measured: 25 }, "stage counters");
+receiptStreamClock.Now = 4000;
+Assert(receiptStream.Read(receipt)?.Overall == 96, "four seconds still determinate");
+receiptStreamClock.Now++;
+Assert(receiptStream.Read(receipt) is { Overall: null, Measured: 25 }, "stalled overall progress");
+var nextStartup = new LauncherVI.GameStartupProgress(95, receiptStreamClock);
+Assert(nextStartup.Read(receipt)?.Overall == 96, "new launch resets heartbeat");
+Assert(receiptStream.Read("error: file 2 of 4") is { Highlight: "error: file 2 of 4", Measured: null }, "highlight priority");
+Assert(receiptStream.Read("pipelines: listed=100 queued=80") is { Pipeline: true, Total: 80 }, "queue peak");
+Assert(receiptStream.Read("dropped per frame: 0 without a host pipeline (20 being made)") is { Current: 60, Measured: 75 }, "measured remaining");
+Assert(nextStartup.Read("dropped per frame: 0 without a host pipeline (20 being made)") is { Current: 0, Total: 20 }, "independent peaks");
+Assert(receiptStream.Read("unknown") == null, "ignore unknown receipts");
+
 // 1. 0.4.0 截图原痛点用例：拆分长副文案、独立计时与真进度百分比
 var dl = LaunchProgressPresentation.Build("极速下载中 (13.6 MB / 27.1 MB) · 0:12", 50.2, "启动游戏中");
 Assert(dl.StageTitle == "启动游戏中", $"unexpected StageTitle: {dl.StageTitle}");
@@ -296,3 +312,10 @@ Assert(verifyCurrent.Contains("Same(current.Source, verified.Source)") &&
     verifyCurrent.Contains("? current : Commit(verified, resetShaders: false)"),
     "adopted and retired installs must recheck the source without resetting shaders during verification");
 Console.WriteLine("LaunchProgressChecks: ALL PASSED");
+
+sealed class StartupClock : TimeProvider
+{
+    internal long Now;
+    public override long TimestampFrequency => 1000;
+    public override long GetTimestamp() => Now;
+}

@@ -89,50 +89,7 @@ public sealed partial class MainWindow
         UpdateLaunchAvailability();
     }
 
-    /// <summary>
-    /// 进度的"心跳闸门"：端口的回执不是每秒都变（Darner 的着色器计数 1~2 分钟才跳一次），
-    /// 数字一停超过 4 秒就把进度条切成不确定动画，避免看起来像卡死。
-    /// </summary>
-    private double? GateProgress(string key, double percent)
-    {
-        lock (_progressGate)
-        {
-            if (!string.Equals(key, _lastProgressKey, StringComparison.Ordinal))
-            {
-                _lastProgressKey = key;
-                _lastProgressChangeAt = DateTime.UtcNow;
-                return percent;
-            }
-            return (DateTime.UtcNow - _lastProgressChangeAt).TotalSeconds > 4 ? null : percent;
-        }
-    }
-
-    private readonly object _progressGate = new();
-    private string _lastProgressKey = string.Empty;
-    private DateTime _lastProgressChangeAt = DateTime.UtcNow;
-    private int _larpPipelinePeak;
-
-    /// <summary>
-    /// 游戏自己启动阶段的回执（着色器缓存命中数、file x of y）也显示在加载动画上：
-    /// 进度压在 95–99 之间，别让人对着一个不动的 95% 干等。
-    /// </summary>
-    /// <summary>
-    /// 端口启动阶段值得给用户看的日志关键点（原样显示，不翻译）：
-    /// 图形设备就绪、DLSS 缺文件、预热完成、真正开始进游戏、以及错误行。
-    /// </summary>
-    private static readonly string[] StartupHighlights =
-    [
-        "D3D12 device ready",
-        "running without DLSS",
-        "no NVIDIA files",
-        "Shaders preloaded in",
-        "Starting the game",
-        "error:",
-        "cannot",
-        "failed",
-    ];
-
-    private void ApplyGameStartupLine(string line, int gameGeneration)
+    private void ApplyGameStartupLine(string line, int gameGeneration, GameStartupProgress progress)
     {
         if (line.Length == 0 || _closed || gameGeneration != Volatile.Read(ref _stageGeneration) ||
             (!_launchInFlight && !_inlineLaunchLoading && !_launchLoadingScreenOpen))
@@ -147,70 +104,13 @@ public sealed partial class MainWindow
                     SetGameLaunchLoadingStatus(caption, _inlineLaunchLoading ? measured : overall);
             });
 
-        // 先看有没有值得显示的日志关键点：这些比数字更能说明"现在在干什么"。
-        foreach (string marker in StartupHighlights)
-        {
-            if (!line.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                continue;
-            string caption = line.Length > 90 ? line[..90] + "…" : line;
-            double? shownPercent = GateProgress(caption, ShaderBandEnd + 1);
-            Report(caption, shownPercent);
-            return;
-        }
-
-        if (LauncherPrecompileParsing.ParseLarpQueued(line) is { Queued: > 0 } larpQueued)
-        {
-            int peak = Math.Max(Interlocked.CompareExchange(ref _larpPipelinePeak, 0, 0), larpQueued.Queued);
-            Interlocked.Exchange(ref _larpPipelinePeak, peak);
-            string caption = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"), 0, peak);
-            double? shownLarp = GateProgress($"larp-pipeline 0/{peak}", ShaderBandEnd + 1);
-            Report(caption, shownLarp, 0);
-            return;
-        }
-
-        if (LauncherPrecompileParsing.ParseLarpBeingMade(line) is { } larpRemaining)
-        {
-            int peak = Math.Max(Interlocked.CompareExchange(ref _larpPipelinePeak, 0, 0), larpRemaining);
-            Interlocked.Exchange(ref _larpPipelinePeak, peak);
-            if (peak > 0)
-            {
-                int done = Math.Max(0, peak - larpRemaining);
-                double pct = Math.Clamp(done * 100.0 / peak, 0, 100);
-                string caption = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"), done, peak);
-                double pipelinePercent = ShaderBandEnd + pct * (99 - ShaderBandEnd) / 100;
-                double? shownLarp = GateProgress($"larp-pipeline {done}/{peak}", pipelinePercent);
-                Report(caption, shownLarp, pct);
-                return;
-            }
-        }
-
-        // 管线预热是游戏自己打的另一支回执（`1,400 of 74,416 pipelines (1 %) about 85 min left`），
-        // ParseProgress 认不出来。不在这里单独处理的话，加载界面会一直停在着色器计数上。
-        if (LauncherPrecompile.ParsePipelines(line) is { } pipeline)
-        {
-            string caption = string.Format(CultureInfo.CurrentCulture, _text.Get("launchPipelineFormat"),
-                pipeline.Done, pipeline.Total);
-            if (pipeline.MinutesLeft is { } minutes)
-                caption += $"（约剩 {minutes} 分钟）";
-            double pipelinePercent = ShaderBandEnd + Math.Clamp(pipeline.Percent, 0, 100) * (99 - ShaderBandEnd) / 100;
-            double? shownPipeline = GateProgress($"pipeline {pipeline.Done}/{pipeline.Total}", pipelinePercent);
-            Report(caption, shownPipeline, LaunchProgressPresentation.StagePercent(pipeline.Done, pipeline.Total));
-            return;
-        }
-
-        var parsed = LauncherPrecompile.ParseProgress(line);
-        var counts = LauncherPrecompile.ParseCounts(line);
-        if (parsed is null && counts is null)
-            return;
-
-        double percent = parsed is { } progress
-            ? ShaderBandEnd + Math.Clamp(progress.Percent, 0, 100) * (99 - ShaderBandEnd) / 100
-            : ShaderBandEnd + 1;
-        string text = counts is { Total: > 0 } counter
-            ? string.Format(CultureInfo.CurrentCulture, _text.Get("launchShaderFormat"), counter.Current, counter.Total)
-            : _text.Get("launchStarting");
-        double? shown = GateProgress(counts is { } gate ? $"{gate.Current}/{gate.Total}" : text, percent);
-        Report(text, shown, counts is { } c ? LaunchProgressPresentation.StagePercent(c.Current, c.Total) : null);
+        if (progress.Read(line) is not { } update) return;
+        string caption = update.Highlight ?? (update.Pipeline || update.Total > 0
+            ? string.Format(CultureInfo.CurrentCulture, _text.Get(update.Pipeline ? "launchPipelineFormat" : "launchShaderFormat"),
+                update.Current, update.Total)
+            : _text.Get("launchStarting"));
+        if (update.Minutes is { } minutes) caption += $"（约剩 {minutes} 分钟）";
+        Report(caption, update.Overall, update.Measured);
     }
 
     /// <summary>
@@ -533,7 +433,6 @@ public sealed partial class MainWindow
         var requiredExtras = new RequiredExtraPolicy();
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
-        Interlocked.Exchange(ref _larpPipelinePeak, 0);
         var job = _jobs.Start("launch", repo, repo);
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"));
@@ -684,6 +583,7 @@ public sealed partial class MainWindow
 
             int scoutEpoch = Volatile.Read(ref _scoutEpoch);
             int gameGeneration = _stageGeneration;
+            var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
             var dispatcher = DispatcherQueue;
             bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
                 && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
@@ -696,7 +596,7 @@ public sealed partial class MainWindow
                 mode, nerrNative, larpOutput, activeParams, settings.Ui.LogMode);
             var view = new GameRunView(
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
-                line => ApplyGameStartupLine(line, gameGeneration), UpdateForceStopButton,
+                line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
                 game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
                 () => ReturnFromLaunchLoadingAsync(), () =>
                 {
