@@ -7,10 +7,14 @@ internal readonly record struct SettingsDialLayout(double CellWidth, double Bend
     // Keep the tick marks clear of the centred icon and the window edge.
     internal static double RevealWidth(double gutter) => Math.Min(24, Math.Max(0, gutter));
 
-    // Layout has already selected the destination width. Preserve the previous
-    // visual width around the fixed right edge, including a mid-flight reversal.
-    internal static double BodyScale(double width, double leftShift) =>
-        width > 0 && width > leftShift ? (width - leftShift) / width : 1;
+    // Use the existing margin first. On wide windows no form layout changes.
+    internal double ExtraGutter(double inset) => Math.Max(0, Width + 8 - inset);
+
+    // A ScrollViewer can snap its content independently. Keep both its starting
+    // position and each step on the physical pixel grid, including Viewbox zoom.
+    internal static double PixelCorrection(double width, double originPixels, double pixelsPerDip) =>
+        pixelsPerDip > 0 ? (Math.Ceiling(originPixels) - originPixels +
+            Math.Round(width * pixelsPerDip)) / pixelsPerDip - width : 0;
 
     internal double Leading => Math.Max(4, 29 - Bend);
     internal double Width => Leading + CellWidth + Bend + 2;

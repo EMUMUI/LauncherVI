@@ -252,7 +252,8 @@
                 <Border.Background>
                     <AcrylicBrush x:Name="DetailPaneAcrylic" TintColor="#FF16121A" TintOpacity="0.88" TintLuminosityOpacity="0.92" FallbackColor="#F216121A" />
                 </Border.Background>
-                <Grid x:Name="ContentArea" Margin="32,30,72,30" MinWidth="0" HorizontalAlignment="Stretch">
+                <Grid x:Name="ContentArea" Margin="32,30,72,30" MinWidth="0" HorizontalAlignment="Stretch"
+                      SizeChanged="ContentArea_SizeChanged">
                     <Grid.Resources>
                         <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
                         <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />
@@ -305,36 +306,36 @@
                         <StaticResource x:Key="ProgressBarForeground" ResourceKey="DetailAccent" />
                     </Grid.Resources>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Grid x:Name="DetailHeader" Margin="0,0,0,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <!-- Leave room for the dial without transforming text or right-aligned controls. -->
+                    <Border x:Name="DialGutter" Grid.RowSpan="2" Width="0" UseLayoutRounding="False" IsHitTestVisible="False"
+                            AutomationProperties.AccessibilityView="Raw"/>
+                    <Grid x:Name="CategoryHeader" Grid.Column="1" Margin="0,0,0,18">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Grid x:Name="CategoryHeader">
-                            <Grid.RenderTransform><TranslateTransform x:Name="DialTitleSlide"/></Grid.RenderTransform>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="CategoryHeading" Grid.Column="1" VerticalAlignment="Center"
-                                       FontSize="32" FontFamily="{StaticResource PageHeadingFontFamily}" FontStyle="Normal"
-                                       AutomationProperties.HeadingLevel="Level1"
-                                       Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
-                        </Grid>
-                        <Button x:Name="DetailSearchButton" Grid.Column="1" Width="36" Height="36" Padding="0"
-                                Margin="12,0,0,0" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
-                                AutomationProperties.AutomationId="SettingsDetailSearchButton" Click="DetailSearchButton_Click">
-                            <FontIcon Glyph="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
-                        </Button>
-                        <Button x:Name="DetailOptions" Grid.Column="2" Width="36" Height="36" Padding="0"
-                                Margin="4,0,18,0" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
-                                AutomationProperties.AutomationId="SettingsDetailOptions" Click="PreferenceMenu_Click">
-                            <FontIcon Glyph="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
-                        </Button>
+                        <TextBlock x:Name="CategoryHeading" Grid.Column="1" VerticalAlignment="Center"
+                                   FontSize="32" FontFamily="{StaticResource PageHeadingFontFamily}" FontStyle="Normal"
+                                   AutomationProperties.HeadingLevel="Level1"
+                                   Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
                     </Grid>
-                    <Grid x:Name="DetailBody" Grid.Row="1" RenderTransformOrigin="1,0">
-                        <Grid.RenderTransform><ScaleTransform x:Name="DialBodyScale"/></Grid.RenderTransform>
+                    <Button x:Name="DetailSearchButton" Grid.Column="2" Width="36" Height="36" Padding="0"
+                            Margin="12,0,0,18" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
+                            AutomationProperties.AutomationId="SettingsDetailSearchButton" Click="DetailSearchButton_Click">
+                        <FontIcon Glyph="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
+                    </Button>
+                    <Button x:Name="DetailOptions" Grid.Column="3" Width="36" Height="36" Padding="0"
+                            Margin="4,0,18,18" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
+                            AutomationProperties.AutomationId="SettingsDetailOptions" Click="PreferenceMenu_Click">
+                        <FontIcon Glyph="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
+                    </Button>
+                    <Grid x:Name="DetailBody" Grid.Column="1" Grid.ColumnSpan="3" Grid.Row="1">
                         <ScrollViewer x:Name="NotificationsScrollViewer" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,18,0">
@@ -377,7 +378,7 @@
                                     <StackPanel>
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <StackPanel x:Name="RememberWindowBoundsText" Spacing="3" HorizontalAlignment="Left" VerticalAlignment="Center">
                                                 <TextBlock x:Name="RememberWindowBoundsLabel" Style="{StaticResource AppearanceLabelStyle}"/>
                                                 <TextBlock x:Name="RememberWindowBoundsDescription" Style="{StaticResource PreviewLocationValueStyle}"/>
                                             </StackPanel>

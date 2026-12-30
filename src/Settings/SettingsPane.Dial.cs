@@ -21,7 +21,7 @@ public sealed partial class SettingsPane
             return -1;
         }
     }
-    // During exit the dial still paints but no longer owns input or gutter space.
+    // During exit the dial still paints but no longer owns input.
     private bool DialOpen => DialHost.Visibility == Visibility.Visible && DialHost.IsHitTestVisible;
     private bool DialAvailable => IsOpenAndActive && IsSettingsDetail && !HasDetailCategories;
     private bool CanUseDial => DialAvailable && !HasOpenTransientPopup &&
@@ -46,6 +46,7 @@ public sealed partial class SettingsPane
         {
             _waitForDialExit = false;
             HideDial(immediate: true);
+            DialGutter.Margin = default;
             return;
         }
         if (_dialNavigating) return;
@@ -66,7 +67,12 @@ public sealed partial class SettingsPane
         ResetDialInput();
         SetCategoryRows();
         if (DialIndex < 0) HideDial();
-        else ReflowDial();
+        else
+        {
+            LayoutCategoryDial();
+            DialGutter.Width = _dial.ExtraGutter(ContentArea.Margin.Left);
+            RefreshDialPixelGrid();
+        }
     }
 
     private void SetCategoryRows()
@@ -94,7 +100,8 @@ public sealed partial class SettingsPane
             var pose = CaptureDialPose();
             DialHost.IsHitTestVisible = true;
             DialHost.Visibility = Visibility.Visible;
-            ReflowDial(pose);
+            LayoutCategoryDial();
+            AnimateDialChange(pose);
         }
         if (keyboard) DialFocusStop?.Focus(FocusState.Keyboard);
     }
@@ -122,18 +129,10 @@ public sealed partial class SettingsPane
         if (immediate || !DialAvailable || !IsLoaded)
         {
             StopDialAnimations();
-            ReflowDial();
+            DialGutter.Width = 0;
+            RefreshDialPixelGrid();
         }
-        else ReflowDial(pose);
-    }
-
-    private void ReflowDial(DialPose? pose = null)
-    {
-        _lastResponsiveLayout = null;
-        _lastDetailResponsiveLayout = null;
-        if (!DialAvailable || !IsLoaded) return;
-        UpdateResponsiveLayout();
-        if (pose is { } from) AnimateDialChange(from);
+        else AnimateDialChange(pose);
     }
 
     private void DialEdge_Entered(object sender, PointerRoutedEventArgs args)

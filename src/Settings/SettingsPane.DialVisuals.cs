@@ -72,10 +72,13 @@ public sealed partial class SettingsPane
         CategoryDial.Children.Add(button);
     }
 
-    private double LayoutCategoryDial()
+    private SettingsDialLayout MeasureCategoryDial() =>
+        SettingsDialLayout.Measure(ActualWidth, ActualHeight, _launcherText?.Language is "en" or "ja");
+
+    private void LayoutCategoryDial()
     {
         bool longLabels = _launcherText?.Language is "en" or "ja";
-        var layout = SettingsDialLayout.Measure(ActualWidth, ActualHeight, longLabels);
+        var layout = MeasureCategoryDial();
         if (layout != _dial) ResetDialInput();
         _dial = layout;
         CategoryDial.Width = layout.Width;
@@ -110,7 +113,6 @@ public sealed partial class SettingsPane
         for (int i = count; i < _dialTicks.Count; i++) _dialTicks[i].Mark.Opacity = 0;
         UpdateDialFeather();
         DrawDial(0, refresh: true);
-        return layout.Width;
     }
 
     private void UpdateDialHover(DialKey key)
@@ -222,14 +224,46 @@ public sealed partial class SettingsPane
         _dialKeys[CenterKey] = center;
     }
 
-    private readonly record struct DialPose(double Left, double? Slide, double Opacity);
+    private readonly record struct DialPose(double Gutter, double? Slide, double Opacity);
 
-    private DialPose CaptureDialPose() => new(ContentArea.Margin.Left + DialTitleSlide.X,
+    // Cache the mapping for the transition. Only the spacer's trailing margin
+    // changes per frame, with no visual-tree walk or idle rendering handler.
+    private double _dialPixelsPerDip, _dialOriginPixels;
+    private long? _dialWidthToken;
+
+    private void ContentArea_SizeChanged(object sender, SizeChangedEventArgs args) => RefreshDialPixelGrid();
+
+    private void RefreshDialPixelGrid()
+    {
+        if (!DialAvailable || XamlRoot is not { Content: { } root } xaml || ActualWidth <= 0 ||
+            MeasureCategoryDial().ExtraGutter(ContentArea.Margin.Left) == 0)
+        {
+            _dialPixelsPerDip = 0;
+            DialGutter.Margin = default;
+            return;
+        }
+        // Measure the pane outside the temporary zoom used when opening a page.
+        var bounds = TransformToVisual(root).TransformBounds(new Rect(0, 0, ActualWidth, 1));
+        _dialPixelsPerDip = bounds.Width * xaml.RasterizationScale / ActualWidth;
+        _dialOriginPixels = bounds.X * xaml.RasterizationScale + ContentArea.Margin.Left * _dialPixelsPerDip;
+        SnapDialGutter();
+    }
+
+    private void SnapDialGutter()
+    {
+        double correction = SettingsDialLayout.PixelCorrection(DialGutter.Width, _dialOriginPixels, _dialPixelsPerDip);
+        DialGutter.Margin = new Thickness(0, 0, correction, 0);
+    }
+
+    private DialPose CaptureDialPose() => new(DialGutter.Width,
         DialHost.Visibility == Visibility.Visible ? DialSlide.X : null, DialHost.Opacity);
 
     private void AnimateDialChange(DialPose from)
     {
         CancelDialTransition();
+        double target = DialOpen ? _dial.ExtraGutter(ContentArea.Margin.Left) : 0;
+        DialGutter.Width = target;
+        RefreshDialPixelGrid();
         if (SuppressSettingsMotion) { FinishDialExit(); return; }
         bool opening = DialOpen;
         var curve = SkinMotionPolicy.Spec(SkinMotionPreset.Native) with
@@ -239,14 +273,16 @@ public sealed partial class SettingsPane
             X2 = opening ? .28f : .30f, Y2 = 1
         };
         int ms = opening ? curve.EnterMs : curve.ExitMs;
-        double shift = from.Left - ContentArea.Margin.Left;
-        // The title translates intact. Only the body changes width, about its
-        // right edge. Use the new margins because ActualWidth still lags layout.
-        double width = DetailPane.Width - ContentArea.Margin.Left - ContentArea.Margin.Right;
         double away = -Math.Max(24, _dial.Width - DialEdge.Width);
         var story = _dialTransition = new Storyboard();
-        SkinMotionEffects.Tween(story, DialTitleSlide, "X", shift, 0, ms, curve);
-        SkinMotionEffects.Tween(story, DialBodyScale, "ScaleX", SettingsDialLayout.BodyScale(width, shift), 1, ms, curve);
+        // Only the spacer needs a layout animation. The form keeps its native
+        // pixel scale and the command column stays anchored to the right.
+        if (from.Gutter != target)
+        {
+            _dialWidthToken = DialGutter.RegisterPropertyChangedCallback(WidthProperty, (_, _) => SnapDialGutter());
+            SkinMotionEffects.Tween(story, DialGutter, "Width", from.Gutter, target, ms, curve,
+                enableDependentAnimation: true);
+        }
         SkinMotionEffects.Tween(story, DialSlide, "X", from.Slide ?? away, opening ? 0 : away, ms, curve);
         SkinMotionEffects.Tween(story, DialHost, "Opacity", from.Slide.HasValue ? from.Opacity : .50,
             opening ? 1 : 0, ms, curve);
@@ -267,6 +303,11 @@ public sealed partial class SettingsPane
         _dialTransition = null;
         story.Completed -= DialTransitionCompleted;
         story.Stop();
+        if (_dialWidthToken is long token)
+        {
+            DialGutter.UnregisterPropertyChangedCallback(WidthProperty, token);
+            _dialWidthToken = null;
+        }
     }
 
     private void FinishDialExit()

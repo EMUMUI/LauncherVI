@@ -1769,7 +1769,7 @@ public sealed partial class SettingsPane : UserControl
         PaneSurface.Visibility = IsSettingsDetail && !HasDetailCategories ? Visibility.Collapsed : Visibility.Visible;
         DetailSearchButton.Visibility = IsSettingsDetail ? Visibility.Visible : Visibility.Collapsed;
         DetailOptions.Visibility = IsSettingsDetail ? Visibility.Visible : Visibility.Collapsed;
-        DetailHeader.Visibility = InWorkshop ? Visibility.Collapsed : Visibility.Visible;
+        CategoryHeader.Visibility = InWorkshop ? Visibility.Collapsed : Visibility.Visible;
         BackButton.Width = BackButton.Height = InWorkshop && compact ? ShellPageHeader.RowHeight : 34;
         if (IsSettingsDetail)
         {
@@ -1924,14 +1924,27 @@ public sealed partial class SettingsPane : UserControl
             double leftMargin = IsSettingsDetail ? inset : compactNavigation ? 12 : detailHostWidth < 900 ? 24 : 32;
             // Keep the entire hit area inside the empty gutter, including at high zoom.
             if (IsSettingsDetail) DialEdge.Width = SettingsDialLayout.RevealWidth(inset);
-            if (DialOpen)
-                leftMargin = Math.Max(leftMargin, LayoutCategoryDial() + 8);
+            double extraGutter = IsSettingsDetail && !HasDetailCategories
+                ? MeasureCategoryDial().ExtraGutter(inset) : 0;
+            if (DialOpen) LayoutCategoryDial();
+            DialGutter.Width = DialOpen ? extraGutter : 0;
             double rightMargin = IsSettingsDetail ? inset : compactNavigation ? 6 : detailHostWidth < 900 ? 28 : detailHostWidth < 1300 ? 44 : 68;
             var contentMargin = new Thickness(leftMargin, InWorkshop ? 4 : ShellPageHeader.DetailTop(shortPane), rightMargin, shortPane ? 10 : 22);
             if (ContentArea.Margin != contentMargin)
                 ContentArea.Margin = contentMargin;
-            double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin);
+            RefreshDialPixelGrid();
+            // Pick one field arrangement for both dial states. Widths must not
+            // switch between 132 and 168 DIP in the middle of a reveal.
+            double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin - extraGutter);
             bool stackCards = detailWidth < 450;
+            _minimumDetailWidth = detailWidth;
+            UpdateControl.SetLayoutWidthLimit(detailWidth - UpdatesPageScrollViewer.Padding.Right);
+            // Reserve the toggle, gap and card padding even with the dial closed.
+            // Otherwise a wrapped description can move all subsequent controls.
+            const double toggleAndSpacing = 64 + 12 + 5;
+            RememberWindowBoundsText.MaxWidth = extraGutter > 0
+                ? Math.Max(0, detailWidth - GeneralSettingsScrollViewer.Padding.Right - toggleAndSpacing)
+                : double.PositiveInfinity;
             UpdateAboutAndPortResponsiveLayout(detailWidth);
             GeneralSettingsContent.Spacing = PersonalizationContent.Spacing = shortPane ? 4 : 6;
             // 通用页的两张外观卡片（左侧快捷栏、窗口比例）沿用同样的内边距与窄屏堆叠规则。

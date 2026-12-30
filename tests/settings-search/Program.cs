@@ -27,23 +27,14 @@ foreach (var (width, height) in new[] { (625, 248), (720, 320), (938, 429), (132
     double edge = SettingsDialLayout.RevealWidth(gutter);
     Check(edge <= gutter && edge is >= 16 and <= 24, "The hot strip never overlays settings controls");
     Check(edge == (width < 640 ? 16 : 24), "Use the full empty strip, capped on wide screens");
-    double right = width - gutter;
     foreach (var layout in new[] { dial, wideLabels })
     {
-        double openLeft = Math.Max(gutter, layout.Width + 8);
-        foreach (double target in new[] { openLeft, gutter })
-        foreach (double source in new[] { openLeft, gutter, gutter + (openLeft - gutter) * .37 })
-        {
-            double bodyWidth = right - target;
-            double scale = SettingsDialLayout.BodyScale(bodyWidth, source - target);
-            foreach (double progress in new[] { 0d, .25, .75, 1 })
-            {
-                double left = source + (target - source) * progress;
-                double renderedWidth = bodyWidth * (scale + (1 - scale) * progress);
-                Check(Math.Abs(left + renderedWidth - right) < .001,
-                    "The title and body share a left edge without moving the right edge, even on reversal");
-            }
-        }
+        double extra = layout.ExtraGutter(gutter);
+        Check(gutter + extra == Math.Max(gutter, layout.Width + 8),
+            "Move the form only as far as needed to clear the dial");
+        Check(layout.ExtraGutter(layout.Width + 8) == 0 && layout.ExtraGutter(layout.Width + 24) == 0,
+            "On wide windows the dial does not resize the form");
+        Check(width - 2 * gutter - extra >= 450, "The field column fits at both ends of the reveal");
     }
     Check(dial.Tick(0, 0, 19, 19).Length > dial.Tick(4, 0, 19, 19).Length &&
         dial.Tick(4, 0, 19, 19).Alpha > dial.Tick(1, 0, 19, 19).Alpha, "The selected category has the strongest tick");
@@ -78,8 +69,18 @@ foreach (var (width, height) in new[] { (625, 248), (720, 320), (938, 429), (132
     }
 }
 var compactDial = SettingsDialLayout.Measure(600, 298);
-Check(SettingsDialLayout.BodyScale(0, -84) == 1 && SettingsDialLayout.BodyScale(double.NaN, 84) == 1,
-    "An unmeasured detail page never starts a non-finite scale animation");
+foreach (double scale in new[] { 1, 1.25, 1.5625, 938d / 600, 1.875, 2 })
+foreach (double inset in new[] { 16d, 24d, 114.5 })
+foreach (double gap in new[] { 0d, .1, 12.34, 47.125, 90.45, 91 })
+{
+    double origin = inset * scale;
+    double adjustment = SettingsDialLayout.PixelCorrection(gap, origin, scale);
+    double left = origin + (gap + adjustment) * scale;
+    Check(Math.Abs(left - Math.Round(left)) < .0001 && gap + adjustment >= 0 &&
+          Math.Abs(adjustment * scale) < 1.5, "The dial moves only by whole screen pixels at fractional zoom");
+}
+Check(compactDial.ExtraGutter(16) == 85 && SettingsDialLayout.Measure(1024, 500).ExtraGutter(24) == 91,
+    "Reserve only the missing part of the left gutter on compact and default windows");
 Check(600 - compactDial.Width - 8 - 16 - 18 >= 460, "The compact update pane keeps its command row at 150%");
 int fraction = 0;
 Check(SettingsDialLayout.Snap(.5) == 1 && SettingsDialLayout.Snap(-.5) == -1 &&
@@ -316,12 +317,22 @@ foreach (var pane in new[] { "SettingsPane", "PrecompilePane", "GameDirectoryPan
     {
         XElement Named(string id) => elements.Single(e => (string?)e.Attribute(x + "Name") == id);
         var host = Named("DialHost");
-        Check((string?)Named("DetailBody").Attribute("RenderTransformOrigin") == "1,0" &&
-              Named("DialBodyScale").Ancestors().Contains(Named("DetailBody")) &&
-              Named("DialTitleSlide").Ancestors().Contains(Named("CategoryHeader")) &&
-              Named("DetailSearchButton").Parent == Named("DetailHeader") &&
-              Named("DetailOptions").Parent == Named("DetailHeader"),
-              "The body expands from the right and the header commands stay outside both moving elements");
+        var gutter = Named("DialGutter");
+        Check(gutter.Parent == Named("ContentArea") && (string?)gutter.Attribute("Width") == "0" &&
+              (string?)gutter.Attribute("IsHitTestVisible") == "False",
+              "The dial reserves no space or hit area at rest");
+        Check((string?)gutter.Attribute("UseLayoutRounding") == "False",
+              "Avoid a second round to monitor DPI after accounting for viewport zoom");
+        Check((string?)Named("DetailBody").Attribute("Grid.ColumnSpan") == "3" &&
+              Named("DetailSearchButton").Parent == gutter.Parent && Named("DetailOptions").Parent == gutter.Parent &&
+              (string?)Named("DetailSearchButton").Attribute("Grid.Column") == "2" &&
+              (string?)Named("DetailOptions").Attribute("Grid.Column") == "3",
+              "Search and more keep dedicated columns at the fixed right edge");
+        foreach (string id in new[] { "CategoryHeader", "DetailBody" })
+            Check(Named(id).Parent == gutter.Parent && (string?)Named(id).Attribute("Grid.Column") == "1" &&
+                  !Named(id).AncestorsAndSelf().TakeWhile(e => e != Named("DetailPane"))
+                      .Any(e => e.Elements().Any(p => p.Name.LocalName.EndsWith(".RenderTransform"))),
+                  "The dial moves the left gutter without transforming the header or the form");
         Check((string?)host.Attribute("Visibility") == "Collapsed" &&
               (string?)Named("DialEdge").Attribute("Visibility") == "Collapsed" &&
               (string?)host.Attribute("PointerWheelChanged") == "Dial_Wheel" &&
