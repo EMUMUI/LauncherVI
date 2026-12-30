@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -17,6 +15,7 @@ public sealed partial class MainWindow
     /// <summary>收进托盘或游戏中最小化后，留出短暂切回窗口的时间。</summary>
     private static readonly TimeSpan TrayMemoryReleaseDelay = TimeSpan.FromSeconds(5);
 
+    private readonly TrayLifetime _trayLifetime = new();
     private LauncherTrayIcon? _tray;
     private LauncherTrayMenu? _trayMenu;
     private string? _trayMenuLanguage;
@@ -34,7 +33,7 @@ public sealed partial class MainWindow
     /// </summary>
     internal void InitializeTrayIcon()
     {
-        if (_tray is not null)
+        if (_tray is not null || _closed || _exitRequested)
             return;
 
         string icon = Path.Combine(AppContext.BaseDirectory, "assets", "launcher-vi.ico");
@@ -210,13 +209,18 @@ public sealed partial class MainWindow
 
     private void Window_TrayClosed()
     {
-        AppWindow.Closing -= Window_Closing;
-        Activated -= Window_TrayActivated;
-        StopTrayMemoryTimer();
-        _trayMenu?.Dispose();
+        _modules.Core.Cleanup("tray.closing", () => AppWindow.Closing -= Window_Closing);
+        _modules.Core.Cleanup("tray.activated", () => Activated -= Window_TrayActivated);
+        ReleaseTray();
+    }
+
+    private void ReleaseTray()
+    {
+        var menu = _trayMenu;
+        var icon = _tray;
         _trayMenu = null;
-        _tray?.Dispose();
         _tray = null;
+        _trayLifetime.Close(_modules.Core, StopTrayMemoryTimer, menu, icon);
     }
 
     internal void HideToTray()
@@ -362,11 +366,7 @@ public sealed partial class MainWindow
         }
 
         _exitRequested = true;
-        StopTrayMemoryTimer();
-        _trayMenu?.Dispose();
-        _trayMenu = null;
-        _tray?.Dispose();
-        _tray = null;
+        ReleaseTray();
 
         _modules.RequestStop();
 
@@ -385,10 +385,10 @@ public sealed partial class MainWindow
             });
         }
 
-        if (queue is not null && !queue.TryEnqueue(DispatcherQueuePriority.Normal, FinishExit))
-            FinishExit();
-        else if (queue is null)
-            FinishExit();
+        bool queued = false;
+        _modules.Core.Cleanup("tray.queueExit", () =>
+            queued = queue?.TryEnqueue(DispatcherQueuePriority.Normal, FinishExit) == true);
+        if (!queued) FinishExit();
     }
 
     /// <summary>右键托盘图标：弹启动器样式的 WinUI 菜单（而不是系统 TrackPopupMenu）。</summary>
@@ -471,11 +471,7 @@ public sealed partial class MainWindow
     {
         _closingForExplicitUpdate = true;
         _exitRequested = true;
-        StopTrayMemoryTimer();
-        _trayMenu?.Dispose();
-        _trayMenu = null;
-        _tray?.Dispose();
-        _tray = null;
+        ReleaseTray();
         Close();
     }
 
@@ -538,39 +534,12 @@ public sealed partial class MainWindow
             return;
 
         _uiMemoryReleased = true;
-        // 背景位图是最大的一块，先在 UI 线程放掉；GC.WaitForPendingFinalizers 会泵送 STA/COM 消息，
-        // 移出 DispatcherQueueTimer.Tick 所在的 UI 线程执行。
+        // 先在界面线程释放位图，后台任务只处理进程资源。
         BackdropImage.Source = null;
         BackdropLayer.Visibility = Visibility.Collapsed;
         ReleaseIdleVisuals();
 
-        _ = Task.Run(() =>
-        {
-            var process = Process.GetCurrentProcess();
-            long before = process.WorkingSet64;
-
-            try
-            {
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-                GC.WaitForPendingFinalizers();
-
-                // GC 放掉的是托管堆，进程工作集里还留着已释放的页；如果窗口仍隐藏在托盘，再通知系统回收。
-                if (!_closed && _uiMemoryReleased)
-                    _ = EmptyWorkingSet(process.Handle);
-            }
-            catch (Exception error)
-            {
-                Engine.LauncherLog.Write("tray", $"释放界面内存失败：{error.Message}");
-            }
-            finally
-            {
-                process.Refresh();
-                long after = process.WorkingSet64;
-                Engine.LauncherLog.Write("tray",
-                    $"收进托盘 {TrayMemoryReleaseDelay.TotalSeconds:0} 秒，释放界面内存：工作集 {Format(before)} → {Format(after)}");
-            }
-        });
+        _ = _modules.Core.RunAsync("tray.release", () => _trayLifetime.ReleaseAsync(_modules.Token));
     }
 
     private void RestoreUiMemory()
@@ -578,6 +547,7 @@ public sealed partial class MainWindow
         if (!_uiMemoryReleased)
             return;
 
+        _trayLifetime.Restore();
         _uiMemoryReleased = false;
         BackdropLayer.Visibility = Visibility.Visible;
 
@@ -585,11 +555,6 @@ public sealed partial class MainWindow
         _ = _modules.Repository.RunAsync("RefreshConfiguration", () => RefreshConfigurationAsync(_modules.Token));
         Engine.LauncherLog.Write("tray", "从托盘恢复窗口，重新加载界面资源");
     }
-
-    private static string Format(long bytes) => $"{bytes / 1024d / 1024d:0.0} MB";
-
-    [DllImport("psapi.dll", SetLastError = true)]
-    private static extern bool EmptyWorkingSet(nint process);
 
     private static class TrayForegroundNative
     {
