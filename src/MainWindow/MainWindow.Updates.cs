@@ -739,34 +739,14 @@ public sealed partial class MainWindow
         }
         try
         {
-            if (_closed || _exitRequested || token.IsCancellationRequested)
-                return false;
-            _staging.EnsureUpdateDataOutsideInstallation();
-            using var handoff = await Task.Run(() => UpdateHelperLauncher.PrepareAsync(release, package,
-                LauncherBuildInfo.Version, token, relaunchAfterUpdate: true), token).ConfigureAwait(true);
-            if (_closed || _exitRequested || token.IsCancellationRequested || !ReferenceEquals(release, _availableUpdate))
-                return false;
-
-            using var operation = _portOperation.TryEnter();
-            if (operation is null || GameOrLaunchActive)
-            {
+            var install = new UpdateInstall(_portOperation,
+                () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
+                () => GameOrLaunchActive, active => _updateHandoffInProgress = active, startingHelper);
+            var result = await install.InstallAsync(release, staging, package, reusedStaged,
+                LauncherBuildInfo.Version, _staging.EnsureUpdateDataOutsideInstallation, token);
+            if (result == UpdateInstall.Result.Busy)
                 ShowLauncherNotice("launcher.busy", _text.Get("updates"), _text.Get("shaderCleanupBusy"));
-                return false;
-            }
-
-            _updateHandoffInProgress = true;
-            try
-            {
-                startingHelper();
-                token.ThrowIfCancellationRequested();
-                using var helper = handoff.Start();
-                return true;
-            }
-            catch
-            {
-                _updateHandoffInProgress = false;
-                throw;
-            }
+            return result == UpdateInstall.Result.Started;
         }
         catch (UpdatePackageChangedException)
         {
@@ -774,12 +754,6 @@ public sealed partial class MainWindow
                 && ReferenceEquals(release, _availableUpdate) && ReferenceEquals(_verifiedUpdatePackage, staged))
                 ClearStagedUpdate();
             throw;
-        }
-        finally
-        {
-            // Keep a valid staged package available after cancellation or a failed explicit handoff.
-            if (!reusedStaged)
-                UpdatePackageCleanup.Release(staging, package);
         }
     }
 
