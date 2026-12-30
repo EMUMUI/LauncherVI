@@ -14,7 +14,9 @@ The named pipe accepts one UTF-8 JSON line with `Command = "Notice"`. A normal n
 
 `--star-scout-report` reads progress frames from stdin. Only a frame with `done` and `ok` both true can play the requested completion sound. An incomplete stream closes quietly. `--result-only` waits for the completion frame before showing the window. A frame with `silentClose` set dismisses it without showing a result. The silent `--star-scout-demo` is available in Debug builds only.
 
-`--cloud-save-backup` reads silent progress updates from stdin. The launcher sends the uploaded and total sizes in MB and a percentage. A full progress bar still waits for the server receipt. A successful result shows a gold cloud and sweeps the window once if motion is enabled. A failed result shows only an X. The launcher can also use `--result-only` for a queued result or a failure before upload.
+`--cloud-save-backup` reads silent progress updates from stdin. The progress bar and MB counter show the transferred bytes. The gold loading ring keeps spinning while the launcher waits for the server receipt, even when the bar is full. A standalone success shows a gold cloud and a single gold sweep. A failed result shows only an X. The launcher can also use `--result-only` for a queued result or a failure before upload.
+
+When the same game session produces both notifications, the launcher shows the backup first. After the server confirms the upload, a progress frame with `switchToScout` set to true changes the same window to Star Scout without an intervening backup result. If the backup fails, the launcher shows the failure before Star Scout. A successful Star Scout report triggers one purple sweep and follows the user's sound preference. Both progress views have a pulsing outline and a shimmer confined to the filled part of the bar. Reduced motion and high contrast disable these effects and the completion sweep.
 
 ## Embedded audio
 

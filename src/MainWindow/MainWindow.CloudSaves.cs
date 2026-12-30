@@ -121,7 +121,7 @@ public sealed partial class MainWindow
         return (backup, stop);
     }
 
-    private async Task BackupAfterGameAsync(CloudBackupSession backup)
+    private async Task BackupAfterGameAsync(CloudBackupSession backup, StarScoutReportHost? pairedScout)
     {
         using var work = CancellationTokenSource.CreateLinkedTokenSource(_modules.Save.Token);
         _exitBackup?.Cancel();
@@ -130,7 +130,7 @@ public sealed partial class MainWindow
         {
             await backup.UploadLatestAsync(new(_portOperation, _settingsSession.Read),
                 () => !_closed && backup.Revision == _cloudPreferenceRevision && CloudSavesEnabled(),
-                _infoWindowClient.BeginCloudBackup, work.Token);
+                () => _infoWindowClient.BeginCloudBackup(pairedScout), work.Token);
         }
         finally { if (ReferenceEquals(_exitBackup, work)) _exitBackup = null; }
     }

@@ -93,6 +93,8 @@ namespace LauncherVI
 
     internal sealed class StarScoutReportHost
     {
+        public bool WaitForBackup { get; set; }
+        internal readonly TaskCompletionSource FirstUpdate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Done { get; set; }
         public bool Canceled { get; set; }
         public bool Success { get; set; }

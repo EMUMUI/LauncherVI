@@ -123,7 +123,8 @@ internal sealed record StarScoutProgressMessage(
     string Sound = "none",
     int Volume = 50,
     bool SilentClose = false,
-    string Title = "");
+    string Title = "",
+    bool SwitchToScout = false);
 
 public sealed partial class InfoApplication : Application
 {
@@ -274,6 +275,7 @@ public sealed partial class InfoApplication : Application
     {
         var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
         bool completed = false;
+        bool cloud = _starScoutMode == StarScoutHostMode.CloudBackup;
         long lastStepTick = Environment.TickCount64;
         try
         {
@@ -293,6 +295,7 @@ public sealed partial class InfoApplication : Application
                     return;
                 }
                 if (_resultOnly && !msg.Done) continue;
+                if (msg.SwitchToScout && !msg.Done) cloud = false;
 
                 long elapsed = Environment.TickCount64 - lastStepTick;
                 int minGap = msg.Done ? 240 : 180;
@@ -305,19 +308,19 @@ public sealed partial class InfoApplication : Application
                 if (msg.Done)
                 {
                     completed = true;
-                    if (_starScoutMode == StarScoutHostMode.CloudBackup)
+                    if (cloud)
                         window.CompleteInfo(msg.Ok ? InfoOutcome.Success : InfoOutcome.Failure, _scoutTitle, msg.Text);
                     else
                         window.CompleteStarScout(msg.Ok, msg.Title, msg.Text);
                     if (_resultOnly) window.Show();
-                    if (msg.Ok && _starScoutMode == StarScoutHostMode.Stdin)
+                    if (msg.Ok && !cloud)
                         window.PendingAudio = NoticeSound.PlayAsync(msg.Sound, msg.Volume);
                     break;
                 }
                 string stageDetail = string.IsNullOrWhiteSpace(msg.Text)
                     ? _scoutDetail
                     : msg.Text.Trim();
-                if (_starScoutMode == StarScoutHostMode.CloudBackup)
+                if (cloud)
                     window.Update(_scoutTitle, stageDetail, msg.Percent);
                 else
                     window.ShowStarScout(string.IsNullOrWhiteSpace(msg.Title) ? _scoutTitle : msg.Title, stageDetail, msg.Percent);
