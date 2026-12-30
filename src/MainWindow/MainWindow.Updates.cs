@@ -112,7 +112,7 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(ResumeSilentUpdate);
     }
 
-    private bool PreparationReady => _preparingUpdate.Ready;
+    private bool PreparationReady => _preparingUpdate.ReadyFor(_verifiedUpdatePackage);
 
     private void InvalidatePreparedUpdate()
     {
@@ -125,12 +125,9 @@ public sealed partial class MainWindow
         bool Current() => !_closed && !_exitRequested && ReferenceEquals(_verifiedUpdatePackage, package);
         try
         {
-            await _preparingUpdate.RunAsync(_modules.Token, token =>
-            {
-                _staging.EnsureUpdateDataOutsideInstallation();
-                return Task.Run(() => UpdateHelperLauncher.PrepareAsync(package.Release, package.FilePath,
-                    LauncherBuildInfo.Version, token, relaunchAfterUpdate: false), token);
-            }, () => Current() && _availableUpdate is { } release && package.Matches(release)
+            await _preparingUpdate.PrepareAsync(package, LauncherBuildInfo.Version,
+                _staging.EnsureUpdateDataOutsideInstallation, _modules.Token,
+                () => Current() && _availableUpdate is { } release && package.Matches(release)
                 && EligibleForSilentUpdate(release), () =>
             {
                 if (_lastUpdateSnapshot.Activity == UpdateUiActivity.Available)
@@ -157,20 +154,15 @@ public sealed partial class MainWindow
     private void TryLaunchStagedUpdateOnExit()
     {
         if (_availableUpdate is not { } release || _verifiedUpdatePackage is not { } package) return;
-        bool Current() => new UpdateExitState(_exitRequested, _closingForExplicitUpdate, _updateHandoffInProgress,
-                _backgroundDownload.Busy, Environment.HasShutdownStarted, App.HasUnhandledCrashOccurred,
-                _updateOperation.Busy, GameOrLaunchActive).AllowsInstall &&
-            ReferenceEquals(release, _availableUpdate) && ReferenceEquals(package, _verifiedUpdatePackage)
+        UpdateExitState State() => new(_exitRequested, _closingForExplicitUpdate, _updateHandoffInProgress,
+            _backgroundDownload.Busy, Environment.HasShutdownStarted, App.HasUnhandledCrashOccurred,
+            _updateOperation.Busy, GameOrLaunchActive);
+        bool Current() => ReferenceEquals(release, _availableUpdate) && ReferenceEquals(package, _verifiedUpdatePackage)
             && EligibleForSilentUpdate(release);
         try
         {
-            if (!_preparingUpdate.TryApplyOnExit(_portOperation, release, package, Current, () =>
-                {
-                    if (!StagedUpdateStore.CanApplyNow(UpdateWatchdog.TryGetCurrentInstallDirectory(),
-                        LauncherBuildInfo.Version, release.Version)) return false;
-                    _staging.EnsureUpdateDataOutsideInstallation();
-                    return true;
-                }, prepared => prepared.Start().Dispose())) return;
+            if (!_preparingUpdate.ApplyOnExit(_portOperation, release, package, LauncherBuildInfo.Version,
+                State, Current, _staging.EnsureUpdateDataOutsideInstallation)) return;
             LauncherLog.Write("update", $"退出时已交接静默更新 {release.Version}，不会重新打开启动器。");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException

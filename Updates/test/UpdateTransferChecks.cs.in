@@ -31,11 +31,11 @@ namespace LauncherVI
                 Posted.SetResult(() => callback(state));
         }
 
-        private static async Task CheckSilentPreparationAsync()
+        private static async Task CheckSilentPreparationAsync(VerifiedUpdatePackage package)
         {
             var slot = new SilentPreparation<MemoryStream>();
             int ready = 0, finished = 0;
-            Task Run(Task<MemoryStream> result) => slot.RunAsync(default, _ => result, () => true,
+            Task Run(Task<MemoryStream> result) => slot.RunAsync(package, default, _ => result, () => true,
                 () => ready++, () => throw new Exception("unexpected package change"), () => finished++);
             var late = new TaskCompletionSource<MemoryStream>();
             var first = Run(late.Task);
@@ -57,9 +57,14 @@ namespace LauncherVI
             Check(!stale.CanRead && !slot.Ready && !slot.Busy && finished == 2, "cancelled preparation published");
             var closing = new MemoryStream();
             await Run(Task.FromResult(closing));
+            var alternate = package with { FilePath = package.FilePath + ".other" };
+            var replaced = new MemoryStream();
+            await slot.RunAsync(alternate, default, _ => Task.FromResult(replaced), () => true,
+                () => { }, () => throw new Exception(), () => { });
+            Check(!closing.CanRead && slot.ReadyFor(alternate) && !slot.ReadyFor(package), "helper belongs to replacement package");
             slot.Invalidate();
             slot.Invalidate();
-            Check(!closing.CanRead && !slot.Ready, "close retained preparation");
+            Check(!replaced.CanRead && !closing.CanRead && !slot.Ready, "close retained preparation");
             Console.WriteLine("PASS: silent preparation cancellation, late replacement, one-shot exit and close");
         }
 
@@ -79,11 +84,16 @@ namespace LauncherVI
             {
                 File.WriteAllBytes(file, contents);
                 var slot = new SilentPreparation<MemoryStream>();
-                Task Prepare(MemoryStream item) => slot.RunAsync(default, _ => Task.FromResult(item),
+                Task Prepare(MemoryStream item) => slot.RunAsync(package, default, _ => Task.FromResult(item),
                     () => true, () => { }, () => throw new Exception(), () => { });
                 var original = new MemoryStream();
                 var replacement = new MemoryStream();
                 await Prepare(original);
+                var copy = package with { FilePath = file + ".second" };
+                File.WriteAllBytes(copy.FilePath, contents);
+                Check(copy.Matches(release) && !slot.TryApplyOnExit(ports, release, copy, () => true,
+                    () => true, _ => throw new Exception("wrong package")) && slot.ReadyFor(package),
+                    "same release different package reused helper");
                 bool current = true;
                 int starts = 0;
                 bool Apply() => slot.TryApplyOnExit(ports, release, package, () => current, () =>
@@ -280,7 +290,7 @@ namespace LauncherVI
 
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
-            await CheckSilentPreparationAsync();
+            await CheckSilentPreparationAsync(new(release, Path.Combine(root, "prepare.zip")));
             await CheckExitAsync(root, release, contents);
             using (var action = new CancellationTokenSource())
             using (var releaseCallback = new ManualResetEventSlim())

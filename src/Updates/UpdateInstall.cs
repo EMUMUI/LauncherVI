@@ -112,6 +112,8 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
 {
     private readonly UpdateOperation _operation = new();
     private T? _ready;
+    private VerifiedUpdatePackage? _package;
+    internal bool ReadyFor(VerifiedUpdatePackage? package) => Ready && ReferenceEquals(_package, package);
     internal bool Busy => _operation.Busy;
     internal bool Ready => _ready is not null;
     internal void Cancel() => _operation.CancelAutomatic();
@@ -121,10 +123,10 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
         Func<bool> current, Func<bool> validate, Action<T> start)
     {
         var expected = _ready;
-        if (expected is null || !current() || !package.Matches(release)) return false;
+        if (expected is null || !ReadyFor(package) || !current() || !package.Matches(release)) return false;
         using var lease = ports.TryEnter();
         if (lease is null || !validate() || !package.Matches(release) || !current() ||
-            !ReferenceEquals(expected, _ready)) return false;
+            !ReferenceEquals(expected, _ready) || !ReadyFor(package)) return false;
         using var prepared = Take()!;
         start(prepared);
         return true;
@@ -134,6 +136,7 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
     {
         var ready = _ready;
         _ready = null;
+        _package = null;
         return ready;
     }
 
@@ -143,10 +146,11 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
         Take()?.Dispose();
     }
 
-    internal async Task RunAsync(CancellationToken parent, Func<CancellationToken, Task<T>> prepare,
+    internal async Task RunAsync(VerifiedUpdatePackage package, CancellationToken parent, Func<CancellationToken, Task<T>> prepare,
         Func<bool> current, Action ready, Action changed, Action finished)
     {
-        if (Ready || parent.IsCancellationRequested) return;
+        if (ReadyFor(package) || parent.IsCancellationRequested) return;
+        if (Ready) Invalidate();
         using var action = CancellationTokenSource.CreateLinkedTokenSource(parent);
         if (!_operation.TryBegin(action, automatic: true)) return;
         bool Active() => !action.IsCancellationRequested && _operation.Owns(action);
@@ -161,6 +165,7 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
                 return;
             }
             if (!Active() || !current() || !Active()) return;
+            _package = package;
             _ready = pending;
             pending = null;
             ready();
@@ -171,4 +176,29 @@ internal sealed class SilentPreparation<T> where T : class, IDisposable
             finally { if (_operation.End(action)) finished(); }
         }
     }
+}
+
+
+internal static class SilentUpdateHandoff
+{
+    internal static Task PrepareAsync(this SilentPreparation<UpdateHelperLauncher.PreparedUpdate> slot,
+        VerifiedUpdatePackage package, string installedVersion, Action validateLocation, CancellationToken token,
+        Func<bool> current, Action ready, Action changed, Action finished) =>
+        slot.RunAsync(package, token, ct =>
+        {
+            validateLocation();
+            return Task.Run(() => UpdateHelperLauncher.PrepareAsync(package.Release, package.FilePath,
+                installedVersion, ct, relaunchAfterUpdate: false), ct);
+        }, current, ready, changed, finished);
+
+    internal static bool ApplyOnExit(this SilentPreparation<UpdateHelperLauncher.PreparedUpdate> slot,
+        LauncherPortOperation ports, UpdateRelease release, VerifiedUpdatePackage package, string installedVersion,
+        Func<UpdateExitState> state, Func<bool> current, Action validateLocation) =>
+        slot.TryApplyOnExit(ports, release, package, () => state().AllowsInstall && current(), () =>
+        {
+            if (!StagedUpdateStore.CanApplyNow(UpdateWatchdog.TryGetCurrentInstallDirectory(),
+                installedVersion, release.Version)) return false;
+            validateLocation();
+            return true;
+        }, prepared => prepared.Start().Dispose());
 }
