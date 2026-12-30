@@ -19,6 +19,11 @@ internal sealed class CustomLaunch
         return await begin() && Active();
     }
 
+    private readonly string _repository;
+    private readonly string _version;
+    private readonly string _gameDir;
+    private readonly string _gameExe;
+    internal bool ConsoleEnabled { get; }
     private readonly string _path;
     private readonly string[] _arguments;
     private readonly Dictionary<string, string> _environment;
@@ -31,6 +36,11 @@ internal sealed class CustomLaunch
     internal CustomLaunch(LauncherSettings settings)
     {
         var ui = settings.Ui;
+        _repository = ui.SelectedRepo;
+        _version = ui.SelectedVersion;
+        _gameDir = settings.GameDir;
+        _gameExe = settings.GameExe;
+        ConsoleEnabled = ui.LogMode;
         _path = ui.CustomRepositoryExecutable;
         _arguments = LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments);
         _environment = LauncherLocalRepository.NormalizeEnvironment(ui.CustomRepositoryEnvironment);
@@ -38,6 +48,30 @@ internal sealed class CustomLaunch
             _parameters = settings.Params.Clone();
         IsLarp = LauncherLarpLaunch.IsPackage(_path);
         AutoLmb = _arguments.Length == 0 && LauncherLocalRepository.IsStandaloneLmb(_path);
+    }
+
+    internal bool Matches(LauncherSettings settings, string? resolvedDirectory = null)
+    {
+        var ui = settings.Ui;
+        if (ui.SelectedRepo != _repository || ui.SelectedVersion != _version || ui.LogMode != ConsoleEnabled ||
+            ui.CustomRepositoryExecutable != _path || settings.GameDir != (resolvedDirectory ?? _gameDir) ||
+            settings.GameExe != (resolvedDirectory is null ? _gameExe : LauncherScan.GameExeName) ||
+            !_arguments.SequenceEqual(LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments)))
+            return false;
+        var env = LauncherLocalRepository.NormalizeEnvironment(ui.CustomRepositoryEnvironment);
+        if (env.Count != _environment.Count || !_environment.All(pair =>
+            env.TryGetValue(pair.Key, out var value) && value == pair.Value)) return false;
+
+        var current = settings.Params;
+        if (!ui.CustomRepositoryPassLaunchParams || !current.OverrideGameSettings) return _parameters is null;
+        return _parameters is { } saved &&
+            (saved.Res, saved.Dlss, saved.Framegen, saved.FgType, saved.Fps, saved.RayTracing,
+                saved.TextureQuality, saved.VSync, saved.SeriesS) ==
+            (current.Res, current.Dlss, current.Framegen, current.FgType, current.Fps, current.RayTracing,
+                current.TextureQuality, current.VSync, current.SeriesS) &&
+            saved.ExtraArgs.SequenceEqual(current.ExtraArgs) &&
+            saved.ExtraSets.Select(e => (e.Name, e.Value, e.Enabled)).SequenceEqual(
+                current.ExtraSets.Where(e => e != null).Select(e => (e.Name, e.Value, e.Enabled)));
     }
 
     internal (LaunchPlan Plan, GpuAdapter? Gpu, LaunchParamsSettings? MenuSettings, bool MissingGame)

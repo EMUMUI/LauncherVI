@@ -346,6 +346,46 @@ async Task CheckCustomAsync()
     settings.Params.OverrideGameSettings = true;
     settings.Params.ExtraArgs = ["--game", "{gamePath}"];
     var captured = new CustomLaunch(settings);
+    foreach (var change in new Action<LauncherSettings>[]
+    {
+        s => s.Ui.SelectedRepo = "another",
+        s => s.Ui.SelectedVersion = "changed",
+        s => s.Ui.CustomRepositoryExecutable += ".new",
+        s => s.Ui.CustomRepositoryArguments[0] = "--changed",
+        s => s.Ui.CustomRepositoryEnvironment.Clear(),
+        s => s.Ui.LogMode = !s.Ui.LogMode,
+        s => s.Ui.CustomRepositoryPassLaunchParams = false,
+        s => s.Params.Fps++,
+        s => s.Params.ExtraArgs.Clear(),
+        s => s.Params.ExtraSets.Add(new() { Name = "flag" }),
+        s => s.GameDir += "other",
+        s => s.GameExe = "other.exe",
+    })
+    {
+        var draft = new LauncherSettings { GameDir = game, Params = settings.Params.Clone() };
+        draft.Ui.CustomRepositoryExecutable = exe;
+        draft.Ui.CustomRepositoryArguments = ["--fps=60"];
+        draft.Ui.CustomRepositoryEnvironment["用户变量"] = "有 空格";
+        draft.Ui.CustomRepositoryPassLaunchParams = true;
+        var customTarget = new CustomLaunch(draft);
+        bool entered = false;
+        bool start = await CustomLaunch.HandoffAsync(false, () => customTarget.Matches(draft), () => { },
+            () => Task.CompletedTask, () => Task.CompletedTask, async () =>
+            {
+                entered = true;
+                await Task.Yield();
+                change(draft);
+                return true;
+            }, default);
+        Check(entered && !start, "discard custom launch changed during plugin handoff");
+    }
+    settings.Precompile.Jobs++;
+    Check(captured.Matches(settings), "unrelated precompile edit preserves custom launch");
+    settings.GameDir = bin;
+    settings.GameExe = LauncherScan.GameExeName;
+    Check(!captured.Matches(settings) && captured.Matches(settings, bin), "only resolved nested path is accepted");
+    settings.GameDir = game;
+    settings.GameExe = "";
     settings.Params.ExtraArgs.Clear();
     ui.CustomRepositoryArguments[0] = "--fps=30";
     ui.CustomRepositoryEnvironment.Clear();

@@ -359,7 +359,6 @@ public sealed partial class MainWindow
         }
 
         int launchGeneration = _preparation.Generation;
-        bool Current() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped && !RequiredUpdateBlocking;
         var token = _preparation.Begin(_modules.GameLaunch.Token);
         bool reported = false;
         string failureStage = "launch-plan";
@@ -377,13 +376,18 @@ public sealed partial class MainWindow
         try
         {
             var custom = new CustomLaunch(settings);
+            string? resolved = null;
+            bool Current() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped &&
+                !RequiredUpdateBlocking && custom.Matches(_settingsSession.Current, resolved);
             if (fromButton) ExpandLaunchButton();
             await BeginGameLaunchLoadingAsync();
             StartStage(_text.Get("launchStarting"));
             if (fromButton) await AwaitLaunchPaintAsync();
             token.ThrowIfCancellationRequested();
+            if (!Current()) return;
             if (custom.IsLarp || custom.AutoLmb)
-                await _gamePreflight.ResolveNestedGameDirectoryAsync(token);
+                resolved = await _gamePreflight.ResolveNestedGameDirectoryAsync(token);
+            if (!Current()) return;
             token.ThrowIfCancellationRequested();
             string gameDir = _settingsSession.Current.GameDir;
             var (localPlan, gpu, menuSettings, missingGame) = custom.Prepare(gameDir, _gamePaths.GameExePath());
@@ -420,7 +424,7 @@ public sealed partial class MainWindow
             int generation = _stageGeneration;
             var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
             var run = await CustomGameRun.StartAsync(localPlan, attempt, mode, output, custom.AutoLmb,
-                settings.Ui.LogMode, line => ApplyGameStartupLine(line, generation, startupProgress),
+                custom.ConsoleEnabled, line => ApplyGameStartupLine(line, generation, startupProgress),
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun)), UpdateForceStopButton, token);
             process = run.Game;
             if (run.Error is { } detail)

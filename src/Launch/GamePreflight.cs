@@ -9,23 +9,24 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
 {
     internal sealed record Failure(string Operation, string Message, string? Hint);
 
-    internal async Task ResolveNestedGameDirectoryAsync(CancellationToken token, LauncherJob? job = null)
+    internal async Task<string?> ResolveNestedGameDirectoryAsync(CancellationToken token, LauncherJob? job = null)
     {
         var settings = read();
         string root = settings.GameDir;
         string gameExe = settings.GameExe;
         if (root.Length == 0 || (gameExe.Length > 0 && !string.Equals(gameExe,
             LauncherGameAssets.ScarlettExecutable, StringComparison.OrdinalIgnoreCase)))
-            return;
+            return null;
 
         string nested = await Task.Run(() => LauncherGameAssets.FindNestedGameDirectory(root), token).WaitAsync(token).ConfigureAwait(true);
         token.ThrowIfCancellationRequested();
         if (nested.Length == 0 || !ReferenceEquals(settings, read()) || settings.GameDir != root || settings.GameExe != gameExe)
-            return;
+            return null;
 
         // Keep the existing deployment and shader cache roots and leave both game copies untouched.
         selectGameDirectory(nested);
         job?.Log($"启动前预检：已定位到含游戏程序和完整归档的子目录 {nested}");
+        return nested;
     }
 
     internal async Task<Failure?> CheckAsync(LauncherJob job, bool needsPath, CancellationToken token)
