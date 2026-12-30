@@ -158,17 +158,17 @@ public sealed partial class MainWindow
         if (!mount.Plugin.IsBuiltIn || !mount.Plugin.IsDanmakuWidget) return;
         try
         {
-            if (!mount.Element.Resources.TryGetValue("LauncherVI.BuiltIn.Danmaku.Appearance", out var resource) ||
-                resource is not Windows.Foundation.Collections.PropertySet options) return;
-            var appearance = ActiveSkinPack?.Skin?.Appearance;
-            void Set(string key, object value)
+            var style = new PluginWorker.WidgetStyle(ActiveSkinPack?.Skin?.Appearance is not null,
+                _skinPolicy.Radius, EffectiveWidgetStyle, new());
+            if (mount.Plugin.Worker is { } worker)
             {
-                if (!options.TryGetValue(key, out var old) || !Equals(old, value)) options[key] = value;
+                foreach (var (key, color) in ((IPluginHostBridge)this).SnapshotTheme().Palette)
+                    style.Colors[key] = color;
+                style.Colors["AccentBrush"] = _danmakuAccent.Color;
+                style.Colors["AccentLabelBrush"] = _danmakuLabel.Color;
+                worker.UpdateDanmaku(style);
             }
-            Set("skinActive", appearance is not null);
-            if (_skinPolicy.Radius is double radius) Set("cornerRadius", radius);
-            else if (options.ContainsKey("cornerRadius")) options.Remove("cornerRadius");
-            Set("widgetStyle", EffectiveWidgetStyle);
+            else style.Apply(mount.Element);
         }
         catch (Exception error)
         {
@@ -179,18 +179,19 @@ public sealed partial class MainWindow
 
     private void RefreshDanmakuBrushes()
     {
-        foreach (var mount in _overlayMounts)
-            SyncDanmakuWidgetStyle(mount);
-
         if (!_highContrast && LauncherPalette.TryParseColor(_account?.DanmakuStyle?.DisplayAccent, out var accent))
         {
             _danmakuAccent.Color = accent;
             _danmakuLabel.Color = LauncherPalette.Contrast(accent, Microsoft.UI.Colors.White) >= 4.5
                 ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
-            return;
         }
-        _danmakuAccent.Color = _palette.Accent;
-        _danmakuLabel.Color = _palette.AccentText;
+        else
+        {
+            _danmakuAccent.Color = _palette.Accent;
+            _danmakuLabel.Color = _palette.AccentText;
+        }
+        foreach (var mount in _overlayMounts)
+            SyncDanmakuWidgetStyle(mount);
     }
 
     private OverlayMount? MountOverlay(LoadedPlugin plugin)
@@ -325,6 +326,13 @@ public sealed partial class MainWindow
         async Task CheckDanmakuAsync()
         {
             var worker = next.Plugin.Worker ?? throw new InvalidOperationException("Missing danmaku worker");
+            var style = new PluginWorker.WidgetStyle(true, 9, "probe", new()
+            {
+                ["AccentBrush"] = Windows.UI.Color.FromArgb(255, 37, 83, 111)
+            });
+            worker.UpdateDanmaku(style);
+            worker.UpdateDanmaku(style with { Radius = null });
+            SyncDanmakuWidgetStyle(next);
             worker.SettingsChanged();
             var path = System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-worker");
             bool Ready() => System.IO.File.Exists(path) &&
@@ -332,6 +340,9 @@ public sealed partial class MainWindow
             for (int i = 0; i < 50 && !Ready(); i++)
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+            foreach (var marker in new[] { "style-set", "style-clear" })
+                if (System.IO.File.ReadAllText(System.IO.Path.Combine(LauncherPaths.DataDir, marker)) != System.IO.File.ReadAllText(path))
+                    throw new InvalidOperationException("Danmaku style not applied");
         }
         if (probeDanmaku) await CheckDanmakuAsync();
         if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_REMOTE") == "1")

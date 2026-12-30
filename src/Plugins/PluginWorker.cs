@@ -473,6 +473,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             Thread.Sleep(Timeout.Infinite);
                         }
 #endif
+                        if (first.Danmaku && request.Op == "danmaku.style") native?.UpdateDanmaku(request.Argument!);
                         host.Notify(request);
                         if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
                             processObserver.OnGameProcessChanged(change);

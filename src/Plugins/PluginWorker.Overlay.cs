@@ -1,3 +1,4 @@
+using System.Text.Json;
 using LauncherVI.Engine;
 using LauncherVI.Plugins;
 using Microsoft.UI.Xaml;
@@ -12,6 +13,28 @@ internal sealed partial class PluginWorker
     private sealed record Area(double Width, double Height, double Scale, double X, double Y, double W, double H);
     private sealed record OverlayFrame(UiNode Body, bool Visible, bool Interactive, string? Sound,
         int Horizontal, int Vertical);
+
+    internal sealed record WidgetStyle(bool Skin, double? Radius, string Style, Dictionary<string, Windows.UI.Color> Colors)
+    {
+        internal void Apply(FrameworkElement root)
+        {
+            if (!root.Resources.TryGetValue("LauncherVI.BuiltIn.Danmaku.Appearance", out var resource) ||
+                resource is not Windows.Foundation.Collections.PropertySet options) return;
+            void Set(string key, object value)
+            {
+                if (!options.TryGetValue(key, out var old) || !Equals(old, value)) options[key] = value;
+            }
+            Set("skinActive", Skin);
+            if (Radius is double radius) Set("cornerRadius", radius);
+            else if (options.ContainsKey("cornerRadius")) options.Remove("cornerRadius");
+            Set("widgetStyle", Style);
+        }
+    }
+
+    internal void UpdateDanmaku(WidgetStyle style)
+    {
+        if (_plugin.NativeWidget) Notify(new("danmaku.style", Argument: JsonSerializer.Serialize(style, ServiceJson)));
+    }
 
     private Area? _pendingArea;
     private OverlayProxy? _overlay;
@@ -83,7 +106,19 @@ internal sealed partial class PluginWorker
         public IPluginLog Log => host.Log;
         public IHostWindowState Window => host.Window;
         public string DataDirectory => LauncherPaths.DataDir;
-        public Brush Brush(string key) => new SolidColorBrush(host.Theme.Current.ColorOf(key));
+        private readonly Dictionary<string, SolidColorBrush> _brushes = new();
+        public Brush Brush(string key)
+        {
+            if (!_brushes.TryGetValue(key, out var brush))
+                _brushes[key] = brush = new SolidColorBrush(host.Theme.Current.ColorOf(key));
+            return brush;
+        }
+
+        internal void Update(WidgetStyle style)
+        {
+            foreach (var (key, color) in style.Colors)
+                if (_brushes.TryGetValue(key, out var brush) && !brush.Color.Equals(color)) brush.Color = color;
+        }
         public double Width => _area.Width;
         public double Height => _area.Height;
         public Rect AnchorRect => _area.AnchorRect;
@@ -118,6 +153,21 @@ internal sealed partial class PluginWorker
 #endif
         private RemoteOverlay? _context;
         private FrameworkElement? _root;
+
+        internal void UpdateDanmaku(string payload)
+        {
+            if (_root == null || _context == null) return;
+            var style = JsonSerializer.Deserialize<WidgetStyle>(payload, ServiceJson)!;
+            _context.Update(style);
+            style.Apply(_root);
+#if MODULE_FAULT_TESTS
+            if (style.Style == "probe" && _root.Resources["LauncherVI.BuiltIn.Danmaku.Appearance"] is
+                Windows.Foundation.Collections.PropertySet options && options.ContainsKey("cornerRadius") == style.Radius.HasValue &&
+                _context.Brush("AccentBrush") is SolidColorBrush brush && brush.Color.R == 37 && brush.Color.G == 83)
+                System.IO.File.WriteAllText(System.IO.Path.Combine(LauncherPaths.DataDir,
+                    style.Radius.HasValue ? "style-set" : "style-clear"), Environment.ProcessId.ToString());
+#endif
+        }
 
         internal OverlayFrame? RenderOverlay(IOverlaySurfaceProvider provider, WorkerHost host, Area? area) =>
             Invoke<OverlayFrame?>(() =>
