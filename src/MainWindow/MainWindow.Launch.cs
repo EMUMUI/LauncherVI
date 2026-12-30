@@ -747,32 +747,23 @@ public sealed partial class MainWindow
             bool nerrNative = prepared.NerrNative;
 
             stages.FailureStage = "launch-save";
+            bool PersistSelection() => _settingsSession.PersistSaveSelection(settings, false);
+            bool CurrentSaveLaunch() => CanContinueGameExit(launchGeneration) && !_forceStoppedByUser
+                && ReferenceEquals(_preparation.Job, job);
             var save = LaunchSavePreparation.Apply(settings, repo, plan.Env, plan.Exe,
-                () => _settingsSession.PersistSaveSelection(settings, false), line => job.Log(line), token);
-            if (save.ProfileUnavailable)
-            {
-                await FailAsync(_text.Get("launchFailedTitle"), _text.Get("savesProfileUnavailable"));
-                return;
-            }
-            if (save.Failure is { } pendingSave)
-            {
-                if (!string.IsNullOrEmpty(pendingSave.DiagnosticReason))
-                    job.Log($"存档同步被拦截（{pendingSave.FailureOperation ?? "unknown"} / {pendingSave.DiagnosticReason}）", "warn");
-                ReportLaunchJobFailure(job, "launch-save", operation: pendingSave.FailureOperation);
-                string guidance = SaveFailureGuidance(pendingSave.FailureOperation, pendingSave.Error);
-                if (save.CanSkip)
+                PersistSelection, line => job.Log(line), token);
+            if (!await save.ContinueAsync(settings, repo, PersistSelection, CurrentSaveLaunch,
+                async (failure, canSkip) =>
                 {
-                    bool skipped = await HandleRecoverableSaveFailureAsync(job, settings, repo, guidance, token)
-                        .ConfigureAwait(true);
-                    if (!skipped)
-                        return;
-                }
-                else
-                {
-                    await FailAsync(_text.Get("launchFailedTitle"), guidance).ConfigureAwait(true);
-                    return;
-                }
-            }
+                    if (failure != null) ReportLaunchJobFailure(job, "launch-save", operation: failure.FailureOperation);
+                    string detail = failure == null ? _text.Get("savesProfileUnavailable")
+                        : SaveFailureGuidance(failure.FailureOperation, failure.Error);
+                    if (canSkip) return await AskSkipSaveAsync(repo, detail,
+                        () => CurrentSaveLaunch() && ReferenceEquals(settings, _settingsSession.Current), token);
+                    await FailAsync(_text.Get("launchFailedTitle"), detail);
+                    return false;
+                }, () => BeginGameLaunchLoadingAsync(), line => job.Log(line, "warn"), token)) return;
+            if (save.Failure != null) StartStage(_text.Get("launchStarting"));
 
             await memory.PrepareAsync("launch", _text.Get("launchStarting"), token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
@@ -1154,15 +1145,15 @@ public sealed partial class MainWindow
     /// 存档冲突 / 来源缺失时允许用户显式跳过本次待同步请求并直接启动（不覆盖任何现有存档），
     /// 避免待同步状态卡死后无法进入游戏。
     /// </summary>
-    private async Task<bool> HandleRecoverableSaveFailureAsync(LauncherJob job, LauncherSettings settings, string repo,
-        string detail, CancellationToken token)
+    private async Task<bool> AskSkipSaveAsync(string repo, string detail, Func<bool> current, CancellationToken token)
     {
-        var pending = LauncherSaves.PendingSelectionFor(settings, repo);
+        bool Active() => !token.IsCancellationRequested && current();
         string title = _text.Get("launchFailedTitle");
         LauncherLog.Write("launch",
             $"失败：{title} —— {detail.Replace("\r", string.Empty).Replace("\n", " / ")}");
         await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-        if (_closed || Root.XamlRoot is not { } xamlRoot)
+        if (!Active()) return false;
+        if (Root.XamlRoot is not { } xamlRoot)
         {
             SetLaunchHint(null);
             UpdateLaunchAvailability();
@@ -1201,7 +1192,7 @@ public sealed partial class MainWindow
         _errorDialogOpen = true;
         try
         {
-            answer = await LauncherDialog.ShowSerializedAsync(dialog, "ui");
+            answer = await LauncherDialog.TryShowSerializedAsync(dialog, "ui", Active) ?? ContentDialogResult.None;
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException
             or InvalidOperationException or UnauthorizedAccessException)
@@ -1213,6 +1204,7 @@ public sealed partial class MainWindow
             _errorDialogOpen = false;
         }
 
+        if (!Active()) return false;
         if (askAiContext is not null)
         {
             SetLaunchHint(null);
@@ -1221,19 +1213,7 @@ public sealed partial class MainWindow
             return false;
         }
 
-        if (answer == ContentDialogResult.Primary && !_closed && !token.IsCancellationRequested)
-        {
-            if (!ReferenceEquals(settings, _settingsSession.Current)) throw new OperationCanceledException();
-            bool cleared = LauncherSaves.SkipPendingSlot(settings, repo, pending,
-                () => _settingsSession.PersistSaveSelection(settings, false), token);
-            job.Log(cleared
-                ? "用户已跳过冲突的待同步存档并直接启动游戏（未覆盖任何存档文件）"
-                : "用户选择跳过本次待同步存档直接启动（设置保存未完成，已按当前存档继续）", "warn");
-            await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
-            token.ThrowIfCancellationRequested();
-            StartStage(_text.Get("launchStarting"));
-            return true;
-        }
+        if (answer == ContentDialogResult.Primary) return true;
 
         if (answer == ContentDialogResult.Secondary)
             CopyToClipboard($"{title}\n{detail}");

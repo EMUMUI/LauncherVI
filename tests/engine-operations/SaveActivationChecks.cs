@@ -159,6 +159,30 @@ internal static class SaveActivationChecks
                     $"expired skip preserves new intent, cancelled={cancelledRequest}");
             }
         }
+        foreach (string path in new[] { "decline", "stale", "blocked", "persist-failed" })
+        {
+            bool active = true, wrote = false, resumed = false;
+            var preparation = new LauncherVI.LaunchSavePreparation(false, path == "blocked"
+                ? SaveOperationResult.Fail("", "WriteFailed") : interrupted);
+            try
+            {
+                bool accepted = preparation.ContinueAsync(test, "Other/Port", () => { wrote = true; return false; },
+                    () => active, (_, allow) =>
+                    {
+                        if (allow != (path != "blocked")) throw new InvalidOperationException("unexpected skip option");
+                        active = path != "stale";
+                        return Task.FromResult(path != "decline");
+                    }, () => { resumed = true; return Task.CompletedTask; }, _ => { }, default).GetAwaiter().GetResult();
+                check(path != "stale" && accepted == (path == "persist-failed") && resumed == accepted && wrote == accepted,
+                    $"save failure decision {path}");
+            }
+            catch (OperationCanceledException) when (path == "stale")
+            {
+                check(!resumed && !wrote, "expired save prompt cannot persist or resume");
+            }
+            check(test.Saves.PendingSlotActivations[key] == replacement && File.ReadAllText(runtimeFile) == "original",
+                $"save failure preserves original and intent {path}");
+        }
         check(!LauncherSaves.ClearPendingSlot(test, "Other/Port", () => false) &&
             test.Saves.PendingSlotSources.ContainsKey(key) && test.Saves.PendingSlotActivations.ContainsKey(key),
             "ClearPendingSlot rolls back when settings persistence fails");
@@ -167,6 +191,14 @@ internal static class SaveActivationChecks
             test.Saves.ActiveSlot == Slot && File.ReadAllText(runtimeFile) == "original" &&
             Apply(() => true) is null,
             "ClearPendingSlot clears stuck pending activation without deleting active slot or save files");
+        LauncherSaves.QueueSlotSource(test, key, from);
+        int commits = 0, restarts = 0;
+        bool continued = new LauncherVI.LaunchSavePreparation(false, interrupted).ContinueAsync(
+            test, "Other/Port", () => ++commits == 1, () => true,
+            (_, allow) => Task.FromResult(allow), () => { restarts++; return Task.CompletedTask; },
+            _ => { }, default).GetAwaiter().GetResult();
+        check(continued && commits == 1 && restarts == 1 && !test.Saves.PendingSlotSources.ContainsKey(key)
+            && File.ReadAllText(runtimeFile) == "original", "confirmed skip commits and resumes once without overwriting");
         LauncherSaves.QueueSlotSource(test, key, from);
         check(Apply(() => true) is { Ok: true } && File.ReadAllText(runtimeFile) == "replacement",
             "explicit reselection after interrupted intent permits activation");

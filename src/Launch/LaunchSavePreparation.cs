@@ -6,6 +6,34 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
 {
     internal bool CanSkip => Failure?.FailureOperation is "SaveConflict" or "SaveSourceMissing" or "SaveInvalid";
 
+    internal async Task<bool> ContinueAsync(LauncherSettings settings, string repo, Func<bool> persist,
+        Func<bool> current, Func<SaveOperationResult?, bool, Task<bool>> present, Func<Task> resume,
+        Action<string> warn, CancellationToken token)
+    {
+        void Check()
+        {
+            token.ThrowIfCancellationRequested();
+            if (!current()) throw new OperationCanceledException(token);
+        }
+
+        Check();
+        if (!ProfileUnavailable && Failure is null) return true;
+        bool canSkip = !ProfileUnavailable && CanSkip;
+        var pending = LauncherSaves.PendingSelectionFor(settings, repo);
+        if (Failure is { } error && !string.IsNullOrEmpty(error.DiagnosticReason))
+            warn($"存档同步被拦截（{error.FailureOperation ?? "unknown"} / {error.DiagnosticReason}）");
+        if (!await present(Failure, canSkip) || !canSkip) return false;
+        Check();
+        bool cleared = LauncherSaves.SkipPendingSlot(settings, repo, pending, persist, token);
+        warn(cleared
+            ? "用户已跳过冲突的待同步存档并直接启动游戏（未覆盖任何存档文件）"
+            : "用户选择跳过本次待同步存档直接启动（设置保存未完成，已按当前存档继续）");
+        Check();
+        await resume();
+        Check();
+        return true;
+    }
+
     internal static LaunchSavePreparation Apply(LauncherSettings settings, string repo,
         Dictionary<string, string> environment, string executable, Func<bool> persist,
         Action<string> log, CancellationToken token)
