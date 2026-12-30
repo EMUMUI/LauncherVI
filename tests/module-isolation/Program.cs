@@ -289,6 +289,40 @@ foreach (string failing in new[] { "network", "notices", "appearance", "render",
     Check(seen.Count == 0, "closed account transition " + failing);
 }
 
+{
+    var budget = new CallbackBudget(TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(4));
+    var outer = new TaskCompletionSource<bool>();
+    var inner = new TaskCompletionSource<bool>();
+    var reply = new TaskCompletionSource<int>();
+    var firstDialog = budget.DialogAsync(() => outer.Task);
+    var secondDialog = budget.DialogAsync(() => inner.Task);
+    var blocked = budget.WaitAsync(reply.Task, default);
+    outer.SetResult(true);
+    await firstDialog;
+    await Task.Delay(300);
+    Check(!blocked.IsCompleted, "nested plugin dialog keeps execution paused");
+    Check(await new CallbackBudget().WaitAsync(Task.FromResult(1), default) == 1, "dialog does not delay peer");
+    using var cancel = new CancellationTokenSource();
+    var cancelled = budget.WaitAsync(reply.Task, cancel.Token);
+    cancel.Cancel();
+    try { await cancelled; Check(false, "cancelled dialog accepted"); }
+    catch (OperationCanceledException) { Check(true, "dialog cancellation releases waiter"); }
+    Check(await budget.WaitAsync(Task.FromResult(42), default) == 42, "reply accepted during dialog");
+    inner.SetResult(true);
+    await secondDialog;
+    try { await blocked; Check(false, "hung callback accepted"); }
+    catch (TimeoutException) { Check(true, "dialog close resumes callback timeout"); }
+
+    var limited = new CallbackBudget(TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100));
+    var closeDialog = new TaskCompletionSource<bool>();
+    var dialog = limited.DialogAsync(() => closeDialog.Task);
+    try { await limited.WaitAsync(reply.Task, default); Check(false, "dialog exceeded total deadline"); }
+    catch (TimeoutException) { Check(true, "total deadline covers plugin dialog"); }
+    closeDialog.SetResult(true);
+    await dialog;
+    reply.TrySetResult(0);
+}
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);

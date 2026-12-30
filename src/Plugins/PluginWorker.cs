@@ -134,36 +134,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
     internal CancellationToken Lifetime => _token;
 
-    // Only a dialog opened during this exchange can suspend its callback budget.
-    private sealed class CallbackBudget
-    {
-        private readonly Stopwatch _running = Stopwatch.StartNew();
-        private int _dialogs;
-
-        internal async Task<T> DialogAsync<T>(Func<Task<T>> show)
-        {
-            lock (_running) if (++_dialogs == 1) _running.Stop();
-            try { return await show(); }
-            finally { lock (_running) if (--_dialogs == 0) _running.Start(); }
-        }
-
-        internal async Task<Reply> WaitAsync(Task<Reply> pending, CancellationToken token)
-        {
-            long start = Stopwatch.GetTimestamp();
-            while (true)
-            {
-                TimeSpan remaining;
-                lock (_running) remaining = TimeSpan.FromSeconds(5) - _running.Elapsed;
-                var limit = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(start);
-                if (remaining > limit) remaining = limit;
-                if (remaining <= TimeSpan.Zero) throw new TimeoutException();
-                if (remaining < TimeSpan.FromMilliseconds(1)) remaining = TimeSpan.FromMilliseconds(1);
-                try { return await pending.WaitAsync(remaining, token); }
-                catch (TimeoutException) when (!pending.IsCompleted) { }
-            }
-        }
-    }
-
     private volatile CallbackBudget? _budget;
 
     private async Task RunAsync()
