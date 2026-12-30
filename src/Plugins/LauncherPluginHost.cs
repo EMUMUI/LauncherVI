@@ -71,6 +71,8 @@ internal sealed class LauncherPluginHost
     internal PluginBus Bus { get; } = new();
 
     private readonly PluginStartupPolicy.Session _entryPolicy;
+    internal PluginNotificationCatalog NotificationCatalog { get; init; } = new();
+
     internal LauncherPluginHost(LauncherPluginServices services)
     {
         _services = services;
@@ -813,7 +815,7 @@ internal sealed class LauncherPluginHost
             return;
         }
 
-        var loaded = new LoadedPlugin(manifest, folder, isBuiltIn);
+        var loaded = new LoadedPlugin(manifest, folder, NotificationCatalog, isBuiltIn);
 
         bool? explicitChoice = _prefs.TryGetValue(EnabledPreferenceKey(manifest.Id), out bool enabled)
             ? enabled : null;
@@ -985,6 +987,7 @@ internal sealed class LauncherPluginHost
         catch (Exception error)
         {
             loaded.Enabled = false;
+            loaded.Notifications.Dispose();
             loaded.Events?.Dispose();
             loaded.DanmakuHttp?.Dispose();
             loaded.Error = error.Message;
@@ -1799,9 +1802,12 @@ internal sealed class LauncherPluginHost
 /// <summary>One discovered plugin and its runtime state.</summary>
 internal sealed class LoadedPlugin
 {
-    internal LoadedPlugin(PluginManifest manifest, string folder, bool isBuiltIn = false)
+    internal PluginNotifications Notifications { get; }
+
+    internal LoadedPlugin(PluginManifest manifest, string folder, PluginNotificationCatalog catalog, bool isBuiltIn = false)
     {
         Manifest = manifest;
+        Notifications = new(manifest, catalog);
         Folder = folder;
         IsBuiltIn = isBuiltIn;
     }
@@ -1854,6 +1860,7 @@ internal sealed class LoadedPlugin
     {
         if (_stopped) return;
         _stopped = true;
+        Notifications.Dispose();
         Worker?.Dispose();
         Worker = null;
         Events?.Dispose();
@@ -1865,7 +1872,6 @@ internal sealed class LoadedPlugin
     internal void ReleaseReferences()
     {
         Stop();
-        PluginNotifications.Unregister(Manifest.Id);
         Instance = null;
         SurfaceProvider = null;
         OverlayProvider = null;

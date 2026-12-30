@@ -156,6 +156,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 _plugin.Enabled = false;
                 _plugin.LaunchNotifications = null;
+                _plugin.Notifications.Dispose();
                 _plugin.Events?.Dispose();
                 Dispose();
                 _plugin.Error = $"Plugin worker: {e.GetType().Name}";

@@ -146,6 +146,7 @@ Check(SpinWait.SpinUntil(() => Gone(previous), 4000), "old process reclaimed aft
 Install("probe.new", true);
 Call(host, "ScanForNew", false);
 Check(Ready("probe.new"), "rescan loads new DLLs");
+Check((bool)Call(Catalog(host), "DefaultFor", "plugin:probe.new.worker"), "worker registers its own channel");
 Check((bool)Call(host, "PreparePluginReplace", Swap), "prepare replacement of a declarative plugin");
 Install(Swap, true);
 Call(host, "CompletePluginReplace", Swap, true);
@@ -178,9 +179,28 @@ host = Start();
 Check(PluginFixture.Starts == 1, "only selected DLL uses compatibility");
 var other = Start();
 Check(PluginFixture.Starts == 2, "another session uses its own approved instance");
+object Catalog(object owner) => hostType.GetProperty("NotificationCatalog", Members)!.GetValue(owner)!;
+IPluginNotifications Channels(object owner)
+{
+    var plugin = Call(owner, "FindPlugin", Main);
+    return (IPluginNotifications)plugin.GetType().GetProperty("Notifications", Members)!.GetValue(plugin)!;
+}
+bool DefaultOn(object owner) => (bool)Call(Catalog(owner), "DefaultFor", "plugin:" + Main + ".test");
+var previousChannels = Channels(other);
+int notices = 0;
+Call(Catalog(other), "add_Changed", (Action)(() => throw new InvalidOperationException("subscriber")));
+Call(Catalog(other), "add_Changed", (Action)(() => notices++));
+Channels(host).Register("test", "primary");
+previousChannels.Register("test", "secondary", "", false);
+Check(DefaultOn(host) && !DefaultOn(other) && notices == 1, "notification defaults and failing subscriber isolated by host");
 Call(host, "RequestLegacy", Find(Main), false);
 Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null && PluginFixture.Starts == 2,
     "other session observes revoked grant");
+Check(DefaultOn(host) && notices == 2, "unloading duplicate ID preserves other host");
+Channels(other).Register("test", "new", "", false);
+previousChannels.Register("test", "expired");
+previousChannels.Show("general", "expired", "");
+Check(!DefaultOn(other) && notices == 3, "late notification registration ignored after reload");
 object? WorkerFrom(object owner)
 {
     var plugin = Call(owner, "FindPlugin", Main);
@@ -213,6 +233,7 @@ public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
         if (id == "probe.hang") Thread.Sleep(12000);

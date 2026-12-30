@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs)
     {
         _settingsSession = settings;
-        _infoWindowClient = new(() => settings.Current.Notifications);
+        _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
         _scoutWrites = scoutWrites;
         _recovery = recovery;

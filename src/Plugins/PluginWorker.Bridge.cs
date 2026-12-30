@@ -8,7 +8,8 @@ namespace LauncherVI;
 internal sealed partial class PluginWorker
 {
     private sealed record Call(string Op, string A = "", string? B = null, string? C = null,
-        string? D = null, bool Flag = false, string[]? Rows = null, byte[]? Image = null);
+        string? D = null, bool Flag = false, string[]? Rows = null, byte[]? Image = null,
+        IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, string>? Descriptions = null);
     private sealed record Result(bool Ok, JsonElement Value);
     private readonly PluginHostFacade _facade;
     private IPluginQrDialog? _qr;
@@ -51,6 +52,10 @@ internal sealed partial class PluginWorker
             case "workshop": _facade.ModBridge.OpenWorkshopMod(call.A); break;
             case "installed": _facade.ModBridge.OpenInstalledMods(call.A); break;
             case "repair": return await _facade.ModBridge.RequestRepairModAsync(call.A, _token);
+            case "channel":
+                _facade.Notifications.Register(call.A, call.B!, call.C!, call.Flag, call.Names, call.Descriptions);
+                break;
+            case "notify": _facade.Notifications.Show(call.A, call.B!, call.C!); break;
             case "notice": _facade.ShowNotice(call.A, call.B ?? ""); break;
             case "confirm": return await _facade.Dialogs.ConfirmAsync(call.A, call.B!, call.C!, call.D!, call.Flag);
             case "key": return await _facade.Dialogs.PickHotkeyAsync(call.A, call.B!, call.C, call.D);
@@ -124,7 +129,7 @@ internal sealed partial class PluginWorker
     }
     private int _inFlight;
 
-    private sealed partial class WorkerHost : IPluginServices, IModBridgeService, IPluginDialogService,
+    private sealed partial class WorkerHost : IPluginServices, IPluginNotifications, IModBridgeService, IPluginDialogService,
         IHostWindowState, ILauncherEvents, IPluginSettings
     {
         private int _next;
@@ -154,7 +159,12 @@ internal sealed partial class PluginWorker
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class => typeof(T) == typeof(IModBridgeService) ||
             typeof(T) == typeof(IPluginDialogService) || typeof(T) == typeof(IHostWindowState) ||
-            typeof(T) == typeof(ILauncherEvents) ? this as T : null;
+            typeof(T) == typeof(IPluginNotifications) || typeof(T) == typeof(ILauncherEvents) ? this as T : null;
+        void IPluginNotifications.Register(string id, string name, string description, bool defaultEnabled,
+            IReadOnlyDictionary<string, string>? names, IReadOnlyDictionary<string, string>? descriptions) =>
+            Sync<object?>(new("channel", id, name, description, Flag: defaultEnabled, Names: names, Descriptions: descriptions));
+        void IPluginNotifications.Show(string id, string title, string detail) =>
+            Sync<object?>(new("notify", id, title, detail));
         public T Get<T>() where T : class => TryGet<T>() ?? throw new NotSupportedException();
         public bool Has<T>() where T : class => TryGet<T>() != null;
         public ModBridgeSnapshot GetModStatus(string modId) => Sync<ModBridgeSnapshot>(new("status", modId));

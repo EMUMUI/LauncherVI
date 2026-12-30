@@ -65,7 +65,7 @@ public sealed partial class SettingsPane
         }
         // The registration snapshot contains channel metadata, never delivered notification content.
         string lang = _launcherText?.Language ?? "zh-CN";
-        foreach (var group in PluginNotifications.Snapshot()
+        foreach (var group in (_pluginHost?.NotificationCatalog.Snapshot() ?? [])
             .Select(pair => (Pair: pair, Dot: pair.Key.LastIndexOf('.')))
             .Where(item => item.Dot > 0 && item.Dot < item.Pair.Key.Length - 1)
             .GroupBy(item => item.Pair.Key[..item.Dot], item => item.Pair))

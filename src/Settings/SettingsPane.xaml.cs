@@ -46,7 +46,13 @@ public sealed partial class SettingsPane : UserControl
     /// <summary>转交插件宿主给「插件」页与「小组件」页。</summary>
     internal void AttachPluginHost(LauncherPluginHost host)
     {
+        if (_pluginHost is { } previous) previous.NotificationCatalog.Changed -= RefreshNotifications;
         _pluginHost = host;
+        if (IsLoaded)
+        {
+            host.NotificationCatalog.Changed += RefreshNotifications;
+            RefreshNotifications();
+        }
         PluginsControl.AttachHost(host);
         WorkshopControl.AttachPluginHost(host);
         ModsControl.CompanionWorkshop = WorkshopControl;
@@ -321,10 +327,16 @@ public sealed partial class SettingsPane : UserControl
         LauncherButtonMotion.AttachFade(NavSearchEmptyText);
         foreach (var link in _libraryLinks)
             _focusFrost.Attach(link.Button);
-        Loaded += (_, _) => PluginNotifications.Changed += RefreshNotifications;
+        Loaded += (_, _) =>
+        {
+            if (_pluginHost is not { } host) return;
+            host.NotificationCatalog.Changed -= RefreshNotifications;
+            host.NotificationCatalog.Changed += RefreshNotifications;
+            RefreshNotifications();
+        };
         Unloaded += (_, _) =>
         {
-            PluginNotifications.Changed -= RefreshNotifications;
+            if (_pluginHost is { } host) host.NotificationCatalog.Changed -= RefreshNotifications;
             StopSliderRepeatSound();
             _activeStoryboard?.Stop();
             _activeStoryboard = null;
