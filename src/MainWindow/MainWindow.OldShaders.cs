@@ -10,7 +10,7 @@ public sealed partial class MainWindow
 
     private Task<(bool, string, string)> ManageAiOldShaderCacheAsync(OldShaderRequest request) =>
         _oldShaders.RunAsync(request, _settingsSession, _portOperation, _text, _modules.Token,
-            () => !_closed && !ShaderCacheInUse() && Volatile.Read(ref _autoPruningShaders) == 0,
+            () => !_closed && !ShaderCacheInUse() && !_shaderMaintenance.Active,
             () => _clearingShaders, SetOldShaderBusy, ConfirmOldShaderCleanupAsync);
 
     private void SetOldShaderBusy(bool busy)

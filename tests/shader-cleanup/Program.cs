@@ -24,6 +24,31 @@ void Check(bool ok, string name)
     checks++;
 }
 
+{
+    var policy = new LauncherSettings();
+    policy.Precompile.AutoPruneCache = true;
+    policy.Ui.SelectedRepo = repo;
+    using var stop = new CancellationTokenSource();
+    using var entered = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    int reads = 0;
+    var maintenance = new ShaderMaintenance(_ =>
+    {
+        entered.Set();
+        if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+        return [];
+    }, _ => ++reads == 1 ? throw new IOException("save path") : root);
+    Task<bool> Run() => maintenance.RunAsync("probe", policy, () => false, () => false, stop.Token);
+    try { Run().GetAwaiter().GetResult(); }
+    catch (IOException) { }
+    Check(!maintenance.Active, "release gate on path failure");
+    var running = Run();
+    Check(entered.Wait(TimeSpan.FromSeconds(5)) && maintenance.Active && !Run().GetAwaiter().GetResult(), "reject overlap");
+    stop.Cancel();
+    release.Set();
+    Check(!running.GetAwaiter().GetResult() && !maintenance.Active, "cancel before shader prune");
+}
+
 string Write(string dir, string name)
 {
     Directory.CreateDirectory(dir);
@@ -31,6 +56,11 @@ string Write(string dir, string name)
     File.WriteAllText(file, "fixture");
     return file;
 }
+
+var cancelledRoot = Path.Combine(root, "pre-cancel");
+var cancelledFile = Write(Path.Combine(cancelledRoot, "shaders"), "recent.dxil");
+var stopped = LauncherShaderCleanup.PruneOldest([cancelledRoot], 1, shouldStop: () => true);
+Check(stopped.Files == 0 && File.Exists(cancelledFile), "pre-cancelled prune must keep the first file");
 
 void Register(string version) => LauncherInstalledBuilds.Record(new()
 {

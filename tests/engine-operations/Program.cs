@@ -201,8 +201,8 @@ void TestShaderCleanup()
         PutSized(pruneRootC, $"shaders/f{i:00}.dxil", 10, now.AddDays(-20 + i));
     int stopChecks = 0;
     var stopped = LauncherShaderCleanup.PruneOldest([pruneRootC], maxBytes: 50, protectedPaths: null,
-        shouldStop: () => ++stopChecks >= 1);
-    // 每 16 个文件复查一次；第 16 个进来时发现该停，所以已删 15 个、剩 5 个。
+        shouldStop: () => ++stopChecks >= 16);
+    // 每个文件复查一次，第 16 个进来时发现该停，所以已删 15 个、剩 5 个。
     Check(stopped.Files == 15 && Directory.GetFiles(Path.Combine(pruneRootC, "shaders")).Length == 5,
         "auto-prune stops within one poll window when the caller asks it to");
 }
