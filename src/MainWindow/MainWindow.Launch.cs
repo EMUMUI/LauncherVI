@@ -427,31 +427,18 @@ public sealed partial class MainWindow
                 (title, detail) => FailAsync(_text.Get(title), detail), token);
 
             var prerequisites = new LaunchPrerequisites(stages, _settingsSession, _shaderPreflight, _launchWrites, VersionFor);
-            await flow.RunStagesAsync<InstalledPort, RepositoryVersion>(
-                refresh: () => LaunchCatalog.RefreshAsync(_repositories.Catalog, job, token, installAction is null),
-                blocked: () => BlockedLaunchVersion(repo, requestedVersion)?.LauncherRequirementLabel(_text.Language),
-                hint: reason => SetLaunchHint(reason),
-                diagnostics: () => _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths),
-                beginBatch: DownloadPackageCache.BeginBatch,
-                prepare: () => prerequisites.PrepareAsync(job, repo, requestedVersion, adapter,
-                    pathReady: async (afterDeploy, version) =>
-                    {
-                        if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
-                        bool ready = await CheckPreflight(await prerequisites.CheckGameAsync(
-                            _gamePreflight, job, repo, version, adapter, LaunchCurrent, token));
-                        if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
-                        return ready;
-                    },
-                    install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
-                        LaunchCurrent, guard),
-                    deployed: RenderRepositorySelection,
-                    cacheReady: async item => await CheckPreflight(await prerequisites.CheckCacheAsync(
-                        job, repo, item, key => _text.Get(key), DescribePermissionContext, token)),
-                    extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
-                    prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
-                    compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token),
-                pathError: () => _launchHintOverride, restore: () => ReturnFromLaunchLoadingAsync(),
-                current: LaunchCurrent, present: PresentStep, launch: LaunchPreparedAsync, token);
+            await prerequisites.RunAsync(flow, job, request, adapter, _repositories.Catalog, _gamePreflight, memory,
+                LaunchCurrent, () => BlockedLaunchVersion(repo, requestedVersion)?.LauncherRequirementLabel(_text.Language),
+                reason => SetLaunchHint(reason),
+                () => _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths),
+                key => _text.Get(key), DescribePermissionContext, CheckPreflight,
+                () => { if (_inlineLaunchLoading) SetLaunchButtonState(starting: true); },
+                () => StartStage(_text.Get("launchStarting")),
+                onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
+                    LaunchCurrent, guard), RenderRepositorySelection,
+                item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
+                (current, item) => CompileShadersAsync(job, adapter, current, item, token),
+                () => _launchHintOverride, ReturnFromLaunchLoadingAsync, PresentStep, LaunchPreparedAsync, token);
 
             string NextHint(string key) => TextOrFallback(key, key switch
             {

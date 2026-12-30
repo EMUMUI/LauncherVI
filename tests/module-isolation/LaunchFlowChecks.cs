@@ -136,7 +136,7 @@ internal static class LaunchFlowChecks
                 $"stage publication isolation {fault}");
         }
 
-        foreach (string scenario in new[] { "ready", "deploy", "compile", "path", "cancel", "stale", "release", "blocked", "failure" })
+        foreach (string scenario in new[] { "ready", "deploy", "compile", "path", "cancel", "stale", "release", "blocked", "stale-block", "stale-batch", "failure" })
         {
             using var modules = new ModuleManager(_ => { });
             var preparation = new LaunchPreparation();
@@ -151,15 +151,24 @@ internal static class LaunchFlowChecks
                 "path" => LaunchStep.PathFailed, _ => LaunchStep.Ready
             };
             await flow.RunAsync(token => flow.RunStagesAsync<string, string>(
-                () => Task.CompletedTask, () => scenario == "blocked" ? "reason" : null, _ => { }, () => { },
-                () => new Batch(() =>
+                () => Task.CompletedTask, () =>
                 {
-                    released++;
-                    if (scenario == "release") throw new IOException();
-                }),
+                    if (scenario == "stale-block") active = false;
+                    return scenario is "blocked" or "stale-block" ? "reason" : null;
+                }, _ => check(active, "blocked hint still current"), () => { },
+                () =>
+                {
+                    if (scenario == "stale-batch") active = false;
+                    return new Batch(() =>
+                    {
+                        released++;
+                        if (scenario == "release") throw new IOException();
+                    });
+                },
                 async () =>
                 {
                     await Task.Yield();
+                    if (!active) throw new Exception("expired preparation");
                     if (scenario == "cancel") preparation.Cancel();
                     if (scenario == "stale") active = false;
                     if (scenario == "failure") throw new IOException();
@@ -172,13 +181,13 @@ internal static class LaunchFlowChecks
                     job.Finish(LauncherJobState.Done);
                     return Task.CompletedTask;
                 }, token), _ => { }, () => watches++);
-            check(!preparation.Active && watches == 1 && released == (scenario == "blocked" ? 0 : 1) &&
+            check(!preparation.Active && watches == 1 && released == (scenario is "blocked" or "stale-block" ? 0 : 1) &&
                 launches == (scenario is "ready" or "release" ? 1 : 0) &&
                 presented == (scenario is "deploy" or "compile" ? 1 : 0) &&
                 job.State == (scenario switch
                 {
                     "path" or "failure" or "blocked" => LauncherJobState.Failed,
-                    "cancel" or "stale" => LauncherJobState.Cancelled,
+                    "cancel" or "stale" or "stale-block" or "stale-batch" => LauncherJobState.Cancelled,
                     _ => LauncherJobState.Done
                 }), $"launch stage ownership {scenario}");
         }

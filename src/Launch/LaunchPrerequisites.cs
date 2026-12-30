@@ -5,7 +5,36 @@ namespace LauncherVI;
 internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings access, ShaderPreflight shaders,
     LaunchSettingsWrites writes, Func<string, string, RepositoryVersion?> versionFor)
 {
-    internal Task<LaunchPreflightFailure?> CheckGameAsync(GamePreflight game, LauncherJob job,
+    internal Task RunAsync(GameLaunchFlow flow, LauncherJob job, LaunchRequest request, LauncherAdapter? adapter,
+        PublishedSnapshot<RepositoryCatalog> catalog, GamePreflight game, LaunchMemory memory,
+        Func<bool> current, Func<string?> blocked, Action<string> hint, Action diagnostics,
+        Func<string, string> text, Func<string> permissionContext, Func<LaunchPreflightFailure?, Task<bool>> check,
+        Action afterDeploy, Action starting, Func<Action, Task<InstalledPort?>> install, Action deployed,
+        Func<InstalledPort, Task<bool>> extras, Func<LauncherSettings, InstalledPort, Task<PrecompileOutcome>> compile,
+        Func<string?> pathError, Func<Task> restore, Action<LaunchStep, InstalledPort?> present,
+        Func<InstalledPort, RepositoryVersion?, Task> launch, CancellationToken token)
+    {
+        string repo = request.Repo;
+        return flow.RunStagesAsync<InstalledPort, RepositoryVersion>(
+            () => LaunchCatalog.RefreshAsync(catalog, job, token, request.InstallAction is null),
+            blocked, hint, diagnostics, DownloadPackageCache.BeginBatch,
+            () => PrepareAsync(job, repo, request.Version, adapter, PathReadyAsync, install, deployed,
+                async item => await check(await CheckCacheAsync(job, repo, item, text, permissionContext, token)),
+                extras, () => memory.PrepareAsync("precompile", text("launchPrecompiling"), token), compile, token),
+            pathError, restore, current, present, launch, token);
+
+        async Task<bool> PathReadyAsync(bool installed, string version)
+        {
+            if (installed) afterDeploy();
+            var result = await CheckGameAsync(game, job, repo, version, adapter, current, token);
+            bool ready = await check(result);
+            stages.EnsureCurrent(token);
+            if (installed && ready) starting();
+            return ready;
+        }
+    }
+
+    private Task<LaunchPreflightFailure?> CheckGameAsync(GamePreflight game, LauncherJob job,
         string repo, string version, LauncherAdapter? adapter, Func<bool> current, CancellationToken token)
     {
         stages.EnsureCurrent(token);
@@ -14,7 +43,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
         return game.CheckAsync(job, GamePathRequirements.NeedsGamePath(contract, adapter) == true, token, current);
     }
 
-    internal async Task<LaunchPreflightFailure?> CheckCacheAsync(LauncherJob job, string repo,
+    private async Task<LaunchPreflightFailure?> CheckCacheAsync(LauncherJob job, string repo,
         InstalledPort port, Func<string, string> text, Func<string> permissionContext, CancellationToken token)
     {
         stages.EnsureCurrent(token);
@@ -34,7 +63,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
             && !shaders.ShadersReady(settings, repo, port.Version);
     }
 
-    internal async Task<(LaunchStep Step, InstalledPort? Port, RepositoryVersion? Contract)> PrepareAsync(
+    private async Task<(LaunchStep Step, InstalledPort? Port, RepositoryVersion? Contract)> PrepareAsync(
         LauncherJob job, string repo, string requestedVersion, LauncherAdapter? adapter,
         Func<bool, string, Task<bool>> pathReady, Func<Action, Task<InstalledPort?>> install,
         Action deployed, Func<InstalledPort, Task<bool>> cacheReady, Func<InstalledPort, Task<bool>> extrasReady,

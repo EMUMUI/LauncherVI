@@ -117,10 +117,12 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         stages.EnsureCurrent(token);
         await refresh();
         stages.EnsureCurrent(token);
-        if (blocked() is { } reason)
+        var reason = blocked();
+        stages.EnsureCurrent(token);
+        if (reason != null)
         {
             job.Finish(LauncherJobState.Failed, null, reason);
-            lifetime.TryRun("launch.blocked", () => hint(reason));
+            if (!token.IsCancellationRequested && current()) lifetime.TryRun("launch.blocked", () => hint(reason));
             return;
         }
         lifetime.TryRun("launch.diagnostics", diagnostics);
@@ -128,6 +130,7 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         var batch = beginBatch();
         try
         {
+            stages.EnsureCurrent(token);
             var (step, port, contract) = await prepare();
             if (!await CompletePreparationAsync(step, port, pathError(), restore, current, token)) return;
             stages.EnsureCurrent(token);
