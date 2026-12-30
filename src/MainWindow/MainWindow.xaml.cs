@@ -859,7 +859,10 @@ public sealed partial class MainWindow : Window
         RepositoryPickerPanel.SetDockAnchor(width, rightMargin, bottomGap, top);
     }
 
-    private async void Root_Loaded(object sender, RoutedEventArgs args)
+    private void Root_Loaded(object sender, RoutedEventArgs args) =>
+        _ = _modules.Core.RunAsync("Root_Loaded", RootLoadedAsync);
+
+    private async Task RootLoadedAsync()
     {
         Root.Loaded -= Root_Loaded;
         if (Root.XamlRoot is { } xamlRoot)
@@ -1616,7 +1619,10 @@ public sealed partial class MainWindow : Window
 
     private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args) => RefreshSelectionAfterCatalog();
 
-    private async void LaunchButton_Click(object sender, RoutedEventArgs args)
+    private void LaunchButton_Click(object sender, RoutedEventArgs args) =>
+        _ = _modules.GameLaunch.RunAsync("LaunchButton_Click", LaunchButtonAsync);
+
+    private async Task LaunchButtonAsync()
     {
         if (PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || _admission.Waiting)
             return;

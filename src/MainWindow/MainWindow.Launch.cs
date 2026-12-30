@@ -331,7 +331,18 @@ public sealed partial class MainWindow
         return _text.Get("launchStatusWarmPending");
     }
 
-    private async void MoveGuideButton_Click(object sender, RoutedEventArgs args)
+    private bool _moveGuideOpen;
+
+    private void MoveGuideButton_Click(object sender, RoutedEventArgs args) =>
+        _ = _modules.Connection.RunAsync("MoveGuideButton_Click", async () =>
+        {
+            if (_moveGuideOpen) return;
+            _moveGuideOpen = true;
+            try { await MoveGuideButtonAsync(); }
+            finally { _moveGuideOpen = false; }
+        });
+
+    private async Task MoveGuideButtonAsync()
     {
         if (_closed || Root.XamlRoot is not { } root) return;
         OnlineStatusFlyout.Hide();

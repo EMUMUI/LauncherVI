@@ -69,7 +69,10 @@ public sealed partial class MainWindow
         });
     }
 
-    private async void GreetingPersonalCenterItem_Click(object sender, RoutedEventArgs args)
+    private void GreetingPersonalCenterItem_Click(object sender, RoutedEventArgs args) =>
+        _ = _modules.Account.RunAsync("GreetingPersonalCenterItem_Click", GreetingPersonalCenterItemAsync);
+
+    private async Task GreetingPersonalCenterItemAsync()
     {
         GreetingAvatarMenu.Hide();
         await OpenPersonalCenterAsync();

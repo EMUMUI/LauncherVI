@@ -129,7 +129,10 @@ public sealed partial class MainWindow
     private static LauncherAppearanceSettings WithoutThemePack(LauncherAppearanceSettings settings) =>
         LauncherAppearanceSession.WithoutThemePack(settings);
 
-    private async void ThemePackInstallRequested(object? sender, EventArgs args)
+    private void ThemePackInstallRequested(object? sender, EventArgs args) =>
+        _ = _modules.Theme.RunAsync("ThemePackInstallRequested", ThemePackInstallRequestedAsync);
+
+    private async Task ThemePackInstallRequestedAsync()
     {
         // The runtime is only needed when playing web media. Native XML themes
         // can be imported and used on a machine without WebView2.
@@ -199,7 +202,10 @@ public sealed partial class MainWindow
     }
     private bool _wallpaperImportPending;
 
-    private async void WallpaperImportRequested(object? sender, EventArgs args)
+    private void WallpaperImportRequested(object? sender, EventArgs args) =>
+        _ = _modules.Theme.RunAsync("WallpaperImportRequested", WallpaperImportRequestedAsync);
+
+    private async Task WallpaperImportRequestedAsync()
     {
         if (_closed || _wallpaperImportPending)
             return;
@@ -237,7 +243,10 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void ThemePreviewRequested(LauncherThemePreviewKind kind)
+    private void ThemePreviewRequested(LauncherThemePreviewKind kind) =>
+        _ = _modules.Theme.RunAsync("ThemePreviewRequested", () => ThemePreviewRequestedAsync(kind));
+
+    private async Task ThemePreviewRequestedAsync(LauncherThemePreviewKind kind)
     {
         if (_closed || _launchLoadingScreenOpen || _inlineLaunchLoading || _activeThemePack is not { } pack)
             return;
@@ -470,7 +479,10 @@ public sealed partial class MainWindow
             error: removed != ids.Length);
     }
 
-    private async void ThemePackUninstallRequested(string id)
+    private void ThemePackUninstallRequested(string id) =>
+        _ = _modules.Theme.RunAsync("ThemePackUninstallRequested", () => ThemePackUninstallRequestedAsync(id));
+
+    private async Task ThemePackUninstallRequestedAsync(string id)
     {
         if (_closed || _themePackStore is not { } store ||
             !(_installedThemePacks.Any(pack => pack.Id == id) || _incompatibleThemes.Any(pack => pack.Id == id)))
