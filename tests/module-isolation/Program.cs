@@ -351,6 +351,8 @@ foreach (bool failMod in new[] { true, false })
         $"ordered repository change with isolated {(failMod ? "Mod" : "Plugin")} failure");
 }
 
+await DirectoryChecks.RunAsync(Check);
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);

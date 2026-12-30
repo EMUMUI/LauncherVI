@@ -110,12 +110,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task RevealPaletteGameDirectoryAsync()
-    {
-        string path = _settingsSession.Current.GameDir;
-        bool present = await Task.Run(() => System.IO.Directory.Exists(path));
-        if (_closed || !string.Equals(path, _settingsSession.Current.GameDir, StringComparison.Ordinal)) return;
-        if (present) LauncherPaths.RevealInExplorer(path);
-        else await NavigatePaletteAsync(ShellPage.Settings, PreferencesPane.SelectGameDirectoryCategory);
-    }
+    private readonly GameDirectoryCommand _directoryCommand = new();
+
+    private Task RevealPaletteGameDirectoryAsync() =>
+        _modules.GameLaunch.RunAsync("game.directory", () => _directoryCommand.RunAsync(
+            () => _settingsSession.Current.GameDir, LauncherPaths.RevealInExplorer,
+            () => NavigatePaletteAsync(ShellPage.Settings, PreferencesPane.SelectGameDirectoryCategory),
+            _modules.GameLaunch.Token));
 }

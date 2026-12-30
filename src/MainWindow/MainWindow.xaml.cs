@@ -1621,9 +1621,6 @@ public sealed partial class MainWindow : Window
 
     private readonly ModuleEvent<string> _repositoryChanged = new();
 
-    private void NotifyModBridgeChanged() =>
-        _modules.Mod.TryRun("mod.bridge", () => _pluginHost?.NotifyModBridgeChanged());
-
     private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args) => RefreshSelectionAfterCatalog();
 
     private void LaunchButton_Click(object sender, RoutedEventArgs args) =>

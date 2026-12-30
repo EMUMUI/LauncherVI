@@ -1,4 +1,3 @@
-using System.IO;
 using LauncherVI.Engine;
 using LauncherVI.Plugins;
 using Microsoft.UI.Xaml;
@@ -25,8 +24,7 @@ public sealed partial class MainWindow
     private SurfaceShellBinding? _surfaceShell;
     private PortWatchClient? _portWatchClient;
     private LauncherWidgetsSurface? _widgetsSurface;
-    private FileSystemWatcher? _workshopRegistryWatcher;
-    private int _modBridgeNotifyQueued;
+    private ModChangeQueue? _modChanges;
     private bool _homeCanvasInitialized;
 
     // Stage geometry handed to the surface so it can lay itself out.
@@ -171,7 +169,11 @@ public sealed partial class MainWindow
                 QueueModBridgeChanged();
         });
         PreferencesPane.ClosedNotifications.Subscribe(_modules.Mod, "settings.bridge", _ => QueueModBridgeChanged());
-        StartWorkshopRegistryWatcher();
+        var dispatcher = DispatcherQueue;
+        _modChanges = new(_modules.Mod, action => dispatcher.TryEnqueue(action.Invoke),
+            () => _pluginHost?.NotifyModBridgeChanged());
+        _ = _modules.Workshop.RunAsync("registry.watch", () =>
+            WorkshopRegistryWatch.StartAsync(_modules.Workshop, LauncherPaths.DataDir, QueueModBridgeChanged));
 
         _modules.Widgets.OnClose("surface.detach", DetachSurface);
         InitializePluginOverlays();
@@ -473,62 +475,10 @@ public sealed partial class MainWindow
         SyncOpenPopupCornerRadii(theme.Rounded);
     }
 
-    private void StartWorkshopRegistryWatcher()
-    {
-        try
-        {
-            string dataDir = LauncherPaths.DataDir;
-            if (string.IsNullOrWhiteSpace(dataDir) || !Directory.Exists(dataDir))
-                return;
-
-            var watcher = new FileSystemWatcher(dataDir, "workshop-installed.json")
-            {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                IncludeSubdirectories = false,
-                EnableRaisingEvents = true,
-            };
-            watcher.Changed += (_, _) => QueueModBridgeChanged();
-            watcher.Created += (_, _) => QueueModBridgeChanged();
-            watcher.Deleted += (_, _) => QueueModBridgeChanged();
-            watcher.Renamed += (_, _) => QueueModBridgeChanged();
-            _workshopRegistryWatcher = watcher;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            // Direct settings/launch/repo events still notify subscribers.
-        }
-    }
-
-    private void QueueModBridgeChanged()
-    {
-        if (_closed || _pluginHost is null)
-            return;
-        if (Interlocked.Exchange(ref _modBridgeNotifyQueued, 1) != 0)
-            return;
-        if (!DispatcherQueue.TryEnqueue(async () =>
-            {
-                try
-                {
-                    await Task.Delay(80).ConfigureAwait(true);
-                }
-                catch { }
-                Volatile.Write(ref _modBridgeNotifyQueued, 0);
-                if (!_closed)
-                    NotifyModBridgeChanged();
-            }))
-        {
-            Volatile.Write(ref _modBridgeNotifyQueued, 0);
-        }
-    }
+    private void QueueModBridgeChanged() => _modChanges?.Signal();
 
     private void DisposeHomeCanvas()
     {
-        try
-        {
-            _workshopRegistryWatcher?.Dispose();
-        }
-        catch { }
-        _workshopRegistryWatcher = null;
         _portWatchClient?.Dispose();
         _portWatchClient = null;
     }
