@@ -470,22 +470,15 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(LaunchButton, string.IsNullOrWhiteSpace(text) ? diagnostics : $"{text}\n\n{diagnostics}");
     }
 
-    private async Task CleanMemoryBeforeGameAsync(CancellationToken token, string? nextStageText = null)
+    private Task CleanMemoryBeforeGameAsync(CancellationToken token, string? nextStageText = null)
     {
-        token.ThrowIfCancellationRequested();
-        bool enabled = _settingsSession.Current.Launch.CleanMemoryBeforeGame;
-        bool started = false;
-        var result = await LauncherMemoryCleanup.BeforeGameAsync(enabled, token, onStarting: () =>
+        void ShowStage(string caption)
         {
-            started = true;
-            if (_inlineLaunchLoading || _launchLoadingScreenOpen)
-                StartStage(_text.Get("memoryCleanupStage"));
-        });
-        token.ThrowIfCancellationRequested();
-        if (!started) return;
-        LauncherLog.Write("launch", $"System memory cleanup (working sets + standby list): {result}");
-        if (_inlineLaunchLoading || _launchLoadingScreenOpen)
-            StartStage(nextStageText ?? _text.Get("launchStarting"));
+            if (_inlineLaunchLoading || _launchLoadingScreenOpen) StartStage(caption);
+        }
+        return LaunchMemory.CleanAsync(_settingsSession.Current.Launch.CleanMemoryBeforeGame, token,
+            () => ShowStage(_text.Get("memoryCleanupStage")),
+            () => ShowStage(nextStageText ?? _text.Get("launchStarting")));
     }
 
     /// <summary>

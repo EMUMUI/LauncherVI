@@ -6,6 +6,20 @@ namespace LauncherVI;
 internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<CancellationToken, string?, Task> clean,
     Action<string> warn)
 {
+    internal static async Task CleanAsync(bool enabled, CancellationToken token, Action starting, Action resume)
+    {
+        bool started = false;
+        var result = await LauncherMemoryCleanup.BeforeGameAsync(enabled, token, onStarting: () =>
+        {
+            started = true;
+            starting();
+        });
+        token.ThrowIfCancellationRequested();
+        if (!started) return;
+        LauncherLog.Write("launch", $"System memory cleanup (working sets + standby list): {result}");
+        resume();
+    }
+
     private bool _cleaned;
     private bool _warned;
 
@@ -15,6 +29,7 @@ internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<Canc
         if (!_cleaned)
         {
             await clean(token, nextStageText).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
             _cleaned = true;
         }
         if (_warned) return;
