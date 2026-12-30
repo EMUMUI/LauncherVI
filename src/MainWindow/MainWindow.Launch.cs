@@ -407,25 +407,11 @@ public sealed partial class MainWindow
         var destination = LaunchStep.Ready;
         GameRunSampling? sampling = null;
         LaunchSessions.Attempt? attempt = null;
-        try
-        {
-            var interrupted = await flow.RunAsync(LaunchAsync,
-                failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
-                () => EnsureStartupWatcher(attempt, sampling));
-            if (interrupted is not { } stop) return;
-            if (_closed || _exitRequested) return;
-            if (stop.Error is { } error)
-                await FailAsync(_text.Get("launchFailedTitle"), error.Message);
-            else
-            {
-                await ReturnFromLaunchLoadingAsync();
-                if (CanContinueGameExit(launchGeneration)) SetLaunchHint(_text.Get(_preparation.ForceStopped ? "launchForceStopped" : "launchCancelled"));
-            }
-        }
-        finally
-        {
-            await FinishLaunchUiAsync(launchGeneration, repo, job, destination);
-        }
+        await flow.RunAttemptAsync(LaunchAsync,
+            failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
+            () => EnsureStartupWatcher(attempt, sampling), () => CanContinueGameExit(launchGeneration),
+            message => FailAsync(_text.Get("launchFailedTitle"), message), ReturnFromLaunchLoadingAsync,
+            key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, destination));
 
         async Task LaunchAsync(CancellationToken token)
         {

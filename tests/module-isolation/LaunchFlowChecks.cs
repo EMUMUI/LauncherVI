@@ -3,6 +3,44 @@ using LauncherVI.Engine;
 
 internal static class LaunchFlowChecks
 {
+    private static async Task CheckAttemptAsync(Action<bool, string> check)
+    {
+        foreach (string path in new[] { "ok", "cancel", "force", "obsolete", "late", "close", "dialog", "error" })
+        {
+            int faults = 0, watched = 0, finished = 0, dialogs = 0, dismissed = 0;
+            string? hint = null;
+            using var host = new ModuleManager(_ => faults++);
+            var preparation = new LaunchPreparation();
+            int generation = preparation.NewAttempt();
+            var flow = new GameLaunchFlow(preparation, host.GameLaunch, new LauncherJob("launch", path),
+                new LaunchStages(false, false, false, ""));
+            await flow.RunAttemptAsync(_ =>
+            {
+                if (path == "ok") return Task.CompletedTask;
+                if (path == "close") host.RequestStop();
+                if (path == "force") preparation.MarkForceStopped();
+                if (path is "dialog" or "error" or "obsolete") throw new IOException(path);
+                throw new OperationCanceledException();
+            }, _ => { }, () => watched++, () => path != "obsolete" && generation == preparation.Generation,
+            message =>
+            {
+                dialogs++;
+                if (path == "dialog") throw new IOException();
+                return Task.CompletedTask;
+            }, async () =>
+            {
+                dismissed++;
+                await Task.Yield();
+                if (path == "late") preparation.NewAttempt();
+            }, key => hint = key, () => { finished++; return Task.CompletedTask; });
+            check(watched == 1 && finished == 1 && !preparation.Active && faults == (path == "dialog" ? 1 : 0)
+                && dialogs == (path is "dialog" or "error" ? 1 : 0)
+                && dismissed == (path is "cancel" or "force" or "late" ? 1 : 0)
+                && hint == (path switch { "cancel" => "launchCancelled", "force" => "launchForceStopped", _ => null }),
+                $"launch attempt {path}");
+        }
+    }
+
     private static async Task CheckCustomAsync(Action<bool, string> check)
     {
         foreach (string path in new[] { "report", "watch", "stop", "close", "obsolete", "dialog", "normal" })
@@ -172,6 +210,7 @@ internal static class LaunchFlowChecks
             check(ready == (kind == "ok") && calls.SequenceEqual(expected), $"preflight routing {kind}");
         }
         await CheckStagesAsync(check);
+        await CheckAttemptAsync(check);
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);

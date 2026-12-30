@@ -142,6 +142,26 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         return !token.IsCancellationRequested && current();
     }
 
+    internal async Task RunAttemptAsync(Func<CancellationToken, Task> launch, Action<LaunchInterruption> report,
+        Action ensureWatcher, Func<bool> current, Func<string, Task> failure, Func<Task> dismiss,
+        Action<string> hint, Func<Task> finish)
+    {
+        try
+        {
+            if (await RunAsync(launch, report, ensureWatcher) is not { } stop || !current()) return;
+            if (stop.Error is { } error)
+                await lifetime.RunAsync("launch.failure-dialog", () => failure(error.Message));
+            else
+            {
+                await lifetime.RunAsync("launch.dismiss", dismiss);
+                if (current())
+                    lifetime.TryRun("launch.cancel-hint", () => hint(preparation.ForceStopped
+                        ? "launchForceStopped" : "launchCancelled"));
+            }
+        }
+        finally { await lifetime.CompleteAsync("launch.finish", finish); }
+    }
+
     internal async Task<LaunchInterruption?> RunAsync(Func<CancellationToken, Task> launch,
         Action<LaunchInterruption> report, Action ensureWatcher)
     {
