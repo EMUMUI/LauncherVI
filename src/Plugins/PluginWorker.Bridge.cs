@@ -211,7 +211,11 @@ internal sealed partial class PluginWorker
                     catch (Exception) { replies.TryComplete(); }
                     finally { Interlocked.Decrement(ref _inFlight); }
                 }
-                if (_ui == null) Dispatch(null); else _ui.Post(Dispatch, null);
+                // Account I/O stays on the pipe reader's background context. Register the request
+                // before the next frame can cancel it, even when the UI dispatcher is busy.
+                if (_ui == null || call.Op is "account" or "account.send" or "account.read" or "account.close")
+                    Dispatch(null);
+                else _ui.Post(Dispatch, null);
             }
         }
         catch (Exception e) { replies.TryComplete(e); }

@@ -277,10 +277,16 @@ using (var external = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
     deadline.CancelAfter(10);
     Check(SpinWait.SpinUntil(() => { lock (transfers) return transfers.Count == 0; }, 2000),
         "idle account response reclaimed on deadline");
+    var paused = new HeldUi();
+    var uiField = owner.GetType().GetField("_ui", Members)!;
+    var original = uiField.GetValue(owner);
+    uiField.SetValue(owner, paused);
     Send("probe.process", "account");
     Respond(site, true);
     Respond(external, false);
-    Check(Ready("probe.process.streamed"), "worker reads multi-frame account responses");
+    Check(Ready("probe.process.streamed"), "worker reads multi-frame account responses with UI suspended");
+    uiField.SetValue(owner, original);
+    paused.Drain();
     Login();
     Send("probe.process", "stale");
     Check(Ready("probe.process.stale") && !site.Pending(), "old account client rejected on same UID relogin");
