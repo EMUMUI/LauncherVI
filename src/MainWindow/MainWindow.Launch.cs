@@ -578,48 +578,47 @@ public sealed partial class MainWindow
                             StartStage(_text.Get("launchStarting"));
                     }, token);
 
-                var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, _recovery,
+                var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
+                await coordinator.LaunchAsync(selected, stages, job, repo, installed, trial, _recovery,
                     ApplySaveAsync, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
                     version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
-                    owner => attempt = owner, token);
-                if (handoff is not { } ready) return;
-                var run = ready.Run;
-                var reportAttempt = run.Attempt;
-                int scoutEpoch = Volatile.Read(ref _scoutEpoch);
-                int gameGeneration = _stageGeneration;
-                var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
-                var dispatcher = DispatcherQueue;
-                bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
-                    && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
-                bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
-                var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
-                var view = new GameRunView(
-                    () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
-                    line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
-                    game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
-                    () => ReturnFromLaunchLoadingAsync(), () =>
-                    {
-                        SetLaunchHint(_text.Get("launchRunning"));
-                        MinimizeToTaskbarForGame();
-                    });
-                var reporting = new GameRunReporting(CanSampleRun,
-                    feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
-                    action => dispatcher.TryEnqueue(action.Invoke),
-                    payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient));
-                bool started = await coordinator.StartAsync(run, selected.Current, view, reporting, owner => sampling = owner,
-                    (owner, fps, observation) => WatchGameExitAsync(reportAttempt, plan, repo, run.LarpOutput, selected.Prepared.Gpu,
-                        sampling: owner, benchmarkFpsObserver: fps,
-                        exitedBeforeWindow: observation == StartupWindowObservation.ExitedBeforeWindow,
+                    owner => attempt = owner, owner => sampling = owner, Bind,
+                    (run, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, plan, repo, run.LarpOutput,
+                        selected.Prepared.Gpu, sampling: owner, benchmarkFpsObserver: fps, exitedBeforeWindow: early,
                         runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,
-                        recoveryCapture: observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
-                if (!started)
-                    throw new IOException(_text.Language switch
+                        recoveryCapture: capture),
+                    () => _text.Language switch
                     {
                         "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
                         "ja" => "ゲーム画面を確認できません。Nerr の準備ログを確認してから再試行してください。",
                         "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
                         _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
-                    });
+                    }, token);
+
+                (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt)
+                {
+                    int scoutEpoch = Volatile.Read(ref _scoutEpoch);
+                    int gameGeneration = _stageGeneration;
+                    var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
+                    var dispatcher = DispatcherQueue;
+                    bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
+                        && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
+                    bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
+                    var view = new GameRunView(
+                        () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
+                        line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
+                        game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
+                        () => ReturnFromLaunchLoadingAsync(), () =>
+                        {
+                            SetLaunchHint(_text.Get("launchRunning"));
+                            MinimizeToTaskbarForGame();
+                        });
+                    var reporting = new GameRunReporting(CanSampleRun,
+                        feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
+                        action => dispatcher.TryEnqueue(action.Invoke),
+                        payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient));
+                    return (view, reporting);
+                }
             }
         }
     }

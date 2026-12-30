@@ -224,7 +224,11 @@ string samplingCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "Ga
 Assert(!launchCs.Contains("TaskCompletionSource<GameRunExitOutcome>") &&
     launchCs.Contains("EnsureStartupWatcher(attempt, sampling)") &&
     MethodBody(sessionCs, "void EnsureStartupWatcher(").Contains("sampling.ObserveExitAsync(") &&
-    Regex.Matches(launchCs, "await coordinator[.]StartAsync").Count == 1 &&
+    !launchCs.Contains("selected.HandoffAsync(") && !launchCs.Contains("coordinator.StartAsync(") &&
+    Regex.Matches(launchCs, "await coordinator[.]LaunchAsync").Count == 1 &&
+    Regex.Matches(runCs, "await StartAsync").Count == 1 &&
+    runCs.Contains("await selected.HandoffAsync(") &&
+    runCs.Contains("observation == StartupWindowObservation.Seen ? ready.Capture : null") &&
     runCs.Contains("run.CompleteStartupAsync(") && samplingCs.Contains("ObserveExitAsync(preparationCompleted: true)") &&
     runCs.Contains("run.Outcome,") && runCs.Contains("run.QueueMetricsAsync("),
     "normal and interrupted launches must share the exit observer and cancellable metrics delivery");

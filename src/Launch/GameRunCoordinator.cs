@@ -16,7 +16,27 @@ internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptur
 
 internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes)
 {
-    internal async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting,
+    internal async Task LaunchAsync(LaunchPlanSelection selected, LaunchStages stages, LauncherJob job,
+        string repo, InstalledPort installed, LaunchTrial? trial, LaunchRecovery recovery,
+        Func<Task<bool>> save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
+        Action<LaunchSessions.Attempt> registerAttempt, Action<GameRunSampling> registerSampling,
+        Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
+        Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
+        Func<string> missingWindow, CancellationToken token)
+    {
+        var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
+            save, memory, begin, registerAttempt, token);
+        if (handoff is not { } ready) return;
+        var run = ready.Run;
+        var (view, reporting) = bind(run.Attempt);
+        bool started = await StartAsync(run, selected.Current, view, reporting, registerSampling,
+            (owner, fps, observation) => watch(run, owner, fps,
+                observation == StartupWindowObservation.ExitedBeforeWindow,
+                observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
+        if (!started) throw new System.IO.IOException(missingWindow());
+    }
+
+    private async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting,
         Action<GameRunSampling> register, Func<GameRunSampling, FallbackFpsCollector, StartupWindowObservation, Task> watch,
         CancellationToken token)
     {
