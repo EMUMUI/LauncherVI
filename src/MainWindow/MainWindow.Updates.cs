@@ -421,9 +421,6 @@ public sealed partial class MainWindow
                 if (!launched)
                     return;
                 _updateOperation.End(action);
-                dialog.Hide();
-                CloseForUpdate();
-                return;
             }
             catch (UpdateRuntimeChangedException error)
             {
@@ -431,10 +428,12 @@ public sealed partial class MainWindow
                 // 自更新 zip 不带运行时：这次发版的运行时和本机装的不一样，只能走安装包。
                 LauncherLog.Write("update", $"更新需要重新安装（本机 {error.Installed} / 清单 {error.Required}）");
                 ShowLauncherNotice("launcher.reinstall", _text.Get("updates"), _text.Get("updateRequiresReinstall"));
+                return;
             }
             catch (OperationCanceledException)
             {
                 // 用户点了取消：回到三个按钮，弹窗不关。
+                return;
             }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
                 or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
@@ -443,7 +442,10 @@ public sealed partial class MainWindow
                 if (!session.Current() || !download.IsActive(token)) return;
                 LauncherLog.Write("update", $"更新下载失败：{error.GetType().Name}");
                 ShowLauncherNotice("launcher.failure", _text.Get("updates"), UpdateFailureMessage(error));
+                return;
             }
+            try { dialog.Hide(); }
+            finally { CloseForUpdate(); }
         }
 
         dialog.PrimaryButtonClick += (sender, args) =>

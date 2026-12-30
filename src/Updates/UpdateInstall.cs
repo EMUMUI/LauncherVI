@@ -43,9 +43,8 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
             if (!await install(action.Token, percent => Working(UpdateUiActivity.Downloading, percent),
                 () => Working(UpdateUiActivity.StartingHelper))) return;
             operation.End(action);
-            close();
         }
-        catch (OperationCanceledException) when (!Active()) { }
+        catch (OperationCanceledException) when (!Active()) { return; }
         catch (Exception error) when (error is UpdateRuntimeChangedException or HttpRequestException or IOException
             or InvalidOperationException or InvalidDataException or CryptographicException or JsonException
             or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
@@ -54,6 +53,7 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
             failed = true;
             publish(new(UpdateUiActivity.Failed, release.Version, CanInstall: true, SourceConfigured: true));
             if (Active()) await showError(error);
+            return;
         }
         finally
         {
@@ -64,6 +64,7 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
                 publish(new(state, release.Version, CanInstall: true, SourceConfigured: true));
             }
         }
+        close();
     }
 
     internal static async Task<Result> SelectAsync(UpdateRelease release, CancellationToken token,
@@ -311,11 +312,11 @@ internal sealed class RequiredUpdateSession(UpdateOperation operation, Cancellat
             }
             operation.End(action);
             _closed = true;
-            close();
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
         {
             if (Active()) status("");
+            return;
         }
         catch (Exception error)
         {
@@ -327,6 +328,7 @@ internal sealed class RequiredUpdateSession(UpdateOperation operation, Cancellat
                 _ => "updateFailed"
             });
             report(error);
+            return;
         }
         finally
         {
@@ -338,5 +340,6 @@ internal sealed class RequiredUpdateSession(UpdateOperation operation, Cancellat
                 retry();
             }
         }
+        close();
     }
 }

@@ -471,8 +471,8 @@ public sealed partial class MainWindow
     {
         _closingForExplicitUpdate = true;
         _exitRequested = true;
-        ReleaseTray();
-        Close();
+        try { ReleaseTray(); }
+        finally { Close(); }
     }
 
     private VisualRelease PendingVisualRelease =>

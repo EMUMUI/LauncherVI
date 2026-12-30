@@ -292,6 +292,38 @@ namespace LauncherVI
             Console.WriteLine("PASS: coalesced progress, mirror restart, cancellation, disposal and network change");
         }
 
+        private static async Task CheckCloseFaultAsync(UpdateRelease release)
+        {
+            foreach (var mandatory in new[] { true, false })
+            {
+                var operation = new UpdateOperation();
+                var session = new RequiredUpdateSession(operation, default, () => true, () => release);
+                int closed = 0, failed = 0;
+                var fault = new IOException("test close");
+                void Close()
+                {
+                    Check(!operation.Busy && !session.Busy, "owner released before close");
+                    closed++;
+                    throw fault;
+                }
+                try
+                {
+                    if (mandatory)
+                        await session.RunAsync(() => { }, () => Task.CompletedTask, () => false, _ => Task.CompletedTask,
+                            () => false, (_, _, _, _) => Task.FromResult(true), _ => { }, _ => failed++,
+                            () => failed++, Close, _ => failed++);
+                    else
+                        await UpdateInstall.RunExplicitAsync(operation, release, default, () => true, () => true, () => false,
+                            (_, _, _) => Task.FromResult(true), state => { if (state.Activity == UpdateUiActivity.Failed) failed++; },
+                            _ => { failed++; return Task.CompletedTask; }, Close);
+                    throw new InvalidOperationException("close fault swallowed");
+                }
+                catch (IOException error) when (ReferenceEquals(error, fault)) { }
+                Check(closed == 1 && failed == 0, "close failure cannot restart an installation");
+            }
+            Console.WriteLine("PASS close failure after helper handoff");
+        }
+
         private static async Task CheckRequiredAsync(UpdateRelease release)
         {
             foreach (var path in new[] { "ok", "close", "cancel", "expired", "replace", "busy", "fault", "begin", "retry", "offline" })
@@ -388,6 +420,7 @@ namespace LauncherVI
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
             await CheckSilentPreparationAsync(new(release, Path.Combine(root, "prepare.zip")));
+            await CheckCloseFaultAsync(release);
             await CheckRequiredAsync(release);
             await CheckExplicitAsync(release);
             await CheckExitAsync(root, release, contents);
