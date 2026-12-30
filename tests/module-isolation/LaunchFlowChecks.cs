@@ -145,6 +145,32 @@ internal static class LaunchFlowChecks
                     $"preflight suppresses obsolete diagnostics {scenario}");
             }
         }
+        foreach (string kind in new[] { "directory", "archive", "cache", "ok" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            var routingJob = new LauncherJob("launch", "probe");
+            var routingFlow = new GameLaunchFlow(new(), modules.GameLaunch, routingJob, new LaunchStages(true, false, false, ""));
+            LaunchPreflightFailure? routingFailure = kind switch
+            {
+                "directory" => new("Missing", "missing", "hint"),
+                "archive" => new("ArchivesEmpty", "empty", null),
+                "cache" => LaunchPreflightFailure.Cache("dir", "Write", false, "error",
+                    key => key == "launchCacheFailedFormat" ? "{0}/{1}/{2}" : key, "context"),
+                _ => null
+            };
+            List<string> calls = [];
+            bool ready = await routingFlow.CheckPreflightAsync(routingFailure,
+                (stage, detail, operation) => calls.Add($"{stage}:{detail}:{operation}"),
+                calls.Add, (title, detail) => { calls.Add(title + ":" + detail); return Task.CompletedTask; }, default);
+            string[] expected = kind switch
+            {
+                "directory" => ["launch-game-dir:missing:Missing", "hint"],
+                "archive" => ["launch-archives::ArchivesEmpty", "launchGameArchivesTitle:empty"],
+                "cache" => ["launch-cache:error:Write", "launchCacheFailedTitle:dir/launchCacheStepWrite/error\nlaunchCacheHint\ncontext"],
+                _ => []
+            };
+            check(ready == (kind == "ok") && calls.SequenceEqual(expected), $"preflight routing {kind}");
+        }
         await CheckStagesAsync(check);
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);

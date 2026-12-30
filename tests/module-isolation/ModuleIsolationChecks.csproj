@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Launch/LaunchPreflightFailure.cs" />
     <Compile Include="../../LauncherVI.PluginApi/Mods.cs" />
     <Compile Include="../../LauncherVI.PluginApi/PluginSettings.cs" />
     <Compile Include="../../LauncherVI.PluginApi/ProcessObserverWorker.cs" />

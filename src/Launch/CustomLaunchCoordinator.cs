@@ -49,7 +49,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
             token.ThrowIfCancellationRequested();
             if (!Current()) return;
             if (custom.IsLarp || custom.AutoLmb)
-                resolved = await preflight.ResolveNestedGameDirectoryAsync(token);
+                resolved = await preflight.ResolveNestedGameDirectoryAsync(token, current: Current);
             if (!Current()) return;
             token.ThrowIfCancellationRequested();
             string gameDir = read().GameDir;

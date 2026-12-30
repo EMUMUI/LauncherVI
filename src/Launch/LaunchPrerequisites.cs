@@ -5,6 +5,27 @@ namespace LauncherVI;
 internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings access, ShaderPreflight shaders,
     LaunchSettingsWrites writes, Func<string, string, RepositoryVersion?> versionFor)
 {
+    internal Task<LaunchPreflightFailure?> CheckGameAsync(GamePreflight game, LauncherJob job,
+        string repo, string version, LauncherAdapter? adapter, Func<bool> current, CancellationToken token)
+    {
+        stages.EnsureCurrent(token);
+        if (version.Length == 0) version = access.Current.FindInstalled(repo)?.Version ?? "";
+        var contract = version.Length == 0 ? null : versionFor(repo, version);
+        return game.CheckAsync(job, GamePathRequirements.NeedsGamePath(contract, adapter) == true, token, current);
+    }
+
+    internal async Task<LaunchPreflightFailure?> CheckCacheAsync(LauncherJob job, string repo,
+        InstalledPort port, Func<string, string> text, Func<string> permissionContext, CancellationToken token)
+    {
+        stages.EnsureCurrent(token);
+        var probe = await shaders.ProbeAsync(job, access.Current, repo, port, token);
+        stages.EnsureCurrent(token);
+        return probe is { } issue
+            ? LaunchPreflightFailure.Cache(issue.Dir, issue.Step.ToString(),
+                issue.Step == LauncherPrecompile.CacheProbeStep.Create, issue.Error, text, permissionContext())
+            : null;
+    }
+
     internal bool NeedsCompile(string repo, InstalledPort port, LauncherAdapter? adapter)
     {
         var settings = access.Current;

@@ -21,6 +21,15 @@ internal static class PreflightChecks
         try { await probe.ResolveNestedGameDirectoryAsync(new CancellationToken(true)); }
         catch (OperationCanceledException) { }
         check(selected is null, "cancelled nested probe cannot publish");
+        int checks = 0;
+        var obsolete = await probe.ResolveNestedGameDirectoryAsync(default, current: () => { checks++; return false; });
+        check(checks == 1 && obsolete is null && selected is null, "repository changed before nested path write");
+        try
+        {
+            await probe.CheckAsync(new LauncherJob(), true, default, () => false);
+            check(false, "obsolete game preflight must stop");
+        }
+        catch (OperationCanceledException) { check(selected is null, "obsolete launch never writes game directory"); }
         await probe.ResolveNestedGameDirectoryAsync(default);
         check(selected == nested, "complete nested game detected");
         settings.GameDir = nested;

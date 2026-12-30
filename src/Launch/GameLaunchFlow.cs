@@ -24,6 +24,27 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         if (!current()) throw new OperationCanceledException(token);
     }
 
+    internal async Task<bool> CheckPreflightAsync(LaunchPreflightFailure? problem,
+        Action<string, string?, string> report, Action<string> hint, Func<string, string, Task> present,
+        CancellationToken token)
+    {
+        stages.EnsureCurrent(token);
+        if (problem is null) return true;
+        if (problem.Hint is { } key)
+        {
+            lifetime.TryRun("launch.directory-report", () =>
+                report("launch-game-dir", problem.Message, problem.Operation));
+            stages.EnsureCurrent(token);
+            hint(key);
+            return false;
+        }
+
+        bool cache = problem.CacheError is not null;
+        return await RejectPreflightAsync(problem.Message,
+            () => report(cache ? "launch-cache" : "launch-archives", problem.CacheError, problem.Operation),
+            () => present(cache ? "launchCacheFailedTitle" : "launchGameArchivesTitle", problem.Message), token);
+    }
+
     internal async Task<bool> RejectPreflightAsync(string detail, Action report,
         Func<Task> present, CancellationToken token)
     {
