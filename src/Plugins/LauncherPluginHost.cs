@@ -901,13 +901,19 @@ internal sealed class LauncherPluginHost
                 loaded.Enabled = true;
                 var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
                 _capabilitySessions.Activate(loaded, loaded.Identity);
+                loaded.Theme = bridge.ThemeService;
                 loaded.Worker = new PluginWorker(loaded, bridge, _services.Language, () =>
                 {
-                    if (!loaded.Enabled) _capabilitySessions.Deactivate(loaded);
+                    if (!loaded.Enabled)
+                    {
+                        _capabilitySessions.Deactivate(loaded);
+                        if (_plugins.Contains(loaded)) DropRuntimeBrushes(manifest.Id);
+                    }
                     RefreshWidget(manifest.Id);
                 });
                 loaded.CommandProviderV10 = loaded.Worker;
                 _plugins.Add(loaded);
+                RestoreBrushOverrides(manifest, SettingsFor(manifest.Id), loaded);
                 loaded.Worker.Start();
                 return;
             }
@@ -1123,15 +1129,7 @@ internal sealed class LauncherPluginHost
 
         // Drop in-memory brush overrides for this plugin without erasing persisted settings;
         // CompletePluginReplace will restore them if the replaced plugin re-enables.
-        lock (_overridesGate)
-        {
-            string[] owned = _brushOverrides
-                .Where(pair => string.Equals(pair.Value.PluginId, pluginId, StringComparison.OrdinalIgnoreCase))
-                .Select(pair => pair.Key)
-                .ToArray();
-            foreach (string key in owned)
-                _brushOverrides.Remove(key);
-        }
+        DropRuntimeBrushes(pluginId);
 
         if (plugin.Manifest.ContractVersion < 10)
         {
@@ -1403,7 +1401,7 @@ internal sealed class LauncherPluginHost
 
     private static string OverrideSettingKey(string brushKey) => "theme.brush." + brushKey;
 
-    private static string FormatColor(Windows.UI.Color color) =>
+    internal static string FormatColor(Windows.UI.Color color) =>
         $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
 
     internal static bool TryParseColor(string text, out Windows.UI.Color color)
@@ -1510,6 +1508,21 @@ internal sealed class LauncherPluginHost
         }
         foreach (string pluginId in pluginIds)
             ClearBrushOverrides(pluginId, SettingsFor(pluginId));
+    }
+
+    private void DropRuntimeBrushes(string pluginId)
+    {
+        lock (_overridesGate)
+        {
+            string[] owned = _brushOverrides
+                .Where(pair => string.Equals(pair.Value.PluginId, pluginId, StringComparison.OrdinalIgnoreCase))
+                .Select(pair => pair.Key)
+                .ToArray();
+            foreach (string key in owned)
+                _brushOverrides.Remove(key);
+            if (owned.Length == 0) return;
+        }
+        RequestRepaint();
     }
 
     internal void ClearBrushOverrides(string pluginId, IPluginSettings settings)

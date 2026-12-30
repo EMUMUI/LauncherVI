@@ -1,4 +1,5 @@
 using System.IO;
+using Windows.UI;
 using System.Threading.Channels;
 using System.Text.Json;
 using LauncherVI.Plugins;
@@ -21,6 +22,7 @@ internal sealed partial class PluginWorker
         _facade.Events.LanguageChanged += Language;
         _facade.Events.RepositoryChanged += Repository;
         _facade.ModBridge.Changed += Mods;
+        _facade.Theme.Changed += ThemeChanged;
     }
 
     private void Unsubscribe()
@@ -30,6 +32,7 @@ internal sealed partial class PluginWorker
         _facade.Events.LanguageChanged -= Language;
         _facade.Events.RepositoryChanged -= Repository;
         _facade.ModBridge.Changed -= Mods;
+        _facade.Theme.Changed -= ThemeChanged;
         _qr?.Close();
         _qr = null;
     }
@@ -39,6 +42,7 @@ internal sealed partial class PluginWorker
     private void Language(object? sender, LanguageChangedEventArgs args) => _queue.Writer.TryWrite(new("language", args.Language));
     private void Repository(object? sender, RepositoryChangedEventArgs args) =>
         _queue.Writer.TryWrite(new("repository", args.RepositoryId, args.RepositoryName));
+    private void ThemeChanged(object? sender, ThemeChangedEventArgs args) => _queue.Writer.TryWrite(new("theme"));
     private void Mods(object? sender, EventArgs args) => _queue.Writer.TryWrite(new("mods"));
 
     // Requests use the original session facade. No reflection or plugin-selected host methods.
@@ -52,6 +56,17 @@ internal sealed partial class PluginWorker
             case "command": _facade.ExecuteCommand(call.A); break;
             case "copy": _facade.CopyToClipboard(call.A); break;
             case "refresh": _queue.Writer.TryWrite(new("render")); break;
+            case "theme": return _facade.Theme.Current;
+            case "packs": return _facade.Theme.Packs;
+            case "activate": return _facade.Theme.ActivateThemePack(call.A);
+            case "install": return await _facade.Theme.InstallThemePackAsync(call.A);
+            case "uninstall": return _facade.Theme.UninstallThemePack(call.A);
+            case "keys": return _facade.Theme.OverridableBrushKeys;
+            case "brushes": return _facade.Theme.BrushOverrides;
+            case "override": return call.B != null && LauncherPluginHost.TryParseColor(call.B, out var color)
+                && _facade.Theme.OverrideBrush(call.A, color);
+            case "clearBrush": return _facade.Theme.ClearBrushOverride(call.A);
+            case "clearBrushes": _facade.Theme.ClearBrushOverrides(); break;
             case "load": return _facade.System.ReadLoad();
             case "definitions": return _facade.Mods;
             case "status": return _facade.ModBridge.GetModStatus(call.A);
@@ -120,7 +135,7 @@ internal sealed partial class PluginWorker
                     try
                     {
                         Result result;
-                        try { result = new(true, JsonSerializer.SerializeToElement(await HandleAsync(call, budget))); }
+                        try { result = new(true, JsonSerializer.SerializeToElement(await HandleAsync(call, budget), ServiceJson)); }
                         catch (Exception) { result = new(false, JsonSerializer.SerializeToElement<object?>(null)); }
                         if (!_token.IsCancellationRequested)
                             await Task.Run(() => writer.Send(new(message.Id, Result: result))).WaitAsync(_token);
@@ -135,9 +150,11 @@ internal sealed partial class PluginWorker
         finally { replies.TryComplete(); }
     }
     private int _inFlight;
+    // Windows.UI.Color stores its channels in fields. Skip computed properties such as Accent.
+    private static readonly JsonSerializerOptions ServiceJson = new() { IncludeFields = true, IgnoreReadOnlyProperties = true };
 
     private sealed partial class WorkerHost : IPluginServices, IPluginNotifications, IModBridgeService, IPluginDialogService,
-        IHostWindowState, ILauncherEvents, IPluginSettings
+        IHostWindowState, ILauncherEvents, IPluginSettings, IThemeService
     {
         private int _next;
         private async Task<T> Send<T>(Call call)
@@ -150,7 +167,7 @@ internal sealed partial class PluginWorker
                 await writer.Send(new(id, Call: call));
                 var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3));
                 if (!response.Ok) throw new IOException(call.Op);
-                return response.Value.Deserialize<T>()!;
+                return response.Value.Deserialize<T>(ServiceJson)!;
             }
             finally { results.TryRemove(id, out _); }
         }
@@ -165,6 +182,7 @@ internal sealed partial class PluginWorker
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IThemeService) ? (HasCapability(PluginCapabilities.ThemeRead) ? this as T : null) :
             typeof(T) == typeof(IStorageService) ? (HasCapability(PluginCapabilities.StorageWrite) ? Storage as T : null) :
             typeof(T) == typeof(ISystemService) ? System as T :
             typeof(T) == typeof(IPluginHostV8) || typeof(T) == typeof(IModBridgeService) ||
@@ -196,6 +214,22 @@ internal sealed partial class PluginWorker
         public event EventHandler<bool>? MinimizedChanged;
         public event EventHandler<LanguageChangedEventArgs>? LanguageChanged;
         public event EventHandler<RepositoryChangedEventArgs>? RepositoryChanged;
+        public ThemeSnapshot Current => Sync<ThemeSnapshot>(new("theme"));
+        public IReadOnlyList<ThemePackInfo> Packs => Sync<ThemePackInfo[]>(new("packs"));
+        public bool ActivateThemePack(string id) => Sync<bool>(new("activate", id));
+        public Task<ThemePackInfo?> InstallThemePackAsync(string path) => Send<ThemePackInfo?>(new("install", path));
+        public bool UninstallThemePack(string id) => Sync<bool>(new("uninstall", id));
+        public IReadOnlyList<string> OverridableBrushKeys => Sync<string[]>(new("keys"));
+        public IReadOnlyDictionary<string, Color> BrushOverrides => Sync<Dictionary<string, Color>>(new("brushes"));
+        public bool OverrideBrush(string key, Color color) => Sync<bool>(new("override", key, LauncherPluginHost.FormatColor(color)));
+        public bool ClearBrushOverride(string key) => Sync<bool>(new("clearBrush", key));
+        public void ClearBrushOverrides() => Sync<object?>(new("clearBrushes"));
+        private event EventHandler<ThemeChangedEventArgs>? ThemeUpdated;
+        event EventHandler<ThemeChangedEventArgs>? IThemeService.Changed
+        {
+            add => ThemeUpdated += value;
+            remove => ThemeUpdated -= value;
+        }
         public event EventHandler? Changed;
         internal void Notify(Request request)
         {
@@ -214,6 +248,7 @@ internal sealed partial class PluginWorker
                     LanguageChanged?.Invoke(this, new(Language));
                     break;
                 case "repository": RepositoryChanged?.Invoke(this, new(request.Id, request.Argument!)); break;
+                case "theme": ThemeUpdated?.Invoke(this, new(Current)); break;
                 case "mods": Changed?.Invoke(this, EventArgs.Empty); break;
             }
         }

@@ -423,7 +423,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public IHttpAccess Http => throw new NotSupportedException();
         public IHostWindowState Window => this;
         public IPluginAccount Account => throw new NotSupportedException();
-        public IThemeService Theme => throw new NotSupportedException();
+        public IThemeService Theme => this;
         private IStorageService? _storage;
         public IStorageService Storage => _storage ??= new PluginStorageService(Manifest.Id, () => first.Folder!,
             () => HasCapability(PluginCapabilities.StorageWrite));

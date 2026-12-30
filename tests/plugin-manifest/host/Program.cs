@@ -67,6 +67,11 @@ void Install(string id, bool code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
+        if (id == "probe.command")
+        {
+            manifest.Capabilities.Add(PluginCapabilities.ThemeRead);
+            manifest.Capabilities.Add(PluginCapabilities.ThemeOverride);
+        }
         if (id == "probe.process") manifest.Capabilities.Add(PluginCapabilities.StorageWrite);
         if (id.StartsWith("probe.mod."))
         {
@@ -151,7 +156,7 @@ void Hang(string id)
 {
     var plugin = Find(id);
     var commands = (List<PluginCommand>)plugin.GetType().GetProperty("Commands", Members)!.GetValue(plugin)!;
-    Check(SpinWait.SpinUntil(() => commands.Count == 2, 5000), id + " commands ready");
+    Check(SpinWait.SpinUntil(() => commands.Any(c => c.Id == "hang") && commands.Any(c => c.Id == "ping"), 5000), id + " commands ready");
     Send(id, "hang");
     Check(Ready(id + ".blocked") && !Gone(int.Parse(File.ReadAllText(Marker(id)))), id + " entered hung callback");
 }
@@ -296,6 +301,13 @@ Check(SpinWait.SpinUntil(() => lifetime.IsCancellationRequested, 8000) && Plugin
     "worker revoked before UI processes pending callbacks");
 Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 4000),
     "delayed failure still detaches the worker");
+Call(host, "RaiseThemeChanged");
+Check(Ready("probe.command.theme"), "worker theme notification");
+Send("probe.command", "paint");
+Check(Ready("probe.command.denied"), "ungranted theme override refused");
+Call(host, "SetPluginCapabilityWithResult", "probe.command", PluginCapabilities.ThemeOverride, true);
+Send("probe.command", "paint");
+Check(Ready("probe.command.painted"), "worker theme ARGB roundtrip");
 Hang("probe.command");
 Send(Main, "ping");
 Check(Ready(Main + ".reply"), "healthy command survives both failures");
@@ -308,6 +320,8 @@ bool Gone(int pid)
 Check(Gone(int.Parse(File.ReadAllText(Marker("probe.command")))) &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.hang.entered")))), "timed-out processes gone");
 Check(Ready("independent"), "independent program started by worker");
+Check(SpinWait.SpinUntil(() => ((System.Collections.IDictionary)Call(host, "OverridesOf", "probe.command")).Count == 0, 3000),
+    "hung worker releases runtime brushes");
 File.WriteAllText(Marker("independent.ping"), "ping");
 Check(Ready("independent.reply"), "independent program survives worker timeout");
 Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
@@ -409,6 +423,11 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        if (id == "probe.command")
+        {
+            _bridge = host;
+            host.Services.Get<IThemeService>().Changed += (_, e) => File.WriteAllText(_file + ".theme", e.Snapshot.Material);
+        }
         if (id == "probe.process")
         {
             _bridge = host;
@@ -446,6 +465,14 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "paint", Execute = () =>
+            {
+                var theme = bridge.Theme;
+                var key = theme.OverridableBrushKeys.First();
+                var color = Windows.UI.Color.FromArgb(200, 5, 17, 95);
+                if (!theme.OverrideBrush(key, color)) File.WriteAllText(_file + ".denied", "ok");
+                else if (theme.BrushOverrides[key] == color) File.WriteAllText(_file + ".painted", "ok");
+            }};
             var storage = bridge.Storage;
             yield return new() { Id = "storage", Execute = () =>
             {
