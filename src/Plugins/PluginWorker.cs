@@ -48,7 +48,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         }
     }
 
-    internal void Start() => _ = Task.Run(RunAsync);
+    internal void Start() => _ = Task.Run(RunAsync, _token);
 
     public bool TryExecuteCommand(string commandId, string? argument) =>
         _queue.Writer.TryWrite(new("command", commandId, argument));
@@ -156,6 +156,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
                 CreateNoWindow = true, ArgumentList = { Switch }
             };
+            if (_token.IsCancellationRequested) return;
             using var child = Process.Start(start) ?? throw new IOException();
             var writer = new Sender(child.StandardInput.BaseStream, _networkSession);
             // Keep network cancellation out of the plugin callback queue, including during a blocked HTTP call.

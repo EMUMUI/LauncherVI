@@ -901,9 +901,20 @@ try
     var legacy = Find(quick);
     ordered.Remove(legacy);
     ordered.Insert(0, legacy);
-    Check(legacy.GetType().GetProperty("Worker", Members)!.GetValue(legacy) == null &&
-        SpinWait.SpinUntil(() => ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", slow)).Count == 2, 5000),
-        "mixed Mod providers ready");
+    string Describe(string id)
+    {
+        var item = Find(id);
+        return $"{id} enabled={Flag(item, "Enabled")} worker={Worker(id) != null} " +
+            $"error={item.GetType().GetProperty("Error", Members)!.GetValue(item)}";
+    }
+    Check(Worker(quick) == null && Flag(legacy, "Enabled") &&
+        legacy.GetType().GetProperty("ModProvider", Members)!.GetValue(legacy) is IModProvider,
+        "mixed legacy provider " + Describe(quick));
+    int declarations = 0;
+    bool isolated = SpinWait.SpinUntil(() =>
+        (declarations = ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", slow)).Count) == 2, 5000);
+    Check(isolated && Worker(slow) != null && PluginFlag(host, slow, "Enabled"),
+        $"mixed isolated provider {Describe(slow)} declarations={declarations}");
     GrantMod(quick, true);
     GrantMod(slow, true);
     var mixedPlan = Plan();
