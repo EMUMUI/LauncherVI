@@ -43,11 +43,17 @@ public sealed partial class MainWindow
         CancellationTokenSource? installing = null;
         bool Active() => !withdrawn && !_closed && !_exitRequested && RequiredUpdateBlocking
             && _notices.RequiredUpdate?.Id == notice.Id;
+        void CancelInstall()
+        {
+            if (installing is { } pending)
+                _ = _modules.Update.ObserveAsync("required-update.cancel", UpdateOperation.CancelAsync(pending));
+        }
+
         void Withdraw()
         {
             if (withdrawn) return;
             withdrawn = true;
-            installing?.Cancel();
+            CancelInstall();
             if (dialog.IsLoaded) dialog.Hide();
         }
 
@@ -88,7 +94,7 @@ public sealed partial class MainWindow
                 }, () =>
                 {
                     // Preparing the verified package may take longer than the advisory's remaining lifetime.
-                    if (!Active()) action.Cancel();
+                    if (!Active()) CancelInstall();
                     action.Token.ThrowIfCancellationRequested();
                     status.Text = _text.Get("updateDialogStartingHelper");
                 });
@@ -145,7 +151,7 @@ public sealed partial class MainWindow
         {
             if (installing is null) return;
             args.Cancel = true;
-            installing.Cancel();
+            CancelInstall();
         };
         dialog.Closing += (_, args) =>
         {
@@ -153,7 +159,7 @@ public sealed partial class MainWindow
             if (Active() && !_updateHandoffInProgress && args.Result == ContentDialogResult.None)
             {
                 args.Cancel = true;
-                installing?.Cancel();
+                CancelInstall();
             }
         };
 

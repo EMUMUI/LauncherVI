@@ -667,6 +667,7 @@ public sealed partial class MainWindow
         string package;
         var staged = _verifiedUpdatePackage;
         bool reusedStaged = staged?.Matches(release) == true;
+        var network = _network.NetworkToken;
         if (reusedStaged)
         {
             package = staged!.FilePath;
@@ -674,7 +675,6 @@ public sealed partial class MainWindow
         }
         else
         {
-            var network = _network.NetworkToken;
             if (network.IsCancellationRequested)
             {
                 ShowLauncherNotice("launcher.offline", _text.Get("updates"), _text.Get("contentCheckOffline"));
@@ -693,7 +693,8 @@ public sealed partial class MainWindow
         {
             var install = new UpdateInstall(_portOperation,
                 () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
-                () => GameOrLaunchActive, active => _updateHandoffInProgress = active, startingHelper);
+                () => GameOrLaunchActive, active => _updateHandoffInProgress = active, startingHelper,
+                reusedStaged ? null : network, () => _network.NetworkToken);
             var result = await install.InstallAsync(release, staging, package, reusedStaged,
                 LauncherBuildInfo.Version, _staging.EnsureUpdateDataOutsideInstallation, token);
             if (result == UpdateInstall.Result.Busy)

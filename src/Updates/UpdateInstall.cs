@@ -4,8 +4,12 @@ using LauncherVI.Updates;
 namespace LauncherVI;
 
 internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> current, Func<bool> playing,
-    Action<bool> setHandoff, Action starting)
+    Action<bool> setHandoff, Action starting, CancellationToken? downloadSession,
+    Func<CancellationToken> network)
 {
+    private bool Current() => current() && (downloadSession is not { } session ||
+        (!session.IsCancellationRequested && session == network()));
+
     internal enum Result { Stale, Busy, Started }
 
     internal async Task<Result> InstallAsync(UpdateRelease release, string staging, string package,
@@ -13,7 +17,7 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
     {
         try
         {
-            if (token.IsCancellationRequested || !current()) return Result.Stale;
+            if (token.IsCancellationRequested || !Current()) return Result.Stale;
             validateLocation();
             return await RunAsync(() => Task.Run(() => UpdateHelperLauncher.PrepareAsync(release, package,
                 installedVersion, token, relaunchAfterUpdate: true), token),
@@ -29,7 +33,7 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
         where T : IDisposable
     {
         using var prepared = await prepare();
-        if (token.IsCancellationRequested || !current()) return Result.Stale;
+        if (token.IsCancellationRequested || !Current()) return Result.Stale;
         using var lease = ports.TryEnter();
         if (lease is null || playing()) return Result.Busy;
 
@@ -39,7 +43,7 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
             setHandoff(true);
             starting();
             token.ThrowIfCancellationRequested();
-            if (!current()) return Result.Stale;
+            if (!Current()) return Result.Stale;
             if (playing()) return Result.Busy;
             start(prepared);
             started = true;

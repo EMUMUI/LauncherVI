@@ -123,17 +123,21 @@ namespace LauncherVI
         private static async Task CheckInstallAsync()
         {
             var ports = new LauncherPortOperation();
-            foreach (var reason in new[] { "closed", "busy", "withdraw", "game", "cancel", "throw", "success" })
+            foreach (var reason in new[] { "closed", "busy", "withdraw", "game", "cancel", "throw", "success", "reconnect", "offline", "prepare-network" })
             {
                 bool current = true, playing = false, handoff = false, launched = false;
                 using var token = new CancellationTokenSource();
+                using var original = new CancellationTokenSource();
+                var network = original.Token;
                 var install = new UpdateInstall(ports, () => current, () => playing, value => handoff = value, () =>
                 {
                     Check(handoff && ports.IsBusy, "unprotected handoff");
                     if (reason == "withdraw") current = false;
                     if (reason == "game") playing = true;
                     if (reason == "cancel") token.Cancel();
-                });
+                    if (reason == "reconnect") network = default;
+                }, reason == "offline" ? null : network, () => network);
+                if (reason == "offline") original.Cancel();
                 var ready = new TaskCompletionSource<MemoryStream>();
                 var prepared = new MemoryStream();
                 var pending = install.RunAsync(() => ready.Task, _ =>
@@ -144,22 +148,23 @@ namespace LauncherVI
                 if (reason == "closed") current = false;
                 using (var competing = reason == "busy" ? ports.TryEnter() : null)
                 {
+                    if (reason == "prepare-network") original.Cancel();
                     ready.SetResult(prepared);
                     try
                     {
                         var result = await pending;
                         Check(reason switch
                         {
-                            "success" => result == UpdateInstall.Result.Started,
+                            "success" or "offline" => result == UpdateInstall.Result.Started,
                             "busy" or "game" => result == UpdateInstall.Result.Busy,
-                            "closed" or "withdraw" => result == UpdateInstall.Result.Stale,
+                            "closed" or "withdraw" or "reconnect" or "prepare-network" => result == UpdateInstall.Result.Stale,
                             _ => false
                         }, $"wrong install outcome {reason}");
                     }
                     catch (IOException e) when (reason == "throw" && e.Message == "launch") { }
                     catch (OperationCanceledException) when (reason == "cancel") { }
                 }
-                Check(!ports.IsBusy && !prepared.CanRead && handoff == launched && launched == (reason == "success"),
+                Check(!ports.IsBusy && !prepared.CanRead && handoff == launched && launched == (reason is "success" or "offline"),
                     $"invalid handoff ownership {reason}");
             }
             Console.WriteLine("PASS: install lease, closure, advisory, game, cancellation, helper failure and retry");
@@ -202,12 +207,39 @@ namespace LauncherVI
         {
             await CheckSilentPreparationAsync();
             await CheckExitAsync(root, release, contents);
+            using (var action = new CancellationTokenSource())
+            using (var releaseCallback = new ManualResetEventSlim())
+            {
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var subscription = action.Token.Register(() =>
+                {
+                    entered.TrySetResult();
+                    releaseCallback.Wait(TimeSpan.FromSeconds(5));
+                    throw new IOException("callback");
+                });
+                var cancellation = UpdateOperation.CancelAsync(action);
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    Check(action.IsCancellationRequested && !cancellation.IsCompleted, "cancel stalled dispatcher");
+                }
+                finally { releaseCallback.Set(); }
+                await cancellation;
+            }
             await CheckInstallAsync();
             CheckProgress();
             await CheckDialogAsync();
             string staging = Directory.CreateDirectory(Path.Combine(root, "transfer", "staging")).FullName;
             string unrelated = Path.Combine(staging, "unrelated.zip");
             File.WriteAllText(unrelated, "keep");
+            var staleZip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
+            File.WriteAllBytes(staleZip, contents);
+            var staleInstall = new UpdateInstall(new LauncherPortOperation(), () => true, () => false,
+                _ => throw new Exception("unexpected handoff"), () => throw new Exception("unexpected start"),
+                new CancellationToken(true), () => default);
+            Check(await staleInstall.InstallAsync(release, staging, staleZip, false, "1.0.0.0",
+                () => throw new Exception("stale validation"), default) == UpdateInstall.Result.Stale &&
+                !File.Exists(staleZip) && File.Exists(unrelated), "stale manual download cleanup");
             foreach (string reason in new[] { "network", "cancel", "obsolete", "exception" })
             {
                 string zip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
