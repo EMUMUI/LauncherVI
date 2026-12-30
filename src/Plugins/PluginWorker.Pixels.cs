@@ -370,6 +370,7 @@ internal sealed partial class PluginWorker
             panel.Children.Add(send);
             AddPanels(panel);
             AddSuggestions(panel, editor);
+            AddDurationInputs(panel);
             return panel;
         }
 

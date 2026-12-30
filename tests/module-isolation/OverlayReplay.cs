@@ -53,6 +53,15 @@ internal sealed class OverlayReplay(
         const string ban = "DanmakuAdminBan", submit = "DanmakuModerationSubmit", dismiss = "DanmakuModerationCancel";
         Click(Find(ban)!);
         await Until(() => Find(dismiss) != null && Find(submit) != null, "ban confirmation");
+        NumberBox? Input(string id) => panel.Children.OfType<NumberBox>().FirstOrDefault(box =>
+            box.Visibility == Visibility.Visible && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(box) == id);
+        const string hours = "DanmakuMuteHoursBox", days = "DanmakuMuteDaysBox";
+        Click(Find("DanmakuMuteCustomHours")!);
+        await Until(() => Input(hours)?.Value == 24, "hours enabled");
+        Input(hours)!.Value = 39;
+        Click(Find("DanmakuMuteCustomDays")!);
+        await Until(() => Input(days)?.Value == 3 && Input(hours) == null, "days enabled");
+        Input(days)!.Value = 11;
         var oldSubmit = Find(submit)!.Tag;
         Click(Find(dismiss)!);
         await Until(() => Find(ban) != null, "ban cancelled");
@@ -66,6 +75,16 @@ internal sealed class OverlayReplay(
         Click(Find(submit)!);
         await Until(() => System.IO.File.Exists(marker + ".ban") && Find("DanmakuAdminTabMutes") != null, "ban confirmed");
         if (System.IO.File.ReadAllText(marker + ".ban") != "1") throw new InvalidOperationException("Duplicate ban");
+        await Until(() => Find(ban) != null, "custom record");
+        Click(Find(ban)!);
+        await Until(() => Find("DanmakuMuteCustomDays") != null, "custom confirmation");
+        Click(Find("DanmakuMuteCustomDays")!);
+        await Until(() => Input(days)?.Value == 3, "days reset");
+        Input(days)!.Value = 17;
+        worker.ReplayPanel(Find(submit)!.Tag);
+        Click(Find(submit)!);
+        await Until(() => System.IO.File.Exists(marker + ".custom") && Find("DanmakuAdminTabMutes") != null, "custom accepted");
+        if (System.IO.File.ReadAllText(marker + ".custom") != "1") throw new InvalidOperationException("Duplicate custom ban");
         Click(Find("DanmakuAdminTabMutes")!);
         await Until(() => System.IO.File.Exists(marker + ".mutes"), "mutes");
         await Until(() => Find("DanmakuAdminRefresh") != null, "refresh");

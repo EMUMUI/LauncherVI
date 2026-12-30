@@ -98,7 +98,9 @@ foreach ($module in $modules) {
         $ready = $false
         $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
         $account = $module.StartsWith('account.')
-        while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
+        # Three complete widget sessions precede the separate overlay crash and hang checks.
+        $timeout = if ($WorkerDanmaku -and $RemoteOverlay) { 90 } else { 45 }
+        while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt $timeout) {
             Start-Sleep -Milliseconds 250
             $proc.Refresh()
             if ($timer.Elapsed.TotalSeconds -lt 5 -or $proc.HasExited -or $proc.MainWindowHandle -eq 0 -or ![IO.File]::Exists($log)) { continue }

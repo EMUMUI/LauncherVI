@@ -248,6 +248,12 @@ internal sealed class DanmakuModerationDialog
         AutomationProperties.SetAutomationId(daysRadio, "DanmakuMuteCustomDays");
         AutomationProperties.SetAutomationId(hoursBox, "DanmakuMuteHoursBox");
         AutomationProperties.SetAutomationId(daysBox, "DanmakuMuteDaysBox");
+        hoursRadio.Tag = hoursBox;
+        daysRadio.Tag = daysBox;
+        AutomationProperties.SetName(hoursBox, DanmakuLocale.ModerationDialogHours(lang));
+        AutomationProperties.SetName(daysBox, DanmakuLocale.ModerationDialogDays(lang));
+        foreach (var (_, radio) in radios)
+            radio.Checked += (_, _) => hoursBox.IsEnabled = daysBox.IsEnabled = false;
         hoursRadio.Checked += (_, _) =>
         {
             hoursBox.IsEnabled = true;
