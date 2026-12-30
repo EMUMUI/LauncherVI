@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window
         _identity = identity;
         _renewal = identity.Renewal(() => _account,
             () => _closed || _network.AccountsDisabled || _network.ManualOffline,
-            PublishRenewal, _modules.Token);
+            () => _network.NetworkToken, PublishRenewal, _modules.Token);
         _launchWrites = launchWrites;
         _extraChoices = new(launchWrites.EditExtras);
         _staging = new(settings.Read);

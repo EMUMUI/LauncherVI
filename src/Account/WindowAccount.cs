@@ -45,7 +45,7 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     internal bool Expire(Snapshot expected, LauncherAccount profile) =>
         ReferenceEquals(Active, expected) && forget(expected, profile, "rejected");
 
-    internal AccountRenewal Renewal(Func<LauncherAccount?> profile, Func<bool> offline,
+    internal AccountRenewal Renewal(Func<LauncherAccount?> profile, Func<bool> offline, Func<CancellationToken> network,
         Action<LauncherAccount, Snapshot, LauncherRenewalOutcome> publish, CancellationToken lifetime) =>
-        new(() => Active == null ? null : profile(), current, offline, renew, publish, lifetime, TimeProvider.System);
+        new(() => Active == null ? null : profile(), current, offline, renew, publish, lifetime, TimeProvider.System, network);
 }

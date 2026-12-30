@@ -8,7 +8,7 @@ internal sealed class AccountRenewal(
     Func<LauncherAccount?> account, Func<Snapshot> current, Func<bool> offline,
     Func<LauncherAccount, Snapshot, CancellationToken, Task<LauncherRenewalOutcome>> renew,
     Action<LauncherAccount, Snapshot, LauncherRenewalOutcome> publish,
-    CancellationToken lifetime, TimeProvider clock)
+    CancellationToken lifetime, TimeProvider clock, Func<CancellationToken> network)
 {
     private sealed class Pending
     {
@@ -30,8 +30,9 @@ internal sealed class AccountRenewal(
     private async Task<bool> RunAsync(Source source, Snapshot expected, string? failedToken, CancellationToken caller)
     {
         if (lifetime.IsCancellationRequested || caller.IsCancellationRequested || offline()) return false;
+        var connection = network();
         var state = _logins.GetValue(expected.Login, static _ => new Pending());
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, lifetime);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, lifetime, connection);
         var token = linked.Token;
         var wait = source switch
         {
@@ -45,7 +46,7 @@ internal sealed class AccountRenewal(
             try
             {
                 var active = current();
-                if (token.IsCancellationRequested || offline() || !expected.SameLogin(active) ||
+                if (token.IsCancellationRequested || connection != network() || offline() || !expected.SameLogin(active) ||
                     active.Token is null || account() is not { } profile || profile.Uid != active.Uid)
                     return false;
                 if (source == Source.Ai && !ReferenceEquals(expected, active)) return true;
@@ -59,7 +60,10 @@ internal sealed class AccountRenewal(
                 }
 
                 var result = await renew(profile, active, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested || !active.SameLogin(current())) return false;
+                var live = current();
+                if (token.IsCancellationRequested || connection != network() || offline() ||
+                    !active.SameLogin(live) || live.Token is null || account()?.Uid != live.Uid ||
+                    (result == LauncherRenewalOutcome.Rejected && !ReferenceEquals(active, live))) return false;
                 if (result == LauncherRenewalOutcome.Renewed ||
                     (source != Source.Ai && result == LauncherRenewalOutcome.Rejected))
                     publish(profile, active, result);

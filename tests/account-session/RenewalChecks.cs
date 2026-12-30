@@ -18,7 +18,7 @@ internal static class RenewalChecks
         int requests = 0, updates = 0;
         var coordinator = new AccountRenewal(() => profile, () => session, () => false,
             (_, _, _) => ++requests == 1 ? delayed.Task : Task.FromResult(LauncherRenewalOutcome.TransientFailure),
-            (_, _, _) => updates++, stop.Token, TimeProvider.System);
+            (_, _, _) => updates++, stop.Token, TimeProvider.System, () => default);
         var previous = coordinator.ForPluginAsync(session.Token!, default);
         var queued = coordinator.ForAiAsync(session, default);
         await coordinator.TickAsync().WaitAsync(TimeSpan.FromSeconds(1));
@@ -31,9 +31,41 @@ internal static class RenewalChecks
         delayed.SetResult(LauncherRenewalOutcome.Rejected);
         Check(!await previous && !await queued && updates == 0, "late response and queued work discarded");
 
+        foreach (var mode in new[] { "unbind", "offline", "obsolete", "renewed" })
+        {
+            var login = new Snapshot(profile.Uid, "test", null);
+            var answer = new TaskCompletionSource<LauncherRenewalOutcome>();
+            int notifications = 0;
+            bool bound = true, offline = false;
+            var probe = new AccountRenewal(() => bound ? profile : null, () => login, () => offline,
+                (_, _, _) => answer.Task, (_, _, _) => notifications++, default, TimeProvider.System, () => default);
+            var pending = probe.ForPluginAsync(login.Token!, default);
+            if (mode == "unbind") bound = false;
+            if (mode == "offline") offline = true;
+            if (mode is "obsolete" or "renewed") login = new(profile.Uid, "next", null, login.Login);
+            answer.SetResult(mode == "obsolete" ? LauncherRenewalOutcome.Rejected : LauncherRenewalOutcome.Renewed);
+            Check(await pending == (mode == "renewed") && notifications == (mode == "renewed" ? 1 : 0),
+                "completion ownership " + mode);
+        }
+
+        using var connection = new CancellationTokenSource();
+        var network = connection.Token;
+        var request = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switching = new AccountRenewal(() => profile, () => session, () => false,
+            (_, _, _) => request.Task, (_, _, _) => updates++, default, TimeProvider.System, () => network);
+        var before = switching.ForAiAsync(session, default);
+        var waiting = switching.ForPluginAsync(session.Token!, default);
+        network = default;
+        connection.Cancel();
+        Check(!await waiting.WaitAsync(TimeSpan.FromSeconds(2)), "disconnect releases queued plugin");
+        request.SetResult(LauncherRenewalOutcome.Renewed);
+        Check(!await before && updates == 0, "reconnect discards late response");
+        Check(await switching.ForAiAsync(session, default) && updates == 1, "renewal resumes on new network");
+        updates = 0;
+
         var busy = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         coordinator = new AccountRenewal(() => profile, () => session, () => false, (_, _, _) => busy.Task,
-            (_, _, _) => updates++, stop.Token, TimeProvider.System);
+            (_, _, _) => updates++, stop.Token, TimeProvider.System, () => default);
         var active = coordinator.ForAiAsync(session, default);
         queued = coordinator.ForPluginAsync(session.Token!, default);
         stop.Cancel();
