@@ -4973,39 +4973,39 @@ internal sealed class DanmakuOverlay : IDisposable
             return;
         bool restoreFocus = refocusInput || _inlineSend.FocusState != FocusState.Unfocused;
 
-        // 发送前先让账号外观保鲜：启动器设置页可能刚换过颜色 / 标签，或上一次保存还排在队列里。
-        // 失败也不挡发送 —— 沿用上一次读到的值，绝不因为读偏好失败就不让玩家说话。
-        if (_preferences is { } preferences && _actions.IsSignedIn)
-        {
-            try
-            {
-                await preferences.RefreshBeforeSendAsync(_cancel).ConfigureAwait(true);
-            }
-            catch (Exception error) when (error is InvalidOperationException or OperationCanceledException)
-            {
-                _ = error;
-            }
-            if (_disposed)
-                return;
-        }
-
-        if (text != _inlineSend.Text.Trim()) return;
-        _pendingMentions.RemoveAll(m =>
-            !text.Contains("@" + m.Nickname, StringComparison.Ordinal) &&
-            !text.Contains("＠" + m.Nickname, StringComparison.Ordinal));
-        long[]? mentionUids = _pendingMentions.Count > 0
-            ? _pendingMentions.Where(m => m.Uid >= 0).Select(m => m.Uid).Distinct().ToArray()
-            : null;
-        string? replyTo = _replyTarget?.Id;
-        int groupTag = (int)Math.Clamp(_context.Settings.GetNumber(DanmakuSettings.KeyGroupTag, 0), 0, 8);
-        bool sendSponsorFollow = _actions.UseLauncherDanmakuChannel &&
-            SponsorBadgePreference.ShouldSend(SponsorBadgePreference.Read(_context.Settings, _currentUid()),
-                _hasSponsorTag, _selectedRankTags);
-
         _sending = true;
-        RefreshSendAvailability();
         try
         {
+            RefreshSendAvailability();
+            // 发送前先让账号外观保鲜：启动器设置页可能刚换过颜色 / 标签，或上一次保存还排在队列里。
+            // 失败也不挡发送 —— 沿用上一次读到的值，绝不因为读偏好失败就不让玩家说话。
+            if (_preferences is { } preferences && _actions.IsSignedIn)
+            {
+                try
+                {
+                    await preferences.RefreshBeforeSendAsync(_cancel).ConfigureAwait(true);
+                }
+                catch (Exception error) when (error is InvalidOperationException or OperationCanceledException)
+                {
+                    _ = error;
+                }
+                if (_disposed)
+                    return;
+            }
+
+            if (text != _inlineSend.Text.Trim()) return;
+            _pendingMentions.RemoveAll(m =>
+                !text.Contains("@" + m.Nickname, StringComparison.Ordinal) &&
+                !text.Contains("＠" + m.Nickname, StringComparison.Ordinal));
+            long[]? mentionUids = _pendingMentions.Count > 0
+                ? _pendingMentions.Where(m => m.Uid >= 0).Select(m => m.Uid).Distinct().ToArray()
+                : null;
+            string? replyTo = _replyTarget?.Id;
+            int groupTag = (int)Math.Clamp(_context.Settings.GetNumber(DanmakuSettings.KeyGroupTag, 0), 0, 8);
+            bool sendSponsorFollow = _actions.UseLauncherDanmakuChannel &&
+                SponsorBadgePreference.ShouldSend(SponsorBadgePreference.Read(_context.Settings, _currentUid()),
+                    _hasSponsorTag, _selectedRankTags);
+
             var result = await _actions.SendAsync(
                 text,
                 mentions: mentionUids,

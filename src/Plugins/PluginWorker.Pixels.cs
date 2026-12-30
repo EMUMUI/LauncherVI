@@ -17,9 +17,20 @@ internal sealed partial class PluginWorker
 {
     private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded, Draft? Input);
     private sealed record Draft(double X, double Y, double W, double H, string Placeholder, string Text,
-        bool Enabled, bool ReadOnly, long Applied);
+        bool Enabled, bool ReadOnly, long Applied, SendButton? Send);
+    private sealed record SendButton(double X, double Y, double W, double H, string Label, bool Enabled, long Generation);
+    private sealed record Submission(long Revision, long Edit, string Text, long Generation);
 
 #if MODULE_FAULT_TESTS
+    internal void ProbeInvalidSubmissions(TextBox editor)
+    {
+        var draft = (Draft)editor.Tag;
+        var sample = new Submission(_revision, draft.Applied, draft.Text, draft.Send!.Generation);
+        Notify(new("danmaku.submit", Submit: sample with { Revision = _revision - 1 }));
+        Notify(new("danmaku.submit", Submit: sample with { Text = "mismatch" }));
+        Notify(new("danmaku.submit", Submit: sample with { Edit = draft.Applied - 1 }));
+    }
+    internal static long SendGeneration(TextBox editor) => (editor.Tag as Draft)?.Send?.Generation ?? -1;
     internal int PresentedFrames { get; private set; }
     internal static bool DraftMatches(TextBox editor, string expected) =>
         editor.Tag is Draft { Applied: > 0 } draft && draft.Text == expected && editor.Text == expected;
@@ -52,6 +63,38 @@ internal sealed partial class PluginWorker
 
         private TextBox? _editor;
         private long _applied;
+        private Button? _send;
+        private long _sendGeneration;
+
+        private SendButton? ReadSend(FrameworkElement root)
+        {
+            if (_send == null && FindPart(root, "DanmakuSendButton") is Button target)
+            {
+                _send = target;
+                target.IsEnabledChanged += (_, _) => _sendGeneration++;
+            }
+            if (_send is not { IsLoaded: true, Visibility: Visibility.Visible } button) return null;
+            var box = button.TransformToVisual(root).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+            return new(box.X, box.Y, box.Width, box.Height, AutomationProperties.GetName(button), button.IsEnabled, _sendGeneration);
+        }
+
+        internal void Submit(Submission submission)
+        {
+            if (!_visible || _captureArea?.Revision != submission.Revision || submission.Edit != _applied ||
+                submission.Generation != _sendGeneration || _dock?.Visibility != Visibility.Visible ||
+                _editor is not { IsLoaded: true, IsEnabled: true, IsReadOnly: false } editor ||
+                _send is not { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible } button ||
+                string.IsNullOrWhiteSpace(editor.Text) || editor.Text != submission.Text) return;
+            _sendGeneration++;
+#if MODULE_FAULT_TESTS
+            button.IsEnabled = false;
+            Submit(submission with { Generation = _sendGeneration });
+            button.IsEnabled = true;
+            File.AppendAllText(Path.Combine(Engine.LauncherPaths.DataDir, "send-probe-" + Environment.ProcessId), "1");
+#else
+            ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+#endif
+        }
 
         private Draft? ReadDraft(FrameworkElement root)
         {
@@ -61,7 +104,7 @@ internal sealed partial class PluginWorker
             var box = editor.TransformToVisual(root).TransformBounds(new Rect(0, 0, editor.ActualWidth, editor.ActualHeight));
             editor.Opacity = 0;
             return new(box.X, box.Y, box.Width, box.Height, editor.PlaceholderText, editor.Text,
-                editor.IsEnabled, editor.IsReadOnly, _applied);
+                editor.IsEnabled, editor.IsReadOnly, _applied, ReadSend(root));
         }
 
         internal void EditDraft(string id, string? text)
@@ -234,7 +277,30 @@ internal sealed partial class PluginWorker
                     owner.Notify(new("danmaku.toggle", revision.ToString()));
             };
             panel.Children.Add(toggle);
-            panel.Children.Add(CreateEditor(panel));
+            var editor = CreateEditor(panel);
+            panel.Children.Add(editor);
+            var send = new Button
+            {
+                Opacity = 0, Visibility = Visibility.Collapsed, MinWidth = 0, MinHeight = 0,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+            };
+            void Submit()
+            {
+                if (_composing || !ReferenceEquals(_root?.Child, panel) || owner.Lifetime.IsCancellationRequested ||
+                    send.Tag is not long revision || revision != owner._revision ||
+                    !send.IsEnabled || send.Visibility != Visibility.Visible ||
+                    editor.IsReadOnly || !editor.IsEnabled || string.IsNullOrWhiteSpace(editor.Text) ||
+                    editor.Tag is not Draft draft || draft.Applied != _editSequence || draft.Text != editor.Text || draft.Send is not { Enabled: true } action) return;
+                owner.Notify(new("danmaku.submit", Submit: new(revision, _editSequence, editor.Text, action.Generation)));
+            }
+            send.Click += (_, _) => Submit();
+            editor.KeyDown += (_, args) =>
+            {
+                if (args.Key != Windows.System.VirtualKey.Enter || args.KeyStatus.WasKeyDown || _composing || args.Handled) return;
+                args.Handled = true;
+                Submit();
+            };
+            panel.Children.Add(send);
             return panel;
         }
 
@@ -265,6 +331,7 @@ internal sealed partial class PluginWorker
 #if MODULE_FAULT_TESTS
             owner.PresentedFrames++;
 #endif
+            var send = (Button)panel.Children[3];
             var toggle = (Button)panel.Children[1];
             if (JsonSerializer.Deserialize<Bubble>(call.D!) is { W: > 0 and <= 256, H: > 0 and <= 256 } bubble)
             {
@@ -276,10 +343,21 @@ internal sealed partial class PluginWorker
                 AutomationProperties.SetName(toggle, bubble.Label);
                 panel.Tag = bubble.Expanded;
                 UpdateEditor((TextBox)panel.Children[2], bubble.Input);
+                if (bubble.Input?.Send is { W: > 0 and <= 256, H: > 0 and <= 256 } action)
+                {
+                    send.Width = action.W;
+                    send.Height = action.H;
+                    send.Margin = new Thickness(action.X, action.Y, 0, 0);
+                    send.Tag = revision;
+                    send.IsEnabled = action.Enabled;
+                    send.Visibility = Visibility.Visible;
+                    AutomationProperties.SetName(send, action.Label);
+                }
+                else send.Visibility = Visibility.Collapsed;
             }
             else
             {
-                toggle.Visibility = Visibility.Collapsed;
+                toggle.Visibility = send.Visibility = Visibility.Collapsed;
                 UpdateEditor((TextBox)panel.Children[2], null);
             }
             return true;

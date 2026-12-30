@@ -439,6 +439,37 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Danmaku draft not confirmed");
                 if (!edited)
                 {
+                    var send = (Button)panel.Children[3];
+                    for (int i = 0; i < 30 && !send.IsEnabled; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!send.IsEnabled || send.Visibility != Visibility.Visible)
+                        throw new InvalidOperationException("Missing projected send control");
+                    var markerPath = System.IO.Path.Combine(LauncherPaths.DataDir, "send-probe-" + System.IO.File.ReadAllText(path));
+                    worker.ProbeInvalidSubmissions(editor);
+                    var startFrames = worker.PresentedFrames;
+                    next.Context.UpdateGeometry(804, 480, 1);
+                    for (int i = 0; i < 30 && startFrames == worker.PresentedFrames; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (startFrames == worker.PresentedFrames || System.IO.File.Exists(markerPath))
+                        throw new InvalidOperationException("Invalid draft submission");
+                    var invoke = (Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                        new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(send);
+                    long generation = PluginWorker.SendGeneration(editor);
+                    invoke.Invoke();
+                    invoke.Invoke();
+                    for (int i = 0; i < 30 && !System.IO.File.Exists(markerPath); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (System.IO.File.ReadAllText(markerPath) != "1")
+                        throw new InvalidOperationException("Unexpected submit count");
+                    for (int i = 0; i < 30 && PluginWorker.SendGeneration(editor) == generation; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (PluginWorker.SendGeneration(editor) == generation)
+                        throw new InvalidOperationException("Missing send completion");
+                    invoke.Invoke();
+                    for (int i = 0; i < 30 && System.IO.File.ReadAllText(markerPath) != "11"; i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Same draft retry failed");
                     editor.Text = new string('界', 4097);
                     if (!PluginWorker.DraftMatches(editor, expected))
                         throw new InvalidOperationException("Oversized draft replaced confirmed input");
