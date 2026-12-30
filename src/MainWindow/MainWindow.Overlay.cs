@@ -439,6 +439,46 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Danmaku draft not confirmed");
                 if (!edited)
                 {
+                    object? previousClose = null;
+                    foreach (int index in new[] { 4, 5, 4 })
+                    {
+                        void ClickPanel(int child)
+                        {
+                            var button = (Button)panel.Children[child];
+                            if (button.Visibility != Visibility.Visible || button.ActualWidth <= 0)
+                                throw new InvalidOperationException($"Missing danmaku panel button {child}");
+                            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
+                        }
+                        ClickPanel(index);
+                        var shield = (Border)panel.Children[7];
+                        for (int i = 0; i < 40 && shield.Visibility != Visibility.Visible; i++)
+                            await Task.Delay(100, _modules.Widgets.Token);
+                        var name = index == 4 ? "DanmakuPanelHistory" : "DanmakuPanelStyle";
+                        if (shield.Visibility != Visibility.Visible || shield.Width < 80 || shield.Height < 20 ||
+                            Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(shield) != name)
+                            throw new InvalidOperationException($"Missing {name}");
+                        if (previousClose != null) worker.ProbePanelAction(previousClose);
+                        previousClose = ((Button)panel.Children[6]).Tag;
+                        if (index == 4)
+                        {
+                            for (int i = 0; i < 30 && worker.ProbePanelOffset < 20; i++)
+                                await Task.Delay(100, _modules.Widgets.Token);
+                            double bottom = worker.ProbePanelOffset;
+                            worker.ProbePanelAction(shield.Tag, 120);
+                            for (int i = 0; i < 30 && worker.ProbePanelOffset >= bottom; i++)
+                                await Task.Delay(100, _modules.Widgets.Token);
+                            if (bottom < 20 || worker.ProbePanelOffset >= bottom)
+                                throw new InvalidOperationException($"History scroll failed {bottom} -> {worker.ProbePanelOffset}");
+                        }
+                        if (editor.Visibility == Visibility.Visible || shield.Visibility != Visibility.Visible)
+                            throw new InvalidOperationException("Stale panel action accepted");
+                        ClickPanel(6);
+                        for (int i = 0; i < 30 && shield.Visibility == Visibility.Visible; i++)
+                            await Task.Delay(100, _modules.Widgets.Token);
+                        if (shield.Visibility == Visibility.Visible || !PluginWorker.DraftMatches(editor, expected))
+                            throw new InvalidOperationException($"Closing {name} failed");
+                    }
                     var send = (Button)panel.Children[3];
                     for (int i = 0; i < 30 && !send.IsEnabled; i++)
                         await Task.Delay(100, _modules.Widgets.Token);

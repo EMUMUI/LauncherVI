@@ -15,7 +15,7 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded, Draft? Input);
+    private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded, Draft? Input, PanelState Panels);
     private sealed record Draft(double X, double Y, double W, double H, string Placeholder, string Text,
         bool Enabled, bool ReadOnly, long Applied, SendButton? Send);
     private sealed record SendButton(double X, double Y, double W, double H, string Label, bool Enabled, long Generation);
@@ -140,7 +140,7 @@ internal sealed partial class PluginWorker
             if (_bubble is not { IsEnabled: true, IsLoaded: true, Visibility: Visibility.Visible } button) return null;
             var box = button.TransformToVisual(root).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
             return new(box.X, box.Y, box.Width, box.Height, AutomationProperties.GetName(button),
-                _dock?.Visibility == Visibility.Visible, ReadDraft(root));
+                _dock?.Visibility == Visibility.Visible, ReadDraft(root), ReadPanels(root));
         }
 
         internal void ToggleBubble(string revision)
@@ -153,6 +153,7 @@ internal sealed partial class PluginWorker
         private long _visibilityRevision;
         internal void SetVisible(bool visible)
         {
+            if (!visible) DismissPanel();
             _visible = visible;
             _visibilityRevision++;
         }
@@ -347,6 +348,7 @@ internal sealed partial class PluginWorker
                 Submit(panel);
             };
             panel.Children.Add(send);
+            AddPanels(panel);
             return panel;
         }
 
@@ -388,7 +390,7 @@ internal sealed partial class PluginWorker
                 toggle.Visibility = Visibility.Visible;
                 AutomationProperties.SetName(toggle, bubble.Label);
                 panel.Tag = bubble.Expanded;
-                UpdateEditor((TextBox)panel.Children[2], bubble.Input);
+                UpdateEditor((TextBox)panel.Children[2], bubble.Panels.Open == null ? bubble.Input : null);
                 if (bubble.Input?.Send is { W: > 0 and <= 256, H: > 0 and <= 256 } action)
                 {
                     send.Width = action.W;
@@ -400,12 +402,14 @@ internal sealed partial class PluginWorker
                     AutomationProperties.SetName(send, action.Label);
                 }
                 else send.Visibility = Visibility.Collapsed;
+                UpdatePanels(panel, bubble.Panels, revision);
                 ConfirmSend(panel, bubble.Input, revision);
             }
             else
             {
                 toggle.Visibility = send.Visibility = Visibility.Collapsed;
                 UpdateEditor((TextBox)panel.Children[2], null);
+                UpdatePanels(panel, null, revision);
             }
             return true;
         }

@@ -190,6 +190,7 @@ internal sealed partial class PluginWorker
                 {
                     if (_renderWindow == null)
                     {
+                        _root.Resources["LauncherVI.Danmaku.Offscreen"] = true;
                         _renderWindow = new Window { Content = new Grid { Children = { _root } } };
                         _renderWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
                         _renderWindow.AppWindow.Show(false);
