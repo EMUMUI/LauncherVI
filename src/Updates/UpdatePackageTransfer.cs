@@ -8,6 +8,25 @@ namespace LauncherVI;
 // supplies its own token. Neither path can publish a cancelled transfer as verified.
 internal sealed class UpdatePackageTransfer(LauncherUpdateCoordinator coordinator, Func<string, string> text)
 {
+    internal static VerifiedUpdatePackage? StageBackground(string staging, string package, UpdateRelease release,
+        CancellationToken network, CancellationToken cancellation, Func<bool> current)
+    {
+        bool saved = false;
+        try
+        {
+            if (cancellation.IsCancellationRequested || network.IsCancellationRequested ||
+                network != OnlineOperation.SessionToken || !current()) return null;
+
+            StagedUpdateStore.Save(staging, release, package);
+            saved = true;
+            return new(release, package);
+        }
+        finally
+        {
+            if (!saved) UpdatePackageCleanup.Release(staging, package);
+        }
+    }
+
     internal async Task<string> DownloadAsync(UpdateFeedClient feed, UpdateRelease release,
         string staging, CancellationToken token, Action<long, long> progress, bool background)
     {

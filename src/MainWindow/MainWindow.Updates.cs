@@ -285,6 +285,7 @@ public sealed partial class MainWindow
             string staging = _staging.UpdateStagingDirectory();
             int lastWhole = -1;
             var dispatcher = DispatcherQueue;
+            var network = OnlineOperation.SessionToken;
             string package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, (received, total) =>
             {
                 if (_closed || cts.IsCancellationRequested || total <= 0)
@@ -303,20 +304,11 @@ public sealed partial class MainWindow
                 });
             }, background: true);
 
-            if (_closed || _exitRequested || cts.IsCancellationRequested || !_backgroundDownload.Owns(cts)
-                || !ReferenceEquals(_availableUpdate, release) || !EligibleForSilentUpdate(release))
-            {
-                UpdatePackageCleanup.Release(staging, package);
-                return;
-            }
-
-            try { StagedUpdateStore.Save(staging, release, package); }
-            catch
-            {
-                UpdatePackageCleanup.Release(staging, package);
-                throw;
-            }
-            _verifiedUpdatePackage = new(release, package);
+            var verified = UpdatePackageTransfer.StageBackground(staging, package, release, network, cts.Token,
+                () => !_closed && !_exitRequested && _backgroundDownload.Owns(cts)
+                    && ReferenceEquals(_availableUpdate, release) && EligibleForSilentUpdate(release));
+            if (verified is null) return;
+            _verifiedUpdatePackage = verified;
             if (feed.LastDownloadFeedUri is { } dlFeed)
             {
                 _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(dlFeed);

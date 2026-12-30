@@ -37,6 +37,26 @@ namespace LauncherVI
             string staging = Directory.CreateDirectory(Path.Combine(root, "transfer", "staging")).FullName;
             string unrelated = Path.Combine(staging, "unrelated.zip");
             File.WriteAllText(unrelated, "keep");
+            foreach (string reason in new[] { "network", "cancel", "obsolete", "exception" })
+            {
+                string zip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
+                File.WriteAllBytes(zip, contents);
+                var network = OnlineOperation.SessionToken;
+                if (reason == "network")
+                {
+                    MainWindow.LauncherOnlineStatus.ManualOffline = true;
+                    MainWindow.LauncherOnlineStatus.ManualOffline = false;
+                }
+                try
+                {
+                    var result = UpdatePackageTransfer.StageBackground(staging, zip, release, network,
+                        new CancellationToken(reason == "cancel"),
+                        () => reason == "exception" ? throw new IOException("predicate") : reason != "obsolete");
+                    Check(result is null && reason != "exception", "stale background handoff");
+                }
+                catch (IOException error) when (reason == "exception" && error.Message == "predicate") { }
+                Check(!File.Exists(zip) && File.Exists(unrelated), $"wrong cleanup after {reason}");
+            }
             await CheckNetworkSwitchAsync(staging, release, key, feeds);
             var coordinator = new LauncherUpdateCoordinator(() => 1);
             foreach (var (background, cancelBy) in new[]
