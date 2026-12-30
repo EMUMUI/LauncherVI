@@ -10,6 +10,7 @@ namespace LauncherVI;
 internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInfo> launching,
     Action<LaunchSessionInfo> started, Action<GameExitInfo> exited, Action<GameProcessEvent> processChanged)
 {
+    internal GameSettingsSession Game { get; init; } = new();
     private readonly List<Attempt> _live = [];
     private Attempt? _visible;
     private Guid _lastGame;
@@ -58,7 +59,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         internal GameProcessEvent Observation { get; private set; } = new(Guid.NewGuid(),
             GameProcessStage.Launching, info.RepositoryId, info.Executable, 0, null, 0);
         internal LaunchSessionInfo Info => info;
-        internal GameSettingsSession.Run Settings { get; } = new(info.RepositoryId, recovery);
+        internal GameSettingsSession.Run Settings { get; } = new(owner.Game, info.RepositoryId, recovery);
         internal Process? Process { get; private set; }
         internal bool Watching { get; private set; }
         internal bool Forced { get; set; }
@@ -156,7 +157,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             bool current = CanHandleExit && code.HasValue;
             owner._live.Remove(this);
             owner.Stops.Clear(process);
-            GameSettingsSession.Ended(process);
+            owner.Game.Ended(process);
             process.Dispose();
             Close(code ?? -1, seconds);
             EndProcessObservation(code, seconds);

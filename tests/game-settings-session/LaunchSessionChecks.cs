@@ -87,8 +87,8 @@ internal static class LaunchSessionChecks
         background.AttachGame(older, 14);
         var foreground = sessions.Begin(new() { RepositoryId = "foreground" }, recovery: true);
         foreground.AttachGame(new Process(), 15);
-        check(GameSettingsSession.Recovery && foreground.Finish(0) && sessions.Current == older &&
-            !GameSettingsSession.Recovery && sessions.Plugin is null, "restore previous stop target without replaying plugins");
+        check(sessions.Game.Recovery && foreground.Finish(0) && sessions.Current == older &&
+            !sessions.Game.Recovery && sessions.Plugin is null, "restore previous stop target without replaying plugins");
         background.Finish(0);
 
         var wrapper = Begin("wrapper");
@@ -106,7 +106,7 @@ internal static class LaunchSessionChecks
         noGame.AttachWrapper(new Process());
         noGame.AbortPreparation();
         check(noGame.TryWatch() && !noGame.Finish(0) && sessions.Plugin is null, "wrapper exit skips maintenance");
-        check(sessions.Current is null && !GameSettingsSession.IsRunning, "all process ownership released");
+        check(sessions.Current is null && !sessions.Game.IsRunning, "all process ownership released");
         CheckConcurrentObservers(check);
         Engine.MirrorChecks.Run(check);
     }

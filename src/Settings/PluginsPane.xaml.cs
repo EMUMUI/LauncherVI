@@ -22,8 +22,10 @@ public sealed partial class PluginsPane : UserControl
 {
     private Engine.LauncherJobManager _jobManager = null!;
     private Engine.LauncherPortOperation _deployment = null!;
-    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment)
+    private GameSettingsSession _gameSession = null!;
+    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment, GameSettingsSession game)
     {
+        _gameSession = game;
         _jobManager = jobManager;
         _deployment = deployment;
     }
@@ -564,7 +566,7 @@ public sealed partial class PluginsPane : UserControl
     {
         if (_restartingLauncher || XamlRoot is not { } root)
             return;
-        if (_deployment.IsBusy || GameSettingsSession.IsRunning || _jobManager.Active().Count > 0)
+        if (_deployment.IsBusy || _gameSession.IsRunning || _jobManager.Active().Count > 0)
         {
             StatusText.Text = _text("shaderCleanupBusy");
             return;
@@ -595,7 +597,7 @@ public sealed partial class PluginsPane : UserControl
                 SoundRequested?.Invoke(this, "back");
                 return;
             }
-            if (_deployment.IsBusy || GameSettingsSession.IsRunning || _jobManager.Active().Count > 0)
+            if (_deployment.IsBusy || _gameSession.IsRunning || _jobManager.Active().Count > 0)
             {
                 StatusText.Text = _text("shaderCleanupBusy");
                 return;

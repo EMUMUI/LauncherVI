@@ -54,7 +54,7 @@ public sealed partial class MainWindow
             LauncherLog.Write("update", $"更新信任材料已载入：channel={trust.Channel} feeds={trust.FeedUris.Count} [{string.Join(", ", trust.FeedUris.Select(uri => uri.Host))}]");
             _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
-            GameSettingsSession.Changed += OnUpdateGameStateChanged;
+            _settingsSession.Game.Changed += OnUpdateGameStateChanged;
             _ = ScheduleStartupUpdateCheckAsync(TimeSpan.FromSeconds(8));
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
@@ -95,12 +95,12 @@ public sealed partial class MainWindow
     private void CancelBackgroundDownload() => _backgroundDownload.Stop();
 
     private bool GameOrLaunchActive =>
-        _launchInFlight || GameSettingsSession.IsRunning || LauncherProcess.IsRunningNoPump(_gameProcess);
+        _launchInFlight || _settingsSession.Game.IsRunning || LauncherProcess.IsRunningNoPump(_gameProcess);
 
     private void OnUpdateGameStateChanged()
     {
         if (_closed) return;
-        if (GameSettingsSession.IsRunning)
+        if (_settingsSession.Game.IsRunning)
         {
             if (_backgroundDownload.Busy || _preparingUpdate.Busy)
             {

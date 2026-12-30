@@ -80,7 +80,7 @@ public sealed partial class MainWindow
             }
             dispatcher.TryEnqueue(() =>
             {
-                if (!_closed && _windowActive && !_hiddenInTray && !IsWindowMinimized() && !GameSettingsSession.IsRunning)
+                if (!_closed && _windowActive && !_hiddenInTray && !IsWindowMinimized() && !_settingsSession.Game.IsRunning)
                     PlayThemeSound(state == LauncherJobState.Done ? "success" : "error");
             });
         }

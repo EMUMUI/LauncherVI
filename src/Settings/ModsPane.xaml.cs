@@ -61,11 +61,11 @@ public sealed partial class ModsPane : UserControl
     public ModsPane()
     {
         InitializeComponent();
-        Loaded += (_, _) => { GameSettingsSession.Changed += ShowSessionMode; ShowSessionMode(); };
+        Loaded += (_, _) => { _access.Game.Changed += ShowSessionMode; ShowSessionMode(); };
         Unloaded += (_, _) =>
         {
             _configLifetime++;
-            GameSettingsSession.Changed -= ShowSessionMode;
+            _access.Game.Changed -= ShowSessionMode;
             _refreshGeneration++;
             InventoryProgress.Visibility = Visibility.Collapsed;
             _filesGeneration++;
@@ -94,9 +94,9 @@ public sealed partial class ModsPane : UserControl
 
     private void ShowSessionMode()
     {
-        SafeModeNote.Visibility = GameSettingsSession.SafeMode ? Visibility.Visible : Visibility.Collapsed;
-        SafeModeNote.Text = GameSettingsSession.SafeMode
-            ? GameSettingsSession.Repo + " · " + T("gamePinSafe", "") : "";
+        SafeModeNote.Visibility = _access.Game.SafeMode ? Visibility.Visible : Visibility.Collapsed;
+        SafeModeNote.Text = _access.Game.SafeMode
+            ? _access.Game.Repo + " · " + T("gamePinSafe", "") : "";
     }
 
     internal void ApplyLocalization(LauncherText text)

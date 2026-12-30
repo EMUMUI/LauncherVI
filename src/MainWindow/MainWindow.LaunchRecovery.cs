@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     {
         if (_closed) return;
         await NavigateToAsync(ShellPage.Home);
-        if (_closed || _launchInFlight || _visiblePage != ShellPage.Home || GameSettingsSession.IsRunning ||
+        if (_closed || _launchInFlight || _visiblePage != ShellPage.Home || _settingsSession.Game.IsRunning ||
             !string.Equals(SelectedRepository, trial.Repo, StringComparison.OrdinalIgnoreCase) ||
             !trial.Matches(_settingsSession.Current.FindInstalled(trial.Repo)))
         {

@@ -184,7 +184,7 @@ foreach (bool failReport in new[] { true, false })
         "sync or async write failure cannot strand a process or skip a sibling write");
     var next = run.Sessions.Begin(new() { RepositoryId = "next" });
     next.AttachGame(new Process(), run.Id);
-    Check(next.Finish(0) && !GameSettingsSession.IsRunning, "new session can finish after a write failure");
+    Check(next.Finish(0) && !run.Sessions.Game.IsRunning, "new session can finish after a write failure");
 }
 
 using (var run = new Replay(1))
@@ -339,11 +339,12 @@ using (var run = new Replay(1))
 
 await GameStartChecks.RunAsync(Check);
 await GameRunSamplingChecks.RunAsync(Check);
-Check(!GameSettingsSession.IsRunning, "all settings sessions released");
+Check(Replay.AllGames.Count > 0 && Replay.AllGames.All(game => !game.IsRunning), "all settings sessions released");
 Console.WriteLine($"Game exit checks passed: {checks}");
 
 sealed class Replay : IDisposable
 {
+    internal static readonly List<GameSettingsSession> AllGames = [];
     private sealed class ProbeProcess(List<string> events) : Process
     {
         protected override void Dispose(bool disposing)
@@ -359,7 +360,7 @@ sealed class Replay : IDisposable
     internal readonly TaskCompletionSource SamplingFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal readonly TaskCompletionSource<string> FirstFault = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal readonly LaunchSessions Sessions = new(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
-    internal readonly GameSettingsSession.DeferredExit Deferred = new();
+    internal readonly GameSettingsSession.DeferredExit Deferred;
     internal readonly ModuleManager Modules;
     internal readonly LaunchSessions.Attempt Attempt;
     internal readonly GameExitFlow Flow;
@@ -369,6 +370,8 @@ sealed class Replay : IDisposable
 
     internal Replay(int code)
     {
+        Deferred = new(Sessions.Game);
+        AllGames.Add(Sessions.Game);
         Modules = new(fault =>
         {
             Faults.Add(fault.Operation);

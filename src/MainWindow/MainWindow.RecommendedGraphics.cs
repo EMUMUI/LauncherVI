@@ -56,7 +56,7 @@ public sealed partial class MainWindow
             status.Visibility = Visibility.Collapsed;
             try
             {
-                if (_portOperation.IsBusy || ShaderCacheInUse() || GameSettingsSession.IsRunning)
+                if (_portOperation.IsBusy || ShaderCacheInUse() || _settingsSession.Game.IsRunning)
                 {
                     Report("GraphicsBusy");
                     return;
@@ -80,7 +80,7 @@ public sealed partial class MainWindow
 
                 // Re-read values and pins after the dialog. The picker, INI or MCP can change
                 // independently while the confirmation is open. Never apply a stale diff.
-                if (ShaderCacheInUse() || GameSettingsSession.IsRunning)
+                if (ShaderCacheInUse() || _settingsSession.Game.IsRunning)
                 {
                     Report("GraphicsBusy");
                     return;

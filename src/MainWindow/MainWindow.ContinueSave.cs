@@ -40,7 +40,7 @@ public sealed partial class MainWindow
 
     private bool CanShowContinueSaveNow()
     {
-        if (_launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen || GameSettingsSession.IsRunning)
+        if (_launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen || _settingsSession.Game.IsRunning)
             return false;
         if (LaunchButtonNeedsGameDirectory())
             return false;

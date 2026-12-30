@@ -1619,7 +1619,7 @@ public sealed partial class MainWindow
 
         LaunchButton.IsEnabled = true;
         LaunchLabel.Text = _text.Get(labelKey);
-        bool running = GameSettingsSession.IsRunning && string.Equals(GameSettingsSession.Repo, repo, StringComparison.OrdinalIgnoreCase);
+        bool running = _settingsSession.Game.IsRunning && string.Equals(_settingsSession.Game.Repo, repo, StringComparison.OrdinalIgnoreCase);
         SetLaunchSymbol(running && labelKey == "launch" ? "\uE7FC" : glyph);
         AutomationProperties.SetName(LaunchButton, LaunchLabel.Text);
     }

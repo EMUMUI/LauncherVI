@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private string? _trayMenuLanguage;
     private DispatcherQueueTimer? _trayMemoryTimer;
     private bool _exitRequested;
-    private readonly GameSettingsSession.DeferredExit _deferredExit = new();
+    private readonly GameSettingsSession.DeferredExit _deferredExit;
     private bool _trayHintShown;
     private bool _closePromptOpen;
     private bool _uiMemoryReleased;
@@ -64,7 +64,7 @@ public sealed partial class MainWindow
         // 关机/注销时不能把关闭拦成“收进托盘”，也不应在此时交接更新。
         if (_exitRequested || Environment.HasShutdownStarted)
             return;
-        if (_tray is null && !GameSettingsSession.IsRunning && !HasPendingTasks)
+        if (_tray is null && !_settingsSession.Game.IsRunning && !HasPendingTasks)
         {
             _exitRequested = true;
             return;
@@ -122,7 +122,7 @@ public sealed partial class MainWindow
             });
             body.Children.Add(new TextBlock
             {
-                Text = GameSettingsSession.IsRunning
+                Text = _settingsSession.Game.IsRunning
                     ? GameText("选择退出后，游戏会继续运行。游戏结束时启动器将自动退出。",
                         "選擇結束後，遊戲會繼續執行。遊戲結束時啟動器將自動結束。",
                         "Quitting keeps your game running. The launcher will exit when the game ends.",
@@ -154,7 +154,7 @@ public sealed partial class MainWindow
                 _text.Get("trayCloseTitle"),
                 LauncherDialog.Scroll(body, 220),
                 _text.Get("trayCloseMinimize"),
-                GameSettingsSession.IsRunning
+                _settingsSession.Game.IsRunning
                     ? GameText("游戏后退出", "遊戲後結束", "Quit after game", "ゲーム後に終了")
                     : _text.Get("trayCloseExit"),
                 _text.Get("trayCloseCancel"));
@@ -335,7 +335,7 @@ public sealed partial class MainWindow
     private void RequestExit(bool warnedAboutTasks)
     {
         if (_exitRequested || _closed) return;
-        if (!warnedAboutTasks && !Environment.HasShutdownStarted && !GameSettingsSession.IsRunning && HasPendingTasks)
+        if (!warnedAboutTasks && !Environment.HasShutdownStarted && !_settingsSession.Game.IsRunning && HasPendingTasks)
         {
             _ = ConfirmTaskExitAsync();
             return;
@@ -481,7 +481,7 @@ public sealed partial class MainWindow
 
     private VisualRelease PendingVisualRelease =>
         _closed || _exitRequested || _uiMemoryReleased ? VisualRelease.None :
-        HiddenVisualPolicy.Select(GameSettingsSession.IsRunning, _themeSurfaceSuspended, _hiddenInTray);
+        HiddenVisualPolicy.Select(_settingsSession.Game.IsRunning, _themeSurfaceSuspended, _hiddenInTray);
 
     private void SyncHiddenGameVisuals()
     {

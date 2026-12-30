@@ -141,7 +141,7 @@ public sealed partial class MainWindow
 
     private void UpdateSkinPlaybackState() =>
         _skinBackground?.SetPaused(_closed || !_windowActive || _themeSurfaceSuspended || _hiddenInTray ||
-            _themePlaybackHidesCaption || _launchLoadingScreenOpen || GameSettingsSession.IsRunning || _energySaver);
+            _themePlaybackHidesCaption || _launchLoadingScreenOpen || _settingsSession.Game.IsRunning || _energySaver);
 
     private bool CanRestoreNativeSkin => !_closed && !RequiredUpdateBlocking && !_updateHandoffInProgress &&
         !_themePlaybackHidesCaption && !_launchLoadingScreenOpen && _appearance.ActiveThemePackId is not null &&

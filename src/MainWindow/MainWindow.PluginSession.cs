@@ -7,7 +7,7 @@ namespace LauncherVI;
 public sealed partial class MainWindow
 {
     private PluginLaunchCoordinator? _launchCoordinator;
-    private PluginLaunchCoordinator LaunchCoordinator => _launchCoordinator ??= new(() => _pluginHost);
+    private PluginLaunchCoordinator LaunchCoordinator => _launchCoordinator ??= new(() => _pluginHost, _settingsSession.Game);
     private LaunchSessions Sessions => LaunchCoordinator.Sessions;
 
     private Process? _gameProcess => Sessions.Current;

@@ -74,8 +74,8 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     public LaunchParamsFlyoutPane()
     {
         InitializeComponent();
-        Loaded += (_, _) => GameSettingsSession.Changed += SessionChanged;
-        Unloaded += (_, _) => GameSettingsSession.Changed -= SessionChanged;
+        Loaded += (_, _) => _access.Game.Changed += SessionChanged;
+        Unloaded += (_, _) => _access.Game.Changed -= SessionChanged;
         if (FlyoutMotion)
         {
             LauncherButtonMotion.AttachFade(FlyoutPinNote);

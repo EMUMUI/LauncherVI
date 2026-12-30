@@ -4,7 +4,7 @@ using System.Diagnostics;
 namespace LauncherVI;
 
 /// <summary>UI-thread view of the newest live game. An older exit cannot clear a newer run.</summary>
-internal static class GameSettingsSession
+internal sealed class GameSettingsSession
 {
     private static readonly string[] GraphicsKeys =
     [
@@ -13,29 +13,29 @@ internal static class GameSettingsSession
         "LARP_FRAME_RATE", "LARP_SHARPENING",
     ];
 
-    private static readonly List<Run> Runs = [];
-    private static Run? Current => Runs.LastOrDefault();
-    internal static bool IsRunning => Current is not null;
-    internal static Process? ActiveProcess => Current?.Process;
-    internal static bool SafeMode => Current?.SafeMode == true;
-    internal static bool Recovery => Current?.Recovery == true;
-    internal static string Repo => Current?.Repo ?? string.Empty;
-    internal static IReadOnlyDictionary<string, string> Overrides =>
+    private readonly List<Run> Runs = [];
+    private Run? Current => Runs.LastOrDefault();
+    internal bool IsRunning => Current is not null;
+    internal Process? ActiveProcess => Current?.Process;
+    internal bool SafeMode => Current?.SafeMode == true;
+    internal bool Recovery => Current?.Recovery == true;
+    internal string Repo => Current?.Repo ?? string.Empty;
+    internal IReadOnlyDictionary<string, string> Overrides =>
         Current?.Overrides ?? ReadOnlyDictionary<string, string>.Empty;
-    internal static event Action? Changed;
+    internal event Action? Changed;
 
     // UI-thread only. This is intentionally separate from the stop/force state:
     // neither a missing HWND nor an expired close deadline grants permission to kill.
-    internal sealed class DeferredExit
+    internal sealed class DeferredExit(GameSettingsSession owner)
     {
         private bool _pending;
         internal bool Pending => _pending;
 
-        internal bool Request() => _pending = IsRunning;
+        internal bool Request() => _pending = owner.IsRunning;
         internal void Cancel() => _pending = false;
         internal bool TryComplete()
         {
-            if (!_pending || IsRunning) return false;
+            if (!_pending || owner.IsRunning) return false;
             _pending = false;
             return true;
         }
@@ -62,7 +62,7 @@ internal static class GameSettingsSession
         internal void Clear(Process process) => _requests.Remove(process);
     }
 
-    internal sealed class Run(string repo, bool recovery = false)
+    internal sealed class Run(GameSettingsSession owner, string repo, bool recovery = false)
     {
         internal string Repo { get; } = repo;
         internal bool Recovery { get; } = recovery;
@@ -75,8 +75,8 @@ internal static class GameSettingsSession
         {
             Process = process;
             Overrides = ReadOverrides(process);
-            Runs.Add(this);
-            Notify();
+            owner.Runs.Add(this);
+            owner.Notify();
         }
 
         private static IReadOnlyDictionary<string, string> ReadOverrides(Process process)
@@ -100,22 +100,22 @@ internal static class GameSettingsSession
         // Safe Mode. A leftover file or an environment request alone cannot establish it.
         internal bool ConfirmSafeMode()
         {
-            if (SafeMode || !Runs.Contains(this)) return false;
+            if (SafeMode || !owner.Runs.Contains(this)) return false;
             SafeMode = true;
-            if (Current != this) return false;
-            Notify();
+            if (owner.Current != this) return false;
+            owner.Notify();
             return true;
         }
     }
 
-    internal static void Ended(Process process)
+    internal void Ended(Process process)
     {
         var previous = Current;
         Runs.RemoveAll(run => ReferenceEquals(run.Process, process));
         if (previous != Current) Notify();
     }
 
-    private static void Notify()
+    private void Notify()
     {
         // A closing settings pane must not interrupt process tracking or exit cleanup.
         if (Changed is not { } handlers) return;

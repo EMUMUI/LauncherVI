@@ -92,7 +92,7 @@ public sealed partial class MainWindow
             _powerEventsAttached = true;
         }
         catch (Exception error) when (error is COMException or NotSupportedException or UnauthorizedAccessException) { }
-        GameSettingsSession.Changed += OnGameSessionChangedForWallpaper;
+        _settingsSession.Game.Changed += OnGameSessionChangedForWallpaper;
         _systemColors.ColorValuesChanged += SystemColorsChanged;
         ContentViewport.SizeChanged += AdaptiveViewportChanged;
         // 圆角同步要补几次：构造期那一遍跑在首次布局之前，XAML 里的字面角这时候有的还没进
@@ -135,7 +135,7 @@ public sealed partial class MainWindow
             try { SystemPower.EnergySaverStatusChanged -= EnergySaverChanged; }
             catch (Exception error) when (error is COMException or NotSupportedException or UnauthorizedAccessException) { }
         }
-        GameSettingsSession.Changed -= OnGameSessionChangedForWallpaper;
+        _settingsSession.Game.Changed -= OnGameSessionChangedForWallpaper;
         _artworkBlur?.Release();
         DisposeSkinPresentation();
         WallpaperLayer.DisposeWallpaper();
@@ -777,7 +777,7 @@ public sealed partial class MainWindow
         if (_closed)
             return;
         bool covered = _visiblePage == ShellPage.Settings;
-        bool gameRunning = GameSettingsSession.IsRunning;
+        bool gameRunning = _settingsSession.Game.IsRunning;
         bool visible = !covered && !_themeSurfaceSuspended && !_hiddenInTray &&
             !_waitingForShellPaint && !_themePlaybackHidesCaption;
         BackdropLayer.Opacity = covered ? 0 : 1;

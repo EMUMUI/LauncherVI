@@ -176,7 +176,7 @@ public sealed partial class MainWindow
     private void SyncBackgroundTimers()
     {
         if (_closed) return;
-        bool playing = GameSettingsSession.IsRunning;
+        bool playing = _settingsSession.Game.IsRunning;
         bool hidden = _hiddenInTray || _themeSurfaceSuspended;
         bool lowPower = hidden || playing;
         bool leavingLowPower = _timersLowPower && !lowPower;

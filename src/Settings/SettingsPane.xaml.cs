@@ -35,7 +35,7 @@ public sealed partial class SettingsPane : UserControl
         GameDirectoryControl.AttachServices(ports, paths, settings);
         LaunchParamsControl.AttachServices(paths, repositories, settings);
         ModsControl.AttachServices(updates, ports, settings);
-        PluginsControl.AttachServices(jobs, ports);
+        PluginsControl.AttachServices(jobs, ports, settings.Game);
         WorkshopControl.AttachServices(ports, updates, repositories, settings);
         BindWorkshopNotifications(receivers);
         PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);

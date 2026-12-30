@@ -3,7 +3,7 @@ using LauncherVI.Plugins;
 
 namespace LauncherVI;
 
-internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost)
+internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost, GameSettingsSession game)
 {
     private readonly PluginLaunchHandoff _handoff = new();
     private LaunchSessions? _sessions;
@@ -11,7 +11,7 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost)
         info => NotifyPlugin(() => getHost()?.NotifyLaunching(info)),
         info => NotifyPlugin(() => getHost()?.NotifyStarted(info)),
         exit => NotifyPlugin(() => getHost()?.NotifyExited(exit)),
-        change => NotifyPlugin(() => getHost()?.NotifyProcess(change)));
+        change => NotifyPlugin(() => getHost()?.NotifyProcess(change))) { Game = game };
 
 
     private static void NotifyPlugin(Action notify)

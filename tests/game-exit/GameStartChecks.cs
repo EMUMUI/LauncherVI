@@ -23,7 +23,7 @@ internal static class GameStartChecks
         }, null, _ => false, stop.Token, clock);
         check(ordinary?.Process == sessions.Current && ordinary?.StartedAt == DateTimeOffset.UnixEpoch &&
             direct.HasStartedGame && started.SequenceEqual([Environment.ProcessId]) &&
-            GameSettingsSession.IsRunning && GameSettingsSession.Overrides.Count == 0,
+            sessions.Game.IsRunning && sessions.Game.Overrides.Count == 0,
             "a game started during cancellation still has a session");
         direct.Finish(0);
         var blocked = sessions.Begin(new() { RepositoryId = "cancelled" });
@@ -44,7 +44,7 @@ internal static class GameStartChecks
             var wrapper = Process.GetCurrentProcess();
             var handoff = GameProcessHandoff.StartAsync(attempt, () => wrapper, (_, _) => waiting.Task,
                 _ => path == "closing", cancellation.Token, clock);
-            check(sessions.Current == wrapper && !attempt.HasStartedGame && !GameSettingsSession.IsRunning,
+            check(sessions.Current == wrapper && !attempt.HasStartedGame && !sessions.Game.IsRunning,
                 "preparation remains cancellable without announcing a game");
             clock.Now = clock.Now.AddSeconds(30);
             var child = path == "missing" ? null : Process.GetCurrentProcess();

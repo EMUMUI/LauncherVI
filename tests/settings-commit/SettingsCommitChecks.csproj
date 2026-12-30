@@ -16,6 +16,7 @@
     <Compile Include="../../src/Engine/NotificationSettings.cs" />
     <Compile Include="../../src/Engine/LauncherGameAssets.cs" />
     <Compile Include="../../src/Launch/GamePreflight.cs" />
+    <Compile Include="../../src/Launch/GameSettingsSession.cs" />
     <Compile Include="../../src/App/WindowSettings.cs" />
   </ItemGroup>
 </Project>

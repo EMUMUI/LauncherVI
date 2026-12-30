@@ -453,7 +453,7 @@ public sealed partial class PrecompilePane : UserControl
         // Manual compilation survives settings navigation. Keep the same exclusive
         // lease as a launch until the process and all cache bookkeeping have settled.
         using var operation = _deployment.TryEnter();
-        if (operation is null || GameSettingsSession.IsRunning)
+        if (operation is null || _access.Game.IsRunning)
         {
             RunStatus.Text = _loc("shaderCleanupBusy");
             return;

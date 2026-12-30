@@ -7,6 +7,8 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Sa
     Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> TryCommit,
     Func<LauncherSettings, bool, bool> PersistSaveSelection, Func<string?> ReadDiskRevision)
 {
+    internal GameSettingsSession Game { get; } = new();
+
     internal bool SetSlotNote(LauncherSettings owner, string key, string? previous, string note) =>
         LauncherSettingsChanges.SetSlotNote(owner, key, previous, note);
     internal bool SetReservedSlots(LauncherSettings owner, string scope, int previous, int mask) =>

@@ -86,11 +86,11 @@ public sealed partial class LaunchParamsPane : UserControl
             LauncherButtonMotion.AttachFade(ProfileShareText);
             LauncherButtonMotion.AttachFade(ProfileQuickText);
         }
-        Loaded += (_, _) => GameSettingsSession.Changed += SessionChanged;
+        Loaded += (_, _) => _access.Game.Changed += SessionChanged;
         Unloaded += (_, _) =>
         {
             FlushPendingTextEdits();
-            GameSettingsSession.Changed -= SessionChanged;
+            _access.Game.Changed -= SessionChanged;
             CancelPendingProfileRows();
             CancelKeybindCapture(playSound: false);
         };

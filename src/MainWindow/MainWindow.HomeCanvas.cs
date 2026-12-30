@@ -121,7 +121,7 @@ public sealed partial class MainWindow
                 _widgetsSurface?.RefreshPortWatch();
                 RefreshVisiblePreview();
             }));
-        _portWatchClient.SetPollingPaused(GameSettingsSession.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
+        _portWatchClient.SetPollingPaused(_settingsSession.Game.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
         if (!LauncherSingleInstance.NotificationProbe)
             _portWatchClient.Start();
 #if DEBUG

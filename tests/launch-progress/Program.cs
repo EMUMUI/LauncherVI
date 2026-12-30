@@ -160,8 +160,13 @@ Assert(launchCs.Contains("UpdateStageCaption(text, stagePercent)") && launchCs.C
     launchCs.Contains("StartStage(_text.Get(\"launchVerifying\"))"), "stage percentages must reach card and reset on verification");
 Assert(launchCs.Contains("gameGeneration == _stageGeneration") && launchCs.Contains("_inlineLaunchLoading ? measured : overall"),
     "game output must remain in the same launch and keep estimated theme percentages off the card");
-foreach (string source in new[] { "download", "shader" })
-    Assert(launchCs.Contains(source + "Generation != _stageGeneration"), "late " + source + " callback must not overwrite next stage");
+Assert(launchCs.Contains("downloadGeneration != _stageGeneration"), "late download callback must not overwrite next stage");
+string shaderSource = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "ShaderCompilation.cs"));
+Assert(launchCs.Contains("int stage = _stageGeneration;") &&
+    launchCs.Contains("() => stage == _stageGeneration && CanContinueGameExit(generation)") &&
+    shaderSource.Contains("new ShaderSession(current, token)") &&
+    Regex.IsMatch(shaderSource, @"new Progress<PrecompileProgress>\(value =>\s*\{\s*if \(!session.Active\) return;[^{}]*present\(value\)"),
+    "late shader callback must not overwrite next stage");
 
 // Required and optional extra callbacks now belong to individual download tasks.
 string coordinator = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherUpdateCoordinator.cs"));
@@ -211,7 +216,7 @@ Assert(Regex.IsMatch(trayCs, @"void ExitFromTray\(\)\s*=>\s*RequestExit\(warnedA
     "tray Exit must enter the shared exit path without skipping the active-task prompt");
 string trayExit = MethodBody(trayCs, "void RequestExit(");
 string taskPrompt = MethodBody(trayCs, "Task ConfirmTaskExitAsync(");
-Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShutdownStarted && !GameSettingsSession\.IsRunning && HasPendingTasks\)\s*\{\s*_ = ConfirmTaskExitAsync\(\);\s*return;") &&
+Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShutdownStarted && !_settingsSession\.Game\.IsRunning && HasPendingTasks\)\s*\{\s*_ = ConfirmTaskExitAsync\(\);\s*return;") &&
     trayExit.IndexOf("ConfirmTaskExitAsync()", StringComparison.Ordinal) < trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
     taskPrompt.Contains("defaultButton: ContentDialogButton.Close") &&
     Regex.IsMatch(taskPrompt, @"== ContentDialogResult\.Primary\)\s*RequestExit\(warnedAboutTasks:\s*true\);") &&
@@ -272,11 +277,14 @@ Assert(!playback.Contains("LauncherThemePreview.Open(") && !playback.Contains("S
     intro.Contains("themePlaybackMediaFailed") && intro.Contains("await ClosePlaybackAsync(run);"),
     "intro playback skips reduced motion, reports failures and never substitutes cover art");
 
+string installation = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchInstallation.cs"));
 string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
 Assert(launchCs.Contains("await EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment)") &&
     launchCs.Contains("new LaunchStages(settings.Launch.OneClickLaunch, trial is not null, installAction is not null") &&
     Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
-    Regex.IsMatch(launchCs, @"!retired && !installed!\.IsAdopted[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(retired\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?StartStage\(action\);") &&
+    Regex.IsMatch(installation, @"InstallPolicy.For\([\s\S]*?installed\?\.IsAdopted == true[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(decision == InstallDecision.VerifyOnly\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?beginProgress\(") &&
+    launchCs.Contains("action => BeginInstallProgress(job, action, token)") &&
+    MethodBody(launchCs, "private RepositoryProgress BeginInstallProgress(").Contains("StartStage(action);") &&
     Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*token\.ThrowIfCancellationRequested\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
     launchCs.Contains("deployed: RenderRepositorySelection") &&
     Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:\s*job\.Finish\(LauncherJobState\.Done, installed\);[\s\S]*?return;"),

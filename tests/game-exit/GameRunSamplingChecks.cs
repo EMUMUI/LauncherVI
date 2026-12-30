@@ -95,7 +95,7 @@ internal static class GameRunSamplingChecks
             gate.SetResult();
             await Task.WhenAll(watcher, sampler, run.Attempt.LocalMetrics).WaitAsync(Deadline);
             var actual = await sampling.Outcome;
-            check(actual.ExitCode == code && actual.ForceStopped == forced && !GameSettingsSession.IsRunning,
+            check(actual.ExitCode == code && actual.ForceStopped == forced && !sessions.Game.IsRunning,
                 "the child exit and actual stop intent win even if preparation was cancelled");
             check(retried == (prepared && code != 0 && !forced) && (!retried || publishedBeforeRetry),
                 "an interrupted preparation never restarts, an eligible retry settles the first sampler");
@@ -115,7 +115,7 @@ internal static class GameRunSamplingChecks
             });
             await sampling.ObserveExitAsync(preparationCompleted: false).WaitAsync(Deadline);
             check(await sampling.Outcome.WaitAsync(Deadline) is { ExitCode: null, ForceStopped: false }
-                && !GameSettingsSession.IsRunning, "stopping still releases the game and settles a cancelled wait");
+                && !sessions.Game.IsRunning, "stopping still releases the game and settles a cancelled wait");
         }
 
         foreach (string path in new[] { "accepted", "refused", "shutdown", "failed write", "no metrics" })

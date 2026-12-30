@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs)
     {
         _settingsSession = settings;
+        _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
         _scoutWrites = scoutWrites;
@@ -412,7 +413,7 @@ public sealed partial class MainWindow : Window
         _modules.Core.OnClose("eco", () => _windowEcoQoS.SetEnabled(false));
         _modules.Theme.OnClose("intro.skip", SkipWordmark);
         _modules.Theme.OnClose("intro.release", ReleaseWordmark);
-        _modules.Update.OnClose("updates.game", () => GameSettingsSession.Changed -= OnUpdateGameStateChanged);
+        _modules.Update.OnClose("updates.game", () => _settingsSession.Game.Changed -= OnUpdateGameStateChanged);
         _modules.Update.OnClose("updates.preparation", InvalidatePreparedUpdate);
         _modules.Update.OnClose("updates.background", CancelBackgroundDownload);
         _modules.Update.OnClose("updates.notes", _updateNotesRequest.Stop);
