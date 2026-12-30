@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using Windows.UI;
 using System.Threading.Channels;
@@ -27,6 +28,11 @@ internal sealed partial class PluginWorker
 
     private void Unsubscribe()
     {
+        lock (_subscriptions)
+        {
+            foreach (var subscription in _subscriptions.Values) subscription.Dispose();
+            _subscriptions.Clear();
+        }
         _facade.Window.ActiveChanged -= Active;
         _facade.Window.MinimizedChanged -= Minimized;
         _facade.Events.LanguageChanged -= Language;
@@ -53,6 +59,24 @@ internal sealed partial class PluginWorker
             budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
+            case "publish": _facade.Bus.Publish(call.A, call.B!); break;
+            case "topics": return _facade.Bus.KnownTopics;
+            case "subscribe":
+            case "unsubscribe":
+                int id = int.Parse(call.A, CultureInfo.InvariantCulture);
+                lock (_subscriptions)
+                {
+                    ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                    if (call.Op == "unsubscribe")
+                    {
+                        if (_subscriptions.Remove(id, out var old)) old.Dispose();
+                        break;
+                    }
+                    if (_subscriptions.Count >= 128 || _subscriptions.ContainsKey(id)) throw new InvalidDataException();
+                    _subscriptions.Add(id, _facade.Bus.Subscribe(call.B!, (sender, body) =>
+                        _queue.Writer.TryWrite(new("message.bus", sender, body, Subscription: id))));
+                }
+                break;
             case "command": _facade.ExecuteCommand(call.A); break;
             case "copy": _facade.CopyToClipboard(call.A); break;
             case "refresh": _queue.Writer.TryWrite(new("render")); break;
@@ -149,12 +173,13 @@ internal sealed partial class PluginWorker
         catch (Exception e) { replies.TryComplete(e); }
         finally { replies.TryComplete(); }
     }
+    private readonly Dictionary<int, IDisposable> _subscriptions = [];
     private int _inFlight;
     // Windows.UI.Color stores its channels in fields. Skip computed properties such as Accent.
     private static readonly JsonSerializerOptions ServiceJson = new() { IncludeFields = true, IgnoreReadOnlyProperties = true };
 
     private sealed partial class WorkerHost : IPluginServices, IPluginNotifications, IModBridgeService, IPluginDialogService,
-        IHostWindowState, ILauncherEvents, IPluginSettings, IThemeService
+        IHostWindowState, ILauncherEvents, IPluginSettings, IThemeService, IPluginBus
     {
         private int _next;
         private async Task<T> Send<T>(Call call)
@@ -174,18 +199,18 @@ internal sealed partial class PluginWorker
         private T Sync<T>(Call call) => Send<T>(call).GetAwaiter().GetResult();
         public string Get(string key, string defaultValue = "") => Sync<string>(new("setting", key, defaultValue));
         public double GetNumber(string key, double defaultValue = 0) =>
-            double.TryParse(Get(key), global::System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : defaultValue;
+            double.TryParse(Get(key), CultureInfo.InvariantCulture, out var value) ? value : defaultValue;
         public bool GetFlag(string key, bool defaultValue = false) =>
             bool.TryParse(Get(key), out var value) ? value : defaultValue;
         public void Set(string key, string value) => Sync<object?>(new("set", key, value));
-        public void SetNumber(string key, double value) => Set(key, value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));
+        public void SetNumber(string key, double value) => Set(key, value.ToString(CultureInfo.InvariantCulture));
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class =>
             typeof(T) == typeof(IThemeService) ? (HasCapability(PluginCapabilities.ThemeRead) ? this as T : null) :
             typeof(T) == typeof(IStorageService) ? (HasCapability(PluginCapabilities.StorageWrite) ? Storage as T : null) :
             typeof(T) == typeof(ISystemService) ? System as T :
-            typeof(T) == typeof(IPluginHostV8) || typeof(T) == typeof(IModBridgeService) ||
+            typeof(T) == typeof(IPluginBus) || typeof(T) == typeof(IPluginHostV8) || typeof(T) == typeof(IModBridgeService) ||
             typeof(T) == typeof(IPluginDialogService) || typeof(T) == typeof(IHostWindowState) ||
             typeof(T) == typeof(IPluginNotifications) || typeof(T) == typeof(ILauncherEvents) ? this as T : null;
         void IPluginNotifications.Register(string id, string name, string description, bool defaultEnabled,
@@ -214,6 +239,34 @@ internal sealed partial class PluginWorker
         public event EventHandler<bool>? MinimizedChanged;
         public event EventHandler<LanguageChangedEventArgs>? LanguageChanged;
         public event EventHandler<RepositoryChangedEventArgs>? RepositoryChanged;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Action<string, string>> _handlers = new();
+        private int _subscriptionId;
+        public IReadOnlyList<string> KnownTopics => Sync<string[]>(new("topics"));
+        public void Publish(string topic, string payload) => Sync<object?>(new("publish", topic, payload));
+        public IDisposable Subscribe(string topic, Action<string, string> handler)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            int id = Interlocked.Increment(ref _subscriptionId);
+            _handlers[id] = handler;
+            try
+            {
+                Sync<object?>(new("subscribe", id.ToString(CultureInfo.InvariantCulture), topic));
+                return new BusSubscription(this, id);
+            }
+            catch
+            {
+                _handlers.TryRemove(id, out _);
+                throw;
+            }
+        }
+        private sealed class BusSubscription(WorkerHost host, int id) : IDisposable
+        {
+            public void Dispose()
+            {
+                if (host._handlers.TryRemove(id, out _))
+                    host.Sync<object?>(new("unsubscribe", id.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
         public ThemeSnapshot Current => Sync<ThemeSnapshot>(new("theme"));
         public IReadOnlyList<ThemePackInfo> Packs => Sync<ThemePackInfo[]>(new("packs"));
         public bool ActivateThemePack(string id) => Sync<bool>(new("activate", id));
@@ -248,6 +301,9 @@ internal sealed partial class PluginWorker
                     LanguageChanged?.Invoke(this, new(Language));
                     break;
                 case "repository": RepositoryChanged?.Invoke(this, new(request.Id, request.Argument!)); break;
+                case "message.bus":
+                    if (_handlers.TryGetValue(request.Subscription, out var handler)) handler(request.Id, request.Argument!);
+                    break;
                 case "theme": ThemeUpdated?.Invoke(this, new(Current)); break;
                 case "mods": Changed?.Invoke(this, EventArgs.Empty); break;
             }

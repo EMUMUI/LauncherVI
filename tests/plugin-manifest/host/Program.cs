@@ -308,7 +308,11 @@ Check(Ready("probe.command.denied"), "ungranted theme override refused");
 Call(host, "SetPluginCapabilityWithResult", "probe.command", PluginCapabilities.ThemeOverride, true);
 Send("probe.command", "paint");
 Check(Ready("probe.command.painted"), "worker theme ARGB roundtrip");
+Send("probe.process", "broadcast");
+Check(Ready("probe.command.received"), "worker bus publisher identity and payload");
 Hang("probe.command");
+Send("probe.process", "broadcast");
+Check(Ready("probe.process.sent2") && !File.Exists(Marker("probe.command.duplicate")), "publisher survives hung subscriber");
 Send(Main, "ping");
 Check(Ready(Main + ".reply"), "healthy command survives both failures");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.command", "Enabled"), 8000), "hung command times out");
@@ -426,6 +430,15 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         if (id == "probe.command")
         {
             _bridge = host;
+            IDisposable? subscription = null;
+            subscription = host.Services.Get<IPluginBus>().Subscribe("example", (sender, body) =>
+            {
+                if (sender != "probe.process" || body != "sample") return;
+                subscription!.Dispose();
+                subscription.Dispose();
+                File.WriteAllText(_file + (File.Exists(_file + ".received") ? ".duplicate" : ".received"), "ok");
+            });
+            host.Bus.Subscribe("example", (_, _) => { });
             host.Services.Get<IThemeService>().Changed += (_, e) => File.WriteAllText(_file + ".theme", e.Snapshot.Material);
         }
         if (id == "probe.process")
@@ -465,6 +478,12 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "broadcast", Execute = () =>
+            {
+                bridge.Bus.Publish("example", "sample");
+                if (bridge.Bus.KnownTopics.Contains("example"))
+                    File.WriteAllText(_file + (File.Exists(_file + ".sent1") ? ".sent2" : ".sent1"), "ok");
+            }};
             yield return new() { Id = "paint", Execute = () =>
             {
                 var theme = bridge.Theme;

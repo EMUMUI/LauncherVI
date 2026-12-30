@@ -16,7 +16,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
-        ModLaunchContext? Mod = null, int ModVersion = 0,
+        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
@@ -433,6 +433,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public IRankBadgeService Badges => throw new NotSupportedException();
         public IReadOnlyList<ModDefinition> Mods => Sync<ModDefinition[]>(new("definitions"));
         public IFilePickerService Files => throw new NotSupportedException();
-        public IPluginBus Bus => throw new NotSupportedException();
+        public IPluginBus Bus => this;
     }
 }
