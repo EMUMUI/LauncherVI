@@ -16,7 +16,7 @@ internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptur
 
 internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes)
 {
-    internal async Task<bool> StartAsync(GameRunRequest request, GameRunView view, GameRunReporting reporting,
+    internal async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting,
         Action<GameRunSampling> register, Func<GameRunSampling, FallbackFpsCollector, StartupWindowObservation, Task> watch,
         CancellationToken token)
     {
@@ -52,7 +52,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         var started = await GameProcessHandoff.StartAsync(attempt, StartProcess,
             nerrNative ? ObserveChildAsync : null,
             view.Abandoned,
-            token, TimeProvider.System);
+            token, TimeProvider.System, current);
         if (started is not { } game) return false;
         var (startedProcess, runStartedAt) = game;
         if (nerrNative) job.Log("已识别 Nerr Native 游戏窗口。");

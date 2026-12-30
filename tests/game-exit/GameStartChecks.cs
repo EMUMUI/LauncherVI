@@ -36,6 +36,16 @@ internal static class GameStartChecks
         catch (OperationCanceledException) { blocked.AbortPreparation(); }
         check(sessions.Current is null && started.Count == 1, "pre-start cancellation has no game notification");
 
+        var stale = sessions.Begin(new() { RepositoryId = "stale" });
+        try
+        {
+            await GameProcessHandoff.StartAsync(stale, () => throw new Exception("started obsolete deployment"),
+                null, _ => false, default, clock, () => false);
+            throw new Exception("obsolete launch accepted");
+        }
+        catch (OperationCanceledException) { stale.AbortPreparation(); }
+        check(sessions.Current is null && started.Count == 1, "stale deployment cannot start a process");
+
         foreach (string path in new[] { "game", "missing", "cancelled", "replaced", "closing" })
         {
             using var cancellation = new CancellationTokenSource();

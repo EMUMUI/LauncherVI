@@ -470,4 +470,21 @@ WithPeer("grant", release => release(), true, false);
 Check(Store.RetryScoutWithdrawal() == ScoutChoiceSave.Saved && !Store.Save(priorGrant) &&
     !Store.Save(Store.Current) && Store.Reload().Telemetry.ConsentState == "accepted",
     "a newer explicit peer grant supersedes a queued retry and invalidates same-value snapshots");
+{
+    InstalledPort Installed() => new() { Repo = "test", Version = "A", PortDir = "port", Exe = "run.exe",
+        DeployedAt = "first", BuildCommit = "abc" };
+    var sourcePort = Installed();
+    var frozen = LauncherVI.LaunchTarget.From(sourcePort);
+    Check(frozen.Matches(Installed()) && !frozen.Matches(null), "deployment copy accepted and removal rejected");
+    foreach (Action<InstalledPort> replace in new Action<InstalledPort>[] {
+        p => p.Repo = "other", p => p.Version = "B", p => p.PortDir = "moved", p => p.Exe = "other.exe",
+        p => p.DeployedAt = "second", p => p.BuildCommit = "def" })
+    {
+        var changedPort = Installed();
+        replace(changedPort);
+        Check(!frozen.Matches(changedPort), "deployment change invalidates prepared launch");
+    }
+    sourcePort.Version = "C";
+    Check(frozen.Version == "A" && !frozen.Matches(sourcePort), "in-place update cannot rewrite launch version");
+}
 Console.WriteLine($"{count} checks passed");

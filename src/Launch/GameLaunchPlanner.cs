@@ -60,10 +60,36 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
     }
 }
 
+internal sealed record LaunchPlanSelection(PreparedLaunch Prepared, PortLaunchProfile? Profile,
+    LaunchPlan Plan, LarpSafeMode.Choice Mode, LaunchTarget Target, Func<bool> Current)
+{
+    internal async Task<(GameRunRequest Run, Task<KnownGoodRun?>? Capture)?> HandoffAsync(
+        LaunchStages stages, LauncherJob job, string repo, InstalledPort installed, LaunchTrial? trial,
+        LaunchRecovery recovery, Func<Task<bool>> save, Func<Task> memory,
+        Func<string, Task<LaunchSessions.Attempt>> begin, Action<LaunchSessions.Attempt> register,
+        CancellationToken token)
+    {
+        var parameters = Prepared.Settings.EffectiveParamsFor(repo);
+        var output = Prepared.LarpFamily ? new LauncherLarpLaunch.Output() : null;
+        Task<KnownGoodRun?>? capture = null;
+        LaunchSessions.Attempt? attempt = null;
+        if (!await stages.HandoffAsync(Current, save, memory,
+            () => capture = Prepared.CaptureAsync(recovery, Plan, trial, Mode, installed, Profile),
+            async () =>
+            {
+                attempt = await begin(Target.Version);
+                register(attempt);
+                return attempt.IsVisible;
+            }, token)) return null;
+
+        return (new GameRunRequest(attempt!, job, repo, Target.Version, Target.Directory, Plan,
+            Mode, Prepared.NerrNative, output, parameters, Prepared.Settings.Ui.LogMode), capture);
+    }
+}
+
 internal static class GameLaunchPlanner
 {
-    internal static async Task<(PreparedLaunch Prepared, PortLaunchProfile? Profile, LaunchPlan Plan,
-        LarpSafeMode.Choice Mode)?> SelectAsync(GameLaunchFlow flow, LauncherJob job, string repo,
+    internal static async Task<LaunchPlanSelection?> SelectAsync(GameLaunchFlow flow, LauncherJob job, string repo,
         LauncherSettings settings, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? version,
         RepositoryRecord? record, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
         Func<bool> current, Func<string, string> text, Action<string, string?, string?> report,
@@ -72,7 +98,10 @@ internal static class GameLaunchPlanner
         Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap,
         Func<PortLaunchProfile?, string, string> conflictReason, Action cancelled, CancellationToken token)
     {
-        void Check() => flow.CheckPlan(current, token);
+        var target = LaunchTarget.From(installed);
+        bool Current() => current() && ReferenceEquals(settings, access.Current) && target.Matches(installed)
+            && target.Matches(settings.FindInstalled(repo));
+        void Check() => flow.CheckPlan(Current, token);
         Check();
         var profile = LauncherPortProfiles.ResolveForRepo(repo, version, record, installed.PortDir);
         var prepared = Prepare(job, repo, settings, installed, adapter, version, profile, trial,
@@ -92,7 +121,7 @@ internal static class GameLaunchPlanner
             await fail(reason);
             return null;
         }
-        if (review.Plan is { } plan) return (prepared, profile, plan, review.Mode);
+        if (review.Plan is { } plan) return new(prepared, profile, plan, review.Mode, target, Current);
         job.Finish(LauncherJobState.Cancelled);
         cancelled();
         return null;

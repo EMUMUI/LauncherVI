@@ -9,10 +9,10 @@ internal static class GameProcessHandoff
 {
     internal static async Task<StartedGame?> StartAsync(LaunchSessions.Attempt attempt, Func<Process> start,
         Func<Process, CancellationToken, Task<Process?>>? observeChild, Func<Process, bool> abandoned,
-        CancellationToken token, TimeProvider clock)
+        CancellationToken token, TimeProvider clock, Func<bool>? current = null)
     {
         token.ThrowIfCancellationRequested();
-        if (!attempt.IsVisible) throw new OperationCanceledException(token);
+        if (current?.Invoke() == false || !attempt.IsVisible) throw new OperationCanceledException(token);
         var startedAt = clock.GetUtcNow();
         var process = start();
         if (observeChild is null)
