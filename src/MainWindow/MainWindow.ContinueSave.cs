@@ -49,7 +49,7 @@ public sealed partial class MainWindow
             return false;
         var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;
-        return BlockedLaunchVersion(repo, wanted) is null && LaunchInstallation.InstallAction(installed, wanted) is null;
+        return BlockedLaunchVersion(repo, wanted) is null && LaunchRequest.Deployment(installed, wanted) is null;
     }
 
     private string ContinueSourceLabel(LauncherSaves.SlotChoice choice) =>

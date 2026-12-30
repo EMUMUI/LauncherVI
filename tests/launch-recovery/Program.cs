@@ -1,3 +1,4 @@
+using LauncherVI;
 using LauncherVI.Engine;
 
 int count = 0;
@@ -44,6 +45,36 @@ Check(trial.Matches(repo, "1") && !trial.Matches("other", "1") && !trial.Matches
 var pinned = trial with { ExpectedDirectory = "A" };
 Check(pinned.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "A" }) &&
     !pinned.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "B" }), "do not trial on a different build");
+{
+    var ports = new LauncherPortOperation();
+    var settings = new LauncherSettings();
+    settings.Installed[repo] = source.Installed[repo];
+    settings.Launch.SingleInstance = true;
+    settings.Launch.OneClickLaunch = true;
+    LaunchRequest? captured = null;
+    Task<LaunchRequestResult> Run(string name, string version, LaunchTrial? replay = null, bool running = false) =>
+        LaunchRequest.RunAsync(ports, new(name, version), settings, replay, () => running,
+            request => { captured = request; return Task.CompletedTask; });
+    Check(await Run("", "") == LaunchRequestResult.SelectRepository && !ports.IsBusy, "picker releases lock");
+    Check(await Run(repo, "2", pinned) == LaunchRequestResult.SelectionChanged && !ports.IsBusy, "wrong version");
+    Check(await Run(repo, "", pinned with { ExpectedDirectory = "B" }) == LaunchRequestResult.SelectionChanged,
+        "wrong trial directory");
+    Check(await Run(repo, "", running: true) == LaunchRequestResult.AlreadyRunning && captured == null, "single instance");
+    using (ports.TryEnterUpdate())
+        Check(await Run(repo, "") == LaunchRequestResult.Busy, "update prevents launch");
+    var pending = new TaskCompletionSource();
+    var active = LaunchRequest.RunAsync(ports, new(repo, ""), settings, pinned, () => false,
+        request => { captured = request; return pending.Task; });
+    Check(ports.IsBusy && await Run(repo, "") == LaunchRequestResult.Busy &&
+        captured is { Version: "1", OneClick: true, InstallAction: null }, "pin trial while busy");
+    pending.SetException(new IOException());
+    try { await active; throw new Exception("lost launch failure"); }
+    catch (IOException) { Check(!ports.IsBusy, "fault releases port"); }
+    Check(await Run(repo, "2") == LaunchRequestResult.Completed && captured?.InstallAction == "launchSwitchVersion",
+        "switch after fault");
+    Check(await Run("missing", "") == LaunchRequestResult.Completed && captured?.InstallAction == "launchDeployNow",
+        "first deployment");
+}
 var projected = trial.Project(source, profile)!;
 Check(projected.GetPortProfileValue(repo, "resolution") == "1440", "projected graphics");
 var resolved = new LaunchPlan { Env = new() { ["resolution"] = "1440" } };

@@ -10,10 +10,6 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
     LauncherUpdateCoordinator _updateCoordinator, ShaderPreflight _shaderPreflight, LauncherText _text,
     Func<string, string, RepositoryVersion?> VersionFor, Func<string?> accessToken)
 {
-    internal static string? InstallAction(InstalledPort? installed, string wanted) =>
-        installed is null ? "launchDeployNow" :
-        wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;
-
     internal async Task<InstalledPort?> EnsureAsync(LauncherJob job, string repo, string wanted,
         CancellationToken token, Action onDeployment, Func<bool> current, Func<string, RepositoryProgress> beginProgress,
         Func<IDisposable> beginBatch, Action<string> onDownload, Action verifiedProgress, Action<InstalledPort> adopt,
@@ -26,7 +22,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
         var installed = settings.FindInstalled(repo);
         string targetVersion = wanted.Length > 0 ? wanted : installed?.Version ?? string.Empty;
         var download = new RepositoryDownloadTrace(VersionFor(repo, targetVersion)?.Name);
-        var decision = InstallPolicy.For(InstallAction(installed, wanted) is not null,
+        var decision = InstallPolicy.For(LaunchRequest.Deployment(installed, wanted) is not null,
             VersionFor(repo, targetVersion) is { Retired: true }, installed?.IsAdopted == true);
         if (decision == InstallDecision.Ready) return installed;
         if (decision != InstallDecision.Install)
@@ -53,7 +49,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
 
         // A same-version repair also follows the deployment / one-click setting.
         onDeployment();
-        var progress = beginProgress(_text.Get(InstallAction(installed, wanted) ?? "launchDeployNow"));
+        var progress = beginProgress(_text.Get(LaunchRequest.Deployment(installed, wanted) ?? "launchDeployNow"));
         var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, _settingsSession,
             _repositories, _updateCoordinator, _text, download, progress, accessToken,
             beginBatch, onDownload, async error =>

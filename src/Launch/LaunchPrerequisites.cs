@@ -17,7 +17,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
         ShaderPreflight.Check check = default;
         InstalledPort Port() => installed ?? throw new InvalidOperationException("Installation not completed");
         var step = await stages.PrepareAsync(
-            missing: () => LaunchInstallation.InstallAction(access.Current.FindInstalled(repo), requestedVersion) != null,
+            missing: () => LaunchRequest.Deployment(access.Current.FindInstalled(repo), requestedVersion) != null,
             pathReady: afterDeploy => pathReady(afterDeploy, afterDeploy ? Port().Version : requestedVersion),
             install: async notify => (installed = await install(notify)) != null,
             deployed: deployed,

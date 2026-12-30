@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Launch/LaunchRequest.cs;../../src/Launch/LaunchAdmission.cs;../../src/Engine/LauncherPortOperation.cs" />
     <Compile Include="../settings-commit/Doubles.cs" />
     <Compile Include="../../src/Engine/LauncherSettings.cs" />
     <Compile Include="../../src/Engine/LauncherSettingsChanges.cs" />

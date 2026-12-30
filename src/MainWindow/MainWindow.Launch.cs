@@ -509,41 +509,28 @@ public sealed partial class MainWindow
             }
             return;
         }
-        using var operation = _portOperation.TryEnter();
-        if (operation is null)
+        var result = await LaunchRequest.RunAsync(_portOperation, Selection(), _settingsSession.Current, trial,
+            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => StartSelectedAsync(request, fromButton));
+        switch (result)
         {
-            if (!_launchInFlight)
+            case LaunchRequestResult.Busy when !_launchInFlight:
                 SetLaunchHint(_text.Get("shaderCleanupBusy"));
-            return;
-        }
-        if (SelectedRepository is not { Length: > 0 } repo)
-        {
-            OpenRepositoryPicker();
-            return;
-        }
-        // A later catalog refresh must not silently change the version after this point.
-        string requestedVersion = RepositoryPickerPanel.SelectedVersion;
-        if (trial is not null)
-        {
-            if (!trial.Matches(_settingsSession.Current.FindInstalled(repo)) ||
-                (requestedVersion.Length > 0 && !LauncherRepositoryInstall.Same(requestedVersion, trial.Version)))
-            {
+                break;
+            case LaunchRequestResult.SelectRepository:
+                OpenRepositoryPicker();
+                break;
+            case LaunchRequestResult.SelectionChanged:
                 SetLaunchHintSticky(_text.Get("recoverySelectionChanged"));
-                return;
-            }
-            requestedVersion = trial.Version;
+                break;
+            case LaunchRequestResult.AlreadyRunning:
+                SetLaunchHint(_text.Get("launchAlreadyRunning"));
+                break;
         }
+    }
 
-        var settings = _settingsSession.Current;
-        // 适配器只用来补启动契约（参数模板 / 预编译命令）。本站仓库直接下载安装，
-        // 没有适配器条目也照常部署启动，不再在这里拦下来。
-        var adapter = _repositories.AdapterFor(repo);
-        if (settings.Launch.SingleInstance && LauncherProcess.IsRunningNoPump(_gameProcess))
-        {
-            SetLaunchHint(_text.Get("launchAlreadyRunning"));
-            return;
-        }
-
+    private async Task StartSelectedAsync(LaunchRequest request, bool fromButton)
+    {
+        var (repo, requestedVersion, trial, oneClick, installAction) = request;
         int launchGeneration = ++_launchFlowGeneration;
         if (repo == CustomRepositoryId)
         {
@@ -551,15 +538,14 @@ public sealed partial class MainWindow
             return;
         }
 
-        var installedBefore = _settingsSession.Current.FindInstalled(repo);
-        string? installAction = LaunchInstallation.InstallAction(installedBefore, requestedVersion);
+        var adapter = _repositories.AdapterFor(repo);
         var requiredExtras = new RequiredExtraPolicy();
         _forceStoppedByUser = false;
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
         Interlocked.Exchange(ref _larpPipelinePeak, 0);
         var job = _jobs.Start("launch", repo, repo);
-        var stages = new LaunchStages(settings.Launch.OneClickLaunch, trial is not null, installAction is not null,
+        var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"));
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
         var destination = LaunchStep.Ready;
@@ -624,7 +610,7 @@ public sealed partial class MainWindow
                 extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
                 prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
                 compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token);
-            settings = _settingsSession.Current;
+            var settings = _settingsSession.Current;
             if (step is LaunchStep.OpenFullSettings or LaunchStep.AskAi)
             {
                 destination = step;
@@ -1452,7 +1438,7 @@ public sealed partial class MainWindow
         var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;
         bool hasDeployRoot = !string.IsNullOrWhiteSpace(settings.EffectivePortsDir);
-        if (LaunchInstallation.InstallAction(installed, wanted) is not null)
+        if (LaunchRequest.Deployment(installed, wanted) is not null)
         {
             // 未配游戏目录但用户已显式配置了「仓库位置」时，允许先部署/切换版本，不提前卡死。
             return !hasDeployRoot;
@@ -1554,7 +1540,7 @@ public sealed partial class MainWindow
         {
             var installed = _settingsSession.Current.FindInstalled(repo);
             string wanted = RepositoryPickerPanel.SelectedVersion;
-            if (LaunchInstallation.InstallAction(installed, wanted) is { } installAction)
+            if (LaunchRequest.Deployment(installed, wanted) is { } installAction)
             {
                 labelKey = installAction;
                 glyph = DownloadGlyph;
