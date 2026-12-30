@@ -15,10 +15,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     private sealed record Request(string Op, string Id = "", string? Argument = null,
         PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
-        [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null);
+        [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
+        ModLaunchContext? Mod = null, int ModVersion = 0,
+        [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
-    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released);
+    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released,
+        ModDefinition[]? Mods, ModContribution? Contribution);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -54,6 +57,21 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             if (!worker._queue.Writer.TryWrite(new("process", ProcessEvent: change)))
                 worker._queue.Writer.TryComplete(new IOException("Plugin process notification queue full"));
         }
+    }
+
+    private int _modVersion;
+    internal int ModVersion => Volatile.Read(ref _modVersion);
+    internal void RevokeMods() => Interlocked.Increment(ref _modVersion);
+
+    internal async Task<ModContribution?> ContributeAsync(ModLaunchContext context, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var completion = new TaskCompletionSource<ModContribution?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_queue.Writer.TryWrite(new("mods.launch", Mod: context, ModVersion: ModVersion, Contribution: completion)))
+            throw new IOException("Plugin worker unavailable");
+        using var stopped = _token.Register(() => completion.TrySetCanceled(_token));
+        try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(3), token); }
+        finally { completion.TrySetCanceled(); }
     }
 
     public void OnGameLaunching(LaunchSessionInfo session) => _queue.Writer.TryWrite(new("launch", Launch: session));
@@ -121,30 +139,43 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 var request = _first;
                 while (true)
                 {
-                    var reply = await Exchange(request).WaitAsync(TimeSpan.FromSeconds(5), _token);
-                    if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
-                    request.Ack?.TrySetResult(reply.Released);
-                    Publish(() =>
+                    if (request.Contribution != null && request.ModVersion != ModVersion)
                     {
-                        if (reply.Observer || reply.ProcessObserver)
-                            _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message),
-                                reply.Handoff, reply.ProcessObserver ? new ProcessObserver(this) : null);
-                        _plugin.CodeWidgets.Clear();
-                        foreach (var c in reply.Cards)
-                            _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
-                                PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
-                                Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body });
-                        _plugin.Commands.Clear();
-                        foreach (var c in reply.Commands)
-                            _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
-                                Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
-                    });
+                        request.Contribution.TrySetCanceled();
+                    }
+                    else
+                    {
+                        var reply = await Exchange(request).WaitAsync(TimeSpan.FromSeconds(5), _token);
+                        if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
+                        request.Ack?.TrySetResult(reply.Released);
+                        request.Contribution?.TrySetResult(reply.Contribution);
+                        Publish(() =>
+                        {
+                            if (reply.Mods != null)
+                            {
+                                _plugin.WorkerMods = reply.Mods;
+                                LauncherPluginHost.CrossCheckMods(_plugin.Manifest, () => reply.Mods);
+                            }
+                            if (reply.Observer || reply.ProcessObserver)
+                                _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message),
+                                    reply.Handoff, reply.ProcessObserver ? new ProcessObserver(this) : null);
+                            _plugin.CodeWidgets.Clear();
+                            foreach (var c in reply.Cards)
+                                _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                    PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
+                                    Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body });
+                            _plugin.Commands.Clear();
+                            foreach (var c in reply.Commands)
+                                _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                    Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
+                        });
+                    }
                     do
                     {
                         var next = _queue.Reader.WaitToReadAsync(_token).AsTask();
                         if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
                         if (!await next || !_queue.Reader.TryRead(out request!)) return;
-                    } while (request.Ack?.Task.IsCompleted == true);
+                    } while (request.Ack?.Task.IsCompleted == true || request.Contribution?.Task.IsCompleted == true);
                 }
             }
             finally
@@ -178,6 +209,18 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         }
     }
 
+    private static readonly JsonSerializerOptions WireOptions = new()
+    {
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { info =>
+            {
+                if (info.Type == typeof(ModContribution))
+                    info.PreferredPropertyObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate;
+            } }
+        }
+    };
+
     private const int Limit = 512 * 1024;
     private static async Task Write<T>(Stream pipe, T value)
     {
@@ -196,7 +239,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         if (count is <= 0 or > Limit) throw new InvalidDataException();
         byte[] bytes = new byte[count];
         await pipe.ReadExactlyAsync(bytes);
-        return JsonSerializer.Deserialize<T>(bytes) ?? throw new InvalidDataException();
+        return JsonSerializer.Deserialize<T>(bytes, WireOptions) ?? throw new InvalidDataException();
     }
 
     internal static int Run(string[] args)
@@ -239,21 +282,32 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var host = new WorkerHost(first, writer, results);
             bool released = true;
             instance.Initialize(host);
+            var mods = (instance as IModProvider)?.GetMods().Take(129).ToArray();
+            if (mods is { Length: > 128 }) throw new InvalidDataException();
+            ModContribution? contribution = null;
             var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
             var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
             if (widgets.Length > 64 || commands.Length > 128 || widgets.Any(w => w.CreateView != null)
-                || instance is ISurfaceProvider or IOverlaySurfaceProvider or IModProvider)
+                || instance is ISurfaceProvider or IOverlaySurfaceProvider)
                 throw new NotSupportedException();
             while (true)
             {
                 var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
                     w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles, w.Render?.Invoke(host) ?? w.Body)).ToArray(),
                     commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
-                    instance is IGameProcessObserver, released);
+                    instance is IGameProcessObserver, released, mods, contribution);
                 writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
+                mods = null;
+                contribution = null;
                 var request = Next();
                 if (request.Op == "stop") break;
                 host.Notify(request);
+                if (request.Mod is { } contextForMod && instance is IModProvider provider)
+                {
+                    contextForMod.Settings = host.Settings;
+                    contextForMod.Log = host.Log;
+                    contribution = provider.Contribute(contextForMod);
+                }
                 if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
                     processObserver.OnGameProcessChanged(change);
                 if (instance is ILaunchObserver observer)

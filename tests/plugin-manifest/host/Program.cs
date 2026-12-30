@@ -67,6 +67,12 @@ void Install(string id, bool code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
+        if (id.StartsWith("probe.mod."))
+        {
+            manifest.EntryType = nameof(ModFixture);
+            manifest.Capabilities.Add(PluginCapabilities.ModsLaunch);
+            manifest.Mods.Add(new ModDefinition { Id = id });
+        }
         File.Copy(probe.Location, Path.Combine(folder, manifest.EntryAssembly));
     }
     else manifest.Widgets.Add(new DeclarativeWidget { Id = "clock" });
@@ -95,6 +101,8 @@ Install("probe.crash", true);
 Install("probe.command", true);
 Install("probe.idle", true);
 Install("probe.process", true);
+Install("probe.mod.quick", true);
+Install("probe.mod.slow", true);
 const string Radio = "com.betterradio.quick";
 var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
 if (radioDll != null)
@@ -172,6 +180,53 @@ Check(File.ReadAllLines(Marker("probe.process.events")).SequenceEqual(new[] {
     $"{secondAttempt} Aborted 0 -", $"{firstAttempt} Exited 17 42" })
     && int.Parse(File.ReadAllText(Marker("probe.process"))) != Environment.ProcessId,
     "isolated process events preserve attempt pairing and reject duplicate or mismatched PID");
+const string quick = "probe.mod.quick", slow = "probe.mod.slow";
+void GrantMod(string id, bool granted) => Call(host, "SetPluginCapabilityWithResult", id, PluginCapabilities.ModsLaunch, granted);
+var planType = app.GetType("LauncherVI.Engine.LaunchPlan", true)!;
+object Plan() => Activator.CreateInstance(planType)!;
+List<string> ArgsFor(object plan) => (List<string>)planType.GetProperty("Args", Members)!.GetValue(plan)!;
+Task<List<string>> Apply(object plan) => (Task<List<string>>)Call(host, "ApplyModsAsync", plan, "repo", "Repo", "1", CancellationToken.None);
+Check(SpinWait.SpinUntil(() => ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", quick)).Count == 2
+    && ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", slow)).Count == 2, 5000), "worker mod declarations available");
+GrantMod(quick, false);
+GrantMod(slow, false);
+Apply(Plan()).GetAwaiter().GetResult();
+Check(!File.Exists(Marker(quick + ".mod")), "ungranted worker receives no plan");
+GrantMod(quick, true);
+GrantMod(slow, true);
+var modPlan = Plan();
+var merge = Apply(modPlan);
+Check(!merge.IsCompleted && Ready(slow + ".mod"), "slow contribution does not block caller");
+var modNotes = merge.GetAwaiter().GetResult();
+Check(ArgsFor(modPlan).Contains("--worker") && modNotes.Any(note => note.Contains("worker-note"))
+    && ((Dictionary<string,string>)planType.GetProperty("Env", Members)!.GetValue(modPlan)!)["VI_PROBE"] == "repo",
+    "healthy contribution survives peer timeout");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, slow, "Enabled"), 6000), "hung mod worker reclaimed");
+File.WriteAllText(Marker(quick + ".delay"), "hold");
+var revokedPlan = Plan();
+var pendingMod = Apply(revokedPlan);
+Check(Ready(quick + ".waiting"), "mod request in flight");
+var queuedPlan = Plan();
+var queuedMod = Apply(queuedPlan);
+GrantMod(quick, false);
+GrantMod(quick, true);
+File.WriteAllText(Marker(quick + ".resume"), "resume");
+pendingMod.GetAwaiter().GetResult();
+Check(ArgsFor(revokedPlan).Count == 0, "revoked contribution discarded");
+queuedMod.GetAwaiter().GetResult();
+Check(ArgsFor(queuedPlan).Count == 0 && File.ReadAllLines(Marker(quick + ".mod")).Length == 2,
+    "regrant cannot revive queued requests");
+using var cancelMod = new CancellationTokenSource();
+var cancelledPlan = Plan();
+var cancelledMod = (Task<List<string>>)Call(host, "ApplyModsAsync", cancelledPlan, "cancel", "Repo", "1", cancelMod.Token);
+Check(Ready(quick + ".cancel"), "cancellable request entered");
+cancelMod.Cancel();
+try { cancelledMod.GetAwaiter().GetResult(); throw new Exception("cancelled mod completed"); }
+catch (OperationCanceledException) { Check(ArgsFor(cancelledPlan).Count == 0, "cancelled plan untouched"); }
+var retryPlan = Plan();
+Apply(retryPlan).GetAwaiter().GetResult();
+Check(((Dictionary<string,string>)planType.GetProperty("Env", Members)!.GetValue(retryPlan)!)["VI_PROBE"] == "repo",
+    "late reply cannot reach retry");
 var idle = Find("probe.idle");
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
 Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
@@ -290,7 +345,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     // Each load has its own AssemblyLoadContext. Use a counter shared by this test process.
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
-    private string _file = "";
+    protected string _file = "";
     public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -334,4 +389,29 @@ public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunc
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "probe.process.events"),
             $"{change.AttemptId} {change.Stage} {change.ProcessId} {change.ExitCode?.ToString() ?? "-"}{Environment.NewLine}");
     public Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation) => Task.FromResult(true);
+}
+
+public sealed class ModFixture : PluginFixture, IModProvider
+{
+    public IEnumerable<ModDefinition> GetMods() => [new() { Id = Path.GetFileName(_file) }];
+    public ModContribution? Contribute(ModLaunchContext context)
+    {
+        File.AppendAllText(_file + ".mod", context.RepositoryId + Environment.NewLine);
+        if (context.RepositoryId == "cancel")
+        {
+            File.WriteAllText(_file + ".cancel", "entered");
+            Thread.Sleep(500);
+        }
+        if (_file.EndsWith(".slow")) Thread.Sleep(12000);
+        if (File.Exists(_file + ".delay"))
+        {
+            File.WriteAllText(_file + ".waiting", "waiting");
+            SpinWait.SpinUntil(() => File.Exists(_file + ".resume"), 4000);
+        }
+        return new ModContribution
+        {
+            Arguments = { "--worker" }, Environment = { ["VI_PROBE"] = context.RepositoryId },
+            ActiveMods = { Path.GetFileName(_file) }, Notes = { "worker-note" }
+        };
+    }
 }

@@ -425,7 +425,7 @@ public sealed partial class MainWindow
                 // 把子进程的 stdout/stderr 收下来，两秒内退出就把它当成原因直接念出来。
                 CustomLaunch.EnsureScriptPackageGameDir(localPlan, gameDir);
                 await CleanMemoryBeforeGameAsync(token);
-                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note));
+                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note), token: token);
                 if (!attempt.IsVisible) throw new OperationCanceledException(token);
                 token.ThrowIfCancellationRequested();
                 var tail = new Queue<string>();
@@ -468,7 +468,7 @@ public sealed partial class MainWindow
             {
                 await PrepareLarpShaderHeapAsync(localPlan, gpu, token);
                 await CleanMemoryBeforeGameAsync(token);
-                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note));
+                attempt = await BeginPluginLaunchAsync(localPlan, CustomRepositoryId, string.Empty, note => LauncherLog.Write("plugins", note), token: token);
                 if (!attempt.IsVisible) throw new OperationCanceledException(token);
                 var settingsRun = attempt.Settings;
                 token.ThrowIfCancellationRequested();

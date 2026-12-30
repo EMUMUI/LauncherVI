@@ -17,10 +17,10 @@ public sealed partial class MainWindow
     private void EndPluginSessionIfOpen() => Sessions.EndObservation();
 
     private Task<LaunchSessions.Attempt> BeginPluginLaunchAsync(LaunchPlan plan, string repositoryId,
-        string repositoryVersion, Action<string>? log = null, bool recovery = false, GpuAdapter? recoveryGpu = null)
+        string repositoryVersion, Action<string>? log = null, bool recovery = false, GpuAdapter? recoveryGpu = null, CancellationToken token = default)
         => LaunchCoordinator.BeginAsync(plan, repositoryId, repositoryVersion, log, recovery, recoveryGpu, () =>
         {
             if (!_closed)
                 ShowLauncherNotice("plugins.handoff", _text.Get("pluginHandoffTitle"), _text.Get("pluginHandoffPending"));
-        });
+        }, token);
 }

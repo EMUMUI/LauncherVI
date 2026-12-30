@@ -21,7 +21,7 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost)
     }
 
     internal async Task<LaunchSessions.Attempt> BeginAsync(LaunchPlan plan, string repositoryId,
-        string repositoryVersion, Action<string>? log, bool recovery, GpuAdapter? recoveryGpu, Action pending)
+        string repositoryVersion, Action<string>? log, bool recovery, GpuAdapter? recoveryGpu, Action pending, CancellationToken token)
     {
         Sessions.ClosePlugin();
         var host = getHost();
@@ -29,12 +29,13 @@ internal sealed class PluginLaunchCoordinator(Func<LauncherPluginHost?> getHost)
         {
             try
             {
-                foreach (string note in host.ApplyMods(plan, repositoryId, repositoryId, repositoryVersion))
+                foreach (string note in await host.ApplyModsAsync(plan, repositoryId, repositoryId, repositoryVersion, token))
                     log?.Invoke(note);
             }
             catch (Exception error) { LauncherLog.Write("plugins", $"应用插件配置失败：{error.Message}"); }
         }
 
+        token.ThrowIfCancellationRequested();
         if (recovery)
             LauncherLarpLaunch.ApplyRecoveryLimits(plan, recoveryGpu);
 

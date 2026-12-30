@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         var dispatcher = DispatcherQueue;
         return GameExitRetry.RunAsync(lifetime,
             () => BeginPluginLaunchAsync(plan, repo, string.Empty, note => LauncherLog.Write("plugins", note),
-                recovery: larp, recoveryGpu: larp ? gpu : null),
+                recovery: larp, recoveryGpu: larp ? gpu : null, token: lifetime.Token),
             () => CanContinueGameExit(generation) && !_forceStoppedByUser,
             attempt => retry.Start(_settingsSession.Current.Ui.LogMode, output,
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(attempt.Settings))),

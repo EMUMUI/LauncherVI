@@ -783,7 +783,7 @@ public sealed partial class MainWindow
 
             // 插件 Mod 与会话记账统一走 MainWindow.PluginSession：
             // ApplyMods → NotifyLaunching 在这里，NotifyStarted 在进程起来之后，NotifyExited 在退出监视里。
-            attempt = await BeginPluginLaunchAsync(plan, repo, installed.Version, note => job.Log(note));
+            attempt = await BeginPluginLaunchAsync(plan, repo, installed.Version, note => job.Log(note), token: token);
             if (!attempt.IsVisible || RequiredUpdateBlocking) throw new OperationCanceledException();
             token.ThrowIfCancellationRequested();
 

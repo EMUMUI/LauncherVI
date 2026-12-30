@@ -328,7 +328,12 @@ internal sealed class LauncherPluginHost
 
     internal bool AllowStorage => GetPreference(AllowStorageKey, true);
 
-    internal void SetAllowMods(bool value) => SetPreference(AllowModsKey, value);
+    internal void SetAllowMods(bool value)
+    {
+        if (!value)
+            foreach (var plugin in _plugins) plugin.Worker?.RevokeMods();
+        SetPreference(AllowModsKey, value);
+    }
 
     internal void SetAllowThemeOverrides(bool value)
     {
@@ -955,7 +960,7 @@ internal sealed class LauncherPluginHost
             if (instance is IModProvider modProvider)
             {
                 loaded.ModProvider = modProvider;
-                CrossCheckMods(manifest, modProvider);
+                CrossCheckMods(manifest, modProvider.GetMods);
             }
             if (instance is ILaunchObserver or IGameProcessObserver)
                 loaded.LaunchNotifications = new(instance, (callback, error) =>
@@ -1009,11 +1014,11 @@ internal sealed class LauncherPluginHost
     /// lists can drift apart after an edit. Neither side is fatal: the plugin's own list is
     /// the truth for launching, and the difference is only worth a log line.
     /// </summary>
-    private static void CrossCheckMods(PluginManifest manifest, IModProvider provider)
+    internal static void CrossCheckMods(PluginManifest manifest, Func<IEnumerable<ModDefinition>> read)
     {
         try
         {
-            var offered = provider.GetMods()
+            var offered = read()
                 .Where(mod => mod.Id.Length > 0)
                 .Select(mod => mod.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1315,6 +1320,8 @@ internal sealed class LauncherPluginHost
             !plugin.Manifest.HasCapability(capability) ||
             !PluginCapabilityPolicyState.IsGated(capability))
             return new PluginCapabilityWriteResult(false, true, PluginCapabilityWriteProtection.Rejected);
+        if (!granted && PluginCapabilityPolicyState.Canonical(capability) == PluginCapabilities.ModsLaunch)
+            plugin.Worker?.RevokeMods();
         PluginCapabilityWriteResult result = _capabilityPolicy.SetGrantWithResult(
             plugin.Manifest.Id, capability, granted, plugin.Identity);
         if (!granted && PluginCapabilityPolicyState.Canonical(capability) == PluginCapabilities.ThemeOverride)
@@ -1606,6 +1613,7 @@ internal sealed class LauncherPluginHost
             if (!string.Equals(plugin.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase))
                 continue;
             result.AddRange(plugin.Manifest.Mods);
+            if (plugin.WorkerMods is { } mods) result.AddRange(mods);
             if (plugin.ModProvider is { } provider)
             {
                 try
@@ -1628,6 +1636,7 @@ internal sealed class LauncherPluginHost
         foreach (var plugin in _plugins)
         {
             result.AddRange(plugin.Manifest.Mods);
+            if (plugin.WorkerMods is { } mods) result.AddRange(mods);
             if (plugin.ModProvider is { } provider)
             {
                 try
@@ -1650,8 +1659,8 @@ internal sealed class LauncherPluginHost
     /// confined to the game directory; anything that resolves outside it is dropped and
     /// logged, so a plugin cannot use a mod as a way to write anywhere.
     /// </summary>
-    internal List<string> ApplyMods(LauncherVI.Engine.LaunchPlan plan, string repositoryId,
-        string repositoryName, string repositoryVersion)
+    internal async Task<List<string>> ApplyModsAsync(LauncherVI.Engine.LaunchPlan plan, string repositoryId,
+        string repositoryName, string repositoryVersion, CancellationToken token)
     {
         var notes = new List<string>();
         if (!AllowMods)
@@ -1660,42 +1669,44 @@ internal sealed class LauncherPluginHost
         var contributions = new List<LauncherModMerge.Contribution>();
         var plugins = new Dictionary<string, LoadedPlugin>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var plugin in _plugins)
+        token.ThrowIfCancellationRequested();
+        async Task<(ModContribution? Payload, string? Error)> CollectAsync(LoadedPlugin plugin)
         {
-            if (!plugin.Enabled || plugin.ModProvider is null)
-                continue;
-            if (!CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out string reason))
-            {
-                LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：不参与本次启动 —— {reason}");
-                continue;
-            }
-
-            ModContribution? contribution;
             try
             {
                 var context = new ModLaunchContext
                 {
-                    RepositoryId = repositoryId,
-                    RepositoryName = repositoryName,
-                    RepositoryVersion = repositoryVersion,
-                    GameExecutable = plan.Exe,
-                    GameDirectory = plan.Workdir,
-                    Arguments = plan.Args.ToArray(),
-                    Environment = new Dictionary<string, string>(plan.Env, StringComparer.Ordinal),
-                    Settings = SettingsFor(plugin.Manifest.Id),
-                    Log = LogFor(plugin.Manifest.Id),
+                    RepositoryId = repositoryId, RepositoryName = repositoryName, RepositoryVersion = repositoryVersion,
+                    GameExecutable = plan.Exe, GameDirectory = plan.Workdir, Arguments = plan.Args.ToArray(),
+                    Environment = new Dictionary<string, string>(plan.Env, StringComparer.Ordinal)
                 };
-                contribution = plugin.ModProvider.Contribute(context);
+                if (plugin.Worker is { } worker)
+                    return (await worker.ContributeAsync(context, token), null);
+                context.Settings = SettingsFor(plugin.Manifest.Id);
+                context.Log = LogFor(plugin.Manifest.Id);
+                return (plugin.ModProvider!.Contribute(context), null);
             }
-            catch (Exception error)
+            catch (Exception error) { return (null, error.Message); }
+        }
+
+        var candidates = _plugins.Where(p => p.Enabled && (p.ModProvider != null || p.WorkerMods != null)
+            && CanLoadMods(p.Manifest, p.Identity, p, out _)).ToArray();
+        var versions = candidates.Select(p => p.Worker?.ModVersion).ToArray();
+        var results = await Task.WhenAll(candidates.Select(CollectAsync));
+        token.ThrowIfCancellationRequested();
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            var plugin = candidates[i];
+            if (!plugin.Enabled || plugin.Worker?.ModVersion != versions[i] ||
+                !CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _)) continue;
+            var (contribution, error) = results[i];
+            if (error != null)
             {
                 LauncherLog.Write("plugins", $"{plugin.Manifest.Id}：Mod 贡献失败 —— {error}");
-                notes.Add($"{plugin.Manifest.Id} 的 Mod 未能加载：{error.Message}");
+                notes.Add($"{plugin.Manifest.Id} 的 Mod 未能加载：{error}");
                 continue;
             }
-
-            if (contribution is null || contribution.IsEmpty)
-                continue;
+            if (contribution is null || contribution.IsEmpty) continue;
 
             contributions.Add(new LauncherModMerge.Contribution(
                 plugin.Manifest.Id, contribution, plugin.Manifest.Mods));
@@ -1842,6 +1853,7 @@ internal sealed class LoadedPlugin
     internal IOverlaySurfaceProvider? OverlayProvider { get; set; }
 
     /// <summary>Set when the plugin loads mods into the game.</summary>
+    internal ModDefinition[]? WorkerMods { get; set; }
     internal IModProvider? ModProvider { get; set; }
 
     internal PluginLaunchNotifications? LaunchNotifications { get; set; }
@@ -1878,6 +1890,7 @@ internal sealed class LoadedPlugin
         SurfaceProvider = null;
         OverlayProvider = null;
         ModProvider = null;
+        WorkerMods = null;
         LaunchNotifications = null;
         CommandProviderV10 = null;
         Theme = null;
