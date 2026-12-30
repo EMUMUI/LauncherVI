@@ -417,6 +417,8 @@ public sealed partial class SettingsPane : UserControl
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         AboutPeopleHost.SizeChanged += AboutPeopleHost_SizeChanged;
+        AboutPeopleHost.Loaded += (_, _) => RefreshAboutAvatars();
+        AboutPeopleHost.Unloaded += (_, _) => CancelAboutAvatars();
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
         UpdateAboutStaticMetadata();
     }
@@ -2338,6 +2340,8 @@ public sealed partial class SettingsPane : UserControl
         AboutScrollViewer.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
         if (about)
             RefreshAboutPeople();
+        else
+            CancelAboutAvatars();
         EmptyContent.Visibility = Visibility.Collapsed;
         ConnectionSettingsControl.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
         if (saves) EnsureSavesPane().Visibility = Visibility.Visible;
@@ -3337,6 +3341,7 @@ public sealed partial class SettingsPane : UserControl
         CancelPageTransition();
         _isClosing = true;
         HideDial(immediate: true);
+        CancelAboutAvatars();
         ClearPreferenceNavigation();
         _personalizationDialog?.Hide();
         Closing?.Invoke(this, EventArgs.Empty);
