@@ -4,6 +4,7 @@ internal static class StartupChecks
 {
     internal static async Task RunAsync(Action<bool, string> assert)
     {
+        await CheckPortLifecycleAsync(assert);
         using var ports = new PortUpdateOperations();
         var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduled = ports.ScheduleWorkshopAsync(delay.Task, () => throw new Exception("duplicate startup check"));
@@ -104,5 +105,59 @@ internal static class StartupChecks
         stop.Cancel();
         await idle.WaitAsync(TimeSpan.FromSeconds(3));
         assert(!start.Waiting && failures == 1 && calls.Count == 2, "shutdown cancels idle check");
+    }
+
+    private static async Task CheckPortLifecycleAsync(Action<bool, string> assert)
+    {
+        using var ports = new PortUpdateOperations();
+        assert(ports.Decide(false, false, false, false, true) == PortCheckDecision.Offline &&
+            ports.Decide(true, true, true, false, false) == PortCheckDecision.Defer &&
+            ports.Decide(true, false, false, false, false) == PortCheckDecision.Skip &&
+            ports.Decide(false, false, false, false, false) == PortCheckDecision.Start,
+            "port admission respects game, automation and offline settings");
+        var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int published = 0, applied = 0;
+        bool permitted = true;
+        Task<bool> Run(Task<int> result, bool automatic = true) => ports.CheckAsync(automatic, default,
+            _ => result, value => published += value, () => permitted, (value, _) => Task.FromResult(applied += value));
+        var first = Run(pending.Task);
+        assert(ports.Decide(false, true, false, false, false) == PortCheckDecision.Checking,
+            "manual check reports in-flight check");
+        permitted = false;
+        pending.SetResult(1);
+        assert(await first && published == 1 && applied == 0 && !ports.Running,
+            "automatic installation rechecks live eligibility");
+        permitted = true;
+        try { await Run(Task.FromException<int>(new IOException())); }
+        catch (IOException) { }
+        assert(!ports.Running && await Run(Task.FromResult(2), false) && applied == 0 &&
+            await Run(Task.FromResult(3)) && published == 6 && applied == 3, "port retry and manual check isolation");
+        var late = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = Run(late.Task);
+        ports.CancelCurrent();
+        late.SetResult(5);
+        assert(!await cancelled && published == 6 && applied == 3 && !ports.Running,
+            "late port response ignored after cancellation");
+
+        using var blocked = new CancellationTokenSource();
+        using var other = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = blocked.Token.Register(() =>
+        {
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(8));
+        });
+        ports.Begin(blocked, false);
+        ports.Begin(other, false);
+        var close = Task.Run(ports.Dispose);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await close.WaitAsync(TimeSpan.FromSeconds(2));
+            assert(other.IsCancellationRequested && ports.Decide(false, true, false, false, false) == PortCheckDecision.Skip,
+                "blocked port cancellation cannot delay peer shutdown");
+        }
+        finally { release.Set(); }
     }
 }

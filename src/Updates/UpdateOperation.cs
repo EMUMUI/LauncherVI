@@ -60,7 +60,7 @@ internal sealed class UpdateOperation
         _ = CancelAsync(action);
     }
 
-    private static async Task CancelAsync(CancellationTokenSource action)
+    internal static async Task CancelAsync(CancellationTokenSource action)
     {
         try { await action.CancelAsync().ConfigureAwait(false); }
         catch (AggregateException) { /* A faulty subscriber cannot block the next operation. */ }

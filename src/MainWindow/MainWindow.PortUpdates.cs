@@ -132,52 +132,50 @@ public sealed partial class MainWindow
 
     private async Task RunPortUpdateCheckAsync(bool automatic)
     {
-        if (_closed || (automatic && !_settingsSession.Current.Updates.AutoCheck)) return;
-        if (automatic && GameOrLaunchActive)
+        if (_closed) return;
+        var decision = _portUpdates.Decide(automatic, _settingsSession.Current.Updates.AutoCheck,
+            GameOrLaunchActive, _portUpdateDialogOpen, _network.ManualOffline);
+        if (decision == PortCheckDecision.Skip) return;
+        if (decision == PortCheckDecision.Defer)
         {
             _gameBackground.Defer(ContentCheck.All);
             return;
         }
-        if (_portUpdates.Running || _portUpdateDialogOpen)
+        if (decision != PortCheckDecision.Start)
         {
-            if (!automatic)
-                PreferencesPane.ShowContentCheckStatus(_text.Get(_portUpdates.Checking ? "contentChecking" : "updatesInProgress"));
-            return;
-        }
-        if (!automatic && _network.ManualOffline)
-        {
-            PreferencesPane.ShowContentCheckStatus(_text.Get("contentCheckOffline"));
+            PreferencesPane.ShowContentCheckStatus(_text.Get(decision switch
+            {
+                PortCheckDecision.Checking => "contentChecking",
+                PortCheckDecision.Offline => "contentCheckOffline",
+                _ => "updatesInProgress"
+            }));
             return;
         }
 
         _gameBackground.Clear();
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        _portUpdates.Begin(action, checking: true);
         try
         {
-            PreferencesPane.SetPortUpdateState(_settingsSession.Current.Updates.LastResult,
-                _settingsSession.Current.Updates, true, _text.Get("portUpdateChecking"), null);
-            if (!automatic) PreferencesPane.ShowContentCheckStatus(_text.Get("contentChecking"));
-
-            _ = _modules.Workshop.RunAsync("workshop.check", () =>
-                _portUpdates.CheckWorkshopAsync(() => CheckWorkshopUpdatesAsync()));
-            var result = await LauncherUpdates.CheckAsync(_repositories.Registration, action.Token, LogPortUpdate).ConfigureAwait(true);
-            if (_closed || action.IsCancellationRequested)
-                return;
-
-            if (!automatic) PreferencesPane.ShowContentCheckResult(result);
-            UpdatePortUpdateChip(result);
-            // Automatic checks only update the title and settings. Never show a toast
-            // for a version the background worker may already be installing.
-            if (!automatic) RefreshPortUpdateNotice(result);
-
-            if (automatic && _settingsSession.Current.Updates is { AutoCheck: true, AutoApply: true } && result.Updates.Count > 0)
-                await ApplyPortUpdatesCoreAsync(result.Updates.Select(update => update.Repo).ToList(), silent: true,
-                    cancellation: action.Token, checkedResult: result).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException) when (action.IsCancellationRequested)
-        {
-            if (!automatic && !_closed) PreferencesPane.ShowContentCheckStatus(_text.Get("consoleStateCancelled"));
+            bool completed = await _portUpdates.CheckAsync(automatic, _modules.Token, token =>
+            {
+                var updates = _settingsSession.Current.Updates;
+                PreferencesPane.SetPortUpdateState(updates.LastResult, updates, true, _text.Get("portUpdateChecking"), null);
+                if (!automatic) PreferencesPane.ShowContentCheckStatus(_text.Get("contentChecking"));
+                _ = _modules.Workshop.RunAsync("workshop.check", () =>
+                    _portUpdates.CheckWorkshopAsync(() => CheckWorkshopUpdatesAsync()));
+                return LauncherUpdates.CheckAsync(_repositories.Registration, token, LogPortUpdate);
+            }, result =>
+            {
+                if (_closed) return;
+                if (!automatic) PreferencesPane.ShowContentCheckResult(result);
+                UpdatePortUpdateChip(result);
+                if (!automatic) RefreshPortUpdateNotice(result);
+            }, () => !_closed && !GameOrLaunchActive && !_network.ManualOffline &&
+                _settingsSession.Current.Updates is { AutoCheck: true, AutoApply: true },
+                (result, token) => result.Updates.Count == 0 ? Task.CompletedTask :
+                    ApplyPortUpdatesCoreAsync(result.Updates.Select(update => update.Repo).ToList(),
+                        silent: true, cancellation: token, checkedResult: result));
+            if (!completed && !automatic && !_closed)
+                PreferencesPane.ShowContentCheckStatus(_text.Get("consoleStateCancelled"));
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
                                           or ArgumentException or JsonException or InvalidOperationException
@@ -190,7 +188,6 @@ public sealed partial class MainWindow
         }
         finally
         {
-            _portUpdates.End(action);
             if (!_closed)
                 RefreshPortUpdatePanel();
         }

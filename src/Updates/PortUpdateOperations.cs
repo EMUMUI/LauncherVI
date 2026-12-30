@@ -1,6 +1,8 @@
 namespace LauncherVI;
 
-// Operations are registered and released on the UI thread. Each caller owns its CTS.
+internal enum PortCheckDecision { Skip, Defer, Checking, Updating, Offline, Start }
+
+// State transitions run on the caller's dispatcher. Cancellation callbacks run off it.
 internal sealed class PortUpdateOperations : IDisposable
 {
     private readonly List<CancellationTokenSource> _operations = [];
@@ -10,6 +12,39 @@ internal sealed class PortUpdateOperations : IDisposable
     private bool _workshopStarted;
     internal bool Running => _operations.Count != 0;
     internal bool Checking => _check is not null;
+
+    internal PortCheckDecision Decide(bool automatic, bool autoCheck, bool playing, bool dialogOpen, bool offline)
+    {
+        if (_closed || (automatic && !autoCheck)) return PortCheckDecision.Skip;
+        if (automatic && playing) return PortCheckDecision.Defer;
+        if (Running || dialogOpen)
+            return automatic ? PortCheckDecision.Skip :
+                Checking ? PortCheckDecision.Checking : PortCheckDecision.Updating;
+        return !automatic && offline ? PortCheckDecision.Offline : PortCheckDecision.Start;
+    }
+
+    internal async Task<bool> CheckAsync<T>(bool automatic, CancellationToken lifetime,
+        Func<CancellationToken, Task<T>> check, Action<T> publish,
+        Func<bool> canApply, Func<T, CancellationToken, Task> apply)
+    {
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        Begin(action, checking: true);
+        try
+        {
+            action.Token.ThrowIfCancellationRequested();
+            var result = await check(action.Token);
+            action.Token.ThrowIfCancellationRequested();
+            publish(result);
+            if (automatic && !action.IsCancellationRequested && canApply())
+                await apply(result, action.Token);
+            return !action.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) when (action.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally { End(action); }
+    }
 
     internal async Task ScheduleAsync(TimeSpan delay, CancellationToken token, Func<Task> check)
     {
@@ -46,16 +81,16 @@ internal sealed class PortUpdateOperations : IDisposable
         _operations.Remove(action);
     }
 
-    internal void CancelCurrent() => _operations.LastOrDefault()?.Cancel();
+    internal void CancelCurrent()
+    {
+        if (_operations.LastOrDefault() is { } action) _ = UpdateOperation.CancelAsync(action);
+    }
 
     public void Dispose()
     {
         if (_closed) return;
         _closed = true;
         foreach (var action in _operations.ToArray())
-        {
-            try { action.Cancel(); }
-            catch (AggregateException) { /* Other operations must still be cancelled. */ }
-        }
+            _ = UpdateOperation.CancelAsync(action);
     }
 }
