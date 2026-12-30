@@ -102,24 +102,6 @@ public sealed partial class MainWindow
     }
 #endif
 
-    private async Task RefreshOnlineStatusAsync()
-    {
-        if (_closed || LauncherOnlineStatus.ManualOffline) return;
-#if DEBUG
-        if (LauncherSingleInstance.NotificationProbe &&
-            Environment.GetEnvironmentVariable("LAUNCHER_VI_STATUS_PROBE") is "offline" or "limited")
-        {
-            PublishStatusFixture(recovered: true);
-            return;
-        }
-#endif
-        await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_modules.Token, force: true);
-        if (_closed || LauncherOnlineStatus.Current.Mode == OnlineMode.Offline) return;
-        // Never replay a download, message or AI prompt just to test connectivity.
-        RefreshAccountPreferences(force: true);
-        await RefreshGreetingPresenceAsync(alreadyProbed: true);
-    }
-
     private async Task RefreshGreetingPresenceAsync(bool alreadyProbed = false)
     {
         if (_closed || _greetingPresenceInFlight || LauncherOnlineStatus.Current.Mode == OnlineMode.Offline) return;

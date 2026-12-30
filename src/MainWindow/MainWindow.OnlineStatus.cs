@@ -33,7 +33,7 @@ public sealed partial class MainWindow
         return Engine.LauncherIntegrity.IsLow;
     }
 
-    private bool _onlineRechecking;
+    private readonly OnlineRecheck _recheck;
     private LauncherConnectionRuntime.SiteSnapshot? _displayedSiteRoutes;
 
     private void InitializeOnlineStatusUi()
@@ -173,14 +173,14 @@ public sealed partial class MainWindow
         OnlineStatusRoutes.Visibility = status.ManualOffline ? Visibility.Collapsed : Visibility.Visible;
         _displayedSiteRoutes = status.ManualOffline ? null : LauncherConnectionRuntime.SiteRouting;
         OnlineStatusRoutes.Text = _displayedSiteRoutes is null ? string.Empty : OnlineRouteSummary(_displayedSiteRoutes);
-        OnlineRecheckButton.IsEnabled = !_onlineRechecking;
-        OnlineRecheckLabel.Text = _onlineRechecking
+        OnlineRecheckButton.IsEnabled = !_recheck.Busy;
+        OnlineRecheckLabel.Text = _recheck.Busy
             ? OnlineText("正在检测…", "正在檢測…", "Checking…", "確認中…")
             : status.ManualOffline
                 ? OnlineText("恢复在线", "恢復連線", "Go online", "オンラインに戻る")
                 : OnlineText("重新检测", "重新檢測", "Check again", "再確認");
         OnlineStayOfflineButton.Visibility = offline && !status.ManualOffline ? Visibility.Visible : Visibility.Collapsed;
-        OnlineStayOfflineButton.IsEnabled = !_onlineRechecking;
+        OnlineStayOfflineButton.IsEnabled = !_recheck.Busy;
         OnlineStayOfflineLabel.Text = OnlineText("本次启动保持离线", "本次啟動保持離線",
             "Stay offline for this session", "今回はオフラインのままにする");
         OnlineConnectionLabel.Text = OnlineText("连接设置", "連線設定", "Connection settings", "接続設定");
@@ -338,32 +338,33 @@ public sealed partial class MainWindow
             RepositoryPicker.FocusTargetButton.Focus(FocusState.Programmatic);
     }
 
-    private async void OnlineRecheck_Click(object sender, RoutedEventArgs args)
+    private void OnlineRecheck_Click(object sender, RoutedEventArgs args)
     {
-        if (_closed || _onlineRechecking) return;
+        if (_closed || _recheck.Busy) return;
         PlayThemeSound("selected");
-        _onlineRechecking = true;
-        ApplyOnlineStatusUi();
-        try
+        RequestOnlineRefresh(true);
+    }
+
+    private void RequestOnlineRefresh(bool manual)
+    {
+        if (_closed) return;
+#if DEBUG
+        if (LauncherSingleInstance.NotificationProbe &&
+            Environment.GetEnvironmentVariable("LAUNCHER_VI_STATUS_PROBE") is "offline" or "limited")
         {
-            if (LauncherOnlineStatus.ManualOffline)
-                LauncherOnlineStatus.SetManualOffline(false);
-            LauncherOnlineStatus.TryBeginReconnect(immediate: true);
-            await RefreshOnlineStatusAsync();
+            if (manual) PublishStatusFixture(recovered: true);
+            return;
         }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            _onlineRechecking = false;
-            ApplyOnlineStatusUi();
-        }
+#endif
+        _ = _modules.Connection.RunAsync("network.recheck", () => _recheck.RunAsync(_modules, manual,
+            ApplyOnlineStatusUi, () => RefreshAccountPreferences(force: true),
+            () => RefreshGreetingPresenceAsync(alreadyProbed: true)));
     }
 
     private void OnlineStayOffline_Click(object sender, RoutedEventArgs args)
     {
-        if (_onlineRechecking || LauncherOnlineStatus.Current.Mode != OnlineMode.Offline) return;
+        if (_closed || !_recheck.StayOffline()) return;
         PlayThemeSound("toggle");
-        LauncherOnlineStatus.SetManualOffline(true);
         ApplyOnlineStatusUi();
         OnlineRecheckButton.Focus(FocusState.Programmatic);
     }

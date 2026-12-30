@@ -78,12 +78,13 @@ public sealed partial class MainWindow : Window
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
-        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn)
+        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck)
     {
         _settingsSession = settings;
         _preferences = new(preferences);
         _personalCenter = personalCenter;
         _signIn = signIn;
+        _recheck = recheck;
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
@@ -148,8 +149,7 @@ public sealed partial class MainWindow : Window
             _onlineStatusTimer.Tick += (_, _) =>
             {
                 LauncherOnlineStatus.Tick();
-                if (!_closed && !_onlineRechecking && LauncherOnlineStatus.TryBeginReconnect())
-                    _ = RefreshOnlineStatusAsync();
+                RequestOnlineRefresh(false);
             };
             _modules.Connection.Start("onlineStatusTimer", _onlineStatusTimer.Start);
             InitializeLabels();

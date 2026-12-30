@@ -41,6 +41,33 @@ foreach (string broken in new[] { "account", "refresh", "presence", "warning" })
         "online transition isolates " + broken + " and ignores queued work after close");
 }
 
+foreach (string outcome in new[] { "ok", "network", "close", "preferences", "probe" })
+{
+    int faults = 0, calls = 0, updates = 0;
+    using var modules = new ModuleManager(_ => faults++);
+    using var connection = new CancellationTokenSource();
+    bool manual = true;
+    var gate = new TaskCompletionSource();
+    var recheck = new OnlineRecheck(() => new(manual ? OnlineMode.Offline : OnlineMode.Normal, manual, false, []),
+        () => connection.Token, value => manual = value, force => force || !manual, _ => { calls++; return gate.Task; });
+    Task Run(bool click) => modules.Connection.RunAsync("check", () =>
+        recheck.RunAsync(modules, click, () => { }, () =>
+        {
+            if (outcome == "preferences") throw new InvalidOperationException();
+        }, () => { updates++; return Task.CompletedTask; }));
+    await Run(false);
+    var pending = Run(true);
+    await Run(false);
+    Check(calls == 1 && recheck.Busy && !manual && !recheck.StayOffline(), "single reconnect " + outcome);
+    if (outcome == "network") connection.Cancel();
+    if (outcome == "close") modules.Dispose();
+    if (outcome == "probe") gate.SetException(new IOException());
+    else gate.SetResult();
+    await pending;
+    Check(!recheck.Busy && faults == (outcome is "preferences" or "probe" ? 1 : 0) &&
+        updates == (outcome is "ok" or "preferences" ? 1 : 0), "reconnect completion " + outcome);
+}
+
 string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
 Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);
