@@ -143,32 +143,7 @@ public sealed partial class MainWindow : IPluginHostBridge
 
         return _modStatus.Read(normalizedId, selectedRepo, selectedVersion,
             _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump),
-            _portOperation.IsBusy, VerifiedPluginGamePid);
-    }
-
-    // A script host, intermediary, old PID or another repository is never a playback target.
-    private int? VerifiedPluginGamePid(ModTargetBuild build)
-    {
-        var session = _pluginSession;
-        var process = _gameProcess;
-        if (session is null || process is null || session.ProcessId <= 0 ||
-            !session.RepositoryId.Equals(build.Repo, StringComparison.OrdinalIgnoreCase))
-            return null;
-        try
-        {
-            if (process.HasExited || process.Id != session.ProcessId ||
-                !LauncherPortRegistry.KnownProcessNames.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase) ||
-                !LauncherPaths.TryResolveFileInside(build.Directory, build.FileName, out var actual) ||
-                !LauncherWorkshopRegistry.SameNormalizedPath(session.Executable, actual) ||
-                !LauncherWorkshopRegistry.SameNormalizedPath(process.MainModule?.FileName, actual))
-                return null;
-            return process.Id;
-        }
-        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
-            or NotSupportedException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+            _portOperation.IsBusy, Sessions.VerifiedGamePid);
     }
 
     void IPluginHostBridge.OpenWorkshopMod(string modId)

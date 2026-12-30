@@ -17,6 +17,9 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal LaunchSessionInfo? Plugin => _visible?.Info;
     internal Attempt? Active => _live.LastOrDefault();
     internal Process? Current => Active?.Process;
+    internal (GameProcessEvent Session, Process Process)? VisibleGame =>
+        _visible is { Reported: true, Process: { } process, Observation.Stage: GameProcessStage.Started } run &&
+        ReferenceEquals(run, Active) ? (run.Observation, process) : null;
     internal bool AnyRunning(Func<Process, bool> running) => _live.Any(run => running(run.Process!));
     internal GameSettingsSession.StopRequests Stops { get; } = new();
 
@@ -52,6 +55,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal sealed class Attempt(LaunchSessions owner, LaunchSessionInfo info, bool recovery)
     {
         private long? _start;
+        internal bool Reported { get; private set; }
         internal bool HasStartedGame => _start.HasValue;
         internal Task LocalMetrics { get; set; } = Task.CompletedTask;
         private bool _finished;
@@ -104,6 +108,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         internal void ReportStarted(int pid)
         {
             if (!IsVisible || info.ProcessId != 0 || _start is null) return;
+            Reported = true;
             info.ProcessId = pid;
             owner.NotifyStarted(info);
         }

@@ -15,6 +15,25 @@ void Check(bool condition, string reason)
     checks++;
 }
 
+{
+    var launches = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
+    using var child = new Process();
+    var first = launches.Begin(new() { RepositoryId = "original", Executable = "game.exe" });
+    first.AttachGame(child, 17, deferStarted: true);
+    Check(launches.VisibleGame is null, "unreported process");
+    first.ReportStarted(17);
+    first.Info.RepositoryId = "edited";
+    first.Info.ProcessId = 19;
+    Check(launches.VisibleGame is { Session.RepositoryId: "original", Session.ProcessId: 17 } pair &&
+        ReferenceEquals(pair.Process, child), "immutable process target");
+    var retry = launches.Begin(new() { RepositoryId = "retry" });
+    Check(launches.VisibleGame is null, "previous game cannot be a retry target");
+    retry.AbortPreparation();
+    launches.EndObservation();
+    Check(launches.VisibleGame is null, "closed target");
+    first.Finish(0);
+}
+
 foreach (string scenario in new[] { "stale", "failure", "record" })
 {
     var sessions = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
