@@ -383,7 +383,7 @@ public sealed partial class MainWindow : Window
         _modules.Core.OnClose("settings", PreferencesPane.CancelPendingDismissal);
         // Detach from running games. Closing the window must never terminate the game.
         _modules.Plugin.OnClose("plugins", EndPluginSessionIfOpen);
-        _modules.Plugin.OnClose("plugins.workers", () => _pluginHost?.StopWorkers());
+        _modules.Plugin.OnClose("plugins.shutdown", () => _pluginHost?.Shutdown());
         _modules.Core.OnClose("lifetime.cancel", _modules.RequestStop);
         _modules.GameLaunch.OnClose("launch.cancel", _preparation.Cancel);
         _modules.Connection.OnClose("connection", PreferencesPane.CancelPendingConnectionProbe);

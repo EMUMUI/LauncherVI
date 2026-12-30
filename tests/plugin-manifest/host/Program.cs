@@ -109,12 +109,21 @@ if (radioDll != null)
     handoff.OnGameExited(new());
 }
 Check(Ready(Main) && PluginFixture.Starts == 0, "DLL starts in a separate process");
+Check(Ready("probe.crash.entered") && Ready("probe.hang.entered"), "fault fixtures reached Initialize");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.crash", "Enabled"), 8000), "child crash contained");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.hang", "Enabled"), 8000), "startup timeout contained");
 void Send(string id, string command) =>
     hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
 Check(Ready("probe.command"), "second healthy worker started");
-Send("probe.command", "hang");
+void Hang(string id)
+{
+    var plugin = Find(id);
+    var commands = (List<PluginCommand>)plugin.GetType().GetProperty("Commands", Members)!.GetValue(plugin)!;
+    Check(SpinWait.SpinUntil(() => commands.Count == 2, 5000), id + " commands ready");
+    Send(id, "hang");
+    Check(Ready(id + ".blocked") && !Gone(int.Parse(File.ReadAllText(Marker(id)))), id + " entered hung callback");
+}
+Hang("probe.command");
 Send(Main, "ping");
 Check(Ready(Main + ".reply"), "healthy command survives both failures");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.command", "Enabled"), 8000), "hung command times out");
@@ -123,6 +132,8 @@ bool Gone(int pid)
     try { using var process = System.Diagnostics.Process.GetProcessById(pid); return process.HasExited; }
     catch (ArgumentException) { return true; }
 }
+Check(Gone(int.Parse(File.ReadAllText(Marker("probe.command")))) &&
+    Gone(int.Parse(File.ReadAllText(Marker("probe.hang.entered")))), "timed-out processes gone");
 int previous = int.Parse(File.ReadAllText(Marker(Main)));
 Check((bool)Call(host, "Reload", Main), "DLL plugin reload");
 Check(SpinWait.SpinUntil(() => Gone(previous), 4000), "old process reclaimed after reload");
@@ -135,18 +146,46 @@ Call(host, "CompletePluginReplace", Swap, true);
 Check(Ready(Swap) && PluginFixture.Starts == 0, "hot replacement isolated");
 Check((bool)Call(host, "Reload", Widget), "declarative plugins can still reload");
 int nextPid = int.Parse(File.ReadAllText(Marker("probe.new")));
-Send(Main, "hang");
+Hang(Main);
 Send("probe.new", "ping");
 Check(Ready("probe.new.reply"), "reverse failure isolation");
 Call(host, "RequestLegacy", Find(Main), true);
 Check(PluginFixture.Starts == 0, "grant requires restart");
+object Worker(string id) => Find(id).GetType().GetProperty("Worker", Members)!.GetValue(Find(id))!;
+var worker = Worker("probe.new");
+var sourceToken = (CancellationTokenSource)worker.GetType().GetField("_stop", Members)!.GetValue(worker)!;
+using var unblock = new ManualResetEventSlim();
+using var entered = new ManualResetEventSlim();
+using var callback = sourceToken.Token.Register(() => { entered.Set(); unblock.Wait(4000); });
+var elapsed = System.Diagnostics.Stopwatch.StartNew();
 Call(host, "StopWorkers");
+Check(elapsed.ElapsedMilliseconds < 1500 && entered.Wait(2000), "blocking cancellation does not block shutdown");
+unblock.Set();
 Call(host, "Shutdown");
 Check(SpinWait.SpinUntil(() => Gone(nextPid), 4000), "shutdown reclaims worker");
 host = Start();
 Check(PluginFixture.Starts == 1, "only selected DLL uses compatibility");
+var other = Start();
+Check(PluginFixture.Starts == 2, "another session uses its own approved instance");
 Call(host, "RequestLegacy", Find(Main), false);
+Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null && PluginFixture.Starts == 2,
+    "other session observes revoked grant");
+object? WorkerFrom(object owner)
+{
+    var plugin = Call(owner, "FindPlugin", Main);
+    return plugin.GetType().GetProperty("Worker", Members)!.GetValue(plugin);
+}
+Call(host, "RequestLegacy", Find(Main), true);
+Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null, "regrant still requires restart");
+Call(other, "Shutdown");
 Call(host, "Shutdown");
+Call(host, "Shutdown");
+Check(PluginFixture.Stops == 2, "each legacy instance stopped exactly once");
+var consent = Directory.GetFiles(Path.Combine(data, "plugin-compatibility"), "plugins-dll-consent.v1", SearchOption.AllDirectories).Single();
+File.WriteAllBytes(consent, [1, 1]);
+var damaged = Start();
+Check(WorkerFrom(damaged) != null && PluginFixture.Starts == 2, "damaged consent does not load DLL in process");
+Call(damaged, "Shutdown");
 File.WriteAllText(list, "null");
 var badList = Start();
 Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
@@ -163,12 +202,15 @@ public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
+        File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
         if (id == "probe.hang") Thread.Sleep(12000);
         if (id == "probe.crash" && Environment.ProcessPath!.EndsWith("LauncherVI.exe")) Environment.Exit(7);
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file, Environment.ProcessId.ToString());
     }
     public IEnumerable<PluginCommand> GetCommands() =>
-        [new() { Id = "hang", Execute = () => Thread.Sleep(12000) }, new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") }];
-    public void Shutdown() { }
+        [new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } }, new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") }];
+    internal static int Stops => AppContext.GetData(Counter + ".stops") as int? ?? 0;
+    public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
 }

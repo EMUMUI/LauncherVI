@@ -282,30 +282,13 @@ internal sealed class LauncherPluginHost
             ? "能力授权策略已建立：不自动授予已有插件能力"
             : $"能力授权初始化写入失败（{_capabilityPolicy.LastWriteResult.Protection}）");
     }
-    private readonly Dictionary<string, PluginStartupPolicy.Consent?> _legacy = [];
-    private static string ConsentDirectory(LoadedPlugin plugin) =>
-        Path.Combine(LauncherPaths.DataDir, "plugin-compatibility", plugin.Identity);
+    private readonly PluginStartupPolicy.Compatibility _legacy = new(() => LauncherPaths.DataDir);
 
-    internal bool LegacyRequested(LoadedPlugin plugin) =>
-        plugin.Identity.Length > 0 && PluginStartupPolicy.HasConsent(ConsentDirectory(plugin));
+    internal bool LegacyRequested(LoadedPlugin plugin) => _legacy.Requested(plugin.Identity);
 
-    internal bool RequestLegacy(LoadedPlugin plugin, bool allow)
-    {
-        if (!_plugins.Contains(plugin) || plugin.Identity.Length == 0 || plugin.NativeWidget ||
-            (allow && _pluginSettingsReadFailed)) return false;
-        _legacy[plugin.Identity] = null;
-        return PluginStartupPolicy.TrySetConsent(ConsentDirectory(plugin), allow);
-    }
-
-    private bool UseLegacy(LoadedPlugin plugin)
-    {
-        if (plugin.Identity.Length == 0 || _pluginSettingsReadFailed) return false;
-        var current = PluginStartupPolicy.ReadConsent(ConsentDirectory(plugin));
-        if (_legacy.TryGetValue(plugin.Identity, out var initial) && initial != current)
-            current = null;
-        _legacy[plugin.Identity] = current;
-        return current.HasValue;
-    }
+    internal bool RequestLegacy(LoadedPlugin plugin, bool allow) =>
+        _plugins.Contains(plugin) && !plugin.NativeWidget && (!allow || !_pluginSettingsReadFailed) &&
+        _legacy.Set(plugin.Identity, allow);
 
     internal bool GetPreference(string key, bool fallback) =>
         _prefs.TryGetValue(key, out bool value) ? value : fallback;
@@ -913,7 +896,7 @@ internal sealed class LauncherPluginHost
         if (EntryBlocked()) return;
         try
         {
-            if (!loaded.NativeWidget && !UseLegacy(loaded))
+            if (!loaded.NativeWidget && (_pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity)))
             {
                 loaded.Enabled = true;
                 var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
@@ -1815,8 +1798,9 @@ internal sealed class LauncherPluginHost
 
     internal void Shutdown()
     {
+        StopWorkers();
         foreach (var plugin in _plugins.ToArray())
-            plugin.Stop();
+            PluginCallbacks.Run(plugin.Stop, ReportCallbackFailure);
     }
 }
 

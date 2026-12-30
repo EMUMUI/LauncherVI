@@ -276,16 +276,7 @@ public sealed partial class MainWindow
             // Already detached.
         }
 
-        // 让插件自己收尾（断流、停定时器）。停用路径上 Shutdown 已经由宿主调过一次，
-        // 这里的调用只是保底，插件那边必须幂等。
-        try
-        {
-            mount.Plugin.Instance?.Shutdown();
-        }
-        catch (Exception error)
-        {
-            LauncherLog.Write("plugins", $"{mount.Plugin.Manifest.Id} 浮层收尾失败：{error.Message}");
-        }
+        // The plugin host owns shutdown. Removing a visual does not end the plugin session.
     }
 
     private bool _overlayGeometrySyncQueued;

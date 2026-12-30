@@ -1820,9 +1820,8 @@ public sealed partial class MainWindow
                 retry = await Task.Run(() => GameExitRetry.Select(result, plan, larpOutput, larpGpu,
                     seriesEnabled, adapter), lifetime.Token);
             });
-            if (retry is not null && await flow.TryRestartAsync(() => retry.Kind == GameRetryKind.Larp
-                ? TryRestartLarpAsync(retry.Plan, repo, larpGpu, runPortDir, runVersion, runContract)
-                : RetryWithSeriesSAsync(retry.Plan, repo, runPortDir, runVersion, runContract))) return;
+            if (retry is not null && await flow.TryRestartAsync(() =>
+                RestartGameAsync(retry, repo, larpGpu, runPortDir, runVersion, runContract))) return;
         }
 
         if (!flow.CanPresent) return;

@@ -15,6 +15,30 @@ void Check(bool condition, string reason)
     checks++;
 }
 
+foreach (string scenario in new[] { "stale", "failure", "record" })
+{
+    var sessions = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
+    var faults = new List<string>();
+    using var modules = new ModuleManager(fault => faults.Add(fault.Operation));
+    bool current = true, watched = false, reported = false;
+    int cleanup = 0;
+    bool started = await GameExitRetry.RunAsync(modules.GameLaunch,
+        () =>
+        {
+            current = scenario != "stale";
+            return Task.FromResult(sessions.Begin(new() { RepositoryId = "retry" }));
+        },
+        () => current,
+        _ => scenario == "record" ? Process.GetCurrentProcess() : throw new IOException(),
+        () => { },
+        a => { watched = true; a.Finish(0); return Task.CompletedTask; },
+        () => throw new IOException(), _ => reported = true,
+        a => { cleanup++; a?.AbortPreparation(); });
+    Check(cleanup == 1 && started == (scenario == "record") && watched == started &&
+        reported == (scenario == "failure") && faults.Contains("game.series-s-record") == started,
+        $"retry lifecycle {scenario}");
+}
+
 var crash = new GameExitResult(new GameExitObservation(1, DateTime.UnixEpoch, null, 1, 123, "probe.exe"),
     Forced: false, StartupFailure: true, Retried: false);
 var original = new LaunchPlan

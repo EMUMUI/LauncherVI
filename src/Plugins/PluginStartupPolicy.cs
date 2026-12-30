@@ -16,6 +16,30 @@ internal static class PluginStartupPolicy
         string.Equals(folderName, manifest.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(manifest.EntryAssembly, "LauncherV.Danmaku.dll", StringComparison.OrdinalIgnoreCase);
 
+    internal sealed class Compatibility(Func<string> directory)
+    {
+        private readonly Dictionary<string, Consent?> _initial = [];
+        private string Folder(string identity) => Path.Combine(directory(), "plugin-compatibility", identity);
+        internal bool Requested(string identity) => identity.Length > 0 && HasConsent(Folder(identity));
+
+        internal bool Set(string identity, bool allow)
+        {
+            if (identity.Length == 0) return false;
+            _initial[identity] = null;
+            return TrySetConsent(Folder(identity), allow);
+        }
+
+        internal bool Allowed(string identity)
+        {
+            if (identity.Length == 0) return false;
+            var current = ReadConsent(Folder(identity));
+            if (_initial.TryGetValue(identity, out var initial) && initial != current)
+                current = null;
+            _initial[identity] = current;
+            return current.HasValue;
+        }
+    }
+
     private const string ConsentFile = "plugins-dll-consent.v1";
 
     // Keep the v1 marker byte-compatible. Each grant atomically replaces it. On Windows

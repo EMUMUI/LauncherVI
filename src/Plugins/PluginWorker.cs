@@ -59,8 +59,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         if (_token.IsCancellationRequested) return;
         _queue.Writer.TryComplete();
-        _stop.Cancel();
+        _ = CancelAsync();
         try { Unsubscribe(); }
+        catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
+    }
+
+    private async Task CancelAsync()
+    {
+        try { await _stop.CancelAsync().ConfigureAwait(false); }
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
     }
 

@@ -149,46 +149,4 @@ public sealed partial class MainWindow
             LauncherLog.Write("launch", "用户选择不再提醒 NVIDIA 着色器缓存配置（仍可在设置→预编译中随时应用）");
         }
     }
-
-    private async Task<bool> TryRestartLarpAsync(LaunchPlan recovery, string repo, GpuAdapter? gpu, string? runPortDir,
-        string? runVersion, RepositoryVersion? runContract)
-    {
-        int generation = _launchFlowGeneration;
-        var output = new LauncherLarpLaunch.Output();
-        LaunchSessions.Attempt? attempt = null;
-        try
-        {
-            LauncherLog.Write("launch", $"larp: restarting {repo} once with a lower streaming budget and frame generation off");
-            attempt = await BeginPluginLaunchAsync(recovery, repo, string.Empty,
-                note => LauncherLog.Write("plugins", note), recovery: true, recoveryGpu: gpu);
-            if (!attempt.IsVisible || !CanContinueGameExit(generation) || _forceStoppedByUser)
-                return false;
-            var settingsRun = attempt.Settings;
-            var dispatcher = DispatcherQueue;
-            var process = LauncherExe.StartTracked(recovery.Exe, recovery.Args, recovery.Workdir, recovery.Env,
-                line =>
-                {
-                    if (LarpSafeMode.IsBanner(line))
-                        dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun));
-                    output.Observe(line);
-                    LauncherLog.WriteGameOutput("larp", line);
-                }, _settingsSession.Current.Ui.LogMode);
-            attempt.AttachGame(process, process.Id);
-            _modules.GameLaunch.TryRun("game.larp-stop", UpdateForceStopButton);
-            _modules.GameLaunch.TryRun("game.larp-hint", () => SetLaunchHint(_text.Get("launchLarpRecovery")));
-            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, recovery, repo, output, gpu,
-                retried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir));
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
-                                      or ArgumentException or Win32Exception)
-        {
-            LauncherLog.Write("launch", $"larp: recovery launch failed: {error.Message}");
-            return attempt?.HasStartedGame == true;
-        }
-        finally
-        {
-            EnsureStartupWatcher(attempt);
-        }
-    }
 }
