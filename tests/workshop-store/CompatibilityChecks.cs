@@ -147,6 +147,20 @@ internal static class CompatibilityChecks
             }
             catch (OperationCanceledException) { }
         }
+        var broken = NewStore();
+        int calls = 0;
+        HttpClient Broken(TimeSpan timeout)
+        {
+            calls++;
+            throw new System.ComponentModel.Win32Exception(5);
+        }
+        await broken.RefreshAsync(Broken, default);
+        await broken.RefreshAsync(Broken, default);
+        Require(Allowed(broken) && calls == 1, "client failure retains cached grants and backs off");
+        clock.Now = clock.Now.AddMinutes(1);
+        await broken.RefreshAsync(Broken, default);
+        Require(calls == 2 && Allowed(broken), "optional feed retries after backoff");
+
         var concurrent = NewStore();
         int attempts = 0;
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => concurrent.RefreshAsync(timeout =>

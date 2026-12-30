@@ -101,7 +101,7 @@ internal sealed class WorkshopCompatibilityStore(string file, string publicKey, 
             _nextRefresh = clock.GetUtcNow().AddMinutes(15);
             if (_nextRefresh > next.ExpiresAt) _nextRefresh = next.ExpiresAt;
         }
-        catch (Exception ex) when (Recoverable(ex) || ex is HttpRequestException or OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _nextRefresh = clock.GetUtcNow().AddMinutes(1);
             try { LauncherLog.Write("workshop", $"Compatibility refresh unavailable ({ex.GetType().Name})."); }
