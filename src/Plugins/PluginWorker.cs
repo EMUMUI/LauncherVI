@@ -165,20 +165,16 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 CreateNoWindow = true, ArgumentList = { Switch }
             };
             using var child = Process.Start(start) ?? throw new IOException();
-            var writer = new Sender(child.StandardInput.BaseStream);
+            var writer = new Sender(child.StandardInput.BaseStream, host: true);
             // Keep network cancellation out of the plugin callback queue, including during a blocked HTTP call.
-            var changes = Channel.CreateBounded<bool>(8);
-            void NetworkChanged()
-            {
-                if (!changes.Writer.TryWrite(LauncherOnlineStatus.ManualOffline))
-                    _queue.Writer.TryComplete(new IOException("Network control queue full"));
-            }
+            var changes = Channel.CreateBounded<bool>(1);
+            void NetworkChanged() => changes.Writer.TryWrite(true);
             async Task ForwardNetworkAsync()
             {
                 try
                 {
-                    await foreach (bool offline in changes.Reader.ReadAllAsync(_token))
-                        await writer.Send(new(Offline: offline)).WaitAsync(_token);
+                    await foreach (bool _ in changes.Reader.ReadAllAsync(_token))
+                        await writer.Send(null).WaitAsync(_token);
                 }
                 catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
                 catch (Exception error) { _queue.Writer.TryComplete(error); }
@@ -186,7 +182,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             LauncherOnlineStatus.Changed += NetworkChanged;
             try
             {
-                await writer.Send(new(Offline: LauncherOnlineStatus.ManualOffline)).WaitAsync(TimeSpan.FromSeconds(5), _token);
                 _ = ForwardNetworkAsync();
                 var input = child.StandardOutput.BaseStream;
                 var replies = Channel.CreateBounded<Reply>(1);

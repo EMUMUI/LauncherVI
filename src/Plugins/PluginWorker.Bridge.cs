@@ -135,13 +135,26 @@ internal sealed partial class PluginWorker
     }
 
     private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null, bool? Offline = null);
-    private sealed class Sender(Stream stream)
+    private sealed class Sender(Stream stream, bool host = false)
     {
         private readonly SemaphoreSlim _lock = new(1);
-        internal async Task Send(Message message)
+        private CancellationToken? _network;
+        internal async Task Send(Message? message)
         {
             await _lock.WaitAsync();
-            try { await Write(stream, message); }
+            try
+            {
+                if (host && LauncherOnlineStatus.NetworkToken is var current && current != _network)
+                {
+                    // A brief offline interval may have ended before this write. Retire the old session first.
+                    if (_network.HasValue || current.IsCancellationRequested)
+                        await Write(stream, new Message(Offline: true));
+                    if (!current.IsCancellationRequested)
+                        await Write(stream, new Message(Offline: false));
+                    _network = current;
+                }
+                if (message != null) await Write(stream, message);
+            }
             finally { _lock.Release(); }
         }
     }

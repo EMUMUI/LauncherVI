@@ -213,6 +213,13 @@ using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
     {
         offline.Invoke(null, [true]);
         Check(Ready("probe.process.aborted"), "offline switch interrupts worker HTTP callback");
+        for (int i = 0; i < 32; i++)
+        {
+            offline.Invoke(null, [false]);
+            offline.Invoke(null, [true]);
+        }
+        Send("probe.process", "http");
+        Check(Ready("probe.process.offline") && !listener.Pending(), "offline precedes next command after rapid transitions");
     }
     finally { offline.Invoke(null, [false]); }
     Send("probe.process", "http");
@@ -536,6 +543,8 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
                 }
                 catch (System.Net.Http.HttpRequestException error) when (error.InnerException is OperationCanceledException)
                 { File.WriteAllText(_file + ".aborted", "ok"); }
+                catch (System.Net.Http.HttpRequestException error) when (error.Message == "Launcher VI is in offline mode.")
+                { File.WriteAllText(_file + ".offline", "ok"); }
             }};
             yield return new() { Id = "picker", Execute = () =>
             {
