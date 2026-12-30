@@ -6,22 +6,6 @@ using LauncherVI.Plugins;
 
 namespace LauncherV.Danmaku;
 
-/// <summary>实时订阅现在跑在哪条腿上。</summary>
-internal enum DanmakuModerationStreamMode
-{
-    /// <summary>没在跑（未登录 / 没有管理权限 / 接口未开放 / 已停止）。</summary>
-    Idle,
-
-    /// <summary>正在连 SSE。</summary>
-    Connecting,
-
-    /// <summary>SSE 已连上（收到过 <c>event: ready</c> 或一条复核）。</summary>
-    Streaming,
-
-    /// <summary>已降级成定时轮询。</summary>
-    Polling,
-}
-
 /// <summary>
 /// 人工复核的实时订阅（WP3）。
 ///
@@ -75,9 +59,7 @@ internal sealed class DanmakuModerationStream : IDisposable
 
     private CancellationTokenSource? _cts;
     private Task _loop = Task.CompletedTask;
-    private int _failures;
-    private bool _degraded;
-    private DanmakuModerationStreamMode _mode = DanmakuModerationStreamMode.Idle;
+    private volatile ModerationConnection? _connection;
     private volatile bool _disposed;
 
     internal DanmakuModerationStream(DanmakuActions actions, IPluginAccount? account, IPluginLog log, Func<bool> quiet)
@@ -98,7 +80,7 @@ internal sealed class DanmakuModerationStream : IDisposable
     /// <summary>订阅方式变了（连上 / 降级 / 停止）。在后台线程上触发。</summary>
     internal event Action<DanmakuModerationStreamMode>? ModeChanged;
 
-    internal DanmakuModerationStreamMode Mode => _mode;
+    internal DanmakuModerationStreamMode Mode => _connection?.Mode ?? DanmakuModerationStreamMode.Idle;
 
     internal bool IsRunning
     {
@@ -116,17 +98,17 @@ internal sealed class DanmakuModerationStream : IDisposable
         {
             if (_disposed || _cts is not null)
                 return;
-            _failures = 0;
-            _degraded = false;
+            var connection = _connection = new ModerationConnection();
             var cts = new CancellationTokenSource();
             _cts = cts;
             try
             {
-                _loop = Task.Run(() => RunAsync(cts), CancellationToken.None);
+                _loop = Task.Run(() => RunAsync(cts, connection), CancellationToken.None);
             }
             catch (Exception error) when (error is InvalidOperationException or TaskCanceledException)
             {
                 _cts = null;
+                _connection = null;
                 cts.Dispose();
                 _ = error;
                 return;
@@ -148,17 +130,16 @@ internal sealed class DanmakuModerationStream : IDisposable
             cts = _cts;
             loop = _loop;
             _cts = null;
-            _degraded = false;
-            _failures = 0;
+            _connection = null;
         }
         if (cts is null)
             return;
         _ = DanmakuCancellation.StopAsync(cts, loop);
-        SetMode(DanmakuModerationStreamMode.Idle);
+        PublishIdle();
         _log.Info(reason.Length > 0 ? $"人工复核实时订阅：已停止（{reason}）" : "人工复核实时订阅：已停止");
     }
 
-    private async Task RunAsync(CancellationTokenSource cts)
+    private async Task RunAsync(CancellationTokenSource cts, ModerationConnection connection)
     {
         CancellationToken lifetime = cts.Token;
         int attempt = 0;
@@ -172,22 +153,22 @@ internal sealed class DanmakuModerationStream : IDisposable
                 var session = await _actions.Network.WaitAsync(lifetime).ConfigureAwait(false);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, session);
                 var token = linked.Token;
-                if (_degraded)
+                if (connection.Degraded)
                 {
-                    try { await PollLoopAsync(token).ConfigureAwait(false); }
+                    try { await PollLoopAsync(connection, token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (session.IsCancellationRequested) { }
                     if (!session.IsCancellationRequested) break;
-                    _degraded = false;
-                    _failures = attempt = 0;
-                    SetMode(DanmakuModerationStreamMode.Idle);
+                    connection.Degraded = false;
+                    connection.Failures = attempt = 0;
+                    SetMode(connection, DanmakuModerationStreamMode.Idle);
                     continue;
                 }
 
-                SetMode(DanmakuModerationStreamMode.Connecting);
+                SetMode(connection, DanmakuModerationStreamMode.Connecting);
                 bool gotData = false;
                 try
                 {
-                    gotData = await ReadOnceAsync(token).ConfigureAwait(false);
+                    gotData = await ReadOnceAsync(connection, token).ConfigureAwait(false);
                 }
                 catch (Exception) when (token.IsCancellationRequested)
                 {
@@ -200,8 +181,8 @@ internal sealed class DanmakuModerationStream : IDisposable
 
                 if (token.IsCancellationRequested)
                 {
-                    _failures = attempt = 0;
-                    SetMode(DanmakuModerationStreamMode.Idle);
+                    connection.Failures = attempt = 0;
+                    SetMode(connection, DanmakuModerationStreamMode.Idle);
                     continue;
                 }
 
@@ -209,9 +190,9 @@ internal sealed class DanmakuModerationStream : IDisposable
                 {
                     attempt = 0;
                 }
-                else if (++_failures >= DegradeAfterFailures)
+                else if (++connection.Failures >= DegradeAfterFailures)
                 {
-                    Degrade($"连续 {_failures} 次没连上");
+                    Degrade(connection, $"连续 {connection.Failures} 次没连上");
                     continue;
                 }
 
@@ -223,8 +204,8 @@ internal sealed class DanmakuModerationStream : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    _failures = attempt = 0;
-                    SetMode(DanmakuModerationStreamMode.Idle);
+                    connection.Failures = attempt = 0;
+                    SetMode(connection, DanmakuModerationStreamMode.Idle);
                 }
             }
         }
@@ -240,24 +221,24 @@ internal sealed class DanmakuModerationStream : IDisposable
             lock (_gate)
             {
                 completed = ReferenceEquals(_cts, cts);
-                if (completed) _cts = null;
+                if (completed) { _cts = null; _connection = null; }
             }
             if (completed)
             {
                 cts.Dispose();
-                SetMode(DanmakuModerationStreamMode.Idle);
+                PublishIdle();
             }
         }
     }
 
     /// <summary>连一次 SSE、读到断为止。返回值表示这一轮有没有真的接到数据（心跳也算）。</summary>
-    private async Task<bool> ReadOnceAsync(CancellationToken token)
+    private async Task<bool> ReadOnceAsync(ModerationConnection connection, CancellationToken token)
     {
         HttpClient? client = _account?.CreateAuthorizedClient();
         if (client is null)
         {
             // 未登录 / 令牌不可用：没有 Bearer 就连不上这条只有管理员能连的流。
-            Degrade("拿不到带账号身份的客户端");
+            Degrade(connection, "拿不到带账号身份的客户端");
             return false;
         }
 
@@ -272,16 +253,17 @@ internal sealed class DanmakuModerationStream : IDisposable
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
             .ConfigureAwait(false);
 
+        if (token.IsCancellationRequested || _connection != connection) return false;
         int status = (int)response.StatusCode;
         if (status is 404 or 405)
         {
-            Degrade($"服务端没有管理实时接口（HTTP {status}）");
+            Degrade(connection, $"服务端没有管理实时接口（HTTP {status}）");
             return false;
         }
         if (status == 401 || status == 403)
         {
             _actions.InvalidateModeration($"管理实时订阅被拒（HTTP {status}）");
-            SetMode(DanmakuModerationStreamMode.Idle);
+            SetMode(connection, DanmakuModerationStreamMode.Idle);
             return false;
         }
         if (status == 429)
@@ -349,18 +331,18 @@ internal sealed class DanmakuModerationStream : IDisposable
                     switch (eventName)
                     {
                         case "word-review":
-                            DispatchWordReview(data.ToString());
+                            DispatchWordReview(connection, data.ToString());
                             gotData = true;
                             break;
                         case "receipt":
                             if (!token.IsCancellationRequested && DanmakuReceipt.Parse(data.ToString()) is { Count: > 0 } items)
-                                ReceiptsArrived?.Invoke(items);
+                                Publish(connection, ReceiptsArrived, items);
                             gotData = true;
                             break;
                         case "ready":
                             gotData = true;
-                            _failures = 0;
-                            SetMode(DanmakuModerationStreamMode.Streaming);
+                            connection.Failures = 0;
+                            SetMode(connection, DanmakuModerationStreamMode.Streaming);
                             break;
                     }
                 }
@@ -412,7 +394,7 @@ internal sealed class DanmakuModerationStream : IDisposable
         return gotData;
     }
 
-    private void DispatchWordReview(string payload)
+    private void DispatchWordReview(ModerationConnection connection, string payload)
     {
         if (payload.Length == 0 || ReviewArrived is not { } handler)
             return;
@@ -426,7 +408,7 @@ internal sealed class DanmakuModerationStream : IDisposable
                 _log.Warn("人工复核推送解析失败，已跳过（字段不认识）");
                 return;
             }
-            handler(record);
+            Publish(connection, handler, record);
         }
         catch (JsonException)
         {
@@ -439,19 +421,19 @@ internal sealed class DanmakuModerationStream : IDisposable
     }
 
     /// <summary>降级成轮询：一次性，降到轮询就不再回头试 SSE（等到下一次权限 / 登录变化重启）。</summary>
-    private void Degrade(string reason)
+    private void Degrade(ModerationConnection connection, string reason)
     {
-        if (_degraded)
+        if (connection.Degraded)
             return;
-        _degraded = true;
-        _failures = 0;
+        connection.Degraded = true;
+        connection.Failures = 0;
         _log.Info($"人工复核实时订阅降级为轮询（{reason}）");
-        SetMode(DanmakuModerationStreamMode.Polling);
+        SetMode(connection, DanmakuModerationStreamMode.Polling);
     }
 
-    private async Task PollLoopAsync(CancellationToken token)
+    private async Task PollLoopAsync(ModerationConnection connection, CancellationToken token)
     {
-        SetMode(DanmakuModerationStreamMode.Polling);
+        SetMode(connection, DanmakuModerationStreamMode.Polling);
         while (!token.IsCancellationRequested)
         {
             if (_disposed || !_actions.IsSignedIn || !_actions.CanModerate)
@@ -459,16 +441,16 @@ internal sealed class DanmakuModerationStream : IDisposable
 
             DanmakuWordReviewPage page = await _actions
                 .ListWordReviewsAsync("pending", PollLimit, null, token).ConfigureAwait(false);
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || _connection != connection)
                 break;
 
             switch (page.Outcome)
             {
                 case DanmakuAdminOutcome.Ok:
-                    _failures = 0;
+                    connection.Failures = 0;
                     try
                     {
-                        QueuePolled?.Invoke(page.Records);
+                        Publish(connection, QueuePolled, page.Records);
                     }
                     catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
                     {
@@ -477,16 +459,16 @@ internal sealed class DanmakuModerationStream : IDisposable
                     break;
                 case DanmakuAdminOutcome.NotDeployed:
                     _log.Info("管理接口未开放：暂停复核轮询（打开管理面板时会按需拉一次）");
-                    SetMode(DanmakuModerationStreamMode.Idle);
+                    SetMode(connection, DanmakuModerationStreamMode.Idle);
                     return;
                 case DanmakuAdminOutcome.NotPermitted:
                 case DanmakuAdminOutcome.Unauthorized:
                     _actions.InvalidateModeration($"复核轮询被拒：{page.Detail}");
-                    SetMode(DanmakuModerationStreamMode.Idle);
+                    SetMode(connection, DanmakuModerationStreamMode.Idle);
                     return;
                 case DanmakuAdminOutcome.Offline:
                 case DanmakuAdminOutcome.Unavailable:
-                    _log.Warn($"复核轮询失败（第 {++_failures} 次）：{page.Detail}");
+                    _log.Warn($"复核轮询失败（第 {++connection.Failures} 次）：{page.Detail}");
                     break;
                 default:
                     _log.Warn($"复核轮询失败：{page.Detail}");
@@ -503,22 +485,20 @@ internal sealed class DanmakuModerationStream : IDisposable
                 break;
             }
         }
-        SetMode(DanmakuModerationStreamMode.Idle);
+        SetMode(connection, DanmakuModerationStreamMode.Idle);
     }
 
-    private void SetMode(DanmakuModerationStreamMode mode)
+    private void Publish<T>(ModerationConnection connection, Action<T>? listeners, T value) =>
+        ModerationConnection.Publish(listeners, value, () => !_disposed && _connection == connection);
+
+    private void PublishIdle() => ModerationConnection.Publish(ModeChanged, DanmakuModerationStreamMode.Idle,
+        () => !_disposed && _connection == null);
+
+    private void SetMode(ModerationConnection connection, DanmakuModerationStreamMode mode)
     {
-        if (_mode == mode)
-            return;
-        _mode = mode;
-        try
-        {
-            ModeChanged?.Invoke(mode);
-        }
-        catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
-        {
-            _ = error;
-        }
+        if (connection.Mode == mode) return;
+        connection.Mode = mode;
+        Publish(connection, ModeChanged, mode);
     }
 
     public void Dispose()
@@ -528,6 +508,7 @@ internal sealed class DanmakuModerationStream : IDisposable
         _disposed = true;
         Stop("插件关闭");
         ReviewArrived = null;
+        ReceiptsArrived = null;
         QueuePolled = null;
         ModeChanged = null;
     }

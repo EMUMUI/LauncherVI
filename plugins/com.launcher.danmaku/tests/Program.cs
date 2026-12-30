@@ -15,6 +15,23 @@ void Assert(bool condition, string message)
     passed++;
 }
 
+{
+    var previous = new ModerationConnection { Failures = 5, Degraded = true };
+    var next = new ModerationConnection { Mode = DanmakuModerationStreamMode.Streaming };
+    var active = previous;
+    int delivered = 0;
+    Action<int> recipients = _ => throw new InvalidOperationException("observer");
+    recipients += _ => { delivered++; active = next; };
+    recipients += _ => delivered++;
+    ModerationConnection.Publish(recipients, 1, () => active == previous);
+    ModerationConnection.Publish(recipients, 2, () => active == previous);
+    previous.Mode = DanmakuModerationStreamMode.Idle;
+    Assert(delivered == 1 && active.Mode == DanmakuModerationStreamMode.Streaming &&
+        !active.Degraded && active.Failures == 0, "old stream cannot alter new stream or finish stale dispatch");
+    ModerationConnection.Publish(recipients, 3, () => active == next);
+    Assert(delivered == 3, "fresh observers survive a throwing peer");
+}
+
 using (var releaseCallback = new ManualResetEventSlim())
 using (var callbackStarted = new ManualResetEventSlim())
 {
