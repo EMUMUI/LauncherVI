@@ -1769,7 +1769,7 @@ public sealed partial class SettingsPane : UserControl
         PaneSurface.Visibility = IsSettingsDetail && !HasDetailCategories ? Visibility.Collapsed : Visibility.Visible;
         DetailSearchButton.Visibility = IsSettingsDetail ? Visibility.Visible : Visibility.Collapsed;
         DetailOptions.Visibility = IsSettingsDetail ? Visibility.Visible : Visibility.Collapsed;
-        CategoryHeader.Visibility = InWorkshop ? Visibility.Collapsed : Visibility.Visible;
+        DetailHeader.Visibility = InWorkshop ? Visibility.Collapsed : Visibility.Visible;
         BackButton.Width = BackButton.Height = InWorkshop && compact ? ShellPageHeader.RowHeight : 34;
         if (IsSettingsDetail)
         {

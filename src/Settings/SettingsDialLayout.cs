@@ -6,6 +6,12 @@ internal readonly record struct SettingsDialLayout(double CellWidth, double Bend
 {
     // Keep the tick marks clear of the centred icon and the window edge.
     internal static double RevealWidth(double gutter) => Math.Min(24, Math.Max(0, gutter));
+
+    // Layout has already selected the destination width. Preserve the previous
+    // visual width around the fixed right edge, including a mid-flight reversal.
+    internal static double BodyScale(double width, double leftShift) =>
+        width > 0 && width > leftShift ? (width - leftShift) / width : 1;
+
     internal double Leading => Math.Max(4, 29 - Bend);
     internal double Width => Leading + CellWidth + Bend + 2;
     internal double Height => (2 * Sides + 1) * Pitch;

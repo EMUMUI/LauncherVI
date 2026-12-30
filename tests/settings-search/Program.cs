@@ -27,6 +27,24 @@ foreach (var (width, height) in new[] { (625, 248), (720, 320), (938, 429), (132
     double edge = SettingsDialLayout.RevealWidth(gutter);
     Check(edge <= gutter && edge is >= 16 and <= 24, "The hot strip never overlays settings controls");
     Check(edge == (width < 640 ? 16 : 24), "Use the full empty strip, capped on wide screens");
+    double right = width - gutter;
+    foreach (var layout in new[] { dial, wideLabels })
+    {
+        double openLeft = Math.Max(gutter, layout.Width + 8);
+        foreach (double target in new[] { openLeft, gutter })
+        foreach (double source in new[] { openLeft, gutter, gutter + (openLeft - gutter) * .37 })
+        {
+            double bodyWidth = right - target;
+            double scale = SettingsDialLayout.BodyScale(bodyWidth, source - target);
+            foreach (double progress in new[] { 0d, .25, .75, 1 })
+            {
+                double left = source + (target - source) * progress;
+                double renderedWidth = bodyWidth * (scale + (1 - scale) * progress);
+                Check(Math.Abs(left + renderedWidth - right) < .001,
+                    "The title and body share a left edge without moving the right edge, even on reversal");
+            }
+        }
+    }
     Check(dial.Tick(0, 0, 19, 19).Length > dial.Tick(4, 0, 19, 19).Length &&
         dial.Tick(4, 0, 19, 19).Alpha > dial.Tick(1, 0, 19, 19).Alpha, "The selected category has the strongest tick");
     Check(dial.Tick(-2, 0, 16, 32).Y == (dial.Tick(-4, 0, 16, 32).Y + dial.Tick(0, 0, 32, 16).Y) / 2,
@@ -60,6 +78,8 @@ foreach (var (width, height) in new[] { (625, 248), (720, 320), (938, 429), (132
     }
 }
 var compactDial = SettingsDialLayout.Measure(600, 298);
+Check(SettingsDialLayout.BodyScale(0, -84) == 1 && SettingsDialLayout.BodyScale(double.NaN, 84) == 1,
+    "An unmeasured detail page never starts a non-finite scale animation");
 Check(600 - compactDial.Width - 8 - 16 - 18 >= 460, "The compact update pane keeps its command row at 150%");
 int fraction = 0;
 Check(SettingsDialLayout.Snap(.5) == 1 && SettingsDialLayout.Snap(-.5) == -1 &&
@@ -296,6 +316,12 @@ foreach (var pane in new[] { "SettingsPane", "PrecompilePane", "GameDirectoryPan
     {
         XElement Named(string id) => elements.Single(e => (string?)e.Attribute(x + "Name") == id);
         var host = Named("DialHost");
+        Check((string?)Named("DetailBody").Attribute("RenderTransformOrigin") == "1,0" &&
+              Named("DialBodyScale").Ancestors().Contains(Named("DetailBody")) &&
+              Named("DialTitleSlide").Ancestors().Contains(Named("CategoryHeader")) &&
+              Named("DetailSearchButton").Parent == Named("DetailHeader") &&
+              Named("DetailOptions").Parent == Named("DetailHeader"),
+              "The body expands from the right and the header commands stay outside both moving elements");
         Check((string?)host.Attribute("Visibility") == "Collapsed" &&
               (string?)Named("DialEdge").Attribute("Visibility") == "Collapsed" &&
               (string?)host.Attribute("PointerWheelChanged") == "Dial_Wheel" &&

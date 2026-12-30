@@ -224,7 +224,7 @@ public sealed partial class SettingsPane
 
     private readonly record struct DialPose(double Left, double? Slide, double Opacity);
 
-    private DialPose CaptureDialPose() => new(ContentArea.Margin.Left + DialContentSlide.X,
+    private DialPose CaptureDialPose() => new(ContentArea.Margin.Left + DialTitleSlide.X,
         DialHost.Visibility == Visibility.Visible ? DialSlide.X : null, DialHost.Opacity);
 
     private void AnimateDialChange(DialPose from)
@@ -240,9 +240,13 @@ public sealed partial class SettingsPane
         };
         int ms = opening ? curve.EnterMs : curve.ExitMs;
         double shift = from.Left - ContentArea.Margin.Left;
+        // The title translates intact. Only the body changes width, about its
+        // right edge. Use the new margins because ActualWidth still lags layout.
+        double width = DetailPane.Width - ContentArea.Margin.Left - ContentArea.Margin.Right;
         double away = -Math.Max(24, _dial.Width - DialEdge.Width);
         var story = _dialTransition = new Storyboard();
-        SkinMotionEffects.Tween(story, DialContentSlide, "X", shift, 0, ms, curve);
+        SkinMotionEffects.Tween(story, DialTitleSlide, "X", shift, 0, ms, curve);
+        SkinMotionEffects.Tween(story, DialBodyScale, "ScaleX", SettingsDialLayout.BodyScale(width, shift), 1, ms, curve);
         SkinMotionEffects.Tween(story, DialSlide, "X", from.Slide ?? away, opening ? 0 : away, ms, curve);
         SkinMotionEffects.Tween(story, DialHost, "Opacity", from.Slide.HasValue ? from.Opacity : .50,
             opening ? 1 : 0, ms, curve);
