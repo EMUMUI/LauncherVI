@@ -292,9 +292,54 @@ namespace LauncherVI
             Console.WriteLine("PASS: coalesced progress, mirror restart, cancellation, disposal and network change");
         }
 
+        private static async Task CheckExplicitAsync(UpdateRelease release)
+        {
+            foreach (string path in new[] { "ok", "cancel", "revoke", "switch", "error", "dialog", "reject", "ready" })
+            {
+                var operation = new UpdateOperation();
+                using var lifetime = new CancellationTokenSource();
+                bool current = true;
+                int closed = 0, errors = 0, downloads = 0;
+                List<UpdateUiActivity> seen = [];
+                await UpdateInstall.RunExplicitAsync(operation, release, lifetime.Token, () => current,
+                    () => path != "reject", () => path == "ready", async (token, progress, starting) =>
+                    {
+                        downloads++;
+                        await Task.Yield();
+                        if (path == "cancel") lifetime.Cancel();
+                        if (path == "revoke") operation.Stop();
+                        if (path == "switch") current = false;
+                        progress(55);
+                        token.ThrowIfCancellationRequested();
+                        if (path is "error" or "switch" or "dialog") throw new IOException();
+                        if (path == "ready") return false;
+                        starting();
+                        return true;
+                    }, snapshot => seen.Add(snapshot.Activity), _ =>
+                    {
+                        errors++;
+                        if (path == "dialog") current = false;
+                        return Task.CompletedTask;
+                    }, () => { Check(!operation.Busy, "close before release"); closed++; });
+                Check(!operation.Busy && closed == (path == "ok" ? 1 : 0) &&
+                    downloads == (path == "reject" ? 0 : 1) && errors == (path is "error" or "dialog" ? 1 : 0) &&
+                    (path switch
+                    {
+                        "cancel" or "revoke" or "switch" => seen.SequenceEqual([UpdateUiActivity.Downloading]),
+                        "dialog" => seen.Count == 3 && seen.Last() == UpdateUiActivity.Failed,
+                        "error" => seen.Count == 4 && seen.Last() == UpdateUiActivity.Failed,
+                        "ok" => seen.Last() == UpdateUiActivity.StartingHelper,
+                        "ready" => seen.Last() == UpdateUiActivity.ReadyToInstall,
+                        _ => !seen.Contains(UpdateUiActivity.Downloading)
+                    }), $"explicit install {path}");
+            }
+            Console.WriteLine("PASS explicit installation ownership and replacement");
+        }
+
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
             await CheckSilentPreparationAsync(new(release, Path.Combine(root, "prepare.zip")));
+            await CheckExplicitAsync(release);
             await CheckExitAsync(root, release, contents);
             using (var action = new CancellationTokenSource())
             using (var releaseCallback = new ManualResetEventSlim())

@@ -1,3 +1,9 @@
+using System.ComponentModel;
+using System.IO;
+using System.Net.Http;
+using System.Security;
+using System.Security.Cryptography;
+using System.Text.Json;
 using LauncherVI.Engine;
 using LauncherVI.Updates;
 
@@ -14,6 +20,51 @@ internal sealed class UpdateInstall(LauncherPortOperation ports, Func<bool> curr
         Func<bool> Current);
 
     internal enum Result { Stale, Busy, Offline, Started }
+
+    internal static async Task RunExplicitAsync(UpdateOperation operation, UpdateRelease release, CancellationToken lifetime,
+        Func<bool> current, Func<bool> clearSkip, Func<bool> ready,
+        Func<CancellationToken, Action<int>, Action, Task<bool>> install,
+        Action<UpdateUiSnapshot> publish, Func<Exception, Task> showError, Action close)
+    {
+        if (operation.Busy || lifetime.IsCancellationRequested || !current()) return;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        if (!operation.TryBegin(action)) return;
+        bool Active() => operation.Owns(action) && !action.IsCancellationRequested && current();
+        bool failed = false;
+        void Working(UpdateUiActivity activity, int percent = 0)
+        {
+            if (Active()) publish(new(activity, release.Version, percent, IsWorking: true, SourceConfigured: true));
+        }
+        try
+        {
+            if (!clearSkip() || !Active()) return;
+            Working(UpdateUiActivity.Downloading);
+            if (!Active()) return;
+            if (!await install(action.Token, percent => Working(UpdateUiActivity.Downloading, percent),
+                () => Working(UpdateUiActivity.StartingHelper))) return;
+            operation.End(action);
+            close();
+        }
+        catch (OperationCanceledException) when (!Active()) { }
+        catch (Exception error) when (error is UpdateRuntimeChangedException or HttpRequestException or IOException
+            or InvalidOperationException or InvalidDataException or CryptographicException or JsonException
+            or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
+        {
+            if (!Active()) return;
+            failed = true;
+            publish(new(UpdateUiActivity.Failed, release.Version, CanInstall: true, SourceConfigured: true));
+            if (Active()) await showError(error);
+        }
+        finally
+        {
+            if (operation.End(action) && !lifetime.IsCancellationRequested && current())
+            {
+                var state = failed ? UpdateUiActivity.Failed :
+                    ready() ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available;
+                publish(new(state, release.Version, CanInstall: true, SourceConfigured: true));
+            }
+        }
+    }
 
     internal static async Task<Result> SelectAsync(UpdateRelease release, CancellationToken token,
         Func<bool> current, Func<bool> busy, Action validateRuntime, Action stopBackground,

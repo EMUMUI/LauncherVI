@@ -530,68 +530,22 @@ public sealed partial class MainWindow
             return;
         }
 
-        // 主动重试只取消跳过提醒。更新助手确认新版本已启动后才解除同版自动更新屏蔽。
-        if (string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase))
+        await UpdateInstall.RunExplicitAsync(_updateOperation, release, _modules.Token,
+            () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
+            () => !string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase)
+                || UpdatePreferenceSaved(_updateWrites.SkipVersion(string.Empty)),
+            () => _verifiedUpdatePackage?.Matches(release) == true,
+            (token, progress, starting) => DownloadAndStartUpdateAsync(release, token, progress, starting),
+            PublishUpdateState, ShowFailureAsync, CloseForUpdate);
+
+        Task ShowFailureAsync(Exception error)
         {
-            if (!UpdatePreferenceSaved(_updateWrites.SkipVersion(string.Empty))) return;
-        }
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        if (!_updateOperation.TryBegin(action)) return;
-        bool installFailed = false;
-        try
-        {
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
-                IsWorking: true, SourceConfigured: true));
-            bool launched = await DownloadAndStartUpdateAsync(release, action.Token,
-                percent =>
-                {
-                    if (_updateOperation.Owns(action))
-                        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
-                            percent, IsWorking: true, SourceConfigured: true));
-                }, () => PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.StartingHelper, release.Version,
-                    IsWorking: true, SourceConfigured: true)));
-            if (!launched)
-                return;
-            _updateOperation.End(action);
-            CloseForUpdate();
-        }
-        catch (UpdateRuntimeChangedException error)
-        {
-            if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
+            if (error is UpdateRuntimeChangedException runtime)
             {
-                installFailed = true;
-                // 自更新 zip 不带运行时：这次发版的运行时和本机装的不一样，只能走安装包。
-                LauncherLog.Write("update", $"更新需要重新安装（本机 {error.Installed} / 清单 {error.Required}）");
-                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed, release.Version,
-                    CanInstall: true, SourceConfigured: true));
-                await ShowErrorDialogAsync(_text.Get("updates"), _text.Get("updateRequiresReinstall"))
-                    .ConfigureAwait(true);
+                LauncherLog.Write("update", $"更新需要重新安装（本机 {runtime.Installed} / 清单 {runtime.Required}）");
+                return ShowErrorDialogAsync(_text.Get("updates"), _text.Get("updateRequiresReinstall"));
             }
-        }
-        catch (OperationCanceledException) when (action.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
-            or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
-            or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
-        {
-            if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
-            {
-                installFailed = true;
-                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Failed, release.Version,
-                    CanInstall: true, SourceConfigured: true));
-                await ShowErrorDialogAsync(_text.Get("updates"), UpdateFailureMessage(error))
-                    .ConfigureAwait(true);
-            }
-        }
-        finally
-        {
-            if (_updateOperation.End(action) && !_closed && !_exitRequested && _availableUpdate is { } candidate)
-            {
-                var activity = installFailed ? UpdateUiActivity.Failed : _verifiedUpdatePackage?.Matches(candidate) == true
-                    ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available;
-                PublishUpdateState(new UpdateUiSnapshot(activity, candidate.Version, CanInstall: true, SourceConfigured: true));
-            }
+            return ShowErrorDialogAsync(_text.Get("updates"), UpdateFailureMessage(error));
         }
     }
 
