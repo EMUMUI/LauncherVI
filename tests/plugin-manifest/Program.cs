@@ -1246,6 +1246,21 @@ internal static class Program
 
     private static void ModCacheAndMatrixChecks()
     {
+        var workerNetwork = new WorkerNetworkSession();
+        var hostNetwork = new WorkerNetworkSession();
+        using var childSession = new CancellationTokenSource();
+        using var parentSession = new CancellationTokenSource();
+        var pair = Guid.NewGuid();
+        workerNetwork.Bind(pair, childSession.Token);
+        hostNetwork.Bind(pair, parentSession.Token);
+        Check("弹幕网络会话跨进程匹配", hostNetwork.Matches(workerNetwork.Identify(childSession.Token), parentSession.Token));
+        childSession.Cancel();
+        Check("弹幕断线时拒绝取消的令牌", !hostNetwork.Matches(workerNetwork.Identify(childSession.Token), parentSession.Token));
+        using var reconnect = new CancellationTokenSource();
+        hostNetwork.Bind(Guid.NewGuid(), reconnect.Token);
+        Check("弹幕重连拒绝迟到的报告", !hostNetwork.Matches(pair, reconnect.Token) &&
+            !hostNetwork.Matches(pair, parentSession.Token));
+
         var receipts = new DanmakuReceipts();
         var delivered = new List<bool>();
         int receipt = receipts.Register(delivered.Add);

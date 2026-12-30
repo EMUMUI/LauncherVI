@@ -13,7 +13,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 {
     internal const string Switch = "--plugin-worker";
     private sealed record Request(string Op, string Id = "", string? Argument = null,
-        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false,
+        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false, bool Danmaku = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
         ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null,
@@ -37,7 +37,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         _facade = facade;
         _first = new("start", language, Manifest: plugin.Manifest, Folder: plugin.Folder,
             Active: facade.Window.IsActive,
-            Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null);
+            Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null, Danmaku: plugin.NativeWidget);
         Subscribe();
         _changed = changed;
         _token = _stop.Token;
@@ -177,7 +177,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 CreateNoWindow = true, ArgumentList = { Switch }
             };
             using var child = Process.Start(start) ?? throw new IOException();
-            var writer = new Sender(child.StandardInput.BaseStream, host: true);
+            var writer = new Sender(child.StandardInput.BaseStream, _networkSession);
             // Keep network cancellation out of the plugin callback queue, including during a blocked HTTP call.
             var changes = Channel.CreateBounded<bool>(1);
             void NetworkChanged() => changes.Writer.TryWrite(true);
@@ -355,6 +355,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         {
             if (args.Length != 1) return 2;
             using var input = Console.OpenStandardInput();
+            var network = new WorkerNetworkSession();
             var inbox = Channel.CreateBounded<Request>(1);
             var results = new ConcurrentDictionary<int, TaskCompletionSource<Result>>();
             _ = Task.Run(async () =>
@@ -364,7 +365,11 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     while (true)
                     {
                         var message = await Read<Message>(input);
-                        if (message.Offline is bool offline) LauncherOnlineStatus.SetManualOffline(offline);
+                        if (message.Offline is bool offline)
+                        {
+                            LauncherOnlineStatus.SetManualOffline(offline);
+                            network.Bind(message.Network, LauncherOnlineStatus.NetworkToken);
+                        }
                         else if (message.Result != null)
                         {
                             if (results.TryGetValue(message.Id, out var pending)) pending.TrySetResult(message.Result);
@@ -387,7 +392,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 assembly.GetTypes().First(t => !t.IsAbstract && typeof(ILauncherPlugin).IsAssignableFrom(t));
             var instance = (ILauncherPlugin)Activator.CreateInstance(type)!;
             var writer = new Sender(output);
-            var host = new WorkerHost(first, writer, results);
+            var host = new WorkerHost(first, writer, results, network);
             bool released = true;
             instance.Initialize(host);
             var mods = (instance as IModProvider)?.GetMods().Take(129).ToArray();
@@ -488,7 +493,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results) : IPluginHost, IPluginHostV8, IPluginLog
+    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results, WorkerNetworkSession network) : IPluginHost, IPluginHostV8, IPluginLog
     {
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;
@@ -537,7 +542,21 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public void CopyToClipboard(string text) => Sync<object?>(new("copy", text));
         public IPluginServices Services => this;
         private IHttpAccess? _http;
-        public IHttpAccess Http => _http ??= new PluginHttpAccess(() => Sync<PluginHttpAccess.Route>(new("route")));
+        public IHttpAccess Http => LazyInitializer.EnsureInitialized(ref _http, () =>
+            first.Danmaku ? new WidgetHttp(this, network) : new PluginHttpAccess(ReadRoute));
+        private PluginHttpAccess.Route ReadRoute() => Sync<PluginHttpAccess.Route>(new("route"));
+
+        private sealed class WidgetHttp(WorkerHost host, WorkerNetworkSession session) : PluginHttpAccess(host.ReadRoute),
+            IObservable<CancellationToken>, IProgress<(CancellationToken Session, bool Connected)>
+        {
+            public IDisposable Subscribe(IObserver<CancellationToken> observer) => LauncherOnlineStatus.Subscribe(observer);
+            public void Report((CancellationToken Session, bool Connected) result)
+            {
+                Guid id = session.Identify(result.Session);
+                if (id != Guid.Empty)
+                    host.Sync<object?>(new("danmaku.network", id.ToString("N"), Flag: result.Connected));
+            }
+        }
         public IHostWindowState Window => this;
         public IPluginAccount Account => this;
         public IThemeService Theme => this;

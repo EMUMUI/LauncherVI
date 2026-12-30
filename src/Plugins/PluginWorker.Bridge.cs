@@ -13,6 +13,7 @@ internal sealed partial class PluginWorker
         string? D = null, bool Flag = false, string[]? Rows = null, byte[]? Image = null,
         IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, string>? Descriptions = null, AccountRequest? HttpRequest = null);
     private sealed record Result(bool Ok, JsonElement Value);
+    private readonly WorkerNetworkSession _networkSession = new();
     private readonly PluginHostFacade _facade;
     private IPluginQrDialog? _qr;
     private TaskCompletionSource<bool>? _picker;
@@ -74,6 +75,13 @@ internal sealed partial class PluginWorker
             budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
+            case "danmaku.network":
+                if (!_plugin.NativeWidget || _plugin.DanmakuHttp is not { } http)
+                    throw new UnauthorizedAccessException();
+                var token = LauncherOnlineStatus.NetworkToken;
+                if (Guid.TryParseExact(call.A, "N", out var session) && _networkSession.Matches(session, token))
+                    http.Report((token, call.Flag));
+                break;
             case "mention.uid":
             case "mention.deferred":
             case "mention.send":
@@ -161,8 +169,8 @@ internal sealed partial class PluginWorker
         return null;
     }
 
-    private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null, bool? Offline = null);
-    private sealed class Sender(Stream stream, bool host = false)
+    private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null, bool? Offline = null, Guid Network = default);
+    private sealed class Sender(Stream stream, WorkerNetworkSession? network = null)
     {
         private readonly SemaphoreSlim _lock = new(1);
         private CancellationToken? _network;
@@ -171,13 +179,15 @@ internal sealed partial class PluginWorker
             await _lock.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (host && LauncherOnlineStatus.NetworkToken is var current && current != _network)
+                if (network != null && LauncherOnlineStatus.NetworkToken is var current && current != _network)
                 {
                     // A brief offline interval may have ended before this write. Retire the old session first.
                     if (_network.HasValue || current.IsCancellationRequested)
                         await Write(stream, new Message(Offline: true)).ConfigureAwait(false);
-                    if (!current.IsCancellationRequested)
-                        await Write(stream, new Message(Offline: false)).ConfigureAwait(false);
+                    Guid id = current.IsCancellationRequested ? Guid.Empty : Guid.NewGuid();
+                    network.Bind(id, current);
+                    if (id != Guid.Empty)
+                        await Write(stream, new Message(Offline: false, Network: id)).ConfigureAwait(false);
                     _network = current;
                 }
                 if (message != null) await Write(stream, message).ConfigureAwait(false);
