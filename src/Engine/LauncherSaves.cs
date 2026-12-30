@@ -1176,7 +1176,9 @@ internal static partial class LauncherSaves
                         }
                         matchedInUser = true;
                     }
-                    if (matchedInUser)
+                    // A card exports only the selected slot. Legacy set exports keep
+                    // their companion containers for whole-profile restoration.
+                    if (matchedInUser && selected is null)
                     {
                         foreach (string siblingDir in SafeDirectories(userDir))
                         {
