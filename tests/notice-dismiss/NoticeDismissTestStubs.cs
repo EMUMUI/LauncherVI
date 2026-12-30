@@ -1,14 +1,24 @@
 namespace Microsoft.UI.Dispatching
 {
-    internal sealed class DispatcherQueue
+    internal sealed class DispatcherQueue : SynchronizationContext
     {
         private readonly object _sync = new();
         public bool HasThreadAccess => Monitor.IsEntered(_sync);
         public bool TryEnqueue(Action callback)
         {
-            lock (_sync) callback();
+            lock (_sync)
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try { callback(); }
+                finally { SetSynchronizationContext(previous); }
+            }
             return true;
         }
+        // Never run a posted continuation inline inside the current dispatcher callback.
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            ThreadPool.QueueUserWorkItem(_ => TryEnqueue(() => callback(state)));
+
         public DispatcherQueueTimer CreateTimer() => new();
     }
 

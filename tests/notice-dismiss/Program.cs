@@ -174,6 +174,19 @@ static Process BackupHost(string mode, TaskCompletionSource<int> exited)
     return child;
 }
 
+// The real WinUI dispatcher serializes both posted callbacks and their continuations.
+{
+    var dispatcher = new DispatcherQueue();
+    async Task<bool> CheckContinuationAsync()
+    {
+        await Task.Yield();
+        return dispatcher.HasThreadAccess;
+    }
+    Task<bool>? check = null;
+    dispatcher.TryEnqueue(() => check = CheckContinuationAsync());
+    Assert(await check!.WaitAsync(TimeSpan.FromSeconds(5)), "Continuation escaped the notice dispatcher");
+}
+
 foreach (string timing in new[] { "normal", "early", "late", "fullscreen" })
 {
     bool early = timing is "early" or "fullscreen";
@@ -186,50 +199,46 @@ foreach (string timing in new[] { "normal", "early", "late", "fullscreen" })
     LauncherRuntime.Settings.Notifications.ScoutSound = !early;
     if (timing == "fullscreen") LauncherRuntime.Settings.Notifications.AvoidFullscreen = FullscreenApp.IsActive = true;
     var scout = new StarScoutReportHost { WaitForBackup = true, Percent = late ? 0 : 15 };
+    void UpdateScout(int percent) => client.Dispatch(() =>
+    {
+        scout.Percent = percent;
+        scout.Done = scout.Success = percent == 100;
+        client.ScoutChanged(scout);
+    });
     if (!late) client.ScoutChanged(scout);
     Assert(calls == 0 && client.QueuedNoticeCount == 0, "Scout overtook the backup decision");
     var (report, finish) = client.BeginCloudBackup(scout);
     report(580_000, 1_000_000);
     if (timing == "fullscreen")
     {
-        scout.Percent = 100;
-        scout.Done = scout.Success = true;
-        client.ScoutChanged(scout);
+        UpdateScout(100);
         finish(true);
         client.ReleaseScout(scout);
         Assert(calls == 0, "Fullscreen did not defer paired notices");
         FullscreenApp.IsActive = false;
-        client.Pump();
+        client.Dispatch(client.Pump);
     }
     Assert(await WaitUntilAsync(() => client.ActiveNoticeVisible, 5000), "Paired upload did not start");
     Assert(await mock!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "cloud", "Cloud was not first");
     if (timing != "fullscreen")
     {
-        if (!late)
-        {
-            scout.Percent = early ? 100 : 85;
-            scout.Done = scout.Success = early;
-            client.ScoutChanged(scout);
-        }
+        if (!late) UpdateScout(early ? 100 : 85);
         finish(true);
         client.ReleaseScout(scout);
         if (late)
         {
             await Task.Delay(60);
-            scout.Percent = 85;
-            client.ScoutChanged(scout);
+            UpdateScout(85);
         }
     }
     if (!early)
     {
         Assert(await mock.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "scout", "No in-place transition");
-        scout.Percent = 100;
-        scout.Done = scout.Success = true;
-        client.ScoutChanged(scout);
+        UpdateScout(100);
     }
     Assert(await exited.Task.WaitAsync(TimeSpan.FromSeconds(8)) == 0, "Invalid cloud-to-scout frame order or audio");
     Assert(await WaitUntilAsync(() => !client.HasActiveNotice, 5000) && calls == 1 && client.QueuedNoticeCount == 0,
-        "Scout replayed after the handoff");
+        $"Scout replayed after the handoff ({timing})");
 }
 foreach (bool failed in new[] { false, true })
 {
@@ -269,13 +278,13 @@ foreach (string scenario in new[] { "success", "failure", "canceled-scout", "dis
     Assert(await mock!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "1", "Missing upload progress");
     report(1_000_000, 1_000_000);
     Assert(await mock.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "2", "Missing final byte count");
-    if (scout != null)
+    if (scout != null) client.Dispatch(() =>
     {
         scout.Canceled = scenario == "canceled-scout";
         scout.Success = scenario == "disabled-result";
         scout.Done = scout.Canceled || scout.Success;
         client.ScoutChanged(scout);
-    }
+    });
     finish(success);
     finish(!success);
     if (scout != null) client.ReleaseScout(scout);
