@@ -166,6 +166,9 @@ Check(SpinWait.SpinUntil(() => fallbackCards.Count == 2, 5000)
     && fallbackCards[0].Body?.Text == File.ReadAllText(Marker("probe.process"))
     && fallbackCards[0].BuiltInSurfaceOnly && fallbackCards[1].Body?.Text == "fallback"
     && fallbackCards.All(card => card.CreateView == null), "worker uses Render and Body without native view factories");
+Send("probe.process", "nested");
+Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
+    "isolated clipboard bridge returns and nested command stays with its own plugin");
 var firstAttempt = Guid.NewGuid();
 var secondAttempt = Guid.NewGuid();
 void Transition(Guid id, GameProcessStage stage, int pid = 0) =>
@@ -351,6 +354,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
     protected string _file = "";
+    private IPluginHost? _bridge;
     public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -358,6 +362,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        if (id == "probe.process") _bridge = host;
         if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
@@ -382,8 +387,18 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
         File.WriteAllText(_file, Environment.ProcessId.ToString());
     }
-    public IEnumerable<PluginCommand> GetCommands() =>
-        [new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } }, new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") }];
+    public IEnumerable<PluginCommand> GetCommands()
+    {
+        yield return new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } };
+        yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
+        if (_bridge is { } bridge)
+            yield return new() { Id = "nested", Execute = () =>
+            {
+                bridge.CopyToClipboard("probe");
+                File.WriteAllText(_file + ".copied", "ok");
+                bridge.ExecuteCommand("PING");
+            }};
+    }
     internal static int Stops => AppContext.GetData(Counter + ".stops") as int? ?? 0;
     public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
 }

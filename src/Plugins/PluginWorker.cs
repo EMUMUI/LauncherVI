@@ -344,9 +344,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public IPluginLog Log => this;
         public bool HasCapability(string capability) => Sync<bool>(new("capability", capability));
         public void RequestRefresh() => Sync<object?>(new("refresh"));
-        public void ExecuteCommand(string commandId) => throw new NotSupportedException();
+        public void ExecuteCommand(string commandId) => Sync<object?>(new("command", commandId));
         public void ShowNotice(string title, string detail) => Sync<object?>(new("notice", title, detail));
-        public void CopyToClipboard(string text) => throw new NotSupportedException();
+        public void CopyToClipboard(string text) => Sync<object?>(new("copy", text));
         public IPluginServices Services => this;
         public IHttpAccess Http => throw new NotSupportedException();
         public IHostWindowState Window => this;

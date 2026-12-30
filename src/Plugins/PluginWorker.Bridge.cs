@@ -47,6 +47,8 @@ internal sealed partial class PluginWorker
         _token.ThrowIfCancellationRequested();
         switch (call.Op)
         {
+            case "command": _facade.ExecuteCommand(call.A); break;
+            case "copy": _facade.CopyToClipboard(call.A); break;
             case "refresh": _queue.Writer.TryWrite(new("render")); break;
             case "status": return _facade.ModBridge.GetModStatus(call.A);
             case "workshop": _facade.ModBridge.OpenWorkshopMod(call.A); break;
