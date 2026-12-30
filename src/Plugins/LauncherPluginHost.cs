@@ -1024,11 +1024,10 @@ internal sealed class LauncherPluginHost
         catch (Exception error)
         {
             loaded.Enabled = false;
-            loaded.Notifications.Dispose();
-            loaded.Events?.Dispose();
-            loaded.DanmakuHttp?.Dispose();
             loaded.Error = error.Message;
             _capabilitySessions.Deactivate(loaded);
+            PluginCallbacks.Run(loaded.ReleaseReferences, ReportCallbackFailure);
+            PluginCallbacks.Run(() => DropRuntimeBrushes(manifest.Id), ReportCallbackFailure);
             // 加载中途抛错（Initialize / RestoreBrushOverrides）时实例可能已经登记过，
             // 再 Add 一份会让按 id 查找拿到错误条目。
             if (!_plugins.Contains(loaded))

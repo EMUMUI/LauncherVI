@@ -38,10 +38,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         _first = new("start", language, Manifest: plugin.Manifest, Folder: plugin.Folder,
             Active: facade.Window.IsActive,
             Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null, Danmaku: plugin.NativeWidget);
-        Subscribe();
         _changed = changed;
         _token = _stop.Token;
-
+        try { Subscribe(); }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     internal void Start() => _ = Task.Run(RunAsync);

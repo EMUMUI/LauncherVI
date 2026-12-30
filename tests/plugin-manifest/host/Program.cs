@@ -678,6 +678,18 @@ try
     ((Task<List<string>>)Call(host, "ApplyModsAsync", freshPlan, "mixed", "Repo", "1", CancellationToken.None))
         .GetAwaiter().GetResult();
     Check(ArgsFor(freshPlan).SequenceEqual(["--legacy", "--isolated"]), "fresh mixed launch after regrant");
+    int stoppedBefore = PluginFixture.Stops;
+    AppContext.SetData("VI.FailInitialize", true);
+    try { Check(!(bool)Call(host, "Reload", quick), "failed legacy reload rejected"); }
+    finally { AppContext.SetData("VI.FailInitialize", null); }
+    var failedPlugin = Find(quick);
+    object? ReadFailed(string property) => failedPlugin.GetType().GetProperty(property, Members)!.GetValue(failedPlugin);
+    Check(Equals(ReadFailed("Error"), "fixture initialize failed") &&
+        ReadFailed("Instance") is null && ReadFailed("Context") is null && ReadFailed("ModProvider") is null &&
+        ReadFailed("Commands") is System.Collections.IList { Count: 0 } &&
+        PluginFixture.Stops == stoppedBefore + 2, "partial initialization releases plugin references exactly once");
+    Check(PluginFlag(host, slow, "Enabled") && (bool)Call(host, "SetEnabled", quick, true) &&
+        PluginFixture.Stops == stoppedBefore + 2, "peer survives failed initialization and re-enable works");
 }
 finally { Call(host, "Shutdown"); }
 File.WriteAllText(list, "null");
@@ -701,6 +713,8 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        if (id == "probe.mod.quick" && AppContext.GetData("VI.FailInitialize") is true)
+            throw new InvalidOperationException("fixture initialize failed");
         if (id == "probe.command")
         {
             _bridge = host;
