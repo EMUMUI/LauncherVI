@@ -105,6 +105,17 @@ internal sealed partial class PluginWorker
 
     private sealed partial class NativeViews
     {
+#if MODULE_FAULT_TESTS
+        private Window? _probeWindow;
+
+        private static bool HasInput(DependencyObject element)
+        {
+            if (element is TextBox) return true;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+                if (HasInput(VisualTreeHelper.GetChild(element, i))) return true;
+            return false;
+        }
+#endif
         private RemoteOverlay? _context;
         private FrameworkElement? _root;
 
@@ -118,6 +129,29 @@ internal sealed partial class PluginWorker
                 }
                 if (_root == null) return null;
                 if (area != null) _context.Resize(area);
+#if MODULE_FAULT_TESTS
+                if (host.Http is IObservable<CancellationToken> && Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+                {
+                    if (_probeWindow == null)
+                    {
+                        _probeWindow = new Window { Content = new Grid { Children = { _root } } };
+                        _probeWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
+                        _probeWindow.AppWindow.Show(false);
+                        _root.SizeChanged += (_, e) =>
+                        {
+                            if (e.NewSize.Width > 0 && e.NewSize.Height > 0 && _root.XamlRoot != null && HasInput(_root))
+                                System.IO.File.WriteAllText(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"),
+                                    Environment.ProcessId.ToString());
+                        };
+                    }
+                    if (area is { Width: > 0, Height: > 0 })
+                    {
+                        _probeWindow.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)area.Width, (int)area.Height));
+                        _root.UpdateLayout();
+                    }
+                    return new(new UiNode { Kind = UiNodeKindName.Text, Text = "Danmaku probe" }, true, false, null, 0, 0);
+                }
+#endif
                 var sound = _context.Sound;
                 _context.Sound = null;
                 return new(Capture(_root), _context.Visible && _root.Visibility == Visibility.Visible,

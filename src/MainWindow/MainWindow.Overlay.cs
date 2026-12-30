@@ -321,6 +321,17 @@ public sealed partial class MainWindow
             old.Context.SoundRequested != null || next.WantsHitTest == hit)
             throw new InvalidOperationException("Overlay remount failed");
         next.Context.SetHitTestVisible(hit);
+        if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+        {
+            var worker = next.Plugin.Worker ?? throw new InvalidOperationException("Missing danmaku worker");
+            worker.SettingsChanged();
+            var path = System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-worker");
+            bool Ready() => System.IO.File.Exists(path) &&
+                System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"));
+            for (int i = 0; i < 50 && !Ready(); i++)
+                await Task.Delay(100, _modules.Widgets.Token);
+            if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+        }
         if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_REMOTE") == "1")
         {
             OverlayMount? Remote() => _overlayMounts.SingleOrDefault(m => m.Plugin.Manifest.Id == "probe.overlay");

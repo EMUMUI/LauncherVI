@@ -93,22 +93,18 @@ public sealed partial class MainWindow
         _pluginHost.ThemeOverridesChanged = QueuePluginRepaint;
         _pluginHost.WidgetRefreshRequested += (_, pluginId) =>
         {
-            if (pluginId == PluginStartupPolicy.DanmakuId)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_closed) return;
-                    RefreshNicknameRankBadges();
-                    PreferencesPane.RefreshRankStyles();
-                });
-                return;
-            }
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (_closed) return;
                 var provider = _pluginHost?.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == pluginId);
                 var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == pluginId);
                 if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
+                if (pluginId == PluginStartupPolicy.DanmakuId)
+                {
+                    RefreshNicknameRankBadges();
+                    PreferencesPane.RefreshRankStyles();
+                    return;
+                }
                 var surface = _pluginHost?.SurfacePlugins().FirstOrDefault();
                 if (!ReferenceEquals(_mountedSurfaceProvider, surface?.SurfaceProvider)) ApplyPluginSurface();
                 else if (surface?.Manifest.Id != pluginId || surface.Worker == null) RefreshPluginSurfaceWidgets();

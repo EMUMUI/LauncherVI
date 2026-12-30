@@ -917,7 +917,15 @@ internal sealed class LauncherPluginHost
         if (EntryBlocked()) return;
         try
         {
-            if (!loaded.NativeWidget && (_pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity)))
+            bool isolated = !loaded.NativeWidget && (_pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity));
+#if MODULE_FAULT_TESTS
+            if (loaded.NativeWidget && Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+            {
+                isolated = true;
+                loaded.DanmakuHttp = new DanmakuHttpAccess();
+            }
+#endif
+            if (isolated)
             {
                 loaded.Enabled = true;
                 var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);

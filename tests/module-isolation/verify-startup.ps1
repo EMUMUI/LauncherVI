@@ -3,6 +3,7 @@
 param(
     [Parameter(ParameterSetName='Overlay', Mandatory)][switch]$Overlay,
     [Parameter(ParameterSetName='Overlay')][switch]$RemoteOverlay,
+    [Parameter(ParameterSetName='Overlay')][switch]$WorkerDanmaku,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
     [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
@@ -77,6 +78,7 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
     if ($Overlay) {
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'overlay'
+        $info.EnvironmentVariables['LAUNCHER_VI_PROBE_DANMAKU'] = if ($WorkerDanmaku) { '1' } else { '0' }
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE_REMOTE'] = if ($RemoteOverlay) { '1' } else { '0' }
         $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
     } else {
@@ -103,6 +105,14 @@ foreach ($module in $modules) {
         $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
         if ($Overlay) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
+            if ($WorkerDanmaku) {
+                $workerId = [int](Get-Content "$($data.FullName)/danmaku-worker" -Raw)
+                if ($workerId -ne [int](Get-Content "$($data.FullName)/danmaku-layout" -Raw)) { throw "Danmaku layout missing" }
+                if ($workerId -le 0 -or $workerId -eq $proc.Id -or (Get-Process -Id $workerId -ErrorAction SilentlyContinue)) {
+                    throw "Invalid or surviving danmaku worker $workerId"
+                }
+                Write-Output "PASS native danmaku layout, settings and worker exit $workerId"
+            }
             if ($RemoteOverlay) {
                 if ((Get-Content "$($data.FullName)/shared-command" -Raw) -cne 'ping/ok,') { throw "Unexpected shared actions" }
                 $surfaceId = [int](Get-Content "$($data.FullName)/surface-click" -Raw)

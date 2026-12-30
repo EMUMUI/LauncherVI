@@ -470,7 +470,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (request.Op == "started") observer.OnGameStarted(request.Launch!);
                             if (request.Op == "exit") observer.OnGameExited(request.Exit!);
                         }
-                        if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
+                        if (request.Op == "settings" && instance is IPluginSettingsObserver settings)
+                        {
+                            settings.OnSettingsChanged();
+#if MODULE_FAULT_TESTS
+                            if (first.Danmaku && Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+                                File.WriteAllText(Path.Combine(LauncherPaths.DataDir, "danmaku-worker"), Environment.ProcessId.ToString());
+#endif
+                        }
                         if (request.Op == "surface.click") native?.TryClick(request.Id, request.Argument);
                         if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true)
                             Execute(request.Id, request.Argument);
