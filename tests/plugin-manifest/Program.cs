@@ -96,6 +96,15 @@ internal static class Program
         try
         {
             string dir = consent.FullName;
+            string identity = new('A', 64);
+            var early = new PluginStartupPolicy.Compatibility(dir);
+            var writer = new PluginStartupPolicy.Compatibility(dir);
+            Check("新授权只写入下次启动", writer.Set(identity, true) && !writer.Allowed(identity));
+            Check("旧会话首次热加载拒绝其他会话刚授予的身份", !early.Allowed(identity));
+            var restarted = new PluginStartupPolicy.Compatibility(dir);
+            Check("重启授权仅适用原身份", restarted.Allowed(identity) && !restarted.Allowed(new string('B', 64)));
+            Check("撤销重授仍需重启", writer.Set(identity, false) && writer.Set(identity, true) &&
+                !restarted.Allowed(identity));
             var normal = new PluginStartupPolicy.Session(false, false);
             var forced = new PluginStartupPolicy.Session(true, false);
             var failed = new PluginStartupPolicy.Session(false, true);

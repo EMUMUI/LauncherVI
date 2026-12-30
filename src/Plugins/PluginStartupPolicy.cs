@@ -16,27 +16,48 @@ internal static class PluginStartupPolicy
         string.Equals(folderName, manifest.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(manifest.EntryAssembly, "LauncherV.Danmaku.dll", StringComparison.OrdinalIgnoreCase);
 
-    internal sealed class Compatibility(Func<string> directory)
+    internal sealed class Compatibility
     {
-        private readonly Dictionary<string, Consent?> _initial = [];
-        private string Folder(string identity) => Path.Combine(directory(), "plugin-compatibility", identity);
-        internal bool Requested(string identity) => identity.Length > 0 && HasConsent(Folder(identity));
+        private readonly string _root;
+        private readonly Dictionary<string, Consent> _initial = new(StringComparer.OrdinalIgnoreCase);
+
+        internal Compatibility(string directory)
+        {
+            _root = Path.Combine(directory, "plugin-compatibility");
+            try
+            {
+                if ((File.GetAttributes(_root) & FileAttributes.ReparsePoint) != 0) return;
+                foreach (var folder in Directory.EnumerateDirectories(_root))
+                {
+                    string id = Path.GetFileName(folder);
+                    if (Valid(id) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0 &&
+                        ReadConsent(folder) is { } grant)
+                        _initial[id] = grant;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                _initial.Clear();
+            }
+        }
+
+        private static bool Valid(string identity) => identity.Length == 64 && identity.All(Uri.IsHexDigit);
+        private string Folder(string identity) => Path.Combine(_root, identity);
+        internal bool Requested(string identity) => Valid(identity) && HasConsent(Folder(identity));
 
         internal bool Set(string identity, bool allow)
         {
-            if (identity.Length == 0) return false;
-            _initial[identity] = null;
+            if (!Valid(identity)) return false;
+            _initial.Remove(identity);
             return TrySetConsent(Folder(identity), allow);
         }
 
         internal bool Allowed(string identity)
         {
-            if (identity.Length == 0) return false;
-            var current = ReadConsent(Folder(identity));
-            if (_initial.TryGetValue(identity, out var initial) && initial != current)
-                current = null;
-            _initial[identity] = current;
-            return current.HasValue;
+            if (!_initial.TryGetValue(identity, out var initial)) return false;
+            if (ReadConsent(Folder(identity)) == initial) return true;
+            _initial.Remove(identity);
+            return false;
         }
     }
 

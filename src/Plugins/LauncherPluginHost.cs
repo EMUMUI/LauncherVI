@@ -274,7 +274,7 @@ internal sealed class LauncherPluginHost
             ? "能力授权策略已建立：不自动授予已有插件能力"
             : $"能力授权初始化写入失败（{_capabilityPolicy.LastWriteResult.Protection}）");
     }
-    private readonly PluginStartupPolicy.Compatibility _legacy = new(() => LauncherPaths.DataDir);
+    private readonly PluginStartupPolicy.Compatibility _legacy = new(LauncherPaths.DataDir);
 
     internal bool LegacyRequested(LoadedPlugin plugin) => _legacy.Requested(plugin.Identity);
 
