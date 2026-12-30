@@ -15,6 +15,17 @@ internal sealed class GameRunSampling(LaunchSessions.Attempt attempt, ModuleLife
     internal Task<GameRunExitOutcome> Outcome => _exit.Task;
     internal bool PreparationCompleted { get; private set; }
 
+    internal async Task CompleteStartupAsync(bool earlyExit, Func<bool> running, Action recordDirectory,
+        Func<Task> dismiss, Action minimize, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!earlyExit && running()) lifetime.TryRun("launch.directory", recordDirectory);
+        await lifetime.RunAsync("launch.dismiss", dismiss);
+        token.ThrowIfCancellationRequested();
+        if (!earlyExit && running()) lifetime.TryRun("launch.minimize", minimize);
+        _ = ObserveExitAsync(preparationCompleted: true);
+    }
+
     // Both the normal path and the preparation finally block run on the owner thread.
     // Claim the same observer once, keeping its version, plan and original sampler.
     internal async Task ObserveExitAsync(bool preparationCompleted)

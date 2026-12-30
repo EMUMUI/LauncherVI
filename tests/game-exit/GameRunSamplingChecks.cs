@@ -30,6 +30,39 @@ internal static class GameRunSamplingChecks
             }
         }
 
+        foreach (string scenario in new[] { "early", "replaced", "cancel", "directory", "dismiss", "normal" })
+        {
+            using var replay = new Replay(0);
+            using var cancellation = new CancellationTokenSource();
+            int observations = 0, writes = 0, minimized = 0;
+            bool current = true;
+            var sample = new GameRunSampling(replay.Attempt, replay.Modules.GameLaunch, _ =>
+            {
+                observations++;
+                return Task.CompletedTask;
+            });
+            try
+            {
+                await sample.CompleteStartupAsync(scenario == "early", () => current, () =>
+                {
+                    writes++;
+                    if (scenario == "directory") throw new IOException();
+                }, async () =>
+                {
+                    await Task.Yield();
+                    if (scenario == "replaced") current = false;
+                    if (scenario == "cancel") cancellation.Cancel();
+                    if (scenario == "dismiss") throw new InvalidOperationException();
+                }, () => minimized++, cancellation.Token);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            finally { await sample.ObserveExitAsync(false); }
+            check(observations == 1 && sample.PreparationCompleted == (scenario != "cancel") &&
+                writes == (scenario == "early" ? 0 : 1) &&
+                minimized == (scenario is "early" or "replaced" or "cancel" ? 0 : 1),
+                $"startup completion observes once and checks current process: {scenario}");
+        }
+
         foreach (var (code, prepared, forced) in new[] { (0, true, false), (0, false, false), (1, false, false),
             (1, false, true), (1, true, false) })
         {

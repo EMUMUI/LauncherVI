@@ -779,7 +779,6 @@ public sealed partial class MainWindow
             // Capture the port's output so a refusal ("invalid value for --res", a missing
             // DLL) shows up in the console and the log instead of vanishing.
             stages.FailureStage = "launch-process";
-            var gameJob = job;
             var recoveryCapture = prepared.CaptureAsync(_recovery, plan, trial, mode, installed, portProfile);
 
             // 插件 Mod 与会话记账统一走 MainWindow.PluginSession：
@@ -788,53 +787,38 @@ public sealed partial class MainWindow
             if (!attempt.IsVisible || RequiredUpdateBlocking) throw new OperationCanceledException();
             token.ThrowIfCancellationRequested();
 
-            PreparedLaunch.LogPlan(job, plan);
-            // 日志模式：输出照样回显到这里，同时多开一个命令行窗口显示同一份内容。
-            bool showConsole = settings.Ui.LogMode;
-            if (showConsole)
-                job.Log("日志模式：命令行窗口已打开，输出会同时显示在那里");
             int scoutEpoch = Volatile.Read(ref _scoutEpoch);
-            var scoutDispatcher = DispatcherQueue;
+            int gameGeneration = _stageGeneration;
+            var dispatcher = DispatcherQueue;
             bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
                 && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
-            var benchmarkFpsObserver = new FallbackFpsCollector();
-            // stdout may arrive synchronously before TrackGameRunAsync installs the real gate.
-            benchmarkFpsObserver.AttachActivityGate(static () => false);
             string runVersion = installed.Version;
             string runPortDir = installed.PortDir;
             var reportAttempt = attempt;
-            var windowObservation = StartupWindowObservation.Unknown;
-            var run = new GameRunSampling(reportAttempt, _modules.GameLaunch, owner =>
-                WatchGameExitAsync(reportAttempt, plan, repo, larpOutput, larpGpu, sampling: owner,
-                    benchmarkFpsObserver: benchmarkFpsObserver,
-                    exitedBeforeWindow: windowObservation == StartupWindowObservation.ExitedBeforeWindow,
-                    runVersion: runVersion, runContract: contractVersion, runPortDir: runPortDir,
-                    recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null));
-            sampling = run;
-            int gameGeneration = _stageGeneration;
-            var settingsRun = attempt.Settings;
-            Process StartProcess() => LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
-                LarpSafeMode.EnvironmentFor(plan, mode),
-                line =>
+            bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
+            var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
+            var request = new GameRunRequest(reportAttempt, job, repo, runVersion, runPortDir, plan,
+                mode, nerrNative, larpOutput, activeParams, settings.Ui.LogMode);
+            var view = new GameRunView(
+                () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
+                line => ApplyGameStartupLine(line, gameGeneration), UpdateForceStopButton,
+                game => _forceStoppedByUser || !Current(game) || _closeRequests.Requested(game), Current,
+                () => ReturnFromLaunchLoadingAsync(), () =>
                 {
-                    if (larpOutput is not null && LarpSafeMode.IsBanner(line))
-                        scoutDispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun));
-                    larpOutput?.Observe(line);
-                    if (CanSampleRun()) benchmarkFpsObserver.ObserveText(line);
-                    gameJob.LogGameOutput(line);
-                    // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
-                    ApplyGameStartupLine(line, gameGeneration);
-                }, showConsole);
-            Task<Process?> ObserveChildAsync(Process wrapper, CancellationToken cancellation)
-            {
-                UpdateForceStopButton();
-                return GameWindowObserver.ObserveNerrGameAsync(wrapper, runPortDir, cancellation);
-            }
-            var started = await GameProcessHandoff.StartAsync(attempt, StartProcess,
-                nerrNative ? ObserveChildAsync : null,
-                wrapper => _forceStoppedByUser || !ReferenceEquals(_gameProcess, wrapper) || _closeRequests.Requested(wrapper),
-                token, TimeProvider.System);
-            if (started is not { } game)
+                    SetLaunchHint(_text.Get("launchRunning"));
+                    MinimizeToTaskbarForGame();
+                });
+            var reporting = new GameRunReporting(CanSampleRun,
+                feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
+                action => dispatcher.TryEnqueue(action.Invoke),
+                payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun));
+            bool started = await coordinator.StartAsync(request, view, reporting, owner => sampling = owner,
+                (owner, fps, observation) => WatchGameExitAsync(reportAttempt, plan, repo, larpOutput, larpGpu,
+                    sampling: owner, benchmarkFpsObserver: fps,
+                    exitedBeforeWindow: observation == StartupWindowObservation.ExitedBeforeWindow,
+                    runVersion: runVersion, runContract: contractVersion, runPortDir: runPortDir,
+                    recoveryCapture: observation == StartupWindowObservation.Seen ? recoveryCapture : null), token);
+            if (!started)
                 throw new IOException(_text.Language switch
                 {
                     "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
@@ -842,50 +826,6 @@ public sealed partial class MainWindow
                     "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
                     _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
                 });
-            var (startedProcess, runStartedAt) = game;
-            if (nerrNative) job.Log("已识别 Nerr Native 游戏窗口。");
-            // 采样与退出观察共用同一次启动的版本和结局，准备任务取消不代表游戏已退出。
-            var sampler = LauncherBenchmarkCollector.TrackGameRunAsync(
-                startedProcess,
-                repo,
-                runVersion,
-                LauncherLaunch.DescribeArgv(plan.Args),
-                CanSampleRun,
-                _modules.Token,
-                benchmarkFpsObserver,
-                plan.Env,
-                activeParams,
-                runStartedAt,
-                run.Outcome,
-                feedback => scoutDispatcher.TryEnqueue(() =>
-                    ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
-                payload => run.QueueMetricsAsync(action => scoutDispatcher.TryEnqueue(action.Invoke),
-                    () => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun)));
-            _ = run.ObserveSamplerAsync(sampler);
-            UpdateForceStopButton();
-            if (!_launchWrites.TryRecordLaunch())
-                LauncherLog.Write("launch", "游戏已启动，本次启动统计未保存。");
-            _ = _modules.GameLaunch.RunAsync("launch.telemetry", () =>
-                LauncherTelemetryClient.ReportGameLaunchAsync(repo, LauncherBuildInfo.DisplayVersion, CancellationToken.None));
-            job.SetProgress(100, "started", plan.Exe);
-            job.Finish();
-
-            // 等游戏自己的窗口出来再收起动画；进程提前退出或超时就照常收尾。
-            windowObservation = await GameWindowObserver.ObserveStartupWindowAsync(startedProcess, token).ConfigureAwait(true);
-            token.ThrowIfCancellationRequested();
-            bool exitedBeforeWindow = windowObservation == StartupWindowObservation.ExitedBeforeWindow;
-            if (CanSampleRun()) benchmarkFpsObserver.StartupWindow = windowObservation;
-            if (!ReferenceEquals(_gameProcess, startedProcess)) return;
-            if (!exitedBeforeWindow && !_forceStoppedByUser)
-                _launchWrites.RecordLaunchedDirectory(repo, runPortDir);
-            await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-            token.ThrowIfCancellationRequested();
-            if (!_closeRequests.Requested(startedProcess))
-            {
-                SetLaunchHint(_text.Get("launchRunning"));
-                MinimizeToTaskbarForGame();
-            }
-            _ = run.ObserveExitAsync(preparationCompleted: true);
         }
     }
 
