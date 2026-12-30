@@ -183,8 +183,8 @@ internal sealed partial class LauncherWidgetsSurface : Grid
             return;
         }
 
-        _settings.Positions.Clear();
-        LauncherWidgetSettingsStore.Save(_settings);
+        if (!LauncherWidgetSettingsStore.ResetPositions(out var saved)) return;
+        _settings = saved;
         LayoutReset?.Invoke();
         ApplyResponsiveLayout();
         SkinWidgetPositionChanged?.Invoke();
@@ -296,20 +296,22 @@ internal sealed partial class LauncherWidgetsSurface : Grid
 
     private void ToggleLockLayout()
     {
-        _settings.LockLayout = !_settings.LockLayout;
-        LauncherWidgetSettingsStore.Save(_settings);
+        if (!LauncherWidgetSettingsStore.Update(current => current.LockLayout = !_settings.LockLayout, out var saved)) return;
+        _settings = saved;
         LayoutReset?.Invoke();
         RefreshContent(forceRebuild: false, refreshPlugins: false);
     }
 
     private void HideCard(string cardKey)
     {
-        if (string.Equals(cardKey, PlayabilityCardKey, StringComparison.OrdinalIgnoreCase))
-            _settings.EnablePlayability = false;
-        else
-            _settings.SetPluginWidgetEnabled(cardKey, false);
-
-        LauncherWidgetSettingsStore.Save(_settings);
+        if (!LauncherWidgetSettingsStore.Update(current =>
+        {
+            if (string.Equals(cardKey, PlayabilityCardKey, StringComparison.OrdinalIgnoreCase))
+                current.EnablePlayability = false;
+            else
+                current.SetPluginWidgetEnabled(cardKey, false);
+        }, out var saved)) return;
+        _settings = saved;
         RefreshContent(forceRebuild: true, refreshPlugins: true);
     }
 
@@ -339,13 +341,18 @@ internal sealed partial class LauncherWidgetsSurface : Grid
         if (double.IsNaN(x)) x = OuterPaddingX;
         if (double.IsNaN(y)) y = OuterPaddingTop;
 
-        _settings.Positions[cardKey] = new WidgetCardPosition
+        var position = new WidgetCardPosition
         {
             Custom = true,
             XRatio = Math.Clamp((x - OuterPaddingX) / maxX, 0, 1),
             YRatio = Math.Clamp((y - OuterPaddingTop) / maxY, 0, 1),
         };
-        LauncherWidgetSettingsStore.Save(_settings);
+        if (!LauncherWidgetSettingsStore.Update(current => current.Positions[cardKey] = position, out var saved))
+        {
+            ApplyResponsiveLayout();
+            return;
+        }
+        _settings = saved;
         if (card == _playabilityCard)
         {
             UpdatePlayabilityShade();

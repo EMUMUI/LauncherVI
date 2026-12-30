@@ -12,6 +12,7 @@
     <Compile Include="../../LauncherVI.PluginApi/ProcessObserverWorker.cs" />
     <Compile Include="../../src/Plugins/PluginLaunchNotifications.cs" />
     <Compile Include="../../src/Core/*.cs" />
+    <Compile Include="../../src/Widgets/LauncherWidgetSettings.cs" />
     <Compile Include="../../src/Repository/RepositoryIcons.cs" />
     <Compile Include="../../src/Ai/LauncherAiSettings.cs" />
     <Compile Include="../../src/Engine/LauncherJob.cs" />

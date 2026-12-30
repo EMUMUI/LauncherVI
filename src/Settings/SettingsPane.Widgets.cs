@@ -14,8 +14,10 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class SettingsPane
 {
-    internal event EventHandler? WidgetsSettingsChanged;
-    internal event EventHandler? WidgetsResetRequested;
+    private readonly ModuleEvent<EventArgs> _widgetsSettingsChanged = new();
+    internal IModuleNotifications<EventArgs> WidgetsSettingsChanged => _widgetsSettingsChanged;
+    private readonly ModuleEvent<EventArgs> _widgetsResetRequested = new();
+    internal IModuleNotifications<EventArgs> WidgetsResetRequested => _widgetsResetRequested;
     private event EventHandler? DanmakuWidgetChanged;
 
     private LauncherPluginHost? _pluginHost;
@@ -213,10 +215,10 @@ public sealed partial class SettingsPane
 
     private void SaveWidgetsSettings(Action<LauncherWidgetSettings> mutate)
     {
-        var settings = LauncherWidgetSettingsStore.Load();
-        mutate(settings);
-        LauncherWidgetSettingsStore.Save(settings);
-        WidgetsSettingsChanged?.Invoke(this, EventArgs.Empty);
+        if (LauncherWidgetSettingsStore.Update(mutate, out _))
+            _widgetsSettingsChanged.Publish(EventArgs.Empty);
+        else
+            RefreshWidgetsPage();
     }
 
     private void WidgetsLockLayoutToggle_Toggled(object sender, RoutedEventArgs args)
@@ -227,7 +229,7 @@ public sealed partial class SettingsPane
     }
 
     private void WidgetsResetLayoutButton_Click(object sender, RoutedEventArgs args) =>
-        WidgetsResetRequested?.Invoke(this, EventArgs.Empty);
+        _widgetsResetRequested.Publish(EventArgs.Empty);
 
     private void SyncDanmakuWidget()
     {
@@ -286,9 +288,7 @@ public sealed partial class SettingsPane
         var current = LauncherWidgetSettingsStore.Load();
         if (string.Equals(current.GpuOverride ?? string.Empty, trimmed, StringComparison.Ordinal))
             return;
-        current.GpuOverride = trimmed;
-        LauncherWidgetSettingsStore.Save(current);
-        WidgetsSettingsChanged?.Invoke(this, EventArgs.Empty);
+        SaveWidgetsSettings(settings => settings.GpuOverride = trimmed);
     }
 
     private void WidgetGpuOverrideBox_LostFocus(object sender, RoutedEventArgs args) => CommitGpuOverride();

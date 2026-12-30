@@ -423,6 +423,28 @@ foreach (var observer in new[] { new LegacyProbe(true), healthy })
 Check(loggingFaults == 3 && healthy.Calls == 3 && original.Arguments[0] == "first",
     "legacy notifications survive simultaneous observer and log faults");
 
+var widgetPath = LauncherWidgetSettingsStore.FilePath;
+Check(LauncherWidgetSettingsStore.Update(w => w.EnableFps = false, out var baselineWidgets),
+    "widget settings create first snapshot");
+Parallel.For(0, 12, i =>
+{
+    if (!LauncherWidgetSettingsStore.Update(w => w.SetPluginWidgetEnabled($"card{i}", false), out _))
+        throw new IOException("Concurrent widget update failed");
+});
+Check(LauncherWidgetSettingsStore.Update(w => w.Positions["card"] = new() { XRatio = 2 }, out var moved)
+    && moved.Positions["card"].XRatio == 1 && moved.PluginWidgets.Count == 12
+    && !moved.EnableFps && baselineWidgets.PluginWidgets.Count == 0, "widget writes preserve independent changes");
+using (File.Open(widgetPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+    Check(!LauncherWidgetSettingsStore.ResetPositions(out _) && LauncherWidgetSettingsStore.Load().Positions.Count == 1
+        && !Directory.EnumerateFiles(LauncherPaths.DataDir, "widgets.json.*.tmp").Any(),
+        "widget reset rejects locked target without publishing or leaving temp files");
+Check(LauncherWidgetSettingsStore.ResetPositions(out var resetWidgets) && resetWidgets.Positions.Count == 0
+    && resetWidgets.PluginWidgets.Count == 12, "widget reset only changes layout");
+File.WriteAllText(widgetPath, "{");
+Check(!LauncherWidgetSettingsStore.Update(w => w.LockLayout = true, out _) && File.ReadAllText(widgetPath) == "{",
+    "widget updates preserve unreadable configuration");
+File.Delete(widgetPath);
+
 var receipt = Path.Combine(LauncherPaths.DataDir, "receipt");
 GameProcessEvent Message(string id) => new(Guid.NewGuid(), GameProcessStage.Launching, id, receipt, 0, null, 0);
 using (var stuck = new ProcessObserverWorker(Environment.ProcessPath!, TimeSpan.FromSeconds(2)))

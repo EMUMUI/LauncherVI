@@ -141,7 +141,7 @@ public sealed partial class MainWindow
         }
 #endif
 
-        PreferencesPane.WidgetsSettingsChanged += (_, _) =>
+        PreferencesPane.WidgetsSettingsChanged.Subscribe(_modules.Widgets, "widgets.SettingsChanged", args =>
         {
             _frameSettings = LauncherWidgetSettingsStore.Load();
             HideFramePreview();
@@ -149,19 +149,14 @@ public sealed partial class MainWindow
             else RefreshSelectedFps();
             _widgetsSurface?.ReloadSettings();
             SyncOverlayGeometry();
-        };
-        PreferencesPane.WidgetsResetRequested += (_, _) =>
+        });
+        PreferencesPane.WidgetsResetRequested.Subscribe(_modules.Widgets, "widgets.ResetRequested", args =>
         {
             if (_widgetsSurface is not null)
                 _widgetsSurface.ResetLayout();
-            else
-            {
-                var settings = LauncherWidgetSettingsStore.Load();
-                settings.Positions.Clear();
-                LauncherWidgetSettingsStore.Save(settings);
+            else if (LauncherWidgetSettingsStore.ResetPositions(out _))
                 SyncOverlayGeometry();
-            }
-        };
+        });
 
         // A plugin can be enabled, disabled, installed or removed from settings; any of
         // those can change which surface is on screen.
