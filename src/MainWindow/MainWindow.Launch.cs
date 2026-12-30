@@ -553,7 +553,7 @@ public sealed partial class MainWindow
         }
 
         var installedBefore = _settingsSession.Current.FindInstalled(repo);
-        string? installAction = RepositoryInstallAction(installedBefore, requestedVersion);
+        string? installAction = LaunchInstallation.InstallAction(installedBefore, requestedVersion);
         var requiredExtras = new RequiredExtraPolicy();
         _forceStoppedByUser = false;
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
@@ -614,7 +614,7 @@ public sealed partial class MainWindow
             bool compiled = false;
             ShaderPreflight.Check shaderCheck = default;
             var step = await stages.PrepareAsync(
-                missing: () => RepositoryInstallAction(_settingsSession.Current.FindInstalled(repo), requestedVersion) is not null,
+                missing: () => LaunchInstallation.InstallAction(_settingsSession.Current.FindInstalled(repo), requestedVersion) is not null,
                 pathReady: async afterDeploy =>
                 {
                     if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
@@ -894,42 +894,41 @@ public sealed partial class MainWindow
     private async Task<InstalledPort?> EnsureInstalledAsync(LauncherJob job, string repo,
         string wanted, RequiredExtraPolicy requiredExtras, CancellationToken token, Action onDeployment)
     {
-        var settings = _settingsSession.Current;
-        var installed = _settingsSession.Current.FindInstalled(repo);
-        string targetVersion = wanted.Length > 0 ? wanted : installed?.Version ?? string.Empty;
-        var download = new RepositoryDownloadTrace(VersionFor(repo, targetVersion)?.Name);
-        bool needsInstall = RepositoryInstallAction(installed, wanted) is not null;
-        if (!needsInstall)
-        {
-            bool retired = VersionFor(repo, targetVersion) is { Retired: true };
-            if (!retired && !installed!.IsAdopted) return installed;
-            using var check = _updateCoordinator.Track("verify", _text.Get("launchVerifying"),
-                $"{repo} {targetVersion}", isUpdate: false, canCancel: false, parent: token);
-            var verified = await _repositories.Registration.VerifyCurrentAsync(
-                ActiveRepositoryCatalog, installed!, repo, targetVersion, token);
-            check.Complete(verified is not null, verified is null ? _text.Get("taskCenterVerifyFailed") : null);
-            if (verified is not null) return verified;
-            if (retired)
+        int generation = _launchFlowGeneration;
+        bool Current() => CanContinueGameExit(generation) && ReferenceEquals(_preparation.Job, job);
+        var installation = new LaunchInstallation(_settingsSession, _repositories, _updateCoordinator,
+            _shaderPreflight, _text, VersionFor, () => LauncherAuth.AccessToken);
+        return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, Current,
+            action => BeginInstallProgress(job, action, token), BeginUnifiedDownloadBatch,
+            id => { if (Current()) _buttonDownloadId = id; },
+            () =>
             {
-                const string localInvalid = "已下架版本的本地文件未通过校验，无法启动。请重新选择仓库版本或重新安装。";
-                ReportLaunchJobFailure(job, "deploy-install", localInvalid, operation: "NoVersion", download: download);
-                job.Log(localInvalid, "error");
-                await FailAsync(_text.Get("launchDeployFailedTitle"), localInvalid).ConfigureAwait(true);
-                return null;
-            }
-            // A damaged imported executable may still be repaired from the catalog.
-            wanted = targetVersion;
-        }
+                _buttonDownloadId = null;
+                ShowInstallProgress(_text.Get("launchVerifying"), 100);
+                StartStage(_text.Get("launchVerifying"));
+            },
+            port =>
+            {
+                RepositoryPickerPanel.AdoptSelection(repo, port.Version);
+                NotifyModBridgeChanged();
+                _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
+                UpdateLaunchAvailability();
+            },
+            (port, build) => EnsureExtrasAsync(job, port, repo, requiredExtras, token, build),
+            (stage, detail, error, operation, download) =>
+                ReportLaunchJobFailure(job, stage, detail, error, operation: operation, download: download),
+            DescribeInstallFailure, (message, missing) => Current()
+                ? FailAsync(_text.Get("launchDeployFailedTitle"), message, missing) : Task.CompletedTask);
+    }
 
-        // A same-version repair also follows the deployment / one-click setting.
-        onDeployment();
+    private RepositoryProgress BeginInstallProgress(LauncherJob job, string action, CancellationToken token)
+    {
         // A repair can be discovered after the initial launch checks.
         if (_inlineLaunchLoading && _buttonInstallAction is null)
             SetLaunchButtonState(starting: true, "launchDeployNow");
-        string action = _text.Get(RepositoryInstallAction(installed, wanted) ?? "launchDeployNow");
         StartStage(action);
         int downloadGeneration = _stageGeneration;
-        var progress = new RepositoryProgress(value =>
+        return new RepositoryProgress(value =>
         {
             if (downloadGeneration != _stageGeneration || _closed || token.IsCancellationRequested ||
                 !ReferenceEquals(_preparation.Job, job) || job.State != LauncherJobState.Running)
@@ -941,72 +940,6 @@ public sealed partial class MainWindow
             job.SetProgress((stagePercent ?? 0) / 100 * DeployBandEnd, action, text);
             UpdateStageCaption(text, stagePercent);
         });
-
-        var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, _settingsSession,
-            _repositories, _updateCoordinator, _text, download, progress, () => LauncherAuth.AccessToken,
-            BeginUnifiedDownloadBatch, id => _buttonDownloadId = id, async error =>
-            {
-                ReportLaunchJobFailure(job, "deploy-catalog", error: error,
-                    operation: error is OperationCanceledException ? "Timeout" : null, download: download);
-                await FailAsync(_text.Get("launchDeployFailedTitle"), error.Message).ConfigureAwait(true);
-            }, error => ReportLaunchJobFailure(job, "deploy-download", error: error, operation: "Timeout",
-                download: download), token);
-        if (deployment is null) return null;
-        var (result, registered, local, deploymentCancelled) = deployment;
-        if (!result.Ok)
-        {
-            if (result.Failure != RepositoryInstallFailure.Settings) token.ThrowIfCancellationRequested();
-            string stage = result.Failure is RepositoryInstallFailure.Network or RepositoryInstallFailure.Quota
-                or RepositoryInstallFailure.Authorization ? "deploy-download" : "deploy-install";
-            if (result.Failure != RepositoryInstallFailure.MirrorQuota)
-                ReportLaunchJobFailure(job, stage, result.Message, error: result.Cause, operation: result.Failure.ToString(), download: download);
-            job.Log(result.Message, "error");
-            await FailAsync(_text.Get("launchDeployFailedTitle"), DescribeInstallFailure(result), result.PublicDownload404)
-                .ConfigureAwait(true);
-            return null;
-        }
-
-        if (local) token.ThrowIfCancellationRequested();
-        if (!token.IsCancellationRequested && !deploymentCancelled && !_closed)
-        {
-            _buttonDownloadId = null;
-            ShowInstallProgress(_text.Get("launchVerifying"), 100);
-            StartStage(_text.Get("launchVerifying"));
-            job.SetProgress(VerifyBandEnd, "校验通过", result.Build?.Directory ?? string.Empty);
-        }
-
-        var port = registered ?? throw new IOException("仓库安装登记未完成");
-        settings = _settingsSession.Current;
-        // 更新版本后按契约与本地已有缓存判断是否可直接复用，避免无谓提示重跑着色器。
-        bool unsupported = VersionFor(repo, port.Version) is { ShaderCache.Supported: false };
-        if (unsupported || (settings.Precompile.CacheMode != "perPort" && _shaderPreflight.HasReusableLocalCache(settings, repo)))
-        {
-            if (!_repositories.Registration.TryMarkCache(port, settings, unsupported))
-                job.Log("仓库已安装，着色器状态未保存，下次启动时重新检查", "warn");
-            else if (!unsupported)
-                job.Log($"本地缓存已有可复用的着色器产物（{_shaderPreflight.PrecompileDirectories(settings, repo).Cache}），升级版本后无需重跑着色器预编译");
-        }
-        token.ThrowIfCancellationRequested();
-
-        // 装完立刻对齐选择并落盘：即使后续用户取消可选组件安装，主按钮与副标题也与磁盘实际装好的版本保持一致。
-        RepositoryPickerPanel.AdoptSelection(repo, port.Version);
-        NotifyModBridgeChanged();
-        _pluginHost?.Events.RaiseRepositoryChanged(repo, repo);
-        UpdateLaunchAvailability();
-
-        // 部署登记已完成。取消补装只结束本次启动，保留已安装的端口供下次修复。
-        if (deploymentCancelled)
-        {
-            job.Finish(LauncherJobState.Cancelled);
-            return null;
-        }
-        if (!await EnsureExtrasAsync(job, port, repo, requiredExtras, token, local ? null : result.Build).ConfigureAwait(true))
-        {
-            job.Finish(LauncherJobState.Cancelled);
-            return null;
-        }
-
-        return port;
     }
 
     private string DescribeInstallFailure(RepositoryInstallResult result) => result.Failure switch
@@ -1543,10 +1476,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private static string? RepositoryInstallAction(InstalledPort? installed, string wanted) =>
-        installed is null ? "launchDeployNow" :
-        wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;
-
     // ShadersReady also returns true for repositories that never need precompilation.
     // Only a supported contract or an adapter fallback can warrant a lightning icon.
     private bool LaunchButtonNeedsGameDirectory()
@@ -1570,7 +1499,7 @@ public sealed partial class MainWindow
         var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;
         bool hasDeployRoot = !string.IsNullOrWhiteSpace(settings.EffectivePortsDir);
-        if (RepositoryInstallAction(installed, wanted) is not null)
+        if (LaunchInstallation.InstallAction(installed, wanted) is not null)
         {
             // 未配游戏目录但用户已显式配置了「仓库位置」时，允许先部署/切换版本，不提前卡死。
             return !hasDeployRoot;
@@ -1672,7 +1601,7 @@ public sealed partial class MainWindow
         {
             var installed = _settingsSession.Current.FindInstalled(repo);
             string wanted = RepositoryPickerPanel.SelectedVersion;
-            if (RepositoryInstallAction(installed, wanted) is { } installAction)
+            if (LaunchInstallation.InstallAction(installed, wanted) is { } installAction)
             {
                 labelKey = installAction;
                 glyph = DownloadGlyph;

@@ -65,6 +65,11 @@ if (args is ["--observe-game-event"])
     Check(true, "icon concurrency and shutdown x100");
 }
 
+Check(InstallPolicy.For(false, false, false) == InstallDecision.Ready, "installed version reused");
+Check(InstallPolicy.For(true, false, true) == InstallDecision.Install, "switch before checking prior import");
+Check(InstallPolicy.For(false, true, true) == InstallDecision.VerifyOnly, "retired import cannot be repaired");
+Check(InstallPolicy.For(false, true, false) == InstallDecision.VerifyOnly, "retired installation requires validation");
+Check(InstallPolicy.For(false, false, true) == InstallDecision.VerifyOrRepair, "live import permits repair");
 bool shaderOwner = true;
 using (var otherShader = new ShaderSession(() => true, default))
 using (var staleShader = new ShaderSession(() => shaderOwner, default))
