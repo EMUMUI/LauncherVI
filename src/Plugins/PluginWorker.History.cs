@@ -78,11 +78,9 @@ internal sealed partial class PluginWorker
                 if (!ReferenceEquals(_root?.Child, panel) || shield.Tag is not PanelAction current ||
                     _historyState is not { } state || current.Revision != owner._revision) return;
                 Point point = args.GetPosition(panel);
-                int index = Array.FindIndex(state.Rows, row =>
-                    new Rect(row.Box.X, row.Box.Y, row.Box.W, row.Box.H).Contains(point));
-                if (index < 0) return;
+                if (HistoryMenu(panel, current, state, point) is not { } menu) return;
                 args.Handled = true;
-                HistoryMenu(panel, current, state, index).ShowAt(shield, args.GetPosition(shield));
+                menu.ShowAt(shield, args.GetPosition(shield));
             };
             var clear = new Button { Opacity = 0, MinWidth = 0, MinHeight = 0, Visibility = Visibility.Collapsed,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -94,8 +92,11 @@ internal sealed partial class PluginWorker
             panel.Children.Add(clear);
         }
 
-        private MenuFlyout HistoryMenu(Grid panel, PanelAction current, PanelState state, int index)
+        private MenuFlyout? HistoryMenu(Grid panel, PanelAction current, PanelState state, Point point)
         {
+            int index = Array.FindIndex(state.Rows, row =>
+                new Rect(row.Box.X, row.Box.Y, row.Box.W, row.Box.H).Contains(point));
+            if (index < 0) return null;
             var menu = new MenuFlyout();
             var row = state.Rows[index];
             void Add(string label, bool enabled, string kind)
@@ -133,6 +134,24 @@ internal sealed partial class PluginWorker
         }
 
 #if MODULE_FAULT_TESTS
+        internal async Task ProbeHistoryAsync(Grid panel, bool quote)
+        {
+            if (_historyState is not { } state || panel.Children[7] is not Border { Tag: PanelAction action } shield)
+                throw new InvalidOperationException("History inactive");
+            var box = state.Rows.First(row => row.Box.H > 10 && (quote ? row.Quotable : row.Likeable)).Box;
+            var point = new Point(box.X + box.W / 2, box.Y + box.H / 2);
+            var menu = HistoryMenu(panel, action, state, point) ?? throw new InvalidOperationException("History miss");
+            var item = (MenuFlyoutItem)menu.Items[quote ? 1 : 0];
+            try
+            {
+                menu.ShowAt(shield, panel.TransformToVisual(shield).TransformPoint(point));
+                for (int i = 0; i < 20 && !item.IsLoaded; i++) await Task.Delay(50, owner.Lifetime);
+                if (!item.IsLoaded || !item.IsEnabled) throw new InvalidOperationException("Menu not active");
+                ((IInvokeProvider)new MenuFlyoutItemAutomationPeer(item)).Invoke();
+            }
+            finally { menu.Hide(); }
+        }
+
         internal object? QuoteAction(Grid panel)
         {
             if (_historyState is not { } state || panel.Children[7] is not Border { Tag: PanelAction action }) return null;
@@ -142,6 +161,7 @@ internal sealed partial class PluginWorker
 #endif
     }
 #if MODULE_FAULT_TESTS
+    internal Task ProbeHistoryAsync(Grid panel, bool quote) => _overlay!.ProbeHistoryAsync(panel, quote);
     internal object? ProbeQuote(Grid panel) => _overlay?.QuoteAction(panel);
 #endif
 }

@@ -34,6 +34,14 @@ internal sealed partial class PluginWorker
                     }), Encoding.UTF8, "application/json")
                 };
             }
+            if (request.Method == HttpMethod.Post && request.RequestUri?.AbsolutePath == "/api/danmaku/like" &&
+                request.Content != null)
+            {
+                using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+                var id = body.RootElement.GetProperty("id").GetGuid();
+                System.IO.File.WriteAllText(StyleFile(Environment.ProcessId.ToString()) + ".like", id.ToString());
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"count":1}""") };
+            }
             if (request.Method != HttpMethod.Get) return new(HttpStatusCode.MethodNotAllowed);
             var path = request.RequestUri?.AbsolutePath;
             if (path == "/api/danmaku/events")
@@ -47,7 +55,7 @@ internal sealed partial class PluginWorker
             if (count == 0) return new(HttpStatusCode.NotFound);
             var messages = Enumerable.Range(1, count).Select(i => new
             {
-                id = $"fixture-{i}", text = $"离线回放 · History {i}", nickname = $"Tester {i}"
+                id = $"00000000-0000-4000-8000-{i:D12}", text = $"离线回放 · History {i}", nickname = $"Tester {i}"
             });
             return new(HttpStatusCode.OK)
             {

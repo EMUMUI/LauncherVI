@@ -478,7 +478,7 @@ public sealed partial class MainWindow
                             worker.ReplayPanel(staleQuote);
                             if (originalGroup >= 0)
                             {
-                                worker.ReplayPanel(worker.ProbeQuote(panel) ?? throw new InvalidOperationException("Quote lost"));
+                                await worker.ProbeHistoryAsync(panel, quote: true);
                                 for (int i = 0; i < 30 && panel.Children[9].Visibility != Visibility.Visible; i++)
                                     await Task.Delay(100, _modules.Widgets.Token);
                                 if (shield.Visibility == Visibility.Visible || panel.Children[9].Visibility != Visibility.Visible)
@@ -490,6 +490,15 @@ public sealed partial class MainWindow
                                     throw new InvalidOperationException("Clear quote failed");
                                 continue;
                             }
+                        }
+                        if (index == 4)
+                        {
+                            await worker.ProbeHistoryAsync(panel, quote: false);
+                            string marker = PluginWorker.StyleFile(System.IO.File.ReadAllText(path)) + ".like";
+                            for (int i = 0; i < 30 && !System.IO.File.Exists(marker); i++)
+                                await Task.Delay(100, _modules.Widgets.Token);
+                            if (!System.IO.File.Exists(marker) || !Guid.TryParse(System.IO.File.ReadAllText(marker), out _))
+                                throw new InvalidOperationException("Offline history like missing");
                         }
                         if (index == 5)
                         {
