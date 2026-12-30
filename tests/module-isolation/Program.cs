@@ -266,6 +266,29 @@ Check(prefs.Begin(true, true, true) is null && prefs.End(saving), "forced prefer
 prefs.MarkFetched();
 Check(prefs.Begin(true, false, false) is null && prefs.Begin(true, true, false) is not null, "idle TTL and forced refresh");
 
+foreach (string failing in new[] { "network", "notices", "appearance", "render", "notify" })
+{
+    List<string> errors = [], seen = [];
+    using var scope = new ModuleManager(fault => errors.Add(fault.Operation));
+    void Visit(string name)
+    {
+        seen.Add(name);
+        if (name == failing) throw new IOException();
+    }
+    void Publish(long? uid, bool signOut) => AccountTransition.Publish(scope, 10, uid, signOut,
+        () => Visit("network"), () => Visit("notices"), () => Visit("appearance"), () => Visit("render"), () => Visit("notify"));
+    Publish(null, true);
+    Check(seen.SequenceEqual(["network", "notices", "appearance", "render", "notify"]) &&
+        errors.SequenceEqual(["account." + failing]), "account transition isolated " + failing);
+    seen.Clear();
+    Publish(10, false);
+    Check(seen.SequenceEqual(["appearance", "render", "notify"]), "account same user retains notices " + failing);
+    seen.Clear();
+    scope.Dispose();
+    Publish(null, true);
+    Check(seen.Count == 0, "closed account transition " + failing);
+}
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);

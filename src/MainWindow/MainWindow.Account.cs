@@ -40,12 +40,11 @@ public sealed partial class MainWindow
         if (_account is not null)
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
+            var previous = _account.Uid;
             var expected = _identity.Active;
             _identity.Clear();
             if (expected != null)
                 _ = _modules.Account.RunAsync("account.revoke", () => _signIn.SignOutAsync(expected));
-            _network.Clear(OnlineFeature.Account);
-            _infoWindowClient.ResetAccount();
             _account = null;
             _rememberedAccount = null;
             _wornRankTags = null;
@@ -54,8 +53,7 @@ public sealed partial class MainWindow
             _accountAvatarPng = null;
             _accountAvatarSampleSize = default;
             _accountStatus = null;
-            ApplyAppearance();
-            UpdateAccountDisplay();
+            PublishAccountTransition(previous, signedOut: true);
             return;
         }
 
@@ -126,7 +124,15 @@ public sealed partial class MainWindow
             ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
     });
 
-    private void UpdateAccountDisplay()
+    private void PublishAccountTransition(long? previous, bool signedOut = false) =>
+        AccountTransition.Publish(_modules, previous, _account?.Uid, signedOut,
+            () => _network.Clear(OnlineFeature.Account), _infoWindowClient.ResetAccount,
+            ApplyAppearance, RenderAccountDisplay, NotifyAccountConsumers);
+
+    private void UpdateAccountDisplay() =>
+        AccountTransition.Refresh(_modules, RenderAccountDisplay, NotifyAccountConsumers);
+
+    private void RenderAccountDisplay()
     {
         string? nickname = _account is null ? null : string.IsNullOrWhiteSpace(_account.Nickname)
             ? _text.Get("accountNoNickname") : _account.Nickname;
@@ -135,7 +141,6 @@ public sealed partial class MainWindow
         _modules.Widgets.TryRun("account.danmaku", RefreshDanmakuBrushes);
         _modules.Account.TryRun("account.details", () => UpdateAccountDetails(nickname));
         _modules.Account.TryRun("account.avatar", RequestAccountAvatarResample);
-        NotifyAccountConsumers();
     }
 
     private void UpdateAccountGreeting(string? nickname)
@@ -269,13 +274,12 @@ public sealed partial class MainWindow
         _accountAvatarPng = pictures.Details is null ? null : png;
         _accountAvatarSampleSize = sampleSize;
         (_greetingAvatarSource, _accountAvatar) = pictures;
-        if (_account?.Uid != account.Uid) _infoWindowClient.ResetAccount();
+        var previous = _account?.Uid;
         _account = account;
         _rememberedAccount = null;
         _wornRankTags = null;
         _accountStatus = _identity.CanEdit ? null : "accountPreferencesReadOnly";
-        ApplyAppearance();
-        UpdateAccountDisplay();
+        PublishAccountTransition(previous);
         _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
         _ = _modules.Account.RunAsync("account.scout", () => SyncStarScoutAsync());
         return true;
@@ -314,15 +318,10 @@ public sealed partial class MainWindow
         if (_account?.Uid != account.Uid || !_identity.Expire(session, account)) return;
         _identity.Clear();
         _rememberedAccount = account;
-        _infoWindowClient.ResetAccount();
         _account = null;
         _wornRankTags = null;
         _accountStatus = "accountNeedsSignIn";
-        if (!_closed)
-        {
-            ApplyAppearance();
-            UpdateAccountDisplay();
-        }
+        if (!_closed) PublishAccountTransition(account.Uid);
     }
 
     private void AccountRenewalTick()
