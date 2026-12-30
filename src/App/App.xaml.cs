@@ -245,6 +245,7 @@ public partial class App : Application
                 Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
                 () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
             ManagedSettings.Create(), new LaunchRecovery(WorkshopRunInventory.Read),
+            new Engine.CrashDumpMaintenance(() => Engine.LauncherInstalledBuilds.Load().Select(b => b.FileName)),
             (module, changed) => new ModStatusQuery(LauncherWorkshopStore.LoadDeployedBuilds,
                 () => LauncherWorkshopRegistry.Default().ReadInventory(),
                 check => _ = module.RunAsync("mod.entry", () => Task.Run(check, module.Token)),

@@ -75,8 +75,9 @@ public sealed partial class MainWindow : Window
     private readonly ScoutSettingsWrites _scoutWrites;
 
     private readonly ModStatusQuery _modStatus;
+    private readonly CrashDumpMaintenance _dumpMaintenance;
 
-    internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery,
+    internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
         Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
@@ -85,6 +86,7 @@ public sealed partial class MainWindow : Window
         WindowAccount identity)
     {
         _settingsSession = settings;
+        _dumpMaintenance = dumpMaintenance;
         _modStatus = createModStatus(_modules.Mod, QueueModBridgeChanged);
         _preferences = new(preferences);
         _personalCenter = personalCenter;
