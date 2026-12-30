@@ -21,6 +21,7 @@ public sealed partial class MainWindow
     private LauncherPluginHost? _pluginHost;
     private LauncherPluginServices? _pluginServices;
     private FrameworkElement? _pluginSurfaceElement;
+    private ISurfaceProvider? _mountedSurfaceProvider;
     private PortWatchClient? _portWatchClient;
     private LauncherWidgetsSurface? _widgetsSurface;
     private FileSystemWatcher? _workshopRegistryWatcher;
@@ -107,7 +108,9 @@ public sealed partial class MainWindow
                 var provider = _pluginHost?.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == pluginId);
                 var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == pluginId);
                 if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
-                RefreshPluginSurfaceWidgets();
+                var surface = _pluginHost?.SurfacePlugins().FirstOrDefault();
+                if (!ReferenceEquals(_mountedSurfaceProvider, surface?.SurfaceProvider)) ApplyPluginSurface();
+                else if (surface?.Manifest.Id != pluginId || surface.Worker == null) RefreshPluginSurfaceWidgets();
             });
         };
         _pluginHost.CleanupRemoved();
@@ -232,27 +235,18 @@ public sealed partial class MainWindow
             return;
 
         var provider = _pluginHost.SurfacePlugins().FirstOrDefault();
+        if (!ReferenceEquals(_mountedSurfaceProvider, provider?.SurfaceProvider))
+        {
+            PluginWorker.DetachSurface(_mountedSurfaceProvider);
+            _mountedSurfaceProvider = null;
+        }
         if (provider?.SurfaceProvider is null)
         {
-            if (_widgetsSurface is null)
-            {
-                _widgetsSurface = CreateBuiltInWidgetsSurface();
-                ApplyWidgetSkin();
-                _widgetsSurface.LayoutReset += SyncOverlayGeometry;
-                _widgetsSurface.CardBoundsChanged += QueueSyncOverlayGeometry;
-                _widgetsSurface.SkinWidgetPositionChanged += SkinWidgetPositionChanged;
-            }
-            _pluginSurfaceElement = _widgetsSurface;
-            MountHomeSurface(_widgetsSurface);
-            PluginSurfaceHost.Visibility = Visibility.Visible;
-            _widgetsSurface.SetLanguage(_text.Language);
-            _widgetsSurface.RefreshContent();
-            SyncCornerRadii(_widgetsSurface);
-            SyncDashboardCardsWithSurface();
+            MountDefaultSurface();
             return;
         }
 
-        if (_pluginSurfaceElement is not null &&
+        if (ReferenceEquals(_mountedSurfaceProvider, provider.SurfaceProvider) && _pluginSurfaceElement is not null &&
             !ReferenceEquals(_pluginSurfaceElement, _widgetsSurface) &&
             ReferenceEquals(PluginSurfaceHost.Content, _pluginSurfaceElement))
         {
@@ -284,8 +278,14 @@ public sealed partial class MainWindow
                 ShellInteractive = SetShellControlsEnabled,
             };
 
+            _mountedSurfaceProvider = provider.SurfaceProvider;
             _pluginSurfaceElement = _pluginHost.Guard(provider,
                 () => provider.SurfaceProvider!.CreateSurface(context));
+            if (_pluginSurfaceElement == null)
+            {
+                MountDefaultSurface();
+                return;
+            }
             MountHomeSurface(_pluginSurfaceElement);
             PluginSurfaceHost.Visibility = _pluginSurfaceElement is null
                 ? Visibility.Collapsed
@@ -301,11 +301,27 @@ public sealed partial class MainWindow
         {
             // A surface that throws must not take the home screen with it.
             LauncherLog.Write("plugins", $"{provider.Manifest.Id} 界面构建失败：{error}");
-            _pluginSurfaceElement = null;
-            MountHomeSurface(null);
-            PluginSurfaceHost.Visibility = Visibility.Collapsed;
-            SyncDashboardCardsWithSurface();
+            MountDefaultSurface();
         }
+    }
+
+    private void MountDefaultSurface()
+    {
+        if (_widgetsSurface is null)
+        {
+            _widgetsSurface = CreateBuiltInWidgetsSurface();
+            ApplyWidgetSkin();
+            _widgetsSurface.LayoutReset += SyncOverlayGeometry;
+            _widgetsSurface.CardBoundsChanged += QueueSyncOverlayGeometry;
+            _widgetsSurface.SkinWidgetPositionChanged += SkinWidgetPositionChanged;
+        }
+        _pluginSurfaceElement = _widgetsSurface;
+        MountHomeSurface(_widgetsSurface);
+        PluginSurfaceHost.Visibility = Visibility.Visible;
+        _widgetsSurface.SetLanguage(_text.Language);
+        _widgetsSurface.RefreshContent();
+        SyncCornerRadii(_widgetsSurface);
+        SyncDashboardCardsWithSurface();
     }
 
     private void MountHomeSurface(FrameworkElement? surface)

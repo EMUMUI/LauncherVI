@@ -16,12 +16,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
-        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null,
+        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
     private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released,
-        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native);
+        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native, SurfaceFrame? Surface = null);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -102,6 +102,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Revoke();
         _overlay?.Detach();
+        _surface?.Detach();
         try { Unsubscribe(); }
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
     }
@@ -217,6 +218,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 var request = _first;
                 while (true)
                 {
+                    if (request.Op == "surface")
+                        request = request with { Surface = Interlocked.Exchange(ref _pendingSurface, null) };
                     if (request.Op == "geometry")
                         request = request with { Geometry = Interlocked.Exchange(ref _pendingArea, null) };
                     if (request.Contribution != null && request.ModVersion != ModVersion)
@@ -230,13 +233,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         try { reply = await budget.WaitAsync(Exchange(request), _token); }
                         finally { _budget = null; }
                         native = reply.Native;
-                        if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null)
+                        if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null || reply.Surface != null)
                         {
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                             request.Ack?.TrySetResult(reply.Released);
                             request.Contribution?.TrySetResult(reply.Contribution);
                             Publish(() =>
                             {
+                                if (reply.Surface is { } surface)
+                                {
+                                    _surface ??= new SurfaceProxy(this);
+                                    _plugin.SurfaceProvider = _surface;
+                                    _surface.Update(surface);
+                                }
                                 if (reply.Overlay is { } frame)
                                 {
                                     _overlay ??= new OverlayProxy(this);
@@ -383,8 +392,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             ModContribution? contribution = null;
             var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
             var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
-            if (widgets.Length > 64 || commands.Length > 128
-                || instance is ISurfaceProvider)
+            if (widgets.Length > 64 || commands.Length > 128)
                 throw new NotSupportedException();
             void Execute(string id, string? argument)
             {
@@ -393,7 +401,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             }
 
             var overlay = instance as IOverlaySurfaceProvider;
-            var native = widgets.Any(NeedsNative) || overlay != null ? new NativeViews(Execute) : null;
+            var surface = instance as ISurfaceProvider;
+            var native = widgets.Any(NeedsNative) || overlay != null || surface != null ? new NativeViews(Execute) : null;
             return native is null ? Exchange() : native.Run(Exchange);
 
             T OnViewThread<T>(Func<T> work) => native == null ? work() : native.Invoke(work);
@@ -401,6 +410,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             int Exchange()
             {
                 Area? area = null;
+                SurfaceInput? inputFrame = null;
                 while (true)
                 {
                     var reply = OnViewThread(Snapshot);
@@ -412,7 +422,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
                             commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
                             instance is IGameProcessObserver, released, mods, contribution,
-                            overlay == null ? null : native!.RenderOverlay(overlay, host, area), native != null);
+                            overlay == null ? null : native!.RenderOverlay(overlay, host, area), native != null,
+                            surface == null ? null : native!.RenderSurface(surface, host, inputFrame));
                     }
                     writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
                     mods = null;
@@ -429,7 +440,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 Mods = null, Contribution = null,
                                 Cards = reply.Cards.Select((card, i) => NeedsNative(widgets[i])
                                     ? card with { Body = native.Repaint(widgets[i]) } : card).ToArray(),
-                                Overlay = overlay == null ? null : native.RenderOverlay(overlay, host, null)
+                                Overlay = overlay == null ? null : native.RenderOverlay(overlay, host, null),
+                                Surface = surface == null ? null : native.RenderSurface(surface, host, null)
                             };
                             return reply;
                         });
@@ -438,6 +450,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     }
                     if (request.Op == "stop") break;
                     area = request.Geometry;
+                    inputFrame = request.Surface;
                     OnViewThread(() =>
                     {
                         host.Notify(request);

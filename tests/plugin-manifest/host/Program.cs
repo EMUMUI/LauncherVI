@@ -959,3 +959,31 @@ public sealed class OverlayFixture : ILauncherPlugin, IOverlaySurfaceProvider
         return button;
     }
 }
+
+public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetProvider
+{
+    private Microsoft.UI.Xaml.Controls.Button? _button;
+    public void Initialize(IPluginHost host) { }
+    public void Shutdown() { }
+    public IEnumerable<WidgetDescriptor> GetWidgets() =>
+        [new() { Id = "private", BuiltInSurfaceOnly = true, Body = new UiNode { Text = "private" } }];
+    public Microsoft.UI.Xaml.FrameworkElement CreateSurface(ISurfaceContext context)
+    {
+        if (context.StageWidth <= 0 || context.StageHeight <= 0 ||
+            context.Widgets.Any(w => w.WidgetId == "private" || w.CreateView != null) ||
+            !context.Widgets.Any(w => w.PluginId == "probe.shared" && w.Body?.Text == "public"))
+            throw new InvalidOperationException("Surface contribution boundary");
+        _button = new Microsoft.UI.Xaml.Controls.Button { Content = "initial" };
+        _button.Click += (_, _) =>
+        {
+            File.WriteAllText(Path.Combine(context.DataDirectory, "surface-click"), Environment.ProcessId.ToString());
+            Environment.Exit(88);
+        };
+        return _button;
+    }
+
+    public void RefreshWidgets()
+    {
+        if (_button != null) _button.Content = "refreshed";
+    }
+}

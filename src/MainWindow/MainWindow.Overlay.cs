@@ -336,6 +336,18 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Worker overlay probe timed out");
             }
             await WaitAsync(() => Remote() is { Element.IsLoaded: true, WantsHitTest: true });
+            Microsoft.UI.Xaml.Controls.Button? StageButton() =>
+                (PluginSurfaceHost.Content as Microsoft.UI.Xaml.Controls.Border)?.Child as Microsoft.UI.Xaml.Controls.Button;
+            await WaitAsync(() => StageButton()?.Content?.ToString() is "initial" or "refreshed");
+            var oldStage = _pluginSurfaceElement!;
+            var previousButton = StageButton();
+            RefreshPluginSurfaceWidgets();
+            await WaitAsync(() => StageButton() is { IsLoaded: true, Content: "refreshed" } current &&
+                !ReferenceEquals(previousButton, current));
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
+            await WaitAsync(() => !oldStage.IsLoaded && _widgetsSurface is { IsLoaded: true }
+                && ReferenceEquals(PluginSurfaceHost.Content, _widgetsSurface));
             var remote = Remote()!;
             var border = (Microsoft.UI.Xaml.Controls.Border)remote.Element;
             var button = () => border.Child as Microsoft.UI.Xaml.Controls.Button;

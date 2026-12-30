@@ -46,6 +46,15 @@ foreach ($module in $modules) {
         dotnet build $fixture -c Debug -p:NuGetAudit=false
         if ($LASTEXITCODE) { throw 'Overlay fixture build failed' }
         '[]' | Set-Content "$($data.FullName)/plugins-disabled.json" -Encoding utf8
+        $shared = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.shared" -Force
+        @{id='probe.shared';name='Public';version='1.0.0';contractVersion=11;defaultEnabled=$true
+          widgets=@(@{id='test';title='Public';body=@{kind='text';text='public'}})} |
+            ConvertTo-Json -Depth 6 | Set-Content "$($shared.FullName)/plugin.json" -Encoding utf8
+        $surface = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.surface" -Force
+        Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $surface.FullName
+        @{id='probe.surface';name='Surface';version='1.0.0';contractVersion=11;defaultEnabled=$true
+          entryAssembly='PluginHostChecks.dll';entryType='SurfaceFixture'} |
+            ConvertTo-Json | Set-Content "$($surface.FullName)/plugin.json" -Encoding utf8
         $destination = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.overlay" -Force
         Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $destination.FullName
         @{id='probe.overlay';name='Overlay';version='1.0.0';contractVersion=11;overlay=$true;defaultEnabled=$true
@@ -90,6 +99,9 @@ foreach ($module in $modules) {
         if ($Overlay) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
             if ($RemoteOverlay) {
+                $surfaceId = [int](Get-Content "$($data.FullName)/surface-click" -Raw)
+                if (Get-Process -Id $surfaceId -ErrorAction SilentlyContinue) { throw "Surface still alive $surfaceId" }
+                Write-Output "PASS isolated surface, refresh and built-in fallback"
                 foreach ($width in 601,602) {
                     $workerId = [int](Get-Content "$($data.FullName)/fault-$width" -Raw)
                     if (Get-Process -Id $workerId -ErrorAction SilentlyContinue) { throw "Worker still alive $workerId" }
