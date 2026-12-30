@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
         _scoutWrites = scoutWrites;
+        _scoutReceipt = new(scoutWrites.EditScoutSync);
         _recovery = recovery;
         _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
             settings.Current.Cloud.DashboardUrl, token), _modules.Token);

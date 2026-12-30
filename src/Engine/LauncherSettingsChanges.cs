@@ -30,7 +30,7 @@ internal sealed class CustomRepositoryBaseline(UiSettings ui)
 
 // Serialized by the window's scout-sync semaphore. A receipt is only valid for
 // the same account and the same consent object, never across a reload or refusal.
-internal sealed class ScoutSyncReceipt
+internal sealed class ScoutSyncReceipt(Func<TelemetrySettings, Action<TelemetrySettings>, bool> commit)
 {
     private (TelemetrySettings Choice, long Uid, Action<TelemetrySettings> Apply)? _pending;
 
@@ -44,7 +44,7 @@ internal sealed class ScoutSyncReceipt
     {
         if (_pending is not { } receipt) return true;
         if (ReferenceEquals(receipt.Choice, choice) && receipt.Uid == uid &&
-            !LauncherSettingsChanges.EditScoutSync(choice, receipt.Apply)) return false;
+            !commit(choice, receipt.Apply)) return false;
         _pending = null;
         return true;
     }

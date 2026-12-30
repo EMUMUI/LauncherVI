@@ -428,7 +428,12 @@ Check(Store.TrySetScoutConsent(true, false, 42), "grant before directory denial"
 var oldGrant = Store.Current.Telemetry;
 Store.Reload();
 Check(!Changes.EditScoutSync(oldGrant, t => t.StarScoutSynced = true), "identical grant from an older cache cannot acknowledge sync");
-var receipt = new ScoutSyncReceipt();
+int receiptWrites = 0;
+var detached = new ScoutSyncReceipt((_, _) => { receiptWrites++; return false; });
+Check(!detached.Record(Store.Current.Telemetry, 42, _ => { }) &&
+    detached.Retry(new(), 42) && detached.Retry(Store.Current.Telemetry, 42) &&
+    receiptWrites == 1, "consent replacement discards pending receipt without writing");
+var receipt = new ScoutSyncReceipt(Changes.EditScoutSync);
 LauncherPaths.Denied = true;
 Check(!receipt.Record(Store.Current.Telemetry, 42, t => t.StarScoutHardwareV2Sent = true)
     && !Store.Current.Telemetry.StarScoutHardwareV2Sent, "receipt retained separately from committed settings");

@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     private TextBlock? _welcomeScoutStats;
     private int _scoutEpoch;
     private readonly SemaphoreSlim _scoutSync = new(1, 1);
-    private readonly ScoutSyncReceipt _scoutReceipt = new();
+    private readonly ScoutSyncReceipt _scoutReceipt;
     private CancellationTokenSource? _activeScoutGrant;
 
     private void InitializeTelemetryUi()
