@@ -918,6 +918,7 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
 
         public bool Update(UiNode body, WidgetViewContext context)
         {
+            if (context.Widget.Settings.Get("worker-test", "ok") != "ok") throw new InvalidOperationException("settings");
             _context?.Command("stale", null);
             _context = context;
             _text.Text = (++_count).ToString();
@@ -970,7 +971,7 @@ public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetP
         [new() { Id = "private", BuiltInSurfaceOnly = true, Body = new UiNode { Text = "private" } }];
     public Microsoft.UI.Xaml.FrameworkElement CreateSurface(ISurfaceContext context)
     {
-        if (context.StageWidth <= 0 || context.StageHeight <= 0 ||
+        if (context.Settings.Get("canvas-test", "ok") != "ok" || context.StageWidth <= 0 || context.StageHeight <= 0 ||
             context.Widgets.Any(w => w.WidgetId == "private" || w.CreateView != null) ||
             !context.Widgets.Any(w => w.PluginId == "probe.shared" && w.Body?.Text == "public"))
             throw new InvalidOperationException("Surface contribution boundary");

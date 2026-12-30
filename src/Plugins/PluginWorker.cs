@@ -331,9 +331,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value);
         if (bytes.Length > Limit) throw new InvalidDataException();
-        await pipe.WriteAsync(BitConverter.GetBytes(bytes.Length));
-        await pipe.WriteAsync(bytes);
-        await pipe.FlushAsync();
+        await pipe.WriteAsync(BitConverter.GetBytes(bytes.Length)).ConfigureAwait(false);
+        await pipe.WriteAsync(bytes).ConfigureAwait(false);
+        await pipe.FlushAsync().ConfigureAwait(false);
     }
 
     private static async Task<T> Read<T>(Stream pipe)

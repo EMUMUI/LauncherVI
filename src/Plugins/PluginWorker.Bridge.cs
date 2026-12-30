@@ -148,19 +148,19 @@ internal sealed partial class PluginWorker
         private CancellationToken? _network;
         internal async Task Send(Message? message)
         {
-            await _lock.WaitAsync();
+            await _lock.WaitAsync().ConfigureAwait(false);
             try
             {
                 if (host && LauncherOnlineStatus.NetworkToken is var current && current != _network)
                 {
                     // A brief offline interval may have ended before this write. Retire the old session first.
                     if (_network.HasValue || current.IsCancellationRequested)
-                        await Write(stream, new Message(Offline: true));
+                        await Write(stream, new Message(Offline: true)).ConfigureAwait(false);
                     if (!current.IsCancellationRequested)
-                        await Write(stream, new Message(Offline: false));
+                        await Write(stream, new Message(Offline: false)).ConfigureAwait(false);
                     _network = current;
                 }
-                if (message != null) await Write(stream, message);
+                if (message != null) await Write(stream, message).ConfigureAwait(false);
             }
             finally { _lock.Release(); }
         }
@@ -237,8 +237,8 @@ internal sealed partial class PluginWorker
             if (!results.TryAdd(id, pending)) throw new InvalidDataException();
             try
             {
-                await writer.Send(new(id, Call: call));
-                var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3));
+                await writer.Send(new(id, Call: call)).ConfigureAwait(false);
+                var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3)).ConfigureAwait(false);
                 if (!response.Ok) throw new IOException(call.Op);
                 return response.Value.Deserialize<T>(ServiceJson)!;
             }

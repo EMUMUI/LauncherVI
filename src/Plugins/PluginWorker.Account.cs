@@ -229,7 +229,7 @@ internal sealed partial class PluginWorker
                 if (buffer.IsEmpty || _closed != 0) return 0;
                 if (_pending.IsEmpty)
                 {
-                    try { _pending = await host.Send<byte[]>(new("account.read", id)).WaitAsync(token); }
+                    try { _pending = await host.Send<byte[]>(new("account.read", id)).WaitAsync(token).ConfigureAwait(false); }
                     catch { Dispose(); throw; }
                     if (_pending.IsEmpty) { Interlocked.Exchange(ref _closed, 1); return 0; }
                 }
