@@ -576,7 +576,8 @@ internal static partial class LauncherPrecompile
 
         LauncherPaths.EnsureDir(plan.CacheDir);
         bool isLarp = LauncherPipelineWarmup.IsLarpRepo(job.Repo)
-            || LauncherLarpLaunch.IsPackage(plan.Exe) || plan.Env.ContainsKey("LARP_PRELOAD");
+            || LauncherLarpLaunch.IsPackage(plan.Exe) || plan.Env.ContainsKey("LARP_PRELOAD")
+            || plan.Env.ContainsKey("SUSPECT_PRELOAD");
         // 开局先把"这次用的是哪个缓存、里面有没有索引"写进日志：下次现场只要看一眼这两行，
         // 就知道是端口真的没东西可热，还是我们把索引和产物又拆到了两个目录。
         bool hadPipelineIndex = PipelineIndexBytes(plan.CacheDir, isLarp) >= 0;
@@ -627,7 +628,7 @@ internal static partial class LauncherPrecompile
             lines += 1;
             // 端口认不出任何管线时的回执。配合"开局有没有索引"就能区分两种 0：
             // 目录里压根没有索引（我们的锅，环境问题）vs 有索引但一条也没匹配上（端口自己的事）。
-            if (ZeroKnownPipelines.IsMatch(text))
+            if (ZeroKnownPipelines.IsMatch(text) || LauncherPrecompileParsing.IsMissingCatalogSkip(text))
                 sawZeroKnown = true;
             if (isLarp && LauncherPrecompileParsing.IsLarpPreloadComplete(text))
                 sawLarpPreloadDone = true;
@@ -781,14 +782,18 @@ internal static partial class LauncherPrecompile
     // 完成记账和下次启动都按同一份契约解析目录。相对环境变量以端口的工作目录为基准。
     internal static string PipelineDirectory(LauncherSettings settings, string repo, string cacheDir, PrecompilePlan? plan)
     {
-        if (LauncherPipelineWarmup.IsLarpRepo(repo) && plan is not null
-            && plan.Env.TryGetValue("LARP_PIPELINE_CACHE_DIR", out string? path)
-            && !string.IsNullOrWhiteSpace(path))
+        if (LauncherPipelineWarmup.IsLarpRepo(repo) && plan is not null)
         {
-            if (Path.IsPathFullyQualified(path))
-                return path;
-            if (Path.IsPathFullyQualified(plan.Workdir))
-                return Path.GetFullPath(path, plan.Workdir);
+            foreach (string envKey in new[] { "LARP_PIPELINE_CACHE_DIR", "SUSPECT_PIPELINE_CACHE_DIR" })
+            {
+                if (plan.Env.TryGetValue(envKey, out string? path) && !string.IsNullOrWhiteSpace(path))
+                {
+                    if (Path.IsPathFullyQualified(path))
+                        return path;
+                    if (Path.IsPathFullyQualified(plan.Workdir))
+                        return Path.GetFullPath(path, plan.Workdir);
+                }
+            }
         }
         return settings.PipelineWarmupDir(repo, cacheDir);
     }

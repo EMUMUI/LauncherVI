@@ -1,5 +1,12 @@
 # 变更记录
 
+## 未发布（Unreleased）
+
+### 新增与修复
+
+- **VIctory Suspect 专项启动配置档（`launch-profiles.json`）**：基于 `suspect-classic.exe settings-schema --json` 完整适配 `DKSus17/Suspect` 四语配置档（`suspect`，共 5 页 72 项，覆盖分辨率/显示、DLSS 与光线重建、2×–6× 帧生成与 Reflex、Series X/S 与显存/流送预算、管线预热策略、键鼠手柄/HUD 及 `[untested]` 高级画质与光追，直写 `data\7952987A\settings.ini` 并传递 `SUSPECT_*` 环境变量与 CLI 参数），并接入 `GameSettingPins` 固定键映射。
+- **修复 Suspect 预编译与管线索引/产物识别**：将 `DKSus17/Suspect`（及 `ClemEsBot1/vodka-continued`）纳入 `LauncherPortRegistry.IsLarpFamily`，正确读取 `pipelines\created-pipelines.bin` 与 `blobs-windows-v1-*\blobs.data` 产物（同时保留 Suspect 的 `data\7952987A\saves` 存档路径不回归），补充 `suspect-classic` / `victory-suspect` 进程名与 `SUSPECT_*` 预编译环境变量继承/保护，支持 `SUSPECT_PRELOAD=1` 线程数传递与跳过 `SUSPECT_PIPELINE_DEMAND_ONLY`，并识别离线 `precompile` 进度/汇总及首启缺少 `created-pipelines.bin` 空跳过不扣预热次数。
+
 ## 2.0.0.1 · 2026-12-30
 
 本次为 2.0.0 正式版后的快速修复更新，解决从 1.2.1 升级后原生弹幕与旧 DLL 插件无法加载的问题，补齐模组包下载量统计与创意工坊排序，并移除启动游戏前自动弹出的首次建议画质弹窗。

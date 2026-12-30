@@ -230,5 +230,29 @@ Check("VODKA 缺少 LARP_GAME_DIR 翻译为人话提示",
     LauncherPrecompileParsing.DescribeExitFailure(1, ["Error: no paths given and LARP_GAME_DIR is not set"]).Contains("LARP_GAME_DIR"),
     "LARP_GAME_DIR");
 
+// Suspect 离线 precompile 与 SUSPECT_PRELOAD=1 输出解析
+string suspectStepLine = "precompile: 420/12000 compiled, 420 made, 0 faulty, 12.3/s";
+var suspectPipe = LauncherPrecompileParsing.ParsePipelines(suspectStepLine);
+Check("Suspect precompile 进度行解析出管线计数与百分比",
+    suspectPipe is { Done: 420, Total: 12000, Percent: 4, MinutesLeft: null },
+    $"got={suspectPipe}");
+string suspectSummaryLine = "precompile: compiled=12000 made=11950 skipped_warm=50 faulty_skipped=0 wall_s=100.00 rate_per_s=120.0";
+var suspectSum = LauncherPrecompileParsing.ParseSuspectPrecompileSummary(suspectSummaryLine);
+var suspectSumProg = LauncherPrecompileParsing.ParseProgress(suspectSummaryLine);
+Check("Suspect precompile 完成汇总行解析为 100% 且视作预热完成",
+    suspectSum is { Compiled: 12000, Made: 11950, SkippedWarm: 50, FaultySkipped: 0 }
+    && suspectSumProg is { Percent: 100 }
+    && LauncherPrecompileParsing.IsLarpPreloadComplete(suspectSummaryLine),
+    $"sum={suspectSum}, prog={suspectSumProg}");
+Check("Suspect 首启缺少 created-pipelines.bin 跳过行被识别为空跑",
+    LauncherPrecompileParsing.IsMissingCatalogSkip(
+        "precompile: skipped (no created-pipelines.bin in G:\\cache\\DKSus17_Suspect\\pipelines yet; first boot builds on demand)")
+    && !LauncherPrecompileParsing.IsMissingCatalogSkip(suspectStepLine),
+    "skip-missing-catalog");
+Check("Suspect SUSPECT_PRELOAD=1 标准退出行被识别为预热完成",
+    LauncherPrecompileParsing.IsLarpPreloadComplete(
+        "2026-12-30T19:00:00Z INFO suspect_gpu::pipeline::make: pipelines: preload done, leaving"),
+    "suspect preload done");
+
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;

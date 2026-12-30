@@ -575,6 +575,11 @@ internal static class LauncherVersionContract
     [
         "LARP_PIPELINE_CACHE_DIR",
         "LARP_SHADER_REPLACE",
+        "SUSPECT_PIPELINE_CACHE_DIR",
+        "SUSPECT_FSR_PATH",
+        "SUSPECT_DLSS_PATH",
+        "SUSPECT_STREAMLINE_DIR",
+        "SUSPECT_XESS_PATH",
     ];
 
     /// <summary>

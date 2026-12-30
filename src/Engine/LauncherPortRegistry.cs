@@ -40,19 +40,22 @@ internal static class LauncherPortRegistry
         "mandy",
         "jaxe",
         "foxhound",
+        "suspect-classic",
+        "victory-suspect",
         "game_scarlett_master",
     ];
 
     /// <summary>存档 home 目录名：<c>Saved Games\&lt;home&gt;</c> 或 <c>LocalAppData\&lt;home&gt;</c>。</summary>
     internal static readonly string[] KnownSaveHomes =
     [
-        "darner", "KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx", "larp", "jaxe", "foxhound",
+        "darner", "KLBF Lab", "victory", "ScarlettPort", "leonida", "ztrx", "larp", "jaxe", "foxhound", "Suspect",
     ];
 
     /// <summary>仓库名 → 存档 home。顺序有意义：先命中先用。</summary>
     private static readonly (Regex Pattern, string Home)[] SaveHomeHints =
     [
         (new Regex(@"(larp|delusion|vodka|minixs|\bnerr\b|nerr-)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "larp"),
+        (new Regex("suspect", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Suspect"),
         (new Regex("(mandy|leonida)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "leonida"),
         (new Regex("jaxe", RegexOptions.IgnoreCase | RegexOptions.Compiled), "jaxe"),
         (new Regex("foxhound", RegexOptions.IgnoreCase | RegexOptions.Compiled), "victory"),
@@ -99,11 +102,13 @@ internal static class LauncherPortRegistry
             || name.EndsWith("larp", StringComparison.OrdinalIgnoreCase)
             || name.Equals("DelusionFix", StringComparison.OrdinalIgnoreCase)
             || name.Equals("vodka", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("vodka-continued", StringComparison.OrdinalIgnoreCase)
             || name.Equals("vodka-rdna", StringComparison.OrdinalIgnoreCase)
             || name.Equals("MiniXS", StringComparison.OrdinalIgnoreCase)
             || name.Equals("nerr-kodachrome", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("nerr-", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("victory-bogdy", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("victory-bogdy", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Suspect", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>仓库名对应的存档 home；未知仓库返回空串。</summary>

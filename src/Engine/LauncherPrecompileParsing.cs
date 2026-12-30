@@ -128,6 +128,13 @@ internal static class LauncherPrecompileParsing
             return (done * 100.0 / exactTotal, $"{done}/{exactTotal}");
         }
 
+        if (ParseSuspectPrecompileSummary(text) is { } suspectSummary)
+        {
+            string note = $"Suspect 预编译完成：新编译 {suspectSummary.Compiled}，命中缓存 {suspectSummary.SkippedWarm}"
+                + (suspectSummary.FaultySkipped > 0 ? $"，跳过异常 {suspectSummary.FaultySkipped}" : string.Empty);
+            return (100, note);
+        }
+
         if (IsLarpPreloadComplete(text))
             return (100, "管线预热完成");
 
@@ -146,10 +153,47 @@ internal static class LauncherPrecompileParsing
         return null;
     }
 
-    /// <summary>larp 原生 <c>LARP_PRELOAD=1</c> 完成后的标准退出回执。</summary>
+    /// <summary>larp / Suspect 原生 <c>*_PRELOAD=1</c> 或离线预编译完成后的标准退出回执。</summary>
     internal static bool IsLarpPreloadComplete(string text) =>
         text.Contains("pipelines: preload done, leaving", StringComparison.OrdinalIgnoreCase)
-        || text.Contains("host pipelines: all made", StringComparison.OrdinalIgnoreCase);
+        || text.Contains("host pipelines: all made", StringComparison.OrdinalIgnoreCase)
+        || ParseSuspectPrecompileSummary(text) is { Compiled: > 0 } or { SkippedWarm: > 0 };
+
+    /// <summary>Suspect 离线 <c>precompile --skip-missing-catalog</c> 首启空跳过回执（不应消耗预热尝试额度）。</summary>
+    internal static bool IsMissingCatalogSkip(string text) =>
+        text.Contains("precompile: skipped (no created-pipelines.bin", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Suspect 离线 <c>precompile</c> 进度行：<c>precompile: 420/12000 compiled, 420 made, 0 faulty, 12.3/s</c>。</summary>
+    internal static (int Done, int Total, int Percent)? ParseSuspectPrecompileProgress(string text)
+    {
+        var match = Regex.Match(text,
+            @"\bprecompile:\s*(\d+)\s*/\s*(\d+)\s+compiled\b",
+            RegexOptions.IgnoreCase);
+        if (!match.Success)
+            return null;
+        if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int done)
+            || !int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int total)
+            || total <= 0)
+            return null;
+        int pct = (int)Math.Clamp(Math.Round(done * 100.0 / total), 0, 100);
+        return (done, total, pct);
+    }
+
+    /// <summary>Suspect 离线 <c>precompile</c> 完成汇总行：<c>precompile: compiled=12000 made=12000 skipped_warm=0 faulty_skipped=0 ...</c>。</summary>
+    internal static (int Compiled, int Made, int SkippedWarm, int FaultySkipped)? ParseSuspectPrecompileSummary(string text)
+    {
+        var match = Regex.Match(text,
+            @"\bprecompile:\s*compiled=(\d+)\s+made=(\d+)\s+skipped_warm=(\d+)\s+faulty_skipped=(\d+)\b",
+            RegexOptions.IgnoreCase);
+        if (!match.Success)
+            return null;
+        if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int compiled)
+            || !int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int made)
+            || !int.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int skippedWarm)
+            || !int.TryParse(match.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int faultySkipped))
+            return null;
+        return (compiled, made, skippedWarm, faultySkipped);
+    }
 
     /// <summary>
     /// larp 运行期每 5 秒打印一次待编译管线余量：<c>dropped per frame: 0 without a host pipeline (58816 being made)</c>。
@@ -187,6 +231,9 @@ internal static class LauncherPrecompileParsing
     /// </summary>
     internal static (int Done, int Total, int Percent, int? MinutesLeft)? ParsePipelines(string text)
     {
+        if (ParseSuspectPrecompileProgress(text) is { } suspectProgress)
+            return (suspectProgress.Done, suspectProgress.Total, suspectProgress.Percent, null);
+
         // 目前见过两种形状：
         //   1) `1,400 of 74,416 pipelines (1 %) about 85 min left`   ← 老回执，带 pipelines 字样和剩余分钟
         //   2) `200 of 56940, 28 s`                                  ← Darner 现在打的是这种，
