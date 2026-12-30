@@ -26,6 +26,8 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     }
 
     internal void Clear() => _login = null;
+    internal long? DisplayedUid(LauncherAccount? profile) =>
+        profile != null && Active?.Uid == profile.Uid ? profile.Uid : null;
     internal bool CanEdit => Active?.Token != null;
     internal bool NeedsRenewal => Active is { Token: not null } live &&
         (live.ExpiresAt is not { } expiry || expiry - DateTimeOffset.UtcNow < renewalLead);

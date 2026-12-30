@@ -52,6 +52,22 @@ Check("Window grants follow renewal but never cross login boundaries", () =>
     if (identity.Active != null) throw new Exception("signed out");
 });
 
+Check("Window profile access is revoked on same-UID relogin without touching the new window", () =>
+{
+    var profile = new LauncherAccount("test", "", "", []) { Uid = 42 };
+    var login = new LauncherSessionState.Snapshot(42, "old", null);
+    WindowAccount Window() => new(() => login, _ => login.Token, (_, _, _) => false,
+        (_, _, _) => throw new Exception(), TimeSpan.FromHours(1));
+    var old = Window();
+    var fresh = Window();
+    if (!old.Bind(profile, login) || old.DisplayedUid(profile) != 42) throw new Exception("initial");
+    login = new(42, "fresh", null);
+    if (!fresh.Bind(profile, login) || old.DisplayedUid(profile) != null) throw new Exception("stale");
+    old.Clear();
+    if (fresh.DisplayedUid(profile) != 42 || fresh.DisplayedUid(null) != null ||
+        fresh.DisplayedUid(profile with { Uid = 7 }) != null) throw new Exception("cross-window access");
+});
+
 Check("Loopback authorization responds once with a close-only page and preserves refusal/invalid handling",
     () => SignInCallbackChecks.RunAsync().GetAwaiter().GetResult());
 var one = new LauncherAccount("one", "One", "", []) { Uid = 1 };

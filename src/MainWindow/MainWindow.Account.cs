@@ -123,7 +123,7 @@ public sealed partial class MainWindow
     private Task OpenPersonalCenterAsync() => _modules.Account.RunAsync("account.center", async () =>
     {
         var result = await _personalCenter.OpenAsync(_text.Language,
-            () => _closed || _exitRequested ? null : _account?.Uid, _modules.Token);
+            () => _closed || _exitRequested ? null : _identity.DisplayedUid(_account), _modules.Token);
         if (result == PersonalCenter.Result.Failed)
             ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
     });

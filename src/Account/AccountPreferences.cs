@@ -11,7 +11,6 @@ namespace LauncherVI;
 internal sealed class AccountPreferences(PreferenceAccess access)
 {
     internal bool AccountsDisabled => access.Routing().AccountsDisabled;
-    internal bool Matches(long uid) => access.Session().Uid == uid;
     internal enum Failure { Interrupted, Load, Save }
 
     private PreferenceScope? _scope;

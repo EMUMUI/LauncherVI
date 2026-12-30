@@ -6,7 +6,7 @@ public sealed partial class MainWindow
 
     private void AccountPreferencesLoadRequested(object? sender, EventArgs args)
     {
-        if (_account is null || _preferences.AccountsDisabled)
+        if (_identity.DisplayedUid(_account) == null || _preferences.AccountsDisabled)
         {
             PreferencesPane.SetAccountPreferences(null);
             return;
@@ -21,11 +21,10 @@ public sealed partial class MainWindow
 
     private void RequestPreferences(LauncherAccountPreferenceSelection? selection, bool background, bool force = false)
     {
-        if (_closed || _account is null) return;
-        long uid = _account.Uid;
+        if (_closed || _identity.DisplayedUid(_account) is not { } uid) return;
         _ = _modules.Account.RunAsync("account.preferences.request", () => _preferences.RequestAsync(
             selection, background, force, PreferencesPane.IsOpen,
-            () => !_closed && _account?.Uid == uid && _preferences.Matches(uid),
+            () => !_closed && _identity.DisplayedUid(_account) == uid,
             () => PreferencesPane.SetAccountPreferencesSaving(true,
                 _text.Get(selection is null ? "accountPreferenceLoading" : "accountPreferenceSaving")),
             saved =>
