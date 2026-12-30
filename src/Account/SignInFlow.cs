@@ -17,7 +17,7 @@ internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken>
     private Uri? _opening;
     internal bool Busy => _attempt != null;
     internal Task CancelAsync() => _attempt?.CancelAsync() ?? Task.CompletedTask;
-    internal Task SignOutAsync() => revoke(session());
+    internal Task SignOutAsync(Snapshot expected) => revoke(expected);
 
     private CancellationTokenSource? _restore;
     internal bool Restoring => _restore is { IsCancellationRequested: false };

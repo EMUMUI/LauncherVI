@@ -30,6 +30,28 @@ void Assert(bool condition, string message)
         throw new InvalidOperationException(message);
 }
 
+Check("Window grants follow renewal but never cross login boundaries", () =>
+{
+    var profile = new LauncherAccount("name", "", "", []) { Uid = 11 };
+    var current = new LauncherSessionState.Snapshot(11, "first", null);
+    var first = current;
+    var identity = new WindowAccount(() => current, _ => current.Token, (_, _, _) => true,
+        (_, _, _) => throw new Exception(), TimeSpan.FromHours(1));
+    if (identity.CanEdit || !identity.Bind(profile, first) || !identity.NeedsRenewal) throw new Exception("binding");
+    current = new(11, "renewed", DateTimeOffset.UtcNow.AddHours(4), first.Login);
+    if (!identity.CanEdit || identity.NeedsRenewal || identity.TokenFor(first) != "renewed" ||
+        identity.Expire(first, profile)) throw new Exception("renewal");
+    current = new(11, "second", null);
+    if (identity.Active != null || identity.TokenFor(first) != null || identity.Bind(profile, first))
+        throw new Exception("replacement");
+    current = new(22, "other", null);
+    if (identity.Bind(profile, current)) throw new Exception("foreign account");
+    current = new(11, null, null);
+    if (!identity.Bind(profile, current) || identity.CanEdit || identity.NeedsRenewal) throw new Exception("read-only");
+    identity.Clear();
+    if (identity.Active != null) throw new Exception("signed out");
+});
+
 Check("Loopback authorization responds once with a close-only page and preserves refusal/invalid handling",
     () => SignInCallbackChecks.RunAsync().GetAwaiter().GetResult());
 var one = new LauncherAccount("one", "One", "", []) { Uid = 1 };

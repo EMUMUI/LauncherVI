@@ -301,6 +301,8 @@ public sealed partial class MainWindow
             if (_closed) return;
             int epoch = Volatile.Read(ref _scoutEpoch);
             long uid = _account?.Uid ?? 0;
+            var login = _identity.Active;
+            if (uid != 0 && login?.Uid != uid) return;
             if (!_scoutReceipt.Retry(_settingsSession.Current.Telemetry, uid))
             {
                 ScoutSyncSaveFailed();
@@ -311,8 +313,9 @@ public sealed partial class MainWindow
             using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
             if (accepted) _activeScoutGrant = request;
             bool StillCurrent() => !_closed && epoch == Volatile.Read(ref _scoutEpoch)
+                && ReferenceEquals(login?.Login, _identity.Active?.Login)
                 && uid == (_account?.Uid ?? 0) && ReferenceEquals(telemetry, _settingsSession.Current.Telemetry);
-            string? token = LauncherAccountClient.CurrentAccessToken;
+            string? token = login == null ? null : _identity.TokenFor(login);
             var action = ScoutConsentPlan.Resolve(accepted, telemetry.StarScoutChoicePending,
                 telemetry.StarScoutSynced, telemetry.StarScoutSyncUid, uid);
             if (action != ScoutAccountAction.None && !string.IsNullOrWhiteSpace(token))

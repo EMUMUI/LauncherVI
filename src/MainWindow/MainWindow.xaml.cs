@@ -78,7 +78,8 @@ public sealed partial class MainWindow : Window
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
-        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network)
+        PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network,
+        WindowAccount identity)
     {
         _settingsSession = settings;
         _preferences = new(preferences);
@@ -93,9 +94,10 @@ public sealed partial class MainWindow : Window
         _recovery = recovery;
         _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
             settings.Current.Cloud.DashboardUrl, token), _modules.Token);
-        _renewal = new(() => _account, () => LauncherAccountClient.CurrentSession,
+        _identity = identity;
+        _renewal = identity.Renewal(() => _account,
             () => _closed || _network.AccountsDisabled || _network.ManualOffline,
-            LauncherAccountClient.RenewWithOutcomeAsync, PublishRenewal, _modules.Token, TimeProvider.System);
+            PublishRenewal, _modules.Token);
         _launchWrites = launchWrites;
         _extraChoices = new(launchWrites.EditExtras);
         _staging = new(settings.Read);

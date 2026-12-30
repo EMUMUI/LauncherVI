@@ -15,6 +15,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private readonly WindowAccount _identity;
     private readonly SignInFlow _signIn;
     private readonly PersonalCenter _personalCenter;
     private const int AccountAvatarSourcePixels = 128;
@@ -41,7 +42,10 @@ public sealed partial class MainWindow
         if (_account is not null)
         {
             // Explicit sign-out only. A redraw or expired token must never revoke a later login.
-            _ = _modules.Account.RunAsync("account.revoke", _signIn.SignOutAsync);
+            var expected = _identity.Active;
+            _identity.Clear();
+            if (expected != null)
+                _ = _modules.Account.RunAsync("account.revoke", () => _signIn.SignOutAsync(expected));
             _network.Clear(OnlineFeature.Account);
             _infoWindowClient.ResetAccount();
             _account = null;
@@ -167,13 +171,13 @@ public sealed partial class MainWindow
 
         PreferencesPane.SetAccountDanmakuStyle(_account?.DanmakuStyle);
         PreferencesPane.SetAccountDetails(nickname, _account?.Username, _account?.Uid.ToString(CultureInfo.InvariantCulture),
-            _accountAvatar, _signIn.Busy, LauncherAccountClient.CanEditPreferences, _accountStatus, AccountExpiryText(),
+            _accountAvatar, _signIn.Busy, _identity.CanEdit, _accountStatus, AccountExpiryText(),
             statusTextOverride);
 
     }
 
     private void NotifyAccountConsumers() =>
-        _accountChanged.Publish(LauncherAccountClient.CanEditPreferences ? _account?.Uid : null);
+        _accountChanged.Publish(_identity.CanEdit ? _account?.Uid : null);
 
     private void BindAccountConsumers()
     {
@@ -295,7 +299,7 @@ public sealed partial class MainWindow
         (ImageSource? Greeting, ImageSource? Details) pictures = png is null
             ? default : await DecodeAccountAvatarAsync(png, sampleSize);
         cancellation.ThrowIfCancellationRequested();
-        if (!session.SameLogin(LauncherAccountClient.CurrentSession)) return false;
+        if (!_identity.Bind(account, session)) return false;
         _accountAvatarPng = pictures.Details is null ? null : png;
         _accountAvatarSampleSize = sampleSize;
         (_greetingAvatarSource, _accountAvatar) = pictures;
@@ -303,7 +307,7 @@ public sealed partial class MainWindow
         _account = account;
         _rememberedAccount = null;
         _wornRankTags = null;
-        _accountStatus = LauncherAccountClient.CanEditPreferences ? null : "accountPreferencesReadOnly";
+        _accountStatus = _identity.CanEdit ? null : "accountPreferencesReadOnly";
         ApplyAppearance();
         UpdateAccountDisplay();
         _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
@@ -341,7 +345,8 @@ public sealed partial class MainWindow
     private void ExpireAccountSession(LauncherAccount account, LauncherSessionState.Snapshot session)
     {
         // 续不上 / 服务端明确拒绝（401）：把令牌从内存和会话文件清掉，资料留着，界面与插件同步退出登录态。
-        if (_account?.Uid != account.Uid || !LauncherAccountClient.TryForgetToken(session, account, "rejected")) return;
+        if (_account?.Uid != account.Uid || !_identity.Expire(session, account)) return;
+        _identity.Clear();
         _rememberedAccount = account;
         _infoWindowClient.ResetAccount();
         _account = null;
@@ -356,7 +361,7 @@ public sealed partial class MainWindow
 
     private void AccountRenewalTick()
     {
-        if (!_closed && LauncherAccountClient.TokenNeedsRenewal)
+        if (!_closed && _identity.NeedsRenewal)
             _ = _modules.Account.RunAsync("account.renew", _renewal.TickAsync);
     }
 
@@ -367,7 +372,7 @@ public sealed partial class MainWindow
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_closed || !session.SameLogin(LauncherAccountClient.CurrentSession)) return;
+            if (_closed || !ReferenceEquals(session.Login, _identity.Active?.Login)) return;
             _modules.Account.TryRun("account.display", () =>
             {
                 if (result == LauncherRenewalOutcome.Renewed) UpdateAccountDisplay();
@@ -379,9 +384,9 @@ public sealed partial class MainWindow
     /// <summary>账号页上那句"已登录，有效期至 …"；临时网络异常等待自动续期时给友好提示。</summary>
     private string? AccountExpiryText()
     {
-        if (_account is null || !LauncherAccountClient.CanEditPreferences)
+        if (_account is null || !_identity.CanEdit)
             return null;
-        if (LauncherAccountClient.TokenExpiresAt is not { } expiresAt)
+        if (_identity.Active?.ExpiresAt is not { } expiresAt)
             return null;
         if (expiresAt <= DateTimeOffset.UtcNow)
             return _text.Get("accountPendingRenewal");
