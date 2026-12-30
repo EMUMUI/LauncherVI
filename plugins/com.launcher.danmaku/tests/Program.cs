@@ -15,6 +15,29 @@ void Assert(bool condition, string message)
     passed++;
 }
 
+using (var releaseCallback = new ManualResetEventSlim())
+using (var callbackStarted = new ManualResetEventSlim())
+{
+    var lifetime = new CancellationTokenSource();
+    var loopFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var throwing = lifetime.Token.Register(() => throw new InvalidOperationException("fixture"));
+    int expired = 0;
+    using var slow = lifetime.Token.Register(() =>
+    {
+        callbackStarted.Set();
+        if (!releaseCallback.Wait(5000)) Interlocked.Exchange(ref expired, 1);
+    });
+    var cleanup = DanmakuCancellation.StopAsync(lifetime, loopFinished.Task);
+    Assert(lifetime.IsCancellationRequested && callbackStarted.Wait(2000) && Volatile.Read(ref expired) == 0,
+        "shutdown signals before a slow callback completes");
+    releaseCallback.Set();
+    Assert(!cleanup.IsCompleted && lifetime.Token.IsCancellationRequested, "loop retains cancellation source");
+    loopFinished.SetResult();
+    await cleanup.WaitAsync(TimeSpan.FromSeconds(3));
+    try { _ = lifetime.Token; throw new InvalidOperationException("source leaked"); }
+    catch (ObjectDisposedException) { Assert(true, "source released after faulting callback"); }
+}
+
 if (args is [] or ["--widget-style"])
 {
     foreach (bool dark in new[] { false, true })
@@ -540,6 +563,7 @@ using (var http = new StreamFixture())
     var second = await http.Next();
     Assert(second.Connected && second.Session == http.Token && second.Session != first.Session && http.Calls == 2,
         "A fresh network lifetime wakes the stream without waiting for backoff");
+    stream.Dispose();
     stream.Dispose();
     Assert(!http.Subscribed, "Widget teardown unregisters network notifications");
 }

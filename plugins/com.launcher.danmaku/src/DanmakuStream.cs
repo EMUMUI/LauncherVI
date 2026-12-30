@@ -181,7 +181,8 @@ internal sealed class DanmakuStream : IDisposable
             }
             try
             {
-                _loop = Task.Run(() => RunAsync(_cts.Token));
+                var token = _cts.Token;
+                _loop = Task.Run(() => RunAsync(token));
             }
             catch (ObjectDisposedException)
             {
@@ -860,7 +861,6 @@ internal sealed class DanmakuStream : IDisposable
 
     public void Dispose()
     {
-        CancellationTokenSource? wakeup;
         bool unsubscribeNetwork;
         lock (_lifecycleGate)
         {
@@ -874,19 +874,11 @@ internal sealed class DanmakuStream : IDisposable
             AvailabilityChanged = null;
             ConnectionChanged = null;
             MuteChanged = null;
-            wakeup = _backoffWakeup;
             _backoffWakeup = null;
             unsubscribeNetwork = _networkSubscribed;
             _networkSubscribed = false;
-            try
-            {
-                _cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already torn down.
-            }
         }
+        _ = DanmakuCancellation.StopAsync(_cts, _loop);
         if (unsubscribeNetwork)
         {
             try
@@ -899,10 +891,8 @@ internal sealed class DanmakuStream : IDisposable
                 _ = error;
             }
         }
-        try { wakeup?.Cancel(); } catch (ObjectDisposedException) { }
         _network.Dispose();
         DanmakuMuteHub.Reset();
-        _cts.Dispose();
     }
 }
 

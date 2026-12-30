@@ -184,9 +184,8 @@ public sealed class DanmakuPlugin : ILauncherPlugin, IOverlaySurfaceProvider, IP
 
     public void Shutdown()
     {
-        _mentionLifetime?.Cancel();
-        _mentionLifetime?.Dispose();
-        _mentionLifetime = null;
+        if (Interlocked.Exchange(ref _mentionLifetime, null) is { } mentions)
+            _ = DanmakuCancellation.StopAsync(mentions);
         _notice = null;
         var stream = _stream;
         var canvas = _canvas;

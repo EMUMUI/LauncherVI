@@ -5747,8 +5747,7 @@ internal sealed class DanmakuOverlay : IDisposable
         WatchOutsidePress(false);
         CancelDockAnimation();
 
-        try { _lifetime.Cancel(); }
-        catch (Exception error) when (error is ObjectDisposedException) { _ = error; }
+        _ = DanmakuCancellation.StopAsync(_lifetime);
 
         if (_themeChangedHandler is not null)
         {

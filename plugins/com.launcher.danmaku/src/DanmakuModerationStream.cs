@@ -127,6 +127,7 @@ internal sealed class DanmakuModerationStream : IDisposable
             catch (Exception error) when (error is InvalidOperationException or TaskCanceledException)
             {
                 _cts = null;
+                cts.Dispose();
                 _ = error;
                 return;
             }
@@ -136,28 +137,23 @@ internal sealed class DanmakuModerationStream : IDisposable
 
     /// <summary>
     /// 停掉（幂等）。取消 <see cref="CancellationTokenSource"/>，在途请求会一起收掉。
-    /// 不 Dispose：循环里可能正拿着它的 Token 等下一次轮询，Dispose 会让那次等待抛异常。
+    /// 等循环和取消回调结束后释放令牌源。
     /// </summary>
     internal void Stop(string reason = "")
     {
         CancellationTokenSource? cts;
+        Task loop;
         lock (_gate)
         {
             cts = _cts;
+            loop = _loop;
             _cts = null;
             _degraded = false;
             _failures = 0;
         }
         if (cts is null)
             return;
-        try
-        {
-            cts.Cancel();
-        }
-        catch (Exception error) when (error is ObjectDisposedException or InvalidOperationException)
-        {
-            _ = error;
-        }
+        _ = DanmakuCancellation.StopAsync(cts, loop);
         SetMode(DanmakuModerationStreamMode.Idle);
         _log.Info(reason.Length > 0 ? $"人工复核实时订阅：已停止（{reason}）" : "人工复核实时订阅：已停止");
     }
@@ -240,12 +236,17 @@ internal sealed class DanmakuModerationStream : IDisposable
         {
             // 循环自己结束（降级后接口未开放、权限收回）时把 CTS 交还，
             // 下一次 SyncModerationStream 才能重新 Start —— 否则会一直显示「运行中」却什么也不做。
+            bool completed;
             lock (_gate)
             {
-                if (ReferenceEquals(_cts, cts))
-                    _cts = null;
+                completed = ReferenceEquals(_cts, cts);
+                if (completed) _cts = null;
             }
-            SetMode(DanmakuModerationStreamMode.Idle);
+            if (completed)
+            {
+                cts.Dispose();
+                SetMode(DanmakuModerationStreamMode.Idle);
+            }
         }
     }
 
