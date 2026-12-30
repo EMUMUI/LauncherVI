@@ -1372,6 +1372,24 @@ internal static partial class LauncherSaves
         settings.Saves.PendingSlotSources[key] = source;
     }
 
+    internal readonly record struct PendingSelection(int Profile, string Key, string Slot, string? Source, string? Intent);
+
+    internal static PendingSelection PendingSelectionFor(LauncherSettings settings, string repo)
+    {
+        var saves = settings.Saves;
+        string key = PendingKey(saves, repo);
+        return new(saves.Profile, key, ActiveSlotFor(settings, repo), saves.PendingSlotSources.GetValueOrDefault(key),
+            saves.PendingSlotActivations.GetValueOrDefault(key));
+    }
+
+    internal static bool SkipPendingSlot(LauncherSettings settings, string repo, PendingSelection confirmed,
+        Func<bool> persist, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (PendingSelectionFor(settings, repo) != confirmed) throw new OperationCanceledException();
+        return ClearPendingSlot(settings, repo, persist);
+    }
+
     /// <summary>清除当前仓库（或继承的全局）待同步存档请求，保留磁盘上已有存档不动。</summary>
     internal static bool ClearPendingSlot(LauncherSettings settings, string repo, Func<bool> persist)
     {

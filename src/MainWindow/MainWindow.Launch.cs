@@ -723,27 +723,10 @@ public sealed partial class MainWindow
                 await FailAsync(_text.Get("launchFailedTitle"), detail).ConfigureAwait(true);
                 return;
             }
-            var (plan, planSettings, nerrNative, isLarpFamily, larpGpu) = prepared;
-            var activeParams = planSettings.EffectiveParamsFor(repo);
-            var larpOutput = isLarpFamily ? new LauncherLarpLaunch.Output() : null;
-            var mode = isLarpFamily ? await ChooseLarpModeAsync(plan, token) : LarpSafeMode.Choice.Automatic;
-            if (mode == LarpSafeMode.Choice.Cancel)
-            {
-                job.Finish(LauncherJobState.Cancelled);
-                SetLaunchHint(_text.Get("launchCancelled"));
-                return;
-            }
-            token.ThrowIfCancellationRequested();
-            var checkedPlan = await RunSmartPreflightAsync(job, repo, installed, plan, mode, token);
-            token.ThrowIfCancellationRequested();
-            if (checkedPlan is null)
-            {
-                job.Finish(LauncherJobState.Cancelled);
-                SetLaunchHint(_text.Get("launchCancelled"));
-                return;
-            }
-            plan = checkedPlan;
-            if (trial?.Conflict(portProfile, activeParams, plan) is { } conflict)
+            var review = await prepared.ReviewAsync(job, repo, portProfile, trial, ChooseLarpModeAsync,
+                (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, ct),
+                (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true), token);
+            if (review.Conflict is { } conflict)
             {
                 string option = portProfile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict);
                 string reason = string.Format(_text.Get("recoveryTrialConflict"), option);
@@ -751,11 +734,17 @@ public sealed partial class MainWindow
                 await FailAsync(_text.Get("launchFailedTitle"), reason);
                 return;
             }
-            if (larpOutput is not null || LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
-                await PrepareLarpShaderHeapAsync(plan, larpGpu, token, repo, job, interactive: true).ConfigureAwait(true);
-
-            token.ThrowIfCancellationRequested();
-            prepared.SyncMenu(job, repo, plan, trial, portProfile);
+            if (review.Plan is not { } plan)
+            {
+                job.Finish(LauncherJobState.Cancelled);
+                SetLaunchHint(_text.Get("launchCancelled"));
+                return;
+            }
+            var mode = review.Mode;
+            var activeParams = prepared.Settings.EffectiveParamsFor(repo);
+            var larpOutput = prepared.LarpFamily ? new LauncherLarpLaunch.Output() : null;
+            var larpGpu = prepared.Gpu;
+            bool nerrNative = prepared.NerrNative;
 
             stages.FailureStage = "launch-save";
             var save = LaunchSavePreparation.Apply(settings, repo, plan.Env, plan.Exe,
@@ -1588,6 +1577,7 @@ public sealed partial class MainWindow
     private async Task<bool> HandleRecoverableSaveFailureAsync(LauncherJob job, LauncherSettings settings, string repo,
         string detail, CancellationToken token)
     {
+        var pending = LauncherSaves.PendingSelectionFor(settings, repo);
         string title = _text.Get("launchFailedTitle");
         LauncherLog.Write("launch",
             $"失败：{title} —— {detail.Replace("\r", string.Empty).Replace("\n", " / ")}");
@@ -1653,11 +1643,14 @@ public sealed partial class MainWindow
 
         if (answer == ContentDialogResult.Primary && !_closed && !token.IsCancellationRequested)
         {
-            bool cleared = LauncherSaves.ClearPendingSlot(settings, repo, () => _settingsSession.PersistSaveSelection(settings, false));
+            if (!ReferenceEquals(settings, _settingsSession.Current)) throw new OperationCanceledException();
+            bool cleared = LauncherSaves.SkipPendingSlot(settings, repo, pending,
+                () => _settingsSession.PersistSaveSelection(settings, false), token);
             job.Log(cleared
                 ? "用户已跳过冲突的待同步存档并直接启动游戏（未覆盖任何存档文件）"
                 : "用户选择跳过本次待同步存档直接启动（设置保存未完成，已按当前存档继续）", "warn");
             await BeginGameLaunchLoadingAsync().ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
             StartStage(_text.Get("launchStarting"));
             return true;
         }

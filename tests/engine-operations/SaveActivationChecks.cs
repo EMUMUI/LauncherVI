@@ -140,6 +140,25 @@ internal static class SaveActivationChecks
         check(interrupted?.FailureOperation == "SaveConflict" && interrupted?.DiagnosticReason == "interrupted-intent" &&
             File.ReadAllText(runtimeFile) == "original",
             "interrupted intent alone neither replays nor claims success and records diagnostic reason");
+        var pending = LauncherSaves.PendingSelectionFor(test, "Other/Port");
+        string replacement = Guid.NewGuid().ToString("N");
+        test.Saves.PendingSlotActivations[key] = replacement;
+        foreach (bool cancelledRequest in new[] { false, true })
+        {
+            var selection = cancelledRequest ? LauncherSaves.PendingSelectionFor(test, "Other/Port") : pending;
+            bool wrote = false;
+            try
+            {
+                LauncherSaves.SkipPendingSlot(test, "Other/Port", selection, () => wrote = true,
+                    new CancellationToken(cancelledRequest));
+                throw new InvalidOperationException("expired skip accepted");
+            }
+            catch (OperationCanceledException)
+            {
+                check(!wrote && test.Saves.PendingSlotActivations[key] == replacement,
+                    $"expired skip preserves new intent, cancelled={cancelledRequest}");
+            }
+        }
         check(!LauncherSaves.ClearPendingSlot(test, "Other/Port", () => false) &&
             test.Saves.PendingSlotSources.ContainsKey(key) && test.Saves.PendingSlotActivations.ContainsKey(key),
             "ClearPendingSlot rolls back when settings persistence fails");

@@ -8,7 +8,30 @@ internal enum PlanFailure { SelectionChanged, Contract, Missing, XboxTitle }
 internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings,
     bool NerrNative, bool LarpFamily, GpuAdapter? Gpu)
 {
-    internal void SyncMenu(LauncherJob job, string repo, LaunchPlan plan, LaunchTrial? trial, PortLaunchProfile? portProfile)
+    internal readonly record struct Review(LaunchPlan? Plan, LarpSafeMode.Choice Mode, string? Conflict);
+
+    internal async Task<Review> ReviewAsync(LauncherJob job, string repo, PortLaunchProfile? profile,
+        LaunchTrial? trial, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> choose,
+        Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> preflight,
+        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var mode = LarpFamily ? await choose(Plan, token) : LarpSafeMode.Choice.Automatic;
+        token.ThrowIfCancellationRequested();
+        if (mode == LarpSafeMode.Choice.Cancel) return default;
+        var plan = await preflight(Plan, mode, token);
+        token.ThrowIfCancellationRequested();
+        if (plan is null) return default;
+        if (trial?.Conflict(profile, Settings.EffectiveParamsFor(repo), plan) is { } conflict)
+            return new(null, mode, conflict);
+        if (LarpFamily || LauncherNvidiaProfile.IsCandidatePort(repo, plan.Exe))
+            await prepareHeap(plan, Gpu, token);
+        token.ThrowIfCancellationRequested();
+        SyncMenu(job, repo, plan, trial, profile);
+        return new(plan, mode, null);
+    }
+
+    private void SyncMenu(LauncherJob job, string repo, LaunchPlan plan, LaunchTrial? trial, PortLaunchProfile? portProfile)
     {
         var activeParams = Settings.EffectiveParamsFor(repo);
         if (ReferenceEquals(plan, Plan) && trial is null && !NerrNative && portProfile is null && activeParams.OverrideGameSettings)
