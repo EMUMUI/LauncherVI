@@ -1,6 +1,12 @@
 # Launcher VI 2.0 模块化交接
 
-**[PR #281](https://github.com/YunxiRamito/LauncherVI/pull/281) 保留草稿。** 以 2.0.0-alpha.2 的 `fc0da0c` 为基线，首轮 Core 接入已在 [`88e44c2` 上通过 CI](https://github.com/YunxiRamito/LauncherVI/actions/runs/52547073163)。本轮继续核对退出采样、下载交接、工坊通知、外观写入和插件授权。后续改动先查 [Core 与十二个业务模块](module-architecture.md)，按 [计划表](module-isolation-plan.md#接手计划) 选专项。旧分支的 `84273bf` 已移植，无需重复合入。
+**当前分支为 `feat/p4-workers`，尚未通过全部验收。** [PR #281](https://github.com/YunxiRamito/LauncherVI/pull/281) 已在 `3905b7b` 合并。本轮基于 2.0.0.1 的 `099021f`。按 [Core 与十二个业务模块](module-architecture.md) 查找状态归属，按[计划表](module-isolation-plan.md#接手计划)查阅历次审计。
+
+### 隔离范围与验证
+
+- 默认由独立工作进程运行允许加载的 DLL，包含内置弹幕。声明式组件沿用宿主渲染。单插件旧版兼容授权需要确认风险并重启，允许进程内执行，无法保证该 DLL 卡死或崩溃时宿主存活。授权缺失或损坏不得开启进程内执行。
+- `6c457fb` 在本地通过 29 个 CI 分组项目和 30 个窗口故障注入场景。插件宿主 136 项、插件清单 312 项、模块隔离 279 项通过。远程覆盖层验证了卡死、崩溃、同伴响应、重启和重新挂载，端口批量更新验证了离线取消与写锁恢复。
+- 未验收项包括可见窗口和系统输入法、插件兼容性、真实游戏选档与异常恢复、正式升级包和远端 CI。此前各批次通过的专项仅对应各自提交，候选发生变化时重新验证。
 
 ## 接手步骤
 
@@ -38,6 +44,8 @@ dotnet run --project tests/shader-cleanup
 
 ```powershell
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherModuleFaultTests=true -p:LauncherSkipNativeBootstrap=true
+pwsh -File tests/module-isolation/verify-startup.ps1 -Overlay -RemoteOverlay -WorkerDanmaku
+pwsh -File tests/module-isolation/verify-startup.ps1 -PortBatch
 pwsh -File tests/module-isolation/verify-startup.ps1
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstrap=true
 ```
@@ -53,7 +61,7 @@ dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstra
 
 ## 回退
 
-本轮增量以 `88e44c2` 为对照。旧版无法核验新的 `mods-dir` 核心 DLL 清单。回退前先用支持该清单的版本备份个人配置并卸载对应模组包，保留其他工坊安装记录。详见[模组包中的菜单](../mod-menu.md#模组包中的菜单)。
+本轮增量以 `099021f` 为对照。旧版无法核验新的 `mods-dir` 核心 DLL 清单。回退前先用支持该清单的版本备份个人配置并卸载对应模组包，保留其他工坊安装记录。详见[模组包中的菜单](../mod-menu.md#模组包中的菜单)。
 
 未合并时保留交接分支，另用独立工作副本构建上游基线进行对照。若已合并，按实际合并方式回退该 PR 的合并提交或对应提交组。保留存档、备份、用户设置和插件目录。旧版宿主可能不识别严格模式，回退前在隔离环境禁用第三方 DLL，并重新验证加载策略。
 
