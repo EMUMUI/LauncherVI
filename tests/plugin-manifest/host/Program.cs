@@ -408,9 +408,12 @@ public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunc
     public IEnumerable<WidgetDescriptor> GetWidgets() =>
     [
         new() { Id = "dynamic", CreateView = () => throw new InvalidOperationException(),
-            BuiltInSurfaceOnly = true, Render = _ => new UiNode { Text = Environment.ProcessId.ToString() } },
+            BuiltInSurfaceOnly = true, PreferredWidth = 211, PreferredHeight = 97,
+            Render = context => new UiNode { Text = context.Placement is
+                { InstanceId: "probe.process/dynamic", PluginId: "probe.process", WidgetId: "dynamic", Width: 211, Height: 97 }
+                && context.Text("settings") == "设置" ? Environment.ProcessId.ToString() : "invalid context" } },
         new() { Id = "fixed", CreateView = () => throw new InvalidOperationException(),
-            Body = new UiNode { Text = "fallback" } }
+            Render = _ => throw new InvalidOperationException("render"), Body = new UiNode { Text = "fallback" } }
     ];
     public void OnGameProcessChanged(GameProcessEvent change) =>
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "probe.process.events"),

@@ -294,7 +294,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             while (true)
             {
                 var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
-                    w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles, w.Render?.Invoke(host) ?? w.Body)).ToArray(),
+                    w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles, host.Render(w))).ToArray(),
                     commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
                     instance is IGameProcessObserver, released, mods, contribution);
                 writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
@@ -330,14 +330,42 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results) : IPluginHost, IWidgetContext, IPluginLog
+    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results) : IPluginHost, IPluginLog
     {
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;
-        public string Text(string key) => key;
+        private LauncherText? _text;
+        internal UiNode? Render(WidgetDescriptor widget)
+        {
+            if (widget.Render is null) return widget.Body;
+            try { return widget.Render(new Context(this, widget)) ?? widget.Body; }
+            catch (Exception error)
+            {
+                Log.Warn($"Widget {widget.Id}: {error.GetType().Name}");
+                return widget.Body;
+            }
+        }
+
+        private sealed class Context(WorkerHost host, WidgetDescriptor widget) : IWidgetContext
+        {
+            public string Language { get; } = host.Language;
+            public IPluginSettings Settings => host.Settings;
+            public ILauncherInfo Launcher => host.Launcher;
+            public string Text(string key)
+            {
+                if (host._text?.Language != Language)
+                    host._text = new LauncherText(global::System.Globalization.CultureInfo.CurrentUICulture, Language);
+                return host._text.Get(key);
+            }
+            public WidgetPlacement Placement { get; } = new()
+            {
+                PluginId = host.Manifest.Id, WidgetId = widget.Id,
+                InstanceId = $"{host.Manifest.Id}/{widget.Id}",
+                Width = widget.PreferredWidth, Height = widget.PreferredHeight
+            };
+        }
         public IPluginSettings Settings => this;
         public ILauncherInfo Launcher => Sync<LauncherInfoSnapshot>(new("info"));
-        public WidgetPlacement Placement { get; } = new();
         public void Info(string message) => Console.Error.WriteLine(message);
         public void Warn(string message) => Info(message);
         public void Error(string message, Exception? error = null) => Info(message);
