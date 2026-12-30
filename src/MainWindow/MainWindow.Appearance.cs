@@ -99,7 +99,7 @@ public sealed partial class MainWindow
         // 可视树；Root.Loaded 补一次，各覆盖层（设置页 / 画面参数 / 运行日志 / 仓库面板）
         // 每次展开再补一次 —— UserControl 的模板要到那时才实例化，否则 Win10 档会留着圆角。
         Root.Loaded += (_, _) => SyncCornerRadii(Root);
-        PreferencesPane.Opened += (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
+        PreferencesPane.Opened.Subscribe(_modules.Theme, "settings.corners", _ => SyncCornerRadiiAfterLayout(PreferencesPane));
         ArtworkBlur.Loaded += (_, _) => SyncHomePanelShade();
         PreferencesPane.Loaded += (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
         ParamsFlyout.Loaded += (_, _) => SyncCornerRadiiAfterLayout(ParamsFlyout);

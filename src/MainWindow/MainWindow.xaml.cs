@@ -262,7 +262,7 @@ public sealed partial class MainWindow : Window
             // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
             // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
             // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
-            PreferencesPane.RepositoryStateChanged += (_, _) =>
+            PreferencesPane.RepositoryStateChanged.Subscribe(_modules.Repository, "settings.installed", _ =>
             {
                 if (RepositoryPicker.IsOpen)
                 {
@@ -274,35 +274,32 @@ public sealed partial class MainWindow : Window
                 {
                     RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
                 }
-            };
+            });
             PreferencesPane.RepositoryPickerRequested += (_, _) => _ = OpenRepositoryPickerForAsync(null);
             PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = OpenRepositoryPickerForAsync(repo);
             _modules.Workshop.Start("workshop.progress", InitializeWorkshopProgress);
             Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
             Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
-            PreferencesPane.Opened += (_, _) =>
+            PreferencesPane.Opened.Subscribe(_modules.Core, "settings.focus", _ =>
             {
                 SetMainInteractive(false);
                 UpdateFocusTargets();
-            };
+            });
             // 每次打开设置面板都重读一份账号弹幕偏好：弹幕插件里的 🎨 面板可能刚改过颜色 / 标签，
             // 两边改的是同一份数据，这里不能拿上次那份糊弄玩家。
-            PreferencesPane.Opened += (_, _) => RefreshAccountPreferences(force: true);
-            PreferencesPane.Dismissed += (_, _) =>
+            PreferencesPane.Opened.Subscribe(_modules.Account, "settings.preferences", _ => RefreshAccountPreferences(force: true));
+            var closed = PreferencesPane.ClosedNotifications;
+            closed.Subscribe(_modules.Connection, "settings.stop-probe", _ => PreferencesPane.CancelPendingConnectionProbe());
+            closed.Subscribe(_modules.Core, "settings.restore", _ =>
             {
-                // 关闭整个设置面板时分类切换回调不会再跑，连接页的延迟探测必须在这里收尾，
-                // 否则它会继续跑并向已经隐藏的控件写状态。
-                PreferencesPane.CancelPendingConnectionProbe();
                 RefreshMainInteractive();
                 UpdateFocusTargets();
-                // Changes to installed builds already raise RepositoryStateChanged. The next
-                // Show loads the catalog. Preserve explicit version selection on an ordinary close.
-                RenderRepositorySelection();
-                UpdateLaunchHint();
-                UpdateLaunchAvailability();
-                ScheduleAutoPruneShaders("settings");
-                ScheduleAutoCleanCrashDumps("settings");
-            };
+            });
+            closed.Subscribe(_modules.Repository, "settings.selection", _ => RenderRepositorySelection());
+            closed.Subscribe(_modules.GameLaunch, "settings.launch-hint", _ => UpdateLaunchHint());
+            closed.Subscribe(_modules.GameLaunch, "settings.availability", _ => UpdateLaunchAvailability());
+            closed.Subscribe(_modules.GameLaunch, "settings.shaders", _ => ScheduleAutoPruneShaders("settings"));
+            closed.Subscribe(_modules.GameLaunch, "settings.dumps", _ => ScheduleAutoCleanCrashDumps("settings"));
             // 运行日志二级界面关闭后恢复主界面交互，与设置面板同一套语义。
             void OnOverlayDismissed(object? sender, EventArgs args)
             {

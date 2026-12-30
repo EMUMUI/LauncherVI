@@ -40,6 +40,24 @@ internal static class CoreChecks
         check(faults.Count == 4 && faults.All(f => !f.ToString().Contains("sensitive value")) &&
             host.Account.Health.Failures == 0, "faults are attributed to recipients without exception text");
         CheckNestedEvents(check);
+        foreach (bool failProbe in new[] { true, false })
+        {
+            using var window = new ModuleManager(_ => throw new IOException());
+            var closed = new ModuleEvent<EventArgs>();
+            int completed = 0;
+            void Receive(bool fail)
+            {
+                if (fail) throw new IOException();
+                completed++;
+            }
+            closed.Subscribe(window.Connection, "settings.stop-probe", _ => Receive(failProbe));
+            closed.Subscribe(window.Core, "settings.restore", _ => Receive(!failProbe));
+            closed.Subscribe(window.GameLaunch, "settings.availability", _ => completed++);
+            closed.Publish(EventArgs.Empty);
+            window.Dispose();
+            closed.Publish(EventArgs.Empty);
+            check(completed == 2, $"settings close isolates connection and shell and stops delivery, failProbe={failProbe}");
+        }
         var before = host.Snapshot();
         var ongoing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = host.Update.RunAsync("refresh", () => ongoing.Task);

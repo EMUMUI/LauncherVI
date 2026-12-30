@@ -99,11 +99,11 @@ public sealed partial class MainWindow
         TitleBarRight.SizeChanged += (_, _) => ResizeShellBar(Root.ActualWidth);
         CaptionInset.RegisterPropertyChangedCallback(ColumnDefinition.WidthProperty, (_, _) => ResizeShellBar(Root.ActualWidth));
         PreferencesPane.SectionChanged += page => SelectPageMark(page);
-        PreferencesPane.Dismissed += (_, _) =>
+        PreferencesPane.ClosedNotifications.Subscribe(_modules.Core, "settings.navigation", _ =>
         {
             FinishPageMotion();
             SelectPageMark(_basePage);
-        };
+        });
         PreferencesPane.ShellBackRequested += ReturnToPreviousPage;
         PreferencesPane.CommandPaletteRequested += OpenCommandPalette;
         RepositoryPickerPanel.CatalogChanged += InvalidateShelf;

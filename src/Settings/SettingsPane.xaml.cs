@@ -194,7 +194,7 @@ public sealed partial class SettingsPane : UserControl
             Visibility = Visibility.Collapsed,
             PortInUse = _portInUse
         };
-        pane.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
+        pane.RepositoryStateChanged += (_, _) => _repositoryStateChanged.Publish(EventArgs.Empty);
         pane.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
         pane.GameDirectorySettingsRequested += (_, _) => SelectGameDirectoryCategory();
         _bindManage(pane);
@@ -426,7 +426,10 @@ public sealed partial class SettingsPane : UserControl
     }
 
     public event EventHandler? Dismissed;
-    internal event EventHandler? Opened;
+    private readonly ModuleEvent<EventArgs> _opened = new();
+    private readonly ModuleEvent<EventArgs> _dismissed = new();
+    internal IModuleNotifications<EventArgs> Opened => _opened;
+    internal IModuleNotifications<EventArgs> ClosedNotifications => _dismissed;
     internal event EventHandler? Closing;
     internal event EventHandler? BackNavigationRequested;
     /// <summary>
@@ -448,7 +451,8 @@ public sealed partial class SettingsPane : UserControl
     internal event EventHandler<LauncherAppearanceSettings>? AppearanceChanged;
 
     /// <summary>「仓库」页卸载 / 切换版本之后：首页按钮与仓库选择要跟着重算。</summary>
-    internal event EventHandler? RepositoryStateChanged;
+    private readonly ModuleEvent<EventArgs> _repositoryStateChanged = new();
+    internal IModuleNotifications<EventArgs> RepositoryStateChanged => _repositoryStateChanged;
 
     internal Task RequestRetiredVersionUninstallAsync(string repo, string version, Action<string> report)
     {
@@ -1092,7 +1096,7 @@ public sealed partial class SettingsPane : UserControl
         if (_selectedIndex >= 0)
             ApplyOpenContent(generation, suppressChildEntrance: shellTransition);
         Animate(true, generation, shellTransition);
-        Opened?.Invoke(this, EventArgs.Empty);
+        _opened.Publish(EventArgs.Empty);
         // 用 _animationGeneration 做代次校验，快速开关时旧回调不会写坏新状态。
         if (_selectedIndex < 0)
         {
@@ -3415,7 +3419,19 @@ public sealed partial class SettingsPane : UserControl
         _pendingDismissal = null;
         try
         {
-            Dismissed?.Invoke(this, EventArgs.Empty);
+            _dismissed.Publish(EventArgs.Empty);
+            if (Dismissed is { } external)
+            {
+                foreach (EventHandler subscriber in external.GetInvocationList())
+                {
+                    try { subscriber(this, EventArgs.Empty); }
+                    catch (Exception error)
+                    {
+                        try { LauncherLog.Write("settings", $"Dismissed failed ({error.GetType().Name})"); }
+                        catch (Exception) { }
+                    }
+                }
+            }
             if (generation == _animationGeneration && !_isOpen &&
                 _returnFocus is { IsLoaded: true, IsTabStop: true, IsEnabled: true, Visibility: Visibility.Visible })
                 _returnFocus.Focus(FocusState.Programmatic);

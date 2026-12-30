@@ -77,15 +77,15 @@ public sealed partial class MainWindow
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
         // 设置页在窗口完成提交和 ApplyAppearance 后才发布通知。
         PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
-        PreferencesPane.Dismissed += (_, _) =>
+        PreferencesPane.ClosedNotifications.Subscribe(_modules.Theme, "settings.renderer", _ =>
         {
             if (!_launcherRendererDeferred)
                 return;
             // 排到面板自己的收尾之后再补建：构造函数里那个 Dismissed 会恢复主界面交互，
             // 抢在它前面起开场，交互状态会当场被顶回去。
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                () => RequestLauncherThemeRendererSync("设置页收起"));
-        };
+                () => _modules.Theme.TryRun("settings.renderer.resume", () => RequestLauncherThemeRendererSync("设置页收起")));
+        });
         ThemePlayback.PlaybackFailed += key =>
         {
             var preview = _themePreviewCancellation;

@@ -164,13 +164,13 @@ public sealed partial class MainWindow
         PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
         PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
         PreferencesPane.PluginsChanged.Subscribe(_modules.Mod, "plugins.mod-bridge", _ => QueueModBridgeChanged());
-        PreferencesPane.RepositoryStateChanged += (_, _) => QueueModBridgeChanged();
+        PreferencesPane.RepositoryStateChanged.Subscribe(_modules.Mod, "settings.repository", _ => QueueModBridgeChanged());
         PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Mod, "workshop.inventory", activity =>
         {
             if (activity is null)
                 QueueModBridgeChanged();
         });
-        PreferencesPane.Dismissed += (_, _) => QueueModBridgeChanged();
+        PreferencesPane.ClosedNotifications.Subscribe(_modules.Mod, "settings.bridge", _ => QueueModBridgeChanged());
         StartWorkshopRegistryWatcher();
 
         _modules.Widgets.OnClose("surface.detach", DetachSurface);
