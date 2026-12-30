@@ -404,14 +404,13 @@ public sealed partial class MainWindow
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"), LaunchCurrent);
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
-        var destination = LaunchStep.Ready;
         GameRunSampling? sampling = null;
         LaunchSessions.Attempt? attempt = null;
         await flow.RunAttemptAsync(LaunchAsync,
             failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
             () => EnsureStartupWatcher(attempt, sampling), () => CanContinueGameExit(launchGeneration),
             message => FailAsync(_text.Get("launchFailedTitle"), message), ReturnFromLaunchLoadingAsync,
-            key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, destination, guard));
+            key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, flow.Destination, guard));
 
         async Task LaunchAsync(CancellationToken token)
         {
@@ -455,39 +454,18 @@ public sealed partial class MainWindow
                 pathError: () => _launchHintOverride, restore: () => ReturnFromLaunchLoadingAsync(),
                 current: LaunchCurrent, present: PresentStep, launch: LaunchPreparedAsync, token);
 
-            void PresentStep(LaunchStep step, InstalledPort? port)
+            string NextHint(string key) => TextOrFallback(key, key switch
             {
-                switch (step)
-                {
-                    case LaunchStep.OpenFullSettings:
-                    case LaunchStep.AskAi:
-                        destination = step;
-                        SetLaunchHint(null);
-                        return;
-                    case LaunchStep.ExtrasCancelled:
-                        SetLaunchHint(null);
-                        UpdateLaunchAvailability();
-                        return;
-                    case LaunchStep.Deployed:
-                        UpdateLaunchAvailability();
-                        bool needsCompileAfterDeploy = prerequisites.NeedsCompile(repo, port!, adapter);
-                        string deployNextText = needsCompileAfterDeploy
-                            ? TextOrFallback("launchDeployCompleteCompileHint", "部署完成，请再次点击「编译着色器」")
-                            : TextOrFallback("launchDeployCompleteLaunchHint", "部署完成，请再次点击「启动游戏」");
-                        SetLaunchHintSticky(deployNextText);
-                        ShowLauncherNotice("launch.nextStep", _text.Get("launchDeployNow"), deployNextText);
-                        return;
-                    case LaunchStep.Compiled:
-                        // 编译完不写死一句「着色器已就绪」：构建 / 游戏路径 / 预热三段一起给，
-                        // 缺游戏路径导致预热被跳过时，这里就不会再冒出「已就绪」（issue #43 第 4 条）。
-                        UpdateLaunchHint();
-                        UpdateLaunchAvailability();
-                        string compileNextText = TextOrFallback("launchCompileCompleteLaunchHint", "着色器预编译完成，请再次点击「启动游戏」");
-                        SetLaunchHintSticky(compileNextText);
-                        ShowLauncherNotice("launch.nextStep", _text.Get("launchCompileShaders"), compileNextText);
-                        return;
-                }
-            }
+                "launchDeployCompleteCompileHint" => "部署完成，请再次点击「编译着色器」",
+                "launchDeployCompleteLaunchHint" => "部署完成，请再次点击「启动游戏」",
+                _ => "着色器预编译完成，请再次点击「启动游戏」"
+            });
+
+            void PresentStep(LaunchStep step, InstalledPort? port) =>
+                flow.PublishStep(step, () => prerequisites.NeedsCompile(repo, port!, adapter), LaunchCurrent,
+                    () => SetLaunchHint(null), UpdateLaunchHint, UpdateLaunchAvailability,
+                    key => SetLaunchHintSticky(NextHint(key)),
+                    (title, key) => ShowLauncherNotice("launch.nextStep", _text.Get(title), NextHint(key)), token);
 
             async Task LaunchPreparedAsync(InstalledPort installed, RepositoryVersion? contractVersion)
             {

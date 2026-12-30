@@ -18,6 +18,37 @@ internal readonly record struct LaunchInterruption(string Stage, Exception? Erro
 internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifetime lifetime,
     LauncherJob job, LaunchStages stages)
 {
+    internal LaunchStep Destination { get; private set; } = LaunchStep.Ready;
+
+    internal void PublishStep(LaunchStep step, Func<bool> needsCompile, Func<bool> current,
+        Action clearHint, Action refreshHint, Action availability, Action<string> sticky,
+        Action<string, string> notice, CancellationToken token)
+    {
+        bool Active() => !token.IsCancellationRequested && current();
+        void Show(string name, Action action)
+        {
+            if (Active()) lifetime.TryRun(name, action);
+        }
+
+        if (!Active()) return;
+        if (step is LaunchStep.OpenFullSettings or LaunchStep.AskAi or LaunchStep.ExtrasCancelled)
+        {
+            Show("launch.clear", clearHint);
+            if (step == LaunchStep.ExtrasCancelled) Show("launch.availability", availability);
+            else if (Active()) Destination = step;
+            return;
+        }
+        if (step is not (LaunchStep.Deployed or LaunchStep.Compiled)) return;
+        bool deployed = step == LaunchStep.Deployed;
+        if (!deployed) Show("launch.refresh-hint", refreshHint);
+        Show("launch.availability", availability);
+        string key = "launchCompileCompleteLaunchHint";
+        if (deployed && (!Active() || !lifetime.TryRun("launch.next-step", () =>
+            key = needsCompile() ? "launchDeployCompleteCompileHint" : "launchDeployCompleteLaunchHint"))) return;
+        Show("launch.sticky", () => sticky(key));
+        Show("launch.notice", () => notice(deployed ? "launchDeployNow" : "launchCompileShaders", key));
+    }
+
     internal void CheckPlan(Func<bool> current, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

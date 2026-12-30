@@ -98,6 +98,44 @@ internal static class LaunchFlowChecks
 
     private static async Task CheckStagesAsync(Action<bool, string> check)
     {
+        foreach (var step in new[] { LaunchStep.AskAi, LaunchStep.OpenFullSettings, LaunchStep.ExtrasCancelled,
+            LaunchStep.Deployed, LaunchStep.Compiled })
+        {
+            using var modules = new ModuleManager(_ => { });
+            var flow = new GameLaunchFlow(new(), modules.GameLaunch, new("launch", "publish"), new(true, false, false, ""));
+            int refresh = 0, available = 0, cleared = 0, probes = 0;
+            string? hint = null, notice = null;
+            flow.PublishStep(step, () => ++probes == 1, () => true, () => cleared++, () => refresh++,
+                () => available++, key => hint = key, (_, key) => notice = key, default);
+            bool navigate = step is LaunchStep.AskAi or LaunchStep.OpenFullSettings;
+            string? expected = step switch
+            {
+                LaunchStep.Deployed => "launchDeployCompleteCompileHint",
+                LaunchStep.Compiled => "launchCompileCompleteLaunchHint",
+                _ => null
+            };
+            check(flow.Destination == (navigate ? step : LaunchStep.Ready) && hint == expected && notice == expected &&
+                probes == (step == LaunchStep.Deployed ? 1 : 0) && refresh == (step == LaunchStep.Compiled ? 1 : 0) &&
+                available == (navigate ? 0 : 1) && cleared == (expected == null ? 1 : 0), $"publish {step}");
+        }
+        foreach (string fault in new[] { "refresh", "probe", "cancel", "throw" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            using var stop = new CancellationTokenSource();
+            var job = new LauncherJob("launch", fault);
+            job.Finish(LauncherJobState.Done);
+            var flow = new GameLaunchFlow(new(), modules.GameLaunch, job, new(true, false, false, ""));
+            bool active = true;
+            int probes = 0, hints = 0, notices = 0;
+            flow.PublishStep(LaunchStep.Deployed, () => { probes++; active = fault != "probe"; return false; },
+                () => active, () => { }, () => { }, () => active = fault != "refresh",
+                _ => { hints++; if (fault == "cancel") stop.Cancel(); else throw new IOException(); },
+                (_, key) => notices += key == "launchDeployCompleteLaunchHint" ? 1 : 10, stop.Token);
+            check(job.State == LauncherJobState.Done && probes == (fault == "refresh" ? 0 : 1) &&
+                hints == (fault is "refresh" or "probe" ? 0 : 1) && notices == (fault == "throw" ? 1 : 0),
+                $"stage publication isolation {fault}");
+        }
+
         foreach (string scenario in new[] { "ready", "deploy", "compile", "path", "cancel", "stale", "release", "blocked", "failure" })
         {
             using var modules = new ModuleManager(_ => { });
