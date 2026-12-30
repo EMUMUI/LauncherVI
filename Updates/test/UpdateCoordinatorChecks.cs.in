@@ -6,6 +6,8 @@ using System.Net;
 // Checks still go through UpdateFeedClient and a real in-memory signed manifest.
 namespace LauncherVI
 {
+    internal readonly record struct UpdateNotesResult(string? Notes, bool Failed);
+
     public sealed partial class MainWindow
     {
         private readonly ModuleManager _modules = new(_ => { });
@@ -72,7 +74,6 @@ namespace LauncherVI
         private string EffectiveUpdateMode() => _settingsSession.Current.Updates.Mode;
         private UpdateFeedClient CreateUpdateOperationClient() => _create();
         private static void LogUpdateProbeRanking(IReadOnlyList<UpdateFeedProbeResult> results, Uri? uri) { }
-        private record UpdateNotesResult(string? Notes, bool Failed);
         private Task<UpdateNotesResult> FetchUpdateNotesAsync(string version, Uri feed, CancellationToken ct) => _notes.Task;
         private void ShowLauncherNotice(string id, string category, string message) => _notices++;
         private sealed class Text { public string Get(string key) => key; }
@@ -362,6 +363,21 @@ namespace LauncherVI
             settings.AutoProbeSource = originalProbe;
             await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
             Check(window._downloads == 1 && !window._notes.Task.IsCompleted, "first check blocked on notes or missed download");
+            var notesRequest = new UpdateNotesRequest();
+            var older = new TaskCompletionSource<UpdateNotesResult>();
+            var latest = new TaskCompletionSource<UpdateNotesResult>();
+            Task<UpdateNotesResult?> Read(Task<UpdateNotesResult> response) =>
+                notesRequest.ReadAsync(default, () => default, _ => response, () => true, _ => { });
+            var oldRead = Read(older.Task);
+            var newRead = Read(latest.Task);
+            Check(await notesRequest.ReadAsync(new CancellationToken(true), () => default,
+                _ => throw new Exception("cancelled read"), () => true, _ => { }) is null, "cancelled notes");
+            older.SetResult(new("old", false));
+            Check(await oldRead is null && notesRequest.Busy, "old notes released the newer request");
+            latest.SetResult(new("new", false));
+            Check(await newRead is { Notes: "new" } && !notesRequest.Busy, "current notes lost");
+            Check(await Read(Task.FromException<UpdateNotesResult>(new IOException())) is { Failed: true }
+                && await Read(latest.Task) is { Notes: "new" }, "notes retry after failure");
             var first = window._availableUpdate!;
             await UpdateTransferChecks.RunAsync(root, first, publicKey, feeds, contents);
             string source = Path.Combine(root, "coordinator-source.zip");

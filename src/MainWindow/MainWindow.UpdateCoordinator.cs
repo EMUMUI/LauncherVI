@@ -10,7 +10,7 @@ namespace LauncherVI;
 public sealed partial class MainWindow
 {
     private readonly StartupUpdateCheck _startupUpdate = new();
-    private readonly UpdateOperation _updateNotesRequest = new();
+    private readonly UpdateNotesRequest _updateNotesRequest = new();
 
     private StartupUpdateCheck.State ReadUpdateState() => new(_availableUpdate, _closed || _exitRequested,
         EffectiveUpdateMode() == UpdateSettings.ModeManual, PreparationReady,
@@ -155,29 +155,10 @@ public sealed partial class MainWindow
 
     private async Task CompleteUpdateNotesAsync(UpdateRelease release, CancellationToken cancellation)
     {
-        var network = _network.NetworkToken;
-        if (network.IsCancellationRequested) return;
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation, network);
-        _updateNotesRequest.Stop();
-        if (!_updateNotesRequest.TryBegin(request)) return;
-        UpdateNotesResult result;
-        try
-        {
-            result = await FetchUpdateNotesAsync(release.Version, release.FeedUri, request.Token);
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
-            or InvalidDataException or JsonException or ArgumentException or OperationCanceledException)
-        {
-            LauncherLog.Write("update", $"读取版本说明失败：{error.GetType().Name}");
-            result = new(null, true);
-        }
-        finally
-        {
-            _updateNotesRequest.End(request);
-        }
-        if (_closed || _exitRequested || request.IsCancellationRequested || network != _network.NetworkToken
-            || !ReferenceEquals(release, _availableUpdate))
+        if (await _updateNotesRequest.ReadAsync(cancellation, () => _network.NetworkToken,
+            token => FetchUpdateNotesAsync(release.Version, release.FeedUri, token),
+            () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
+            error => LauncherLog.Write("update", $"读取版本说明失败：{error.GetType().Name}")) is not { } result)
             return;
         _availableUpdateNotes = result.Notes;
         _availableUpdateNotesFailed = result.Failed;
