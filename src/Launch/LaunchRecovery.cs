@@ -4,6 +4,18 @@ namespace LauncherVI;
 
 internal sealed class LaunchRecovery(Func<ModTargetBuild, KnownGoodRun.Mod[]?> readMods)
 {
+    internal async Task<RecoveryReview?> ReviewAsync(LauncherSettings settings, InstalledPort installed,
+        Func<InstalledPort, PortLaunchProfile?> resolve, Func<bool> current, CancellationToken token)
+    {
+        string repo = installed.Repo;
+        var prior = await Task.Run(() => KnownGoodRun.Read(LauncherPaths.DataDir, repo), token).WaitAsync(token);
+        if (prior is null || !current()) return null;
+        var profile = resolve(installed);
+        var now = await CaptureAsync(settings, installed, profile).WaitAsync(token);
+        if (!current()) return null;
+        return RecoveryReview.Compare(prior, now ?? throw new InvalidOperationException(), profile, installed.PortDir);
+    }
+
     internal async Task<KnownGoodRun?> CaptureAsync(LauncherSettings settings, InstalledPort installed,
         PortLaunchProfile? profile)
     {

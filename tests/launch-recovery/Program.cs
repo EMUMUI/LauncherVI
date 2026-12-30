@@ -143,6 +143,22 @@ Check(upscale.Conflict(vodka, input.Params, plan) is null, "matching explicit va
 var baseline = new KnownGoodRun(repo, "1", "mock", values,
     [new("foo", "Foo", "1", true), new("bar", "Bar", "1", false)], DateTimeOffset.UtcNow.AddHours(-1), 360);
 var current = baseline with { Mods = [new("foo", "Foo", "1", false), new("baz", "Baz", "2", false)] };
+{
+    var snapshot = new RecoveryTarget(repo, "1", "A");
+    Check(snapshot.Matches(source.Installed[repo]) && !snapshot.Matches(null), "review installation identity");
+    Check(!snapshot.Matches(new InstalledPort { Repo = repo, Version = "2", PortDir = "A" }) &&
+        !snapshot.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "B" }), "stale recovery target");
+    var prior = baseline with { Graphics = new() { ["resolution"] = "1440", ["path"] = "secret" } };
+    var review = RecoveryReview.Compare(prior, current, profile, "A");
+    Check(review.Trial?.Values.Count == 1 && review.Trial.Values["resolution"] == "1440" &&
+        review.Trial.ExpectedDirectory == "A" && review.Changes[0] is { Key: "path", Usable: false },
+        "only graphics replayable, order stable");
+    Check(RecoveryReview.Compare(prior with { Profile = "other" }, current, profile, "A").Trial is null,
+        "different profile is view only");
+    var classic = baseline with { Profile = LaunchTrial.Classic, Graphics = new() { ["fps"] = "0" } };
+    Check(RecoveryReview.Compare(classic, classic with { Graphics = new() }, null, "A").Trial is null,
+        "invalid classic fps is view only");
+}
 Check(baseline.ModChanges(current).Count() == 3, "disable, remove, install");
 Check(!baseline.ModChanges(baseline with { Mods = null }).Any(), "unknown inventory is not a removal");
 
