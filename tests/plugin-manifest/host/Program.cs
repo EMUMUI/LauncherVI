@@ -107,6 +107,7 @@ Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
 Install("probe.idle", true);
+Install("probe.uiwait", true);
 Install("probe.native", true);
 Install("probe.native.hang", true);
 Install("probe.native.timer", true);
@@ -502,7 +503,49 @@ Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is nu
     "delayed failure still detaches the worker");
 Check(fresh.GetType().GetProperty("Error", Members)!.GetValue(fresh)?.ToString()?.Contains("queue full") == true,
     "delayed UI reports queue overflow");
-foreach (bool crash in new[] { true, false })
+// Both workers publish to the same blocked dispatcher.
+try
+{
+    SynchronizationContext.SetSynchronizationContext(held);
+    Check((bool)Call(host, "Reload", "probe.uiwait"), "reload peer onto shared dispatcher");
+    Check((bool)Call(host, "SetEnabled", "probe.idle", true), "restart on shared dispatcher");
+}
+finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
+var pair = new[] { "probe.idle", "probe.uiwait" }.Select(id => Worker(id)).ToArray();
+Check(SpinWait.SpinUntil(() =>
+{
+    held.Drain();
+    return new[] { "probe.idle", "probe.uiwait" }.All(id =>
+        ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!.GetValue(Find(id))!).Count == 2);
+}, 5000), "shared workers started");
+held.Drain();
+foreach (var instance in pair)
+    Check(Enumerable.Range(0, 12).All(_ => ((ICommandProviderV10)instance).TryExecuteCommand("ping", null)),
+        "shared dispatcher accepts burst");
+Check(SpinWait.SpinUntil(() => held.Count == 16, 3000), "both consumers reach eight outstanding snapshots");
+Thread.Sleep(5500);
+Check(held.Count == 16 && pair.All(w => !((CancellationToken)w.GetType().GetField("_token", Members)!.GetValue(w)!).IsCancellationRequested),
+    "shared UI stall does not expire healthy plugin callbacks");
+held.Drain();
+foreach (var instance in pair)
+{
+    var ack = ((ILaunchHandoffObserver)instance).PrepareForGameLaunchAsync(default);
+    Check(SpinWait.SpinUntil(() => { held.Drain(); return ack.IsCompleted; }, 2500) && ack.Result,
+        "shared dispatcher recovers pending handoffs");
+}
+held.Drain();
+File.Delete(Marker("probe.uiwait.reply"));
+File.WriteAllText(Marker("probe.uiwait.rpc"), "go");
+Check(((ICommandProviderV10)pair[1]).TryExecuteCommand("ping", null) &&
+    SpinWait.SpinUntil(() => held.Count > 0, 2500), "worker host call waiting for dispatcher");
+Thread.Sleep(5500);
+Check(!File.Exists(Marker("probe.uiwait.reply")) &&
+    SpinWait.SpinUntil(() => { held.Drain(); return File.Exists(Marker("probe.uiwait.reply")); }, 3000),
+    "queued host call does not consume plugin execution time");
+Check((bool)Call(host, "SetEnabled", "probe.idle", false), "retire shared test instance");
+Check((bool)Call(host, "SetEnabled", "probe.uiwait", false), "retire shared test peer");
+held.Drain();
+foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == "1" ? new[] { true, false } : new[] { true })
 {
     File.Delete(Marker("probe.idle.exit"));
     try
@@ -521,7 +564,7 @@ foreach (bool crash in new[] { true, false })
         Check(((ICommandProviderV10)instance).TryExecuteCommand("ping", null), "queue short reply");
     Check(SpinWait.SpinUntil(() => held.Count == 8, 3000), "saturated UI before worker stop");
     if (crash) File.WriteAllText(Marker("probe.idle.exit"), "stop");
-    Check(SpinWait.SpinUntil(() => stopped.IsCancellationRequested, crash ? 3500 : 8000) &&
+    Check(SpinWait.SpinUntil(() => stopped.IsCancellationRequested, crash ? 3500 : 190000) &&
         process.WaitForExit(3000), "saturated worker reclaimed without UI dispatch");
     Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 3000) &&
         !PluginFlag(host, "probe.idle", "Enabled") && backlogCommands.Count == 0, "queued snapshots cannot restore dead worker");
@@ -743,6 +786,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     protected string _file = "";
     protected IPluginHost? _bridge;
     private System.Net.Http.HttpClient? _authorized;
+    private IPluginBus? _waitBus;
     public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -750,6 +794,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     {
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
+        if (id == "probe.uiwait") _waitBus = host.Services.Get<IPluginBus>();
         if (id == "probe.mod.quick" && AppContext.GetData("VI.FailInitialize") is true)
             throw new InvalidOperationException("fixture initialize failed");
         if (id == "probe.command")
@@ -813,7 +858,11 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     public IEnumerable<PluginCommand> GetCommands()
     {
         yield return new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } };
-        yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
+        yield return new() { Id = "ping", Execute = () =>
+        {
+            if (_waitBus != null && File.Exists(_file + ".rpc")) _waitBus.Publish("uiwait", "ok");
+            File.WriteAllText(_file + ".reply", "ok");
+        } };
         if (_bridge is { } bridge)
         {
             yield return new() { Id = "headers", Execute = () =>

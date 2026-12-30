@@ -264,7 +264,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             {
                                 var oldest = pending.Dequeue();
                                 if (!oldest.IsCompleted && await Task.WhenAny(oldest, exit)
-                                    .WaitAsync(TimeSpan.FromSeconds(5), _token) == exit)
+                                    .WaitAsync(CallbackBudget.HostLimit, _token) == exit)
                                     throw new EndOfStreamException();
                             }
                         }

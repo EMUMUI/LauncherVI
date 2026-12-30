@@ -2,38 +2,49 @@ using System.Diagnostics;
 
 namespace LauncherVI;
 
-// Each exchange owns its clock. Only the last outstanding dialog resumes it.
+// Each exchange owns its clock. Only the last host wait resumes the execution clock.
 internal sealed class CallbackBudget(TimeSpan execution, TimeSpan total)
 {
-    internal CallbackBudget() : this(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(3)) { }
+    internal static readonly TimeSpan HostLimit = TimeSpan.FromMinutes(3);
+    internal CallbackBudget() : this(TimeSpan.FromSeconds(5), HostLimit) { }
 
     private readonly Stopwatch _running = Stopwatch.StartNew();
     private TaskCompletionSource? _resume;
-    private int _dialogs;
+    private int _hostWaits;
 
-    internal async Task<T> DialogAsync<T>(Func<Task<T>> show)
+    private void Pause()
     {
         lock (_running)
         {
-            if (++_dialogs == 1)
-            {
-                _running.Stop();
-                _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            }
+            if (++_hostWaits != 1) return;
+            _running.Stop();
+            _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
-        try { return await show(); }
-        finally
+    }
+
+    private void Resume()
+    {
+        lock (_running)
         {
-            lock (_running)
-            {
-                if (--_dialogs == 0)
-                {
-                    _running.Start();
-                    _resume!.SetResult();
-                    _resume = null;
-                }
-            }
+            if (--_hostWaits != 0) return;
+            _running.Start();
+            _resume!.SetResult();
+            _resume = null;
         }
+    }
+
+    internal void Post(SynchronizationContext ui, SendOrPostCallback dispatch)
+    {
+        Pause();
+        try { ui.Post(state => { Resume(); dispatch(state); }, null); }
+        catch { Resume(); throw; }
+    }
+
+    internal async Task<T> DialogAsync<T>(Func<Task<T>> show)
+    {
+        Pause();
+        try { return await show(); }
+        finally { Resume(); }
     }
 
     internal async Task<T> WaitAsync<T>(Task<T> pending, CancellationToken token)

@@ -248,6 +248,7 @@ internal sealed partial class PluginWorker
                 // before the next frame can cancel it, even when the UI dispatcher is busy.
                 if (_ui == null || call.Op is "account" or "account.send" or "account.read" or "account.close")
                     Dispatch(null);
+                else if (budget != null) budget.Post(_ui, Dispatch);
                 else _ui.Post(Dispatch, null);
             }
         }
