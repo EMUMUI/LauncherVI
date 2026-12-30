@@ -48,13 +48,18 @@ foreach ($module in $modules) {
         '[]' | Set-Content "$($data.FullName)/plugins-disabled.json" -Encoding utf8
         $shared = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.shared" -Force
         @{id='probe.shared';name='Public';version='1.0.0';contractVersion=11;defaultEnabled=$true
-          widgets=@(@{id='test';title='Public';body=@{kind='text';text='public'}})} |
+          widgets=@(@{id='test';title='Public';body=@{kind='button';text='public';command='old'}})} |
             ConvertTo-Json -Depth 6 | Set-Content "$($shared.FullName)/plugin.json" -Encoding utf8
         $surface = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.surface" -Force
         Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $surface.FullName
         @{id='probe.surface';name='Surface';version='1.0.0';contractVersion=11;defaultEnabled=$true
           entryAssembly='PluginHostChecks.dll';entryType='SurfaceFixture'} |
             ConvertTo-Json | Set-Content "$($surface.FullName)/plugin.json" -Encoding utf8
+        $target = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.target" -Force
+        Copy-Item "$($surface.FullName)/PluginHostChecks.dll" $target.FullName
+        @{id='probe.target';name='Target';version='1.0.0';contractVersion=11;defaultEnabled=$true
+          entryAssembly='PluginHostChecks.dll';entryType='TargetFixture'} |
+            ConvertTo-Json | Set-Content "$($target.FullName)/plugin.json" -Encoding utf8
         $destination = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.overlay" -Force
         Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $destination.FullName
         @{id='probe.overlay';name='Overlay';version='1.0.0';contractVersion=11;overlay=$true;defaultEnabled=$true
@@ -99,6 +104,7 @@ foreach ($module in $modules) {
         if ($Overlay) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
             if ($RemoteOverlay) {
+                if ((Get-Content "$($data.FullName)/shared-command" -Raw) -cne 'ping/ok,') { throw "Unexpected shared actions" }
                 $surfaceId = [int](Get-Content "$($data.FullName)/surface-click" -Raw)
                 if (Get-Process -Id $surfaceId -ErrorAction SilentlyContinue) { throw "Surface still alive $surfaceId" }
                 Write-Output "PASS isolated surface, refresh and built-in fallback"

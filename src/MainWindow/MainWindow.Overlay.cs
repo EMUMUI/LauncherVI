@@ -349,6 +349,10 @@ public sealed partial class MainWindow
                 !ReferenceEquals(previousButton, current));
             ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
                 new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
+            await WaitAsync(() => System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, "shared-command")));
+            await Task.Delay(350, _modules.Widgets.Token);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
             await WaitAsync(() => !oldStage.IsLoaded && _widgetsSurface is { IsLoaded: true }
                 && ReferenceEquals(PluginSurfaceHost.Content, _widgetsSurface));
             if (!ControlPanel.IsHitTestVisible || !GreetingProfileRow.IsHitTestVisible ||

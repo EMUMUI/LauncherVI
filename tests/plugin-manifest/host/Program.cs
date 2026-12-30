@@ -963,6 +963,7 @@ public sealed class OverlayFixture : ILauncherPlugin, IOverlaySurfaceProvider
 public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetProvider
 {
     private Microsoft.UI.Xaml.Controls.Button? _button;
+    private ISurfaceContext? _stage;
     public void Initialize(IPluginHost host) { }
     public void Shutdown() { }
     public IEnumerable<WidgetDescriptor> GetWidgets() =>
@@ -978,9 +979,21 @@ public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetP
         if (account.Element != null) throw new InvalidOperationException("Leaked host element");
         account.Move!(17, 13);
         account.Move!(double.MaxValue, 0);
+        _stage = context;
+        var previous = context.Widgets.Single(c => c.PluginId == "probe.shared");
         _button = new Microsoft.UI.Xaml.Controls.Button { Content = "initial" };
         _button.Click += (_, _) =>
         {
+            if (!File.Exists(Path.Combine(context.DataDirectory, "shared-command")))
+            {
+                var current = context.Widgets.Single(c => c.PluginId == "probe.target");
+                previous.ExecuteCommandWithArgument!("old", null);
+                current.ExecuteCommandWithArgument!("disabled", null);
+                current.ExecuteCommand!("unknown");
+                current.ExecuteCommandWithArgument!("ping", "wrong");
+                current.ExecuteCommandWithArgument!("ping", "ok");
+                return;
+            }
             File.WriteAllText(Path.Combine(context.DataDirectory, "surface-click"), Environment.ProcessId.ToString());
             Environment.Exit(88);
         };
@@ -989,6 +1002,26 @@ public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetP
 
     public void RefreshWidgets()
     {
-        if (_button != null) _button.Content = "refreshed";
+        if (_button != null && _stage!.Widgets.Any(c => c.PluginId == "probe.target")) _button.Content = "refreshed";
+    }
+}
+
+public sealed class TargetFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10
+{
+    public void Initialize(IPluginHost host) { }
+    public void Shutdown() { }
+    public IEnumerable<WidgetDescriptor> GetWidgets() => [new()
+    {
+        Id = "shared", Title = "Shared",
+        Body = new UiNode { Children = [
+            new() { Kind = "button", Text = "test", Command = "ping", Argument = "ok" },
+            new() { Kind = "button", Text = "off", Command = "disabled", Disabled = true }
+        ] }
+    }];
+    public bool TryExecuteCommand(string id, string? argument)
+    {
+        File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "shared-command"),
+            id + "/" + argument + ",");
+        return true;
     }
 }

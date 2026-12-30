@@ -238,13 +238,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                             request.Ack?.TrySetResult(reply.Released);
                             request.Contribution?.TrySetResult(reply.Contribution);
+                            bool clicked = request.Op == "surface.click";
                             Publish(() =>
                             {
                                 if (reply.Surface is { } surface)
                                 {
                                     _surface ??= new SurfaceProxy(this);
                                     _plugin.SurfaceProvider = _surface;
-                                    _surface.Update(surface);
+                                    _surface.Update(surface, clicked);
                                 }
                                 if (reply.Overlay is { } frame)
                                 {
@@ -463,6 +464,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (request.Op == "exit") observer.OnGameExited(request.Exit!);
                         }
                         if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
+                        if (request.Op == "surface.click") native?.TryClick(request.Id, request.Argument);
                         if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true)
                             Execute(request.Id, request.Argument);
                         return true;
