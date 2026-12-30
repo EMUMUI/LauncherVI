@@ -4226,6 +4226,8 @@ try
 
         int cloudUpdatedEvents = 0;
         EventHandler onCloudUpdated = (_, _) => cloudUpdatedEvents++;
+        EventHandler brokenObserver = (_, _) => throw new InvalidOperationException("observer failure");
+        LauncherPortProfiles.CloudCatalogUpdated += brokenObserver;
         LauncherPortProfiles.CloudCatalogUpdated += onCloudUpdated;
         try
         {
@@ -4338,6 +4340,7 @@ try
         }
         finally
         {
+            LauncherPortProfiles.CloudCatalogUpdated -= brokenObserver;
             LauncherPortProfiles.CloudCatalogUpdated -= onCloudUpdated;
         }
     }
