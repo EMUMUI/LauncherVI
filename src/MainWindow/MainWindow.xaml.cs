@@ -969,7 +969,7 @@ public sealed partial class MainWindow : Window
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
             _ = _modules.Core.RunAsync("configuration", () => RefreshConfigurationAsync(_modules.Token));
             _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
-            _ = _modules.Core.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
+            _ = _modules.Widgets.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
             if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));
             _modules.GameLaunch.Start("ScheduleAutoPruneShaders", () => ScheduleAutoPruneShaders("startup"));
             _modules.GameLaunch.Start("ScheduleAutoCleanCrashDumps", () => ScheduleAutoCleanCrashDumps("startup"));

@@ -448,7 +448,8 @@ public sealed partial class SettingsPane : UserControl
     public event EventHandler? UpdateInstallRequested;
     internal event EventHandler<(bool AutoProbe, string PreferredSource)>? UpdateSourcePreferenceChanged;
     internal event EventHandler<string>? UpdateModeChanged;
-    internal event EventHandler<LauncherAppearanceSettings>? AppearanceChanged;
+    private readonly ModuleEvent<LauncherAppearanceSettings> _appearanceChanged = new();
+    internal IModuleNotifications<LauncherAppearanceSettings> AppearanceChanged => _appearanceChanged;
 
     /// <summary>「仓库」页卸载 / 切换版本之后：首页按钮与仓库选择要跟着重算。</summary>
     private readonly ModuleEvent<EventArgs> _repositoryStateChanged = new();
@@ -3293,7 +3294,7 @@ public sealed partial class SettingsPane : UserControl
         bool saved = SaveAppearance?.Invoke(previous, settings, reset) == true;
         // The window synchronously applies the accepted value or the session-only preview.
         if (_appearance != previous)
-            AppearanceChanged?.Invoke(this, _appearance);
+            _appearanceChanged.Publish(_appearance);
         return saved;
     }
 

@@ -76,7 +76,7 @@ public sealed partial class MainWindow
         PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Token);
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
         // 设置页在窗口完成提交和 ApplyAppearance 后才发布通知。
-        PreferencesPane.AppearanceChanged += (_, _) => RequestLauncherThemeRendererSync("外观变更");
+        PreferencesPane.AppearanceChanged.Subscribe(_modules.Theme, "appearance.renderer", _ => RequestLauncherThemeRendererSync("外观变更"));
         PreferencesPane.ClosedNotifications.Subscribe(_modules.Theme, "settings.renderer", _ =>
         {
             if (!_launcherRendererDeferred)
