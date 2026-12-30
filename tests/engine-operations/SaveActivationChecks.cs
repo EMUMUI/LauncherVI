@@ -13,6 +13,19 @@ internal static class SaveActivationChecks
             var selected = new LauncherSettings();
             const string repoId = "test/port";
             Func<bool> Pin() => LauncherVI.LaunchSavePreparation.TrackSelection(selected, repoId);
+            var handoff = new LauncherVI.LaunchSaveSession(selected, repoId, () => true);
+            check(handoff.ApplyAsync(live =>
+            {
+                live.Saves.Profile = 1;
+                return Task.FromResult(true);
+            }).GetAwaiter().GetResult() && handoff.Current(), "pin live selection after sync");
+            selected.Saves.ActiveSlots["other/port"] = Slot;
+            check(handoff.Current(), "handoff ignores other ports");
+            selected.Saves.Profile = 2;
+            check(!handoff.Current(), "recovery handoff rejects new live profile");
+            var rejected = new LauncherVI.LaunchSaveSession(selected, repoId, () => true);
+            check(!rejected.ApplyAsync(_ => Task.FromResult(false)).GetAwaiter().GetResult(), "failed sync blocks launch");
+            selected.Saves.Profile = 0;
             var original = Pin();
             selected.Saves.ActiveSlots["other/port"] = Slot;
             check(original(), "other repository selection does not revoke handoff");

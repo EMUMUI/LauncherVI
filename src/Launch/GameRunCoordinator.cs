@@ -18,25 +18,14 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
 {
     internal async Task LaunchAsync(LaunchPlanSelection selected, LaunchStages stages, LauncherJob job,
         string repo, InstalledPort installed, LaunchTrial? trial, LaunchRecovery recovery,
-        Func<Task<bool>> save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
+        Func<LauncherSettings, Task<bool>> save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
         Action<LaunchSessions.Attempt> registerAttempt, Action<GameRunSampling> registerSampling,
         Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
         Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
-        // Applying or skipping a queued save legitimately changes the pending selection.
-        // Pin the resulting state through memory preparation, plugin callbacks and Process.Start.
-        Func<bool>? unchanged = null;
-        var current = selected.Current;
-        selected = selected with { Current = () => current() && (unchanged?.Invoke() ?? true) };
-        async Task<bool> ApplySaveAsync()
-        {
-            if (!await save()) return false;
-            unchanged = LaunchSavePreparation.TrackSelection(selected.Prepared.Settings, repo);
-            return true;
-        }
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
-            ApplySaveAsync, memory, begin, registerAttempt, token);
+            () => selected.Saves.ApplyAsync(save), memory, begin, registerAttempt, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
         var (view, reporting) = bind(run.Attempt);

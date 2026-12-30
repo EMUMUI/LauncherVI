@@ -2,6 +2,20 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
+// Recovery plans contain only graphics settings. Apply and pin saves on the live owner.
+internal sealed class LaunchSaveSession(LauncherSettings live, string repo, Func<bool> current)
+{
+    private Func<bool>? _unchanged;
+    internal bool Current() => current() && (_unchanged?.Invoke() ?? true);
+
+    internal async Task<bool> ApplyAsync(Func<LauncherSettings, Task<bool>> apply)
+    {
+        if (!Current() || !await apply(live) || !current()) return false;
+        _unchanged = LaunchSavePreparation.TrackSelection(live, repo);
+        return true;
+    }
+}
+
 internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, SaveOperationResult? Failure)
 {
     internal bool CanSkip => Failure?.FailureOperation is "SaveConflict" or "SaveSourceMissing" or "SaveInvalid";

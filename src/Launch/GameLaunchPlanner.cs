@@ -61,8 +61,9 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
 }
 
 internal sealed record LaunchPlanSelection(PreparedLaunch Prepared, PortLaunchProfile? Profile,
-    LaunchPlan Plan, LarpSafeMode.Choice Mode, LaunchTarget Target, Func<bool> Current)
+    LaunchPlan Plan, LarpSafeMode.Choice Mode, LaunchTarget Target, LaunchSaveSession Saves)
 {
+    internal bool Current() => Saves.Current();
     internal async Task<(GameRunRequest Run, Task<KnownGoodRun?>? Capture)?> HandoffAsync(
         LaunchStages stages, LauncherJob job, string repo, InstalledPort installed, LaunchTrial? trial,
         LaunchRecovery recovery, Func<Task<bool>> save, Func<Task> memory,
@@ -121,7 +122,7 @@ internal static class GameLaunchPlanner
             await fail(reason);
             return null;
         }
-        if (review.Plan is { } plan) return new(prepared, profile, plan, review.Mode, target, Current);
+        if (review.Plan is { } plan) return new(prepared, profile, plan, review.Mode, target, new LaunchSaveSession(settings, repo, Current));
         job.Finish(LauncherJobState.Cancelled);
         cancelled();
         return null;

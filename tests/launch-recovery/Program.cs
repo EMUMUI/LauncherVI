@@ -109,6 +109,10 @@ Check(pinned.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "
         "first deployment");
 }
 var projected = trial.Project(source, profile)!;
+int priorProfile = source.Saves.Profile;
+source.Saves.Profile = 7;
+Check(projected.Saves.Profile != source.Saves.Profile, "trial graphics projection cannot track live saves");
+source.Saves.Profile = priorProfile;
 Check(projected.GetPortProfileValue(repo, "resolution") == "1440", "projected graphics");
 var resolved = new LaunchPlan { Env = new() { ["resolution"] = "1440" } };
 Check(trial.Conflict(profile, source.Params, resolved) == null, "resolved environment matches");

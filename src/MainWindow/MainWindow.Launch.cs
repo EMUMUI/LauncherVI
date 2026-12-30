@@ -506,8 +506,8 @@ public sealed partial class MainWindow
                     () => SetLaunchHint(_text.Get("launchCancelled")), token);
                 if (selection is not { } selected) return;
                 var plan = selected.Plan;
-                Task<bool> ApplySaveAsync() => LaunchSavePreparation.PrepareAsync(settings, repo, plan.Env, plan.Exe,
-                    () => _settingsSession.PersistSaveSelection(settings, false),
+                Task<bool> ApplySaveAsync(LauncherSettings live) => LaunchSavePreparation.PrepareAsync(live, repo, plan.Env, plan.Exe,
+                    () => _settingsSession.PersistSaveSelection(live, false),
                     selected.Current,
                     line => job.Log(line), line => job.Log(line, "warn"),
                     operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
