@@ -27,7 +27,29 @@ internal readonly record struct UpdateDiscovery(bool Automatic, bool AutoProbe, 
         (AutoProbe || string.Equals(PreferredSource, preferredSource, StringComparison.OrdinalIgnoreCase)) &&
         (RequiredRelease is null || hasAdvisory);
 
-    internal static (bool Blocked, string? ClearedVersion) CheckRollback(string version)
+    internal readonly record struct Decision(UpdateUiActivity Activity, bool Accept, bool ClearPackage,
+        bool Blocked = false, string? ClearedVersion = null);
+
+    internal static Decision Evaluate(UpdateRelease? release, Func<string, bool>? required,
+        UpdateRelease? current, VerifiedUpdatePackage? package)
+    {
+        // A lagging mirror cannot supersede an advisory issued during this check.
+        if (required is not null && (release is null || !required(release.Version)))
+            return new(current is null ? UpdateUiActivity.Failed : UpdateUiActivity.Available, false, false);
+        if (release is null)
+            return new(UpdateUiActivity.UpToDate, true, package is not null);
+
+        bool reuse = package?.Matches(release) == true;
+        var rollback = CheckRollback(release.Version);
+        return new(reuse ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available,
+            true, package is not null && !reuse, rollback.Blocked, rollback.ClearedVersion);
+    }
+
+    internal static UpdateUiActivity Failure(bool interactive, UpdateRelease? current, VerifiedUpdatePackage? package) =>
+        !interactive && current is not null && package?.Matches(current) == true
+            ? UpdateUiActivity.Available : UpdateUiActivity.Failed;
+
+    private static (bool Blocked, string? ClearedVersion) CheckRollback(string version)
     {
         if (UpdateWatchdog.TryGetCurrentInstallDirectory() is not { } directory) return default;
         var state = UpdateWatchdog.TryReadRollbackState(directory);

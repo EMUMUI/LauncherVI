@@ -80,13 +80,9 @@ public sealed partial class MainWindow
             }
             if (!_updateOperation.Owns(action) || !Current(out var required)) return;
 
-            // A newer advisory could have arrived during a routine check. Never disarm a verified fix
-            // or queue an obsolete silent download because a mirror has not caught up.
-            if (required is not null && (release is null || !required(release.Version)))
-            {
-                resultActivity = _availableUpdate is null ? UpdateUiActivity.Failed : UpdateUiActivity.Available;
-                return;
-            }
+            var decision = UpdateDiscovery.Evaluate(release, required, _availableUpdate, _verifiedUpdatePackage);
+            resultActivity = decision.Activity;
+            if (!decision.Accept) return;
             if (query.AutoProbe)
                 LogUpdateProbeRanking(feed.LastProbeResults, release?.FeedUri ?? feed.LastActiveFeedUri);
             else if (feed.LastActiveFeedUri is { } activeFeed)
@@ -98,33 +94,27 @@ public sealed partial class MainWindow
                 : feed.LastActiveFeedUri is { } verifiedFeed
                     ? UpdateFeedClient.FormatSourceLabel(verifiedFeed)
                     : feed.LastProbeResults.FirstOrDefault(r => r.Reachable)?.SourceLabel;
-            if (_verifiedUpdatePackage is { } previous && (release is null || !previous.Matches(release)))
+            if (decision.ClearPackage)
                 ClearStagedUpdate();
             _updateNotesRequest.Stop();
             _availableUpdate = release;
-            _lastVerifiedManifest = null;
+            _lastVerifiedManifest = release;
             _availableUpdateNotes = null;
             _availableUpdateNotesFailed = false;
-            _updateBlockedByRollback = false;
+            _updateBlockedByRollback = decision.Blocked;
             if (release is null)
             {
-                resultActivity = UpdateUiActivity.UpToDate;
                 LauncherLog.Write("update", $"检查更新：签名清单验签通过，本机 {LauncherBuildInfo.Version} 已是最新");
                 return;
             }
 
-            resultActivity = _verifiedUpdatePackage?.Matches(release) == true
-                ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available;
             LauncherLog.Write("update", $"检查更新：发现新版本 {release.Version}（来源 {UpdateFeedClient.FormatSourceLabel(release.FeedUri)} / {release.FeedUri.Host}）");
 
-            var rollback = UpdateDiscovery.CheckRollback(release.Version);
-            _updateBlockedByRollback = rollback.Blocked;
-            if (rollback.ClearedVersion is { } cleared)
+            if (decision.ClearedVersion is { } cleared)
                 LauncherLog.Write("update", $"发现更新版本 {release.Version}，已自动清除曾触发回退版本 {cleared} 的跳过状态");
-            else if (rollback.Blocked && !interactive)
+            else if (decision.Blocked && !interactive)
                 LauncherLog.Write("update", $"已跳过曾触发自动回退的版本 {release.Version}");
 
-            _lastVerifiedManifest = release;
             discovered = release;
         }
         catch (OperationCanceledException) when (action.IsCancellationRequested)
@@ -135,9 +125,7 @@ public sealed partial class MainWindow
         {
             if (!_updateOperation.Owns(action) || !Current(out _)) return;
             LauncherLog.Write("update", $"检查更新失败：{error.GetType().Name}");
-            resultActivity = !interactive && _verifiedUpdatePackage is { } fallback
-                && _availableUpdate is { } current && fallback.Matches(current)
-                ? UpdateUiActivity.Available : UpdateUiActivity.Failed;
+            resultActivity = UpdateDiscovery.Failure(interactive, _availableUpdate, _verifiedUpdatePackage);
             if (!_closed && interactive)
                 ShowLauncherNotice("launcher.check", _text.Get("updates"), _text.Get("updateFailed"));
         }

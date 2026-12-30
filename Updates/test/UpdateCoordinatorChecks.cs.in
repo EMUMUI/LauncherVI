@@ -360,6 +360,15 @@ namespace LauncherVI
             File.WriteAllBytes(source, contents);
             await CheckStartupRefreshAsync(new(first, source), publicKey, feeds, sign([5, 8, 2], "1.2.0.0", "stable"));
             window._verifiedUpdatePackage = new(first, source);
+            var package = window._verifiedUpdatePackage;
+            Check(UpdateDiscovery.Failure(true, first, package) == UpdateUiActivity.Failed &&
+                UpdateDiscovery.Failure(false, first, package) == UpdateUiActivity.Available,
+                "background and interactive failures must differ for a verified package");
+            Check(UpdateDiscovery.Evaluate(first, _ => false, first, package) is
+                { Accept: false, ClearPackage: false, Activity: UpdateUiActivity.Available } &&
+                UpdateDiscovery.Evaluate(null, null, first, package) is
+                { Accept: true, ClearPackage: true, Activity: UpdateUiActivity.UpToDate },
+                "advisory rejection must preserve a package while an unfiltered current manifest clears it");
             window._prepareGate = new();
             await window.CheckForUpdatesAsync(false);
             Check(window._lastUpdateSnapshot.Activity == UpdateUiActivity.Available && !window.ReadyForExit(first),
