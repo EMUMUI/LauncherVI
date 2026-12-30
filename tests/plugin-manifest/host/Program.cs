@@ -412,10 +412,19 @@ Check(Ready("probe.idle.reply"), "re-enabled worker responds");
 var idleWorker = Worker("probe.idle");
 var lifetime = (CancellationToken)idleWorker.GetType().GetField("_token", Members)!.GetValue(idleWorker)!;
 Hang("probe.idle");
+var busy = (ICommandProviderV10)idleWorker;
+for (int i = 0; i < 32; i++) busy.TryExecuteCommand("ping", null);
+Check(!busy.TryExecuteCommand("ping", null) && !lifetime.IsCancellationRequested,
+    "command backpressure does not revoke a worker");
+((ILaunchObserver)idleWorker).OnGameLaunching(new());
+Check(lifetime.IsCancellationRequested && !((ILaunchHandoffObserver)idleWorker)
+    .PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(), "lost launch notification revokes overloaded worker immediately");
 Check(SpinWait.SpinUntil(() => lifetime.IsCancellationRequested, 8000) && PluginFlag(host, "probe.idle", "Enabled"),
     "worker revoked before UI processes pending callbacks");
 Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 4000),
     "delayed failure still detaches the worker");
+Check(fresh.GetType().GetProperty("Error", Members)!.GetValue(fresh)?.ToString()?.Contains("queue full") == true,
+    "delayed UI reports queue overflow");
 Call(host, "RaiseThemeChanged");
 Check(Ready("probe.command.theme"), "worker theme notification");
 Send("probe.command", "paint");

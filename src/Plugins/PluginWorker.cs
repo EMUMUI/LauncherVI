@@ -49,13 +49,21 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     public bool TryExecuteCommand(string commandId, string? argument) =>
         _queue.Writer.TryWrite(new("command", commandId, argument));
 
-    internal void SettingsChanged() => _queue.Writer.TryWrite(new("settings"));
+    private int _overflow;
+
+    private void Notify(Request request)
+    {
+        if (_queue.Writer.TryWrite(request) || !_queue.Writer.TryComplete(new IOException("Plugin queue full"))) return;
+        Volatile.Write(ref _overflow, 1);
+        Revoke();
+    }
+
+    internal void SettingsChanged() => Notify(new("settings"));
     private sealed class ProcessObserver(PluginWorker worker) : IGameProcessObserver
     {
         public void OnGameProcessChanged(GameProcessEvent change)
         {
-            if (!worker._queue.Writer.TryWrite(new("process", ProcessEvent: change)))
-                worker._queue.Writer.TryComplete(new IOException("Plugin process notification queue full"));
+            worker.Notify(new("process", ProcessEvent: change));
         }
     }
 
@@ -74,9 +82,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         finally { completion.TrySetCanceled(); }
     }
 
-    public void OnGameLaunching(LaunchSessionInfo session) => _queue.Writer.TryWrite(new("launch", Launch: session));
-    public void OnGameStarted(LaunchSessionInfo session) => _queue.Writer.TryWrite(new("started", Launch: session));
-    public void OnGameExited(GameExitInfo session) => _queue.Writer.TryWrite(new("exit", Exit: session));
+    public void OnGameLaunching(LaunchSessionInfo session) => Notify(new("launch", Launch: session));
+    public void OnGameStarted(LaunchSessionInfo session) => Notify(new("started", Launch: session));
+    public void OnGameExited(GameExitInfo session) => Notify(new("exit", Exit: session));
     public async Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -264,7 +272,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 _plugin.Enabled = false;
                 _plugin.ReleaseReferences();
-                _plugin.Error = $"Plugin worker: {e.GetType().Name}";
+                _plugin.Error = Volatile.Read(ref _overflow) != 0 ? "Plugin worker: notification queue full" : $"Plugin worker: {e.GetType().Name}";
                 LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} {_plugin.Error}");
             }, failure: true);
         }
