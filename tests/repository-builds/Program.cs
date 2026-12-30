@@ -4793,6 +4793,21 @@ Check(LauncherPortRegistry.HeadlessCandidates.Any(c => c.Relative == "XSEmu.exe"
     bad.Arguments.Add("--should-not-appear");
     LauncherModMerge.Apply(polluted, [new LauncherModMerge.Contribution("p6", bad, [])]);
     Check(!polluted.Args.Contains("--should-not-appear"), "被拒绝的贡献不写入任何参数");
+    foreach (bool reverse in new[] { false, true })
+    {
+        var target = new LaunchPlan();
+        LauncherModMerge.Contribution[] inputs =
+        [
+            new("broken", new() { Arguments = { "--partial", null! } }, []),
+            new("duplicate", new() { ActiveMods = { defA.Id } }, [defA, defA]),
+            new("files", new() { Files = { null! }, Arguments = { "--bad" } }, []),
+            new("good", new() { Arguments = { "--healthy" } }, [])
+        ];
+        if (reverse) Array.Reverse(inputs);
+        var isolatedMerge = LauncherModMerge.Apply(target, inputs);
+        Check(isolatedMerge.Refusals.Count == 3 && isolatedMerge.Applied.Count == 1
+            && target.Args.SequenceEqual(["--healthy"]), $"invalid mod isolated before merge reverse={reverse}");
+    }
 }
 
 // ---- Mod 文件操作：备份与还原（阶段 2） --------------------------------------------

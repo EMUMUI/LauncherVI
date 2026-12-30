@@ -62,13 +62,32 @@ internal static class LauncherModMerge
     internal static bool Validate(Contribution contribution, out string reason)
     {
         reason = string.Empty;
-        IReadOnlyList<string> active = contribution.Payload.ActiveMods;
+        var payload = contribution.Payload;
+        static bool Invalid(string? value) => value is null || value.Contains('\0');
+        if (payload.Arguments.Any(Invalid) || payload.ActiveMods.Any(Invalid) || payload.Notes.Any(Invalid)
+            || payload.Environment.Any(pair => Invalid(pair.Key) || pair.Key.Contains('=') || Invalid(pair.Value))
+            || payload.Files.Any(file => file is null || Invalid(file.SourcePath) || Invalid(file.RelativeTarget)
+                || !Enum.IsDefined(file.Kind)))
+        {
+            reason = "Mod 提交的数据无效";
+            return false;
+        }
+
+        IReadOnlyList<string> active = payload.ActiveMods;
         if (active.Count == 0)
             return true;
 
-        var declared = contribution.Declared
-            .Where(definition => !string.IsNullOrWhiteSpace(definition.Id))
-            .ToDictionary(definition => definition.Id, StringComparer.OrdinalIgnoreCase);
+        var declared = new Dictionary<string, ModDefinition>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in contribution.Declared)
+        {
+            if (mod is null || string.IsNullOrWhiteSpace(mod.Id) || !declared.TryAdd(mod.Id, mod)
+                || mod.DependsOn is null || mod.DependsOn.Any(Invalid)
+                || mod.ConflictsWith is null || mod.ConflictsWith.Any(Invalid))
+            {
+                reason = "Mod 声明重复或无效";
+                return false;
+            }
+        }
 
         var activeSet = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
 
