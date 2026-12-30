@@ -19,14 +19,15 @@ internal sealed record LaunchDeployment(RepositoryInstallResult Result, Installe
         bool deploymentCancelled = false;
         InstalledBuild? local;
         InstalledPort? registered = null;
-        void Register(InstalledBuild build) =>
-            registered = repositories.Registration.Commit(build, select: true, resetExtras: true, expectedSelection: selection);
+        void Register(InstalledBuild build, CancellationToken selectionToken) =>
+            registered = repositories.Registration.Commit(build, select: true, resetExtras: true,
+                selectionCancellation: selectionToken, expectedSelection: selection);
         using (await updateCoordinator.AcquireRepoWriteLockAsync(repo, token))
         {
             local = await LauncherRepositoryInstall.FindVerifiedLocalAsync(repositories.Current, settingsSession.Current,
                 repo, wanted, token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
-            if (local is not null) Register(local);
+            if (local is not null) Register(local, token);
         }
         if (local is not null)
             result = new RepositoryInstallResult(RepositoryInstallFailure.None, string.Empty, local)
@@ -71,7 +72,7 @@ internal sealed record LaunchDeployment(RepositoryInstallResult Result, Installe
                         {
                             coordTask.ReportStatus(text.Get("updatesInstalling"));
                             return updateCoordinator.AcquireRepoWriteLockAsync(repo, coordCts.Token);
-                        }, commitSettings: Register)
+                        }, commitSettings: build => Register(build, coordCts.Token))
                     .ConfigureAwait(true);
                 coordTask.Complete(result.Ok, result.Ok ? text.Get("updatesDone") : result.Message);
                 deploymentCancelled = coordTask.Token.IsCancellationRequested;

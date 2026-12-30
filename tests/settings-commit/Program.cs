@@ -378,6 +378,20 @@ using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualR
         && settings.Ui.SelectedRepo == repo && settings.Ui.SelectedVersion == "v2";
     Check(RegisteredOnly(Store.Current) && RegisteredOnly(Store.Load(false)),
         "late cancellation registers published files without changing selection");
+    foreach (bool cancelLaunch in new[] { true, false })
+    {
+        using var launchStop = new CancellationTokenSource();
+        using var taskStop = new CancellationTokenSource();
+        using var selectionStop = CancellationTokenSource.CreateLinkedTokenSource(launchStop.Token, taskStop.Token);
+        (cancelLaunch ? launchStop : taskStop).Cancel();
+        string cancelledVersion = cancelLaunch ? "v3-launch" : "v3-task";
+        registration.Commit(manualBuild with { Version = cancelledVersion }, select: true,
+            selectionCancellation: selectionStop.Token, expectedSelection: (repo, "v2"));
+        Check(new[] { Store.Current, Store.Load(false) }.All(state =>
+            state.FindInstalled(manualRepo)?.Version == cancelledVersion &&
+            (state.Ui.SelectedRepo, state.Ui.SelectedVersion) == (repo, "v2")),
+            $"committed deployment keeps selection after {cancelledVersion}");
+    }
     registration.Commit(manualBuild with { Version = "v3-late" }, select: true, expectedSelection: (repo, "v1"));
     Check(Store.Current.FindInstalled(manualRepo)?.Version == "v3-late" &&
         Store.Current.Ui.SelectedRepo == repo && Store.Load(false).Ui.SelectedVersion == "v2",
