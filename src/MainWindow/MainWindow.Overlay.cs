@@ -61,15 +61,22 @@ public sealed partial class MainWindow
         // 插件的 ShowNotice 走启动器自己的通知窗，和账号、更新用的是同一处。
         _hostWindowState.NoticeHandler = (title, detail) => ShowLauncherNotice("plugins.general", title, detail);
 
+        var lifetime = _modules.Widgets;
+        lifetime.OnClose("overlay.notice", () => _hostWindowState.NoticeHandler = null);
         foreach (FrameworkElement panel in new FrameworkElement[] { PreferencesPane, ConsolePane, ParamsFlyout, AiChatDrawer, RepositoryPickerPanel })
-            panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnOverlayPanelVisibilityChanged);
+        {
+            long subscription = panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnOverlayPanelVisibilityChanged);
+            lifetime.OnClose("overlay.panel", () => panel.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, subscription));
+        }
 
-        PluginOverlayHost.SizeChanged += (_, _) =>
+        void HostResized(object sender, SizeChangedEventArgs args)
         {
             if (!OnLaunchPage && _overlayMounts.Any(mount => mount.Plugin.IsDanmakuWidget))
                 UpdateLayoutWidth(ScaledContent.Width);
             SyncOverlayGeometry();
-        };
+        }
+        PluginOverlayHost.SizeChanged += HostResized;
+        lifetime.OnClose("overlay.resize", () => PluginOverlayHost.SizeChanged -= HostResized);
         XamlRoot? observed = null;
         void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => QueueSyncOverlayGeometry();
         void DetachRoot()
@@ -78,32 +85,42 @@ public sealed partial class MainWindow
             observed = null;
         }
         _modules.Widgets.OnClose("overlay.scale", DetachRoot);
-        PluginOverlayHost.Unloaded += (_, _) => DetachRoot();
-        PluginOverlayHost.Loaded += (_, _) =>
+        void UnloadedRoot(object sender, RoutedEventArgs args) => DetachRoot();
+        void LoadedRoot(object sender, RoutedEventArgs args)
         {
             if (_closed || _modules.Widgets.Token.IsCancellationRequested) return;
             DetachRoot();
             observed = PluginOverlayHost.XamlRoot;
             if (observed != null) observed.Changed += RootChanged;
             SyncOverlayGeometry();
-        };
-        RepositoryPicker.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
-        BottomDock.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
-        GreetingPanel.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
+        }
+        PluginOverlayHost.Unloaded += UnloadedRoot;
+        lifetime.OnClose("overlay.unloaded", () => PluginOverlayHost.Unloaded -= UnloadedRoot);
+        PluginOverlayHost.Loaded += LoadedRoot;
+        lifetime.OnClose("overlay.loaded", () => PluginOverlayHost.Loaded -= LoadedRoot);
+        void Resize(object sender, SizeChangedEventArgs args) => QueueSyncOverlayGeometry();
+        void Moved(object sender, RoutedEventArgs args) => QueueSyncOverlayGeometry();
+        foreach (FrameworkElement target in new FrameworkElement[] { RepositoryPicker, BottomDock, GreetingPanel,
+                     HomeProfile, LaunchActionHost, RepositoryStatusRow, ControlPanel, ScaledContent })
+        {
+            target.SizeChanged += Resize;
+            lifetime.OnClose("overlay.anchor.size", () => target.SizeChanged -= Resize);
+        }
         foreach (FrameworkElement target in new FrameworkElement[] { HomeProfile, LaunchActionHost, RepositoryStatusRow })
         {
             // XML can move a slot to a new group without changing its size.
-            target.Loaded += (_, _) => QueueSyncOverlayGeometry();
-            target.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
+            target.Loaded += Moved;
+            lifetime.OnClose("overlay.anchor.loaded", () => target.Loaded -= Moved);
         }
-        ControlPanel.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
-        ScaledContent.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
         PluginOverlayHost.KeyDown += PluginOverlayHost_KeyDown;
+        lifetime.OnClose("overlay.key", () => PluginOverlayHost.KeyDown -= PluginOverlayHost_KeyDown);
 
         // 前台判定沿用宿主已有的一条：Activated 的 Deactivated 才是「不在前台」，
         // 窗口还没显示出来的那种 Activated 也会带 NonClientActivated，这里只关心前台/后台。
-        Activated += (_, args) =>
+        void ActivationChanged(object sender, WindowActivatedEventArgs args) =>
             _hostWindowState.SetActive(args.WindowActivationState != WindowActivationState.Deactivated);
+        Activated += ActivationChanged;
+        lifetime.OnClose("overlay.active", () => Activated -= ActivationChanged);
 
         ApplyOverlayVisibility();
     }
@@ -325,6 +342,7 @@ public sealed partial class MainWindow
         }
 
         var old = await LoadedAsync();
+        old.Plugin.Worker?.SetCaptureVisible(false);
         _overlayMounts.Remove(old);
         UnmountOverlay(old);
         ApplyPluginOverlays();

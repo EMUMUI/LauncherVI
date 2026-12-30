@@ -60,6 +60,7 @@ internal sealed partial class PluginWorker
             _context = context;
             context.GeometryChanged += owner.Resize;
             _root = new Border();
+            if (owner._plugin.NativeWidget) owner.SetCaptureVisible(true);
             Update(_frame);
             return _root;
         }
