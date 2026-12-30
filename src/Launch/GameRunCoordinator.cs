@@ -60,16 +60,12 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         _sampling = run;
         Process StartProcess() => LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
             LarpSafeMode.EnvironmentFor(plan, mode),
-            line =>
-            {
-                if (larpOutput is not null && LarpSafeMode.IsBanner(line))
-                    view.SafeMode();
-                larpOutput?.Observe(line);
-                if (reporting.Consented()) benchmarkFpsObserver.ObserveText(line);
-                job.LogGameOutput(line);
-                // 游戏自己在启动阶段也会打进度（着色器缓存、管线预热），一起塞进加载动画。
-                view.Progress(line);
-            }, showConsole);
+            GameOutput.Route(lifetime,
+                ("game.safe", line => { if (larpOutput != null && LarpSafeMode.IsBanner(line)) view.SafeMode(); }),
+                ("game.larp", line => larpOutput?.Observe(line)),
+                ("game.fps", line => { if (reporting.Consented()) benchmarkFpsObserver.ObserveText(line); }),
+                ("game.log", job.LogGameOutput),
+                ("game.progress", view.Progress)), showConsole);
         Task<Process?> ObserveChildAsync(Process wrapper, CancellationToken cancellation)
         {
             lifetime.TryRun("launch.wrapper-stop", view.RefreshStop);

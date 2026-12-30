@@ -17,7 +17,7 @@ public sealed partial class MainWindow
             () => BeginPluginLaunchAsync(plan, repo, string.Empty, note => LauncherLog.Write("plugins", note),
                 recovery: larp, recoveryGpu: larp ? gpu : null, token: lifetime.Token),
             () => CanContinueGameExit(generation) && !_preparation.ForceStopped,
-            attempt => retry.Start(_settingsSession.Current.Ui.LogMode, output,
+            attempt => retry.Start(lifetime, _settingsSession.Current.Ui.LogMode, output,
                 () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(attempt.Settings))),
             () =>
             {

@@ -82,7 +82,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                 }, token) || attempt is null) return;
 
             var settingsRun = attempt.Settings;
-            var run = await CustomGameRun.StartAsync(localPlan, attempt, mode, output, custom.AutoLmb,
+            var run = await CustomGameRun.StartAsync(lifetime, localPlan, attempt, mode, output, custom.AutoLmb,
                 custom.ConsoleEnabled, progress(), () => safeMode(settingsRun), updateStop, token);
             var process = run.Game;
             if (run.Error is { } detail)

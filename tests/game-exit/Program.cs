@@ -377,6 +377,29 @@ using (var run = new Replay(1))
 
 await PluginSessionChecks.RunAsync(Check);
 await GameStartChecks.RunAsync(Check);
+for (int broken = 0; broken < 5; broken++)
+{
+    int reports = 0;
+    using var modules = new ModuleManager(_ => reports++);
+    var calls = new int[5];
+    var route = GameOutput.Route(modules.GameLaunch, Enumerable.Range(0, 5)
+        .Select<int, (string, Action<string>?)>(i => ("sink", line =>
+        {
+            if (i == broken && line == "bad") throw new IOException();
+            calls[i]++;
+        })).ToArray());
+    route("bad");
+    route("bad");
+    route("ok");
+    Check(reports == 1 && calls[broken] == 1 && calls.Sum() == 13, $"output fault isolated at {broken}");
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    for (int i = 0; i < 1000; i++) route("ok");
+    Check(GC.GetAllocatedBytesForCurrentThread() == before, "no per-line dispatch allocation");
+    modules.RequestStop();
+    route("late");
+    Check(calls.Sum() == 5013, "ignore output after shutdown");
+}
+
 await GameRunSamplingChecks.RunAsync(Check);
 Check(Replay.AllGames.Count > 0 && Replay.AllGames.All(game => !game.IsRunning), "all settings sessions released");
 Console.WriteLine($"Game exit checks passed: {checks}");
