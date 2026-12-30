@@ -71,6 +71,34 @@ internal static class StartupChecks
         catch (AggregateException) { }
         assert(!operation.Busy && second.IsCancellationRequested, "release before throwing cancellation callback");
 
+        foreach (string scenario in new[] { "normal", "same-tag", "closed", "cancel", "preview", "reject", "save-switch", "cancel-switch" })
+        {
+            var firstRelease = new { Version = "2.0" };
+            var available = firstRelease;
+            using var dialogToken = new CancellationTokenSource();
+            var dialog = new UpdateDialogSession<object>(scenario == "preview" ? null : firstRelease,
+                () => available, () => scenario != "closed" && !dialogToken.IsCancellationRequested);
+            if (scenario == "same-tag") available = new { Version = "2.0" };
+            if (scenario == "cancel") dialogToken.Cancel();
+            bool allowed = scenario is "normal" or "reject" or "save-switch" or "cancel-switch";
+            bool install = dialog.Target != null;
+            string callsMade = "";
+            bool dismissed = dialog.Ignore(() =>
+            {
+                callsMade += "save";
+                if (scenario == "save-switch") available = new { Version = "2.0" };
+                return scenario != "reject";
+            }, () =>
+            {
+                callsMade += "cancel";
+                if (scenario == "cancel-switch") available = new { Version = "2.0" };
+            }, () => callsMade += "clear");
+            assert(install == allowed && dismissed == (scenario != "reject") && callsMade == (scenario switch
+            {
+                "normal" => "savecancelclear", "cancel-switch" => "savecancel",
+                "reject" or "save-switch" => "save", _ => ""
+            }), $"update dialog release {scenario}");
+        }
         foreach (var mode in new[] { "manual", "foreground", "silent", "prompt", "reject", "fault" })
         {
             using var modeCheckToken = new CancellationTokenSource();

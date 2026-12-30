@@ -286,18 +286,22 @@ public sealed partial class MainWindow
     /// 右侧只剩一个小的「取消」；取消后停止下载并恢复三个按钮。
     /// </summary>
     private async Task ShowUpdateDialogAsync(string version, CancellationTokenSource action,
-        string? notesOverride = null, bool notesFailedOverride = false)
+        string? notesOverride = null, bool notesFailedOverride = false, bool preview = false)
     {
         if (_closed || _updateDialogOpen || Root.XamlRoot is not { } xamlRoot)
             return;
 
+        var displayed = preview ? null : _availableUpdate;
+        if (!preview && (displayed is null || !string.Equals(displayed.Version, version, StringComparison.OrdinalIgnoreCase))) return;
+        var session = new UpdateDialogSession<UpdateRelease>(displayed, () => _availableUpdate,
+            () => !_closed && !_exitRequested && !action.IsCancellationRequested && (preview || _updateOperation.Owns(action)));
+        if (!session.Current()) return;
         string notes = notesOverride ?? string.Empty;
         bool notesFailed = notesFailedOverride;
-        if (notesOverride is null && !notesFailed && !_updateNotesRequest.Busy && _availableUpdate is { } currentRelease)
+        if (notesOverride is null && !notesFailed && !_updateNotesRequest.Busy && displayed is { } currentRelease)
         {
-            if (version != currentRelease.Version) return;
             var fetched = await ReadUpdateNotesAsync(currentRelease, action.Token);
-            if (!ReferenceEquals(currentRelease, _availableUpdate)) return;
+            if (!session.Current()) return;
             notes = fetched?.Notes ?? string.Empty;
             notesFailed = fetched?.Failed ?? false;
         }
@@ -355,7 +359,7 @@ public sealed partial class MainWindow
         content.Children.Add(versionLine);
         content.Children.Add(host);
 
-        bool isStagedReady = _availableUpdate is { } stagedCandidate
+        bool isStagedReady = displayed is { } stagedCandidate
             && string.Equals(stagedCandidate.Version, version, StringComparison.OrdinalIgnoreCase)
             && ReadyForExit(stagedCandidate);
         var dialog = LauncherDialog.Create(xamlRoot, theme, _text.Get("updateDialogHeading"), content,
@@ -384,9 +388,7 @@ public sealed partial class MainWindow
 
         async Task StartDownloadAsync(CancellationToken token)
         {
-            if (_closed || _exitRequested || _availableUpdate is not { } release
-                || !string.Equals(release.Version, version, StringComparison.OrdinalIgnoreCase))
-                return;
+            if (session.Target is not { } release) return;
 
             overlay.Visibility = Visibility.Visible;
             progressBar.IsIndeterminate = true;
@@ -401,7 +403,7 @@ public sealed partial class MainWindow
 
             void Report(int whole)
             {
-                if (!download.IsActive(token)) return;
+                if (!session.Current() || !download.IsActive(token)) return;
                 string caption = string.Format(CultureInfo.CurrentCulture,
                     _text.Get("updateDialogDownloadingFormat"), whole);
                 progressBar.IsIndeterminate = false;
@@ -425,7 +427,7 @@ public sealed partial class MainWindow
             }
             catch (UpdateRuntimeChangedException error)
             {
-                if (_closed || _exitRequested || !download.IsActive(token)) return;
+                if (!session.Current() || !download.IsActive(token)) return;
                 // 自更新 zip 不带运行时：这次发版的运行时和本机装的不一样，只能走安装包。
                 LauncherLog.Write("update", $"更新需要重新安装（本机 {error.Installed} / 清单 {error.Required}）");
                 ShowLauncherNotice("launcher.reinstall", _text.Get("updates"), _text.Get("updateRequiresReinstall"));
@@ -438,7 +440,7 @@ public sealed partial class MainWindow
                 or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException
                 or ArgumentException or UnauthorizedAccessException or SecurityException or Win32Exception)
             {
-                if (_closed || _exitRequested || !download.IsActive(token)) return;
+                if (!session.Current() || !download.IsActive(token)) return;
                 LauncherLog.Write("update", $"更新下载失败：{error.GetType().Name}");
                 ShowLauncherNotice("launcher.failure", _text.Get("updates"), UpdateFailureMessage(error));
             }
@@ -463,13 +465,8 @@ public sealed partial class MainWindow
                 download.Cancel();
                 return;
             }
-            if (!UpdatePreferenceSaved(_updateWrites.SkipVersion(version)))
-            {
-                args.Cancel = true;
-                return;
-            }
-            CancelBackgroundDownload();
-            ClearStagedUpdate();
+            if (!UpdatePreferenceSaved(session.Ignore(() => _updateWrites.SkipVersion(version),
+                CancelBackgroundDownload, ClearStagedUpdate))) args.Cancel = true;
         };
         dialog.Closing += (_, args) =>
         {
@@ -480,7 +477,7 @@ public sealed partial class MainWindow
         try
         {
             await LauncherDialog.TryShowSerializedAsync(dialog, "update",
-                () => !_closed && !_exitRequested && !action.IsCancellationRequested);
+                session.Current);
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException
             or InvalidOperationException or UnauthorizedAccessException)
