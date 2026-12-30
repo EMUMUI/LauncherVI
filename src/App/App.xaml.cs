@@ -230,6 +230,10 @@ public partial class App : Application
         LauncherProtocol.EnsureCurrentUserRegistration();
         if (!UpdateHealth.IsUpdateHealthProbeActive())
             App.RecoverWorkshop();
+        var preferences = new PreferenceAccess(() => LauncherAccountClient.CurrentSession, () => LauncherOnlineStatus.AccountRouting,
+                () => LauncherOnlineStatus.Current, () => LauncherOnlineStatus.NetworkToken,
+                () => { var site = LauncherConnectionRuntime.SiteRouteDecision; return (site.EffectiveSource, site.Automatic); },
+                LauncherAccountClient.GetPreferencesAsync, LauncherAccountClient.SavePreferencesAsync);
         var window = new MainWindow(
             new(() => Program.Runtime.Settings, Program.Runtime.Save, Engine.LauncherSettingsStore.Reload,
                 Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
@@ -251,10 +255,8 @@ public partial class App : Application
                     Engine.LauncherSettingsStore.InstalledVersionsForUpdate, Engine.LauncherSettingsStore.TryCommit,
                     Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort)),
             Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs, _dialogs.Value!,
-            new(() => LauncherAccountClient.CurrentSession, () => LauncherOnlineStatus.AccountRouting,
-                () => LauncherOnlineStatus.Current, () => LauncherOnlineStatus.NetworkToken,
-                () => { var site = LauncherConnectionRuntime.SiteRouteDecision; return (site.EffectiveSource, site.Automatic); },
-                LauncherAccountClient.GetPreferencesAsync, LauncherAccountClient.SavePreferencesAsync));
+            preferences, new(preferences, LauncherAccountClient.GetPersonalCenterUriAsync,
+                LauncherAccountClient.OpenAuthorizationPageAsync));
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

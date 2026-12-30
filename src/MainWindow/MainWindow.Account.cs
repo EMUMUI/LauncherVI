@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 {
     private Uri? _authorizationPage;
     private Uri? _openingAuthorizationPage;
-    private bool _personalCenterOpening;
+    private readonly PersonalCenter _personalCenter;
     private const int AccountAvatarSourcePixels = 128;
     private byte[]? _accountAvatarPng;
     private ImageSource? _greetingAvatarSource;
@@ -171,35 +171,13 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task OpenPersonalCenterAsync()
+    private Task OpenPersonalCenterAsync() => _modules.Account.RunAsync("account.center", async () =>
     {
-        var network = LauncherOnlineStatus.NetworkToken;
-        if (_closed || LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested || _account is not { } account || _personalCenterOpening)
-            return;
-
-        var login = LauncherAccountClient.CurrentSession;
-        _personalCenterOpening = true;
-        try
-        {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, network);
-            Uri uri = await LauncherAccountClient.GetPersonalCenterUriAsync(_text.Language, linked.Token);
-            if (LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested ||
-                !login.SameLogin(LauncherAccountClient.CurrentSession)) return;
-            if (!_closed && _account?.Uid == account.Uid && !await LauncherAccountClient.OpenAuthorizationPageAsync(uri) && !_closed)
-                ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
-        }
-        catch (OperationCanceledException) when (_closed || LauncherOnlineStatus.AccountsDisabled || network.IsCancellationRequested) { }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or UnauthorizedAccessException or COMException or OperationCanceledException)
-        {
-            if (!_closed)
-                ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
-        }
-        finally
-        {
-            _personalCenterOpening = false;
-        }
-    }
-
+        var result = await _personalCenter.OpenAsync(_text.Language,
+            () => _closed || _exitRequested ? null : _account?.Uid, _modules.Token);
+        if (result == PersonalCenter.Result.Failed)
+            ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
+    });
 
     private void UpdateAccountDisplay()
     {

@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="../../src/Account/AccountRenewal.cs" />
+    <Compile Include="../../src/Account/PersonalCenter.cs" />
     <Compile Include="../../src/Account/AccountPreferences.cs" />
     <Compile Include="../../src/Account/PreferenceRequests.cs" />
     <Compile Include="../../src/Account/PreferenceSession.cs" />

@@ -294,18 +294,19 @@ internal static class LauncherAccountClient
             ? DateTimeOffset.UtcNow.AddSeconds(expiresInSeconds.Value)
             : DateTimeOffset.UtcNow + DefaultTokenLifetime;
 
-    internal static async Task<Uri> GetPersonalCenterUriAsync(string language, CancellationToken cancellation)
+    internal static async Task<Uri> GetPersonalCenterUriAsync(PreferenceSession session, string language, CancellationToken cancellation)
     {
         using var online = new OnlineOperation(OnlineFeature.Account, cancellation);
         IReadOnlyList<Uri> candidates = ResolveAuthOrigins();
         if (candidates.Count == 0) throw new OperationCanceledException(cancellation);
         var fallback = new Uri(candidates[0], "/admin/#/account/profile");
-        var login = CurrentSession;
+        var login = session.Account;
         if (login.Token is null)
             return fallback;
 
         foreach (Uri origin in candidates)
         {
+            if (!session.Current || cancellation.IsCancellationRequested) break;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             try
@@ -316,6 +317,7 @@ internal static class LauncherAccountClient
                 var result = JsonSerializer.Deserialize<BrowserTicketResponse>(payload, LauncherData.Json);
                 if (result?.Ticket is { } ticket && LauncherSignInCallback.AuthorizationValue.IsMatch(ticket))
                 {
+                    if (!session.Current || cancellation.IsCancellationRequested) break;
                     Volatile.Write(ref _activeAuthOrigin, origin);
                     // Fixed host and path; only the disposable ticket may cross into the browser (in a fragment, never a query).
                     return new Uri(origin, $"/launcher/personal#ticket={ticket}&lang={Uri.EscapeDataString(language)}");

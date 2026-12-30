@@ -85,6 +85,46 @@ internal static partial class PreferenceChecks
         return pending;
     }
 
+    private static async Task CheckCenterAsync(Action<bool, string> Check)
+    {
+        var login = new Snapshot(11, "test", null);
+        var route = new OnlineStatusSnapshot();
+        var access = new PreferenceAccess(() => login, () => route, () => route, () => default, () => default,
+            (_, _) => throw new Exception(), (_, _, _, _) => throw new Exception());
+        var target = new Uri("https://center.invalid");
+        var first = new TaskCompletionSource<Uri>();
+        var second = new TaskCompletionSource<Uri>();
+        var opened = new TaskCompletionSource<bool>();
+        int requests = 0, launches = 0;
+        var center = new PersonalCenter(access, (_, _, _) => ++requests switch
+        {
+            1 => first.Task, 2 => second.Task, _ => Task.FromResult(target)
+        }, _ => { launches++; return opened.Task; });
+        Task<PersonalCenter.Result> Open() => center.OpenAsync("en", () => 11, default);
+        var old = Open();
+        login = new Snapshot(11, "new", null);
+        var next = Open();
+        first.SetResult(target);
+        Check(await old == PersonalCenter.Result.Ignored && launches == 0, "old browser request");
+        Check(await Open() == PersonalCenter.Result.Ignored && requests == 2, "old finally released new request");
+        second.SetResult(target);
+        Check(launches == 1, "current login opens browser");
+        route = new(AccountRouteVersion: 1);
+        opened.SetException(new InvalidOperationException());
+        Check(await next == PersonalCenter.Result.Ignored, "old browser error reached new route");
+        opened = new();
+        opened.SetResult(false);
+        Check(await Open() == PersonalCenter.Result.Failed, "current browser failure hidden");
+        opened = new();
+        opened.SetResult(true);
+        Check(await Open() == PersonalCenter.Result.Opened, "browser retry blocked");
+        using var stop = new CancellationTokenSource();
+        opened = new();
+        var closing = center.OpenAsync("en", () => 11, stop.Token);
+        stop.Cancel();
+        opened.SetResult(false);
+        Check(await closing == PersonalCenter.Result.Ignored, "browser failure after close");
+    }
     internal static async Task RunAsync()
     {
         var failures = new List<string>();
@@ -93,6 +133,8 @@ internal static partial class PreferenceChecks
             Console.WriteLine((ok ? "PASS" : "FAIL") + " preferences " + message);
             if (!ok) failures.Add(message);
         }
+
+        await CheckCenterAsync(Check);
 
         foreach (bool switchRoute in new[] { true, false })
         foreach (bool replaceFirst in new[] { true, false })
