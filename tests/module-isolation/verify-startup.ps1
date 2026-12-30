@@ -17,7 +17,8 @@ $root = New-Item -ItemType Directory -Path (Join-Path $scratch ([guid]::NewGuid(
 $source = (Get-Content "$PSScriptRoot/../../src/MainWindow/MainWindow.*.cs" -Raw) -join "`n"
 $starts = [regex]::Matches($source, '_modules\.(\w+)\.Start\("([^"]+)"')
 if (!$starts.Count) { throw 'No startup hooks found' }
-$owners = @{
+$owners = [ordered]@{
+    'account.render' = 'Account'
     'account.greeting' = 'Account'
     'account.danmaku' = 'Widgets'
     'account.details' = 'Account'
@@ -25,13 +26,14 @@ $owners = @{
     'account.plugins' = 'Plugin'
     'account.preferences' = 'AI'
 }
+$accountHooks = @($owners.Keys)
 foreach ($hook in $starts) {
     $owners.Add($hook.Groups[2].Value, $hook.Groups[1].Value)
 }
 Write-Output $root.FullName
 $failed = @()
 $modules = @()
-if (!$StartupOnly) { $modules += @('account.greeting','account.danmaku','account.details','account.avatar','account.plugins','account.preferences') }
+if (!$StartupOnly) { $modules += $accountHooks }
 if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[2].Value } }
 if ($ModuleName) {
     foreach ($name in $ModuleName) {
