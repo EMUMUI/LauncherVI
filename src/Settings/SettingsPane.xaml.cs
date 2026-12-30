@@ -1079,6 +1079,8 @@ public sealed partial class SettingsPane : UserControl
         // 等动画结束才填内容，看起来就像掉帧。无分类的导航页内容很轻，仍走延后填充。
         if (_selectedIndex >= 0)
             ApplyOpenContent(generation, suppressChildEntrance: shellTransition);
+        else
+            OverviewPrepared?.Invoke();
         Animate(true, generation, shellTransition);
         Opened?.Invoke(this, EventArgs.Empty);
         // 用 _animationGeneration 做代次校验，快速开关时旧回调不会写坏新状态。
@@ -1662,6 +1664,8 @@ public sealed partial class SettingsPane : UserControl
 
     internal event Action<ShellPage>? SectionChanged;
     internal event Action? SkinSectionChanged;
+    // Initial layout is ready, but the incoming page has not been presented yet.
+    internal event Action? OverviewPrepared;
     private string? _lastSkinSection;
     internal string? CurrentSkinSection
     {
@@ -2269,6 +2273,7 @@ public sealed partial class SettingsPane : UserControl
             UpdateCategoryContent();
             UpdateSelectionVisuals();
             UpdateResponsiveLayout();
+            OverviewPrepared?.Invoke();
             RestorePreferenceResults();
             RestoreOverviewFocus(keyboard, search || _showRecentSettings);
         });
