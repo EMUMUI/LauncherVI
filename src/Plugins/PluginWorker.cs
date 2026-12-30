@@ -287,7 +287,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             ModContribution? contribution = null;
             var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
             var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
-            if (widgets.Length > 64 || commands.Length > 128 || widgets.Any(w => w.CreateView != null)
+            if (widgets.Length > 64 || commands.Length > 128
+                || widgets.Any(w => w.CreateView != null && w.Render == null && w.Body == null)
                 || instance is ISurfaceProvider or IOverlaySurfaceProvider)
                 throw new NotSupportedException();
             while (true)

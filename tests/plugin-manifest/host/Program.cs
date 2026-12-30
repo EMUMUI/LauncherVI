@@ -161,6 +161,11 @@ Check(Ready(Main + ".launch"), "plain observer still receives launch events");
 var processPlugin = Find("probe.process");
 Check(SpinWait.SpinUntil(() => Observer(processPlugin, "Handoff") != null, 5000)
     && Observer(processPlugin, "Legacy") == null, "process observer replaces legacy callbacks only");
+var fallbackCards = (List<WidgetDescriptor>)processPlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(processPlugin)!;
+Check(SpinWait.SpinUntil(() => fallbackCards.Count == 2, 5000)
+    && fallbackCards[0].Body?.Text == File.ReadAllText(Marker("probe.process"))
+    && fallbackCards[0].BuiltInSurfaceOnly && fallbackCards[1].Body?.Text == "fallback"
+    && fallbackCards.All(card => card.CreateView == null), "worker uses Render and Body without native view factories");
 var firstAttempt = Guid.NewGuid();
 var secondAttempt = Guid.NewGuid();
 void Transition(Guid id, GameProcessStage stage, int pid = 0) =>
@@ -383,8 +388,15 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
 }
 
-public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunchHandoffObserver
+public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunchHandoffObserver, IWidgetProvider
 {
+    public IEnumerable<WidgetDescriptor> GetWidgets() =>
+    [
+        new() { Id = "dynamic", CreateView = () => throw new InvalidOperationException(),
+            BuiltInSurfaceOnly = true, Render = _ => new UiNode { Text = Environment.ProcessId.ToString() } },
+        new() { Id = "fixed", CreateView = () => throw new InvalidOperationException(),
+            Body = new UiNode { Text = "fallback" } }
+    ];
     public void OnGameProcessChanged(GameProcessEvent change) =>
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "probe.process.events"),
             $"{change.AttemptId} {change.Stage} {change.ProcessId} {change.ExitCode?.ToString() ?? "-"}{Environment.NewLine}");
