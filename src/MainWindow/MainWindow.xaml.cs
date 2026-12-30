@@ -636,6 +636,7 @@ public sealed partial class MainWindow : Window
         // WinUI already follows the monitor DPI. An explicit percentage replaces
         // that factor rather than multiplying it (125% on a 150% monitor is 125%).
         double scale = EffectiveUiScaleFactor(width, height);
+        PreferencesPane.SetAboutAvatarScale(scale * (Root.XamlRoot?.RasterizationScale ?? 1));
         // Render 1:1 with native window DIPs when following system DPI so Viewbox never
         // introduces subpixel stretching or jagged rounded corners.
         var targetStretch = Math.Abs(scale - 1d) < 0.001
