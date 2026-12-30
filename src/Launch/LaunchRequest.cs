@@ -2,13 +2,28 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-internal enum LaunchRequestResult { Completed, Busy, SelectRepository, SelectionChanged, AlreadyRunning }
+internal enum LaunchRequestResult { Blocked, Clearing, Completed, Busy, SelectRepository, SelectionChanged, AlreadyRunning }
 
 internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? Trial, bool OneClick, string? InstallAction)
 {
     internal static string? Deployment(InstalledPort? installed, string wanted) =>
         installed is null ? "launchDeployNow" :
         wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;
+
+    internal static async Task<LaunchRequestResult> AdmitAsync(LaunchAdmission admission, LauncherPortOperation ports,
+        Func<LaunchSelection> selection, Func<LauncherSettings> settings, LaunchTrial? trial,
+        Func<bool> blocked, Func<bool> clearing, Func<Task> refresh, Func<bool> running,
+        Func<LaunchRequest, Task> launch, CancellationToken token)
+    {
+        LaunchSelection checkedSelection = default;
+        var owner = settings();
+        bool Stale() => blocked() || !ReferenceEquals(settings(), owner);
+        var decision = await admission.CheckAsync(() => checkedSelection = selection(), Stale, clearing, refresh, token);
+        if (decision == LaunchAdmissionResult.Clearing) return LaunchRequestResult.Clearing;
+        if (decision != LaunchAdmissionResult.Ready || token.IsCancellationRequested || Stale())
+            return LaunchRequestResult.Blocked;
+        return await RunAsync(ports, checkedSelection, owner, trial, running, launch);
+    }
 
     internal static async Task<LaunchRequestResult> RunAsync(LauncherPortOperation ports, LaunchSelection selection,
         LauncherSettings settings, LaunchTrial? trial, Func<bool> running, Func<LaunchRequest, Task> launch)

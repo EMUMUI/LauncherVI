@@ -352,21 +352,19 @@ public sealed partial class MainWindow
         LaunchSelection Selection() => new(SelectedRepository, RepositoryPickerPanel.SelectedVersion);
         bool Blocked() => _closed || _exitRequested || _closingForExplicitUpdate || _updateHandoffInProgress ||
             _launchInFlight || SkinEditorOpen || RequiredUpdateBlocking;
-        var admission = await _admission.CheckAsync(Selection, Blocked, () => _clearingShaders,
-            RefreshLaunchNoticesAsync, _modules.GameLaunch.Token);
-        if (admission != LaunchAdmissionResult.Ready)
-        {
-            if (!_closed && !_exitRequested && !_admission.Waiting)
-            {
-                if (admission == LaunchAdmissionResult.Clearing) SetLaunchHint(_text.Get("precompileClearing"));
-                else if (RequiredUpdateBlocking) ProcessNotices();
-            }
-            return;
-        }
-        var result = await LaunchRequest.RunAsync(_portOperation, Selection(), _settingsSession.Current, trial,
-            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => StartSelectedAsync(request, fromButton));
+        var result = await LaunchRequest.AdmitAsync(_admission, _portOperation, Selection, _settingsSession.Read,
+            trial, Blocked, () => _clearingShaders, RefreshLaunchNoticesAsync,
+            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => StartSelectedAsync(request, fromButton),
+            _modules.GameLaunch.Token);
+        if (_closed || _exitRequested || _admission.Waiting) return;
         switch (result)
         {
+            case LaunchRequestResult.Blocked:
+                if (RequiredUpdateBlocking) ProcessNotices();
+                break;
+            case LaunchRequestResult.Clearing:
+                SetLaunchHint(_text.Get("precompileClearing"));
+                break;
             case LaunchRequestResult.Busy when !_launchInFlight:
                 SetLaunchHint(_text.Get("shaderCleanupBusy"));
                 break;

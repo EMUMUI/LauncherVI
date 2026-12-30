@@ -52,6 +52,39 @@ Check(pinned.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "
     settings.Launch.SingleInstance = true;
     settings.Launch.OneClickLaunch = true;
     LaunchRequest? captured = null;
+    foreach (string scenario in new[] { "replace", "switch", "cancel", "busy", "ready" })
+    {
+        var admission = new LaunchAdmission();
+        var live = settings;
+        var selection = new LaunchSelection(repo, "1");
+        var refresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource();
+        int launched = 0;
+        Task<LaunchRequestResult> Admit() => LaunchRequest.AdmitAsync(admission, ports, () => selection, () => live,
+            null, () => false, () => false, () => refresh.Task, () => false, request =>
+            {
+                Check(ports.IsBusy && request.Repo == repo && request.Version == "1", "admitted request owns lease");
+                launched++;
+                return Task.CompletedTask;
+            }, stop.Token);
+        var click = Admit();
+        Check(!ports.IsBusy && await Admit() == LaunchRequestResult.Blocked, "no lease or reentry during refresh");
+        if (scenario == "replace") live = new LauncherSettings();
+        if (scenario == "switch") selection = new(repo, "2");
+        if (scenario == "cancel") stop.Cancel();
+        using (scenario == "busy" ? ports.TryEnterUpdate() : null)
+        {
+            refresh.SetResult();
+            var expected = scenario switch
+            {
+                "ready" => LaunchRequestResult.Completed,
+                "busy" => LaunchRequestResult.Busy,
+                _ => LaunchRequestResult.Blocked
+            };
+            Check(await click == expected && launched == (scenario == "ready" ? 1 : 0) && !admission.Waiting,
+                "admission through launch " + scenario);
+        }
+    }
     Task<LaunchRequestResult> Run(string name, string version, LaunchTrial? replay = null, bool running = false) =>
         LaunchRequest.RunAsync(ports, new(name, version), settings, replay, () => running,
             request => { captured = request; return Task.CompletedTask; });
