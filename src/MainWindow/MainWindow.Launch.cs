@@ -486,144 +486,141 @@ public sealed partial class MainWindow
             UpdateForceStopButton();
             await BeginGameLaunchLoadingAsync(installAction);
             if (fromButton && installAction is null) await AwaitLaunchPaintAsync();
-            token.ThrowIfCancellationRequested();
-            // 每次启动前轻量对比云端契约（If-None-Match + 短超时）：有变更立刻更新，404/断网优雅沿用本地。
-            await LaunchCatalog.RefreshAsync(_repositories.Catalog, job, token, installAction is null).ConfigureAwait(true);
-            stages.EnsureCurrent(token);
-            if (BlockedLaunchVersion(repo, requestedVersion) is { } blocked)
-            {
-                string reason = blocked.LauncherRequirementLabel(_text.Language);
-                SetLaunchHint(reason);
-                job.Finish(LauncherJobState.Failed, null, reason);
-                return;
-            }
-            _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths);
-
-            using var cacheBatch = DownloadPackageCache.BeginBatch();
             var prerequisites = new LaunchPrerequisites(stages, _settingsSession, _shaderPreflight, _launchWrites, VersionFor);
-            var (step, port, contractVersion) = await prerequisites.PrepareAsync(job, repo, requestedVersion, adapter,
-                pathReady: async (afterDeploy, version) =>
-                {
-                    if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
-                    bool ready = await PreflightGamePathAsync(flow, stages, job, repo, adapter, version, token);
-                    if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
-                    return ready;
-                },
-                install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
-                    LaunchCurrent, guard),
-                deployed: RenderRepositorySelection,
-                cacheReady: item => PreflightCacheDirAsync(flow, stages, job, repo, item, token),
-                extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
-                prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
-                compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token);
-            if (!await flow.CompletePreparationAsync(step, port, _launchHintOverride, () => ReturnFromLaunchLoadingAsync(),
-                () => CanContinueGameExit(launchGeneration) && ReferenceEquals(_preparation.Job, job), token)) return;
-            var installed = port!;
-            switch (step)
+            await flow.RunStagesAsync<InstalledPort, RepositoryVersion>(
+                refresh: () => LaunchCatalog.RefreshAsync(_repositories.Catalog, job, token, installAction is null),
+                blocked: () => BlockedLaunchVersion(repo, requestedVersion)?.LauncherRequirementLabel(_text.Language),
+                hint: reason => SetLaunchHint(reason),
+                diagnostics: () => _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths),
+                beginBatch: DownloadPackageCache.BeginBatch,
+                prepare: () => prerequisites.PrepareAsync(job, repo, requestedVersion, adapter,
+                    pathReady: async (afterDeploy, version) =>
+                    {
+                        if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
+                        bool ready = await PreflightGamePathAsync(flow, stages, job, repo, adapter, version, token);
+                        if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
+                        return ready;
+                    },
+                    install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
+                        LaunchCurrent, guard),
+                    deployed: RenderRepositorySelection,
+                    cacheReady: item => PreflightCacheDirAsync(flow, stages, job, repo, item, token),
+                    extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
+                    prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
+                    compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token),
+                pathError: () => _launchHintOverride, restore: () => ReturnFromLaunchLoadingAsync(),
+                current: LaunchCurrent, present: PresentStep, launch: LaunchPreparedAsync, token);
+
+            void PresentStep(LaunchStep step, InstalledPort? port)
             {
-                case LaunchStep.OpenFullSettings:
-                case LaunchStep.AskAi:
-                    destination = step;
-                    SetLaunchHint(null);
-                    return;
-                case LaunchStep.ExtrasCancelled:
-                    SetLaunchHint(null);
-                    UpdateLaunchAvailability();
-                    return;
-                case LaunchStep.Deployed:
-                    UpdateLaunchAvailability();
-                    bool needsCompileAfterDeploy = prerequisites.NeedsCompile(repo, installed, adapter);
-                    string deployNextText = needsCompileAfterDeploy
-                        ? TextOrFallback("launchDeployCompleteCompileHint", "部署完成，请再次点击「编译着色器」")
-                        : TextOrFallback("launchDeployCompleteLaunchHint", "部署完成，请再次点击「启动游戏」");
-                    SetLaunchHintSticky(deployNextText);
-                    ShowLauncherNotice("launch.nextStep", _text.Get("launchDeployNow"), deployNextText);
-                    return;
-                case LaunchStep.Compiled:
-                    // 编译完不写死一句「着色器已就绪」：构建 / 游戏路径 / 预热三段一起给，
-                    // 缺游戏路径导致预热被跳过时，这里就不会再冒出「已就绪」（issue #43 第 4 条）。
-                    UpdateLaunchHint();
-                    UpdateLaunchAvailability();
-                    string compileNextText = TextOrFallback("launchCompileCompleteLaunchHint", "着色器预编译完成，请再次点击「启动游戏」");
-                    SetLaunchHintSticky(compileNextText);
-                    ShowLauncherNotice("launch.nextStep", _text.Get("launchCompileShaders"), compileNextText);
-                    return;
+                switch (step)
+                {
+                    case LaunchStep.OpenFullSettings:
+                    case LaunchStep.AskAi:
+                        destination = step;
+                        SetLaunchHint(null);
+                        return;
+                    case LaunchStep.ExtrasCancelled:
+                        SetLaunchHint(null);
+                        UpdateLaunchAvailability();
+                        return;
+                    case LaunchStep.Deployed:
+                        UpdateLaunchAvailability();
+                        bool needsCompileAfterDeploy = prerequisites.NeedsCompile(repo, port!, adapter);
+                        string deployNextText = needsCompileAfterDeploy
+                            ? TextOrFallback("launchDeployCompleteCompileHint", "部署完成，请再次点击「编译着色器」")
+                            : TextOrFallback("launchDeployCompleteLaunchHint", "部署完成，请再次点击「启动游戏」");
+                        SetLaunchHintSticky(deployNextText);
+                        ShowLauncherNotice("launch.nextStep", _text.Get("launchDeployNow"), deployNextText);
+                        return;
+                    case LaunchStep.Compiled:
+                        // 编译完不写死一句「着色器已就绪」：构建 / 游戏路径 / 预热三段一起给，
+                        // 缺游戏路径导致预热被跳过时，这里就不会再冒出「已就绪」（issue #43 第 4 条）。
+                        UpdateLaunchHint();
+                        UpdateLaunchAvailability();
+                        string compileNextText = TextOrFallback("launchCompileCompleteLaunchHint", "着色器预编译完成，请再次点击「启动游戏」");
+                        SetLaunchHintSticky(compileNextText);
+                        ShowLauncherNotice("launch.nextStep", _text.Get("launchCompileShaders"), compileNextText);
+                        return;
+                }
             }
 
-            var settings = _settingsSession.Current;
-            stages.FailureStage = "launch-plan";
-            token.ThrowIfCancellationRequested();
-            StartStage(_text.Get("launchStarting"));
-            var selection = await GameLaunchPlanner.SelectAsync(flow, job, repo, settings, installed, adapter,
-                contractVersion, ActiveRepositoryCatalog?.Find(repo), trial, _repositories.Current, _settingsSession,
-                LaunchCurrent, key => _text.Get(key),
-                (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
-                detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
-                (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, ct),
-                (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
-                (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
-                    profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
-                () => SetLaunchHint(_text.Get("launchCancelled")), token);
-            if (selection is not { } selected) return;
-            var plan = selected.Plan;
-            Task<bool> ApplySaveAsync() => LaunchSavePreparation.PrepareAsync(settings, repo, plan.Env, plan.Exe,
-                () => _settingsSession.PersistSaveSelection(settings, false),
-                selected.Current,
-                line => job.Log(line), line => job.Log(line, "warn"),
-                operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
-                failure => failure == null ? _text.Get("savesProfileUnavailable")
-                    : SaveFailureGuidance(failure.FailureOperation, failure.Error),
-                (detail, current) => AskSkipSaveAsync(repo, detail, current, token),
-                detail => FailAsync(_text.Get("launchFailedTitle"), detail),
-                async () =>
-                {
-                    await BeginGameLaunchLoadingAsync();
-                    if (selected.Current() && !token.IsCancellationRequested)
-                        StartStage(_text.Get("launchStarting"));
-                }, token);
+            async Task LaunchPreparedAsync(InstalledPort installed, RepositoryVersion? contractVersion)
+            {
+                var settings = _settingsSession.Current;
+                token.ThrowIfCancellationRequested();
+                StartStage(_text.Get("launchStarting"));
+                var selection = await GameLaunchPlanner.SelectAsync(flow, job, repo, settings, installed, adapter,
+                    contractVersion, ActiveRepositoryCatalog?.Find(repo), trial, _repositories.Current, _settingsSession,
+                    LaunchCurrent, key => _text.Get(key),
+                    (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
+                    detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
+                    (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, ct),
+                    (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
+                    (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
+                        profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
+                    () => SetLaunchHint(_text.Get("launchCancelled")), token);
+                if (selection is not { } selected) return;
+                var plan = selected.Plan;
+                Task<bool> ApplySaveAsync() => LaunchSavePreparation.PrepareAsync(settings, repo, plan.Env, plan.Exe,
+                    () => _settingsSession.PersistSaveSelection(settings, false),
+                    selected.Current,
+                    line => job.Log(line), line => job.Log(line, "warn"),
+                    operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
+                    failure => failure == null ? _text.Get("savesProfileUnavailable")
+                        : SaveFailureGuidance(failure.FailureOperation, failure.Error),
+                    (detail, current) => AskSkipSaveAsync(repo, detail, current, token),
+                    detail => FailAsync(_text.Get("launchFailedTitle"), detail),
+                    async () =>
+                    {
+                        await BeginGameLaunchLoadingAsync();
+                        if (selected.Current() && !token.IsCancellationRequested)
+                            StartStage(_text.Get("launchStarting"));
+                    }, token);
 
-            var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, _recovery,
-                ApplySaveAsync, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
-                version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
-                owner => attempt = owner, token);
-            if (handoff is not { } ready) return;
-            var run = ready.Run;
-            var reportAttempt = run.Attempt;
-            int scoutEpoch = Volatile.Read(ref _scoutEpoch);
-            int gameGeneration = _stageGeneration;
-            var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
-            var dispatcher = DispatcherQueue;
-            bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
-                && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
-            bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
-            var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
-            var view = new GameRunView(
-                () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
-                line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
-                game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
-                () => ReturnFromLaunchLoadingAsync(), () =>
-                {
-                    SetLaunchHint(_text.Get("launchRunning"));
-                    MinimizeToTaskbarForGame();
-                });
-            var reporting = new GameRunReporting(CanSampleRun,
-                feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
-                action => dispatcher.TryEnqueue(action.Invoke),
-                payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient));
-            bool started = await coordinator.StartAsync(run, selected.Current, view, reporting, owner => sampling = owner,
-                (owner, fps, observation) => WatchGameExitAsync(reportAttempt, plan, repo, run.LarpOutput, selected.Prepared.Gpu,
-                    sampling: owner, benchmarkFpsObserver: fps,
-                    exitedBeforeWindow: observation == StartupWindowObservation.ExitedBeforeWindow,
-                    runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,
-                    recoveryCapture: observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
-            if (!started)
-                throw new IOException(_text.Language switch
-                {
-                    "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
-                    "ja" => "ゲーム画面を確認できません。Nerr の準備ログを確認してから再試行してください。",
-                    "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
-                    _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
-                });
+                var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, _recovery,
+                    ApplySaveAsync, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
+                    version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
+                    owner => attempt = owner, token);
+                if (handoff is not { } ready) return;
+                var run = ready.Run;
+                var reportAttempt = run.Attempt;
+                int scoutEpoch = Volatile.Read(ref _scoutEpoch);
+                int gameGeneration = _stageGeneration;
+                var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
+                var dispatcher = DispatcherQueue;
+                bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
+                    && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
+                bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
+                var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
+                var view = new GameRunView(
+                    () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
+                    line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
+                    game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
+                    () => ReturnFromLaunchLoadingAsync(), () =>
+                    {
+                        SetLaunchHint(_text.Get("launchRunning"));
+                        MinimizeToTaskbarForGame();
+                    });
+                var reporting = new GameRunReporting(CanSampleRun,
+                    feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
+                    action => dispatcher.TryEnqueue(action.Invoke),
+                    payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient));
+                bool started = await coordinator.StartAsync(run, selected.Current, view, reporting, owner => sampling = owner,
+                    (owner, fps, observation) => WatchGameExitAsync(reportAttempt, plan, repo, run.LarpOutput, selected.Prepared.Gpu,
+                        sampling: owner, benchmarkFpsObserver: fps,
+                        exitedBeforeWindow: observation == StartupWindowObservation.ExitedBeforeWindow,
+                        runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,
+                        recoveryCapture: observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
+                if (!started)
+                    throw new IOException(_text.Language switch
+                    {
+                        "en" => "No game window was detected. Check Nerr's preparation log before retrying.",
+                        "ja" => "ゲーム画面を確認できません。Nerr の準備ログを確認してから再試行してください。",
+                        "zh-TW" or "zh-Hant" => "未偵測到遊戲視窗。請檢查 Nerr 的準備記錄後再試。",
+                        _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
+                    });
+            }
         }
     }
 

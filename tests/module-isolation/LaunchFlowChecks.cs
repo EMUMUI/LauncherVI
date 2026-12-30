@@ -53,6 +53,61 @@ internal static class LaunchFlowChecks
         }
     }
 
+    private sealed class Batch(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
+
+    private static async Task CheckStagesAsync(Action<bool, string> check)
+    {
+        foreach (string scenario in new[] { "ready", "deploy", "compile", "path", "cancel", "stale", "release", "blocked", "failure" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            var preparation = new LaunchPreparation();
+            var job = new LauncherJob("launch", scenario);
+            bool active = true;
+            var stages = new LaunchStages(true, false, false, "", () => active);
+            var flow = new GameLaunchFlow(preparation, modules.GameLaunch, job, stages);
+            int released = 0, presented = 0, launches = 0, watches = 0;
+            var step = scenario switch
+            {
+                "deploy" => LaunchStep.Deployed, "compile" => LaunchStep.Compiled,
+                "path" => LaunchStep.PathFailed, _ => LaunchStep.Ready
+            };
+            await flow.RunAsync(token => flow.RunStagesAsync<string, string>(
+                () => Task.CompletedTask, () => scenario == "blocked" ? "reason" : null, _ => { }, () => { },
+                () => new Batch(() =>
+                {
+                    released++;
+                    if (scenario == "release") throw new IOException();
+                }),
+                async () =>
+                {
+                    await Task.Yield();
+                    if (scenario == "cancel") preparation.Cancel();
+                    if (scenario == "stale") active = false;
+                    if (scenario == "failure") throw new IOException();
+                    return (step, "port", "contract");
+                }, () => "path", () => Task.CompletedTask, () => active,
+                (_, _) => presented++, (port, contract) =>
+                {
+                    check(port == "port" && contract == "contract" && released == 0, "launch uses prepared batch");
+                    launches++;
+                    job.Finish(LauncherJobState.Done);
+                    return Task.CompletedTask;
+                }, token), _ => { }, () => watches++);
+            check(!preparation.Active && watches == 1 && released == (scenario == "blocked" ? 0 : 1) &&
+                launches == (scenario is "ready" or "release" ? 1 : 0) &&
+                presented == (scenario is "deploy" or "compile" ? 1 : 0) &&
+                job.State == (scenario switch
+                {
+                    "path" or "failure" or "blocked" => LauncherJobState.Failed,
+                    "cancel" or "stale" => LauncherJobState.Cancelled,
+                    _ => LauncherJobState.Done
+                }), $"launch stage ownership {scenario}");
+        }
+    }
+
     internal static async Task RunAsync(Action<bool, string> check)
     {
         var picker = new LaunchSelection("original", "");
@@ -90,6 +145,7 @@ internal static class LaunchFlowChecks
                     $"preflight suppresses obsolete diagnostics {scenario}");
             }
         }
+        await CheckStagesAsync(check);
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);

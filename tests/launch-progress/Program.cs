@@ -294,6 +294,7 @@ Assert(!playback.Contains("LauncherThemePreview.Open(") && !playback.Contains("S
     "intro playback skips reduced motion, reports failures and never substitutes cover art");
 
 string installation = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchInstallation.cs"));
+string launchFlow = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameLaunchFlow.cs"));
 string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
 Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,") &&
     launchCs.Contains("LaunchCurrent, guard)") && launchCs.Contains("guard.Adopt(port.Version)") &&
@@ -304,7 +305,8 @@ Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, rep
     MethodBody(launchCs, "private RepositoryProgress BeginInstallProgress(").Contains("StartStage(action);") &&
     Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*EnsureCurrent\(token\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
     launchCs.Contains("deployed: RenderRepositorySelection") &&
-    launchCs.Contains("await flow.CompletePreparationAsync(step, port,") &&
+    launchCs.Contains("await flow.RunStagesAsync<InstalledPort, RepositoryVersion>") &&
+    launchFlow.Contains("await CompletePreparationAsync(step, port,") &&
     Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:[\s\S]*?prerequisites.NeedsCompile[\s\S]*?return;"),
     "Repairing a damaged import must pin the chosen version and stop after deployment by default");
 string registration = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherRepositoryRegistration.cs"));

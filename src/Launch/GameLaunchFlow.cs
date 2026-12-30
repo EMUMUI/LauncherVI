@@ -54,6 +54,42 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         };
     }
 
+    // Keep the download batch alive through planning and handoff, including all early returns.
+    internal async Task RunStagesAsync<TPort, TContract>(Func<Task> refresh, Func<string?> blocked,
+        Action<string> hint, Action diagnostics, Func<IDisposable> beginBatch,
+        Func<Task<(LaunchStep Step, TPort? Port, TContract? Contract)>> prepare,
+        Func<string?> pathError, Func<Task> restore, Func<bool> current,
+        Action<LaunchStep, TPort?> present, Func<TPort, TContract?, Task> launch, CancellationToken token)
+        where TPort : class where TContract : class
+    {
+        stages.EnsureCurrent(token);
+        await refresh();
+        stages.EnsureCurrent(token);
+        if (blocked() is { } reason)
+        {
+            job.Finish(LauncherJobState.Failed, null, reason);
+            lifetime.TryRun("launch.blocked", () => hint(reason));
+            return;
+        }
+        lifetime.TryRun("launch.diagnostics", diagnostics);
+        stages.EnsureCurrent(token);
+        var batch = beginBatch();
+        try
+        {
+            var (step, port, contract) = await prepare();
+            if (!await CompletePreparationAsync(step, port, pathError(), restore, current, token)) return;
+            stages.EnsureCurrent(token);
+            if (step != LaunchStep.Ready)
+            {
+                present(step, port);
+                return;
+            }
+            stages.FailureStage = "launch-plan";
+            await launch(port ?? throw new InvalidOperationException("Missing prepared port"), contract);
+        }
+        finally { lifetime.Cleanup("launch.cache-release", batch.Dispose); }
+    }
+
     internal async Task<bool> CompletePreparationAsync(LaunchStep step, object? installed, string? pathError,
         Func<Task> restore, Func<bool> current, CancellationToken token)
     {
