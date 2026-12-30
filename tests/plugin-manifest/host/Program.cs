@@ -266,6 +266,17 @@ using (var external = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
         stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 65537\r\nConnection: close\r\n\r\n"u8);
         stream.Write(new byte[65537]);
     }
+    Send("probe.process", "headers");
+    Respond(site, true);
+    Check(Ready("probe.process.headers"), "response intentionally left unread");
+    var owner = Worker("probe.process");
+    var transfers = (System.Collections.IDictionary)owner.GetType().GetField("_transfers", Members)!.GetValue(owner)!;
+    object transfer;
+    lock (transfers) transfer = transfers.Values.Cast<object>().Single();
+    var deadline = (CancellationTokenSource)transfer.GetType().GetField("Stop", Members)!.GetValue(transfer)!;
+    deadline.CancelAfter(10);
+    Check(SpinWait.SpinUntil(() => { lock (transfers) return transfers.Count == 0; }, 2000),
+        "idle account response reclaimed on deadline");
     Send("probe.process", "account");
     Respond(site, true);
     Respond(external, false);
@@ -588,6 +599,13 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "headers", Execute = () =>
+            {
+                _authorized = bridge.Account.CreateAuthorizedClient()!;
+                _ = _authorized.GetAsync(File.ReadAllText(_file + ".site"),
+                    System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                File.WriteAllText(_file + ".headers", "ok");
+            }};
             yield return new() { Id = "account", Execute = () =>
             {
                 _authorized = bridge.Account.CreateAuthorizedClient()!;

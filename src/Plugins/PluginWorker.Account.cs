@@ -25,7 +25,7 @@ internal sealed partial class PluginWorker
 
         public void Dispose()
         {
-            _ = Stop.CancelAsync();
+            if (!Stop.IsCancellationRequested) _ = Stop.CancelAsync();
             Response?.Dispose();
             Client.Dispose();
             Stop.Dispose();
@@ -37,15 +37,19 @@ internal sealed partial class PluginWorker
         lock (_transfers)
         {
             _login = null;
-            foreach (var item in _transfers.Values) item.Dispose();
+            var stale = _transfers.Values.ToArray();
             _transfers.Clear();
+            foreach (var item in stale) item.Dispose();
         }
     }
 
-    private void CloseRequest(string id)
+    private void CloseRequest(string id, Transfer? expected = null)
     {
         lock (_transfers)
+        {
+            if (expected != null && _transfers.GetValueOrDefault(id) != expected) return;
             if (_transfers.Remove(id, out var transfer)) transfer.Dispose();
+        }
     }
 
     private void AccountChanged(object? sender, EventArgs args)
@@ -89,6 +93,7 @@ internal sealed partial class PluginWorker
             var client = ((PluginAccountService)_facade.Account).CreateClient(_login) ?? throw new InvalidOperationException();
             transfer = new(client, _token);
             _transfers.Add(call.Id, transfer);
+            transfer.Stop.Token.Register(() => CloseRequest(call.Id, transfer));
         }
         try
         {
@@ -113,7 +118,7 @@ internal sealed partial class PluginWorker
                 return new(response.StatusCode, response.Content.Headers.ContentType?.ToString(), response.Headers.ETag?.ToString());
             }
         }
-        catch { CloseRequest(call.Id); throw; }
+        catch { CloseRequest(call.Id, transfer); throw; }
     }
 
     private async Task<byte[]> ReadAccountAsync(string id)
@@ -135,11 +140,11 @@ internal sealed partial class PluginWorker
             lock (_transfers)
             {
                 if (!CurrentLogin() || _transfers.GetValueOrDefault(id) != transfer) throw new IOException();
-                if (count == 0) CloseRequest(id);
+                if (count == 0) CloseRequest(id, transfer);
                 return bytes[..count];
             }
         }
-        catch { CloseRequest(id); throw; }
+        catch { CloseRequest(id, transfer); throw; }
         finally { Volatile.Write(ref transfer.Reading, 0); }
     }
 
