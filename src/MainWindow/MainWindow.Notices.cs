@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private DateTimeOffset _noticeRefreshAt, _noticeVerifyAt, _noticeDisplayAt;
     private Task<bool>? _noticeRead;
     private Task? _noticePolicyCheck;
-    private bool _waitingForNoticePolicy;
+    private readonly LaunchAdmission _admission = new();
     private Func<string, bool>? RequiredReleaseFilter =>
         CurrentNotice(_notices.RequiredUpdate) is { } notice ? notice.AcceptsRelease : null;
     private UpdateRelease? _lastVerifiedManifest;
@@ -117,26 +117,14 @@ public sealed partial class MainWindow
         await CheckForUpdatesAsync(interactive: false, verifyRequiredUpdate: true);
     }
 
-    private async Task<bool> LaunchAllowedByNoticesAsync()
+    private Task RefreshLaunchNoticesAsync()
     {
-        if (_waitingForNoticePolicy || RequiredUpdateBlocking) return false;
-        if (LauncherOnlineStatus.ManualOffline) return true;
+        if (LauncherOnlineStatus.ManualOffline) return Task.CompletedTask;
         var now = DateTimeOffset.UtcNow;
         bool refresh = now >= _noticeRefreshAt;
         if (!refresh && _noticePolicyCheck is not { IsCompleted: false } &&
-            (RequiredReleaseFilter is null || now < _noticeVerifyAt)) return true;
-        _waitingForNoticePolicy = true;
-        try
-        {
-            var check = CheckNoticePolicyAsync(refresh);
-            // Do not turn a slow or offline website into an indefinite game-launch gate.
-            await check.WaitAsync(TimeSpan.FromSeconds(3), _modules.Token);
-        }
-        catch (TimeoutException) { /* The shared task still owns the eventual result. */ }
-        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { return false; }
-        finally { _waitingForNoticePolicy = false; }
-        if (RequiredUpdateBlocking) ProcessNotices();
-        return !RequiredUpdateBlocking;
+            (RequiredReleaseFilter is null || now < _noticeVerifyAt)) return Task.CompletedTask;
+        return CheckNoticePolicyAsync(refresh);
     }
 
     private async Task AdvanceNoticesAsync(bool refresh)
@@ -144,7 +132,7 @@ public sealed partial class MainWindow
         try
         {
             await CheckNoticePolicyAsync(refresh);
-            if (_closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive || _waitingForNoticePolicy ||
+            if (_closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive || _admission.Waiting ||
                 _hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized() ||
                 _launchLoadingScreenOpen) return;
             if (CurrentNotice(_notices.RequiredUpdate) is { } required)

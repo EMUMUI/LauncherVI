@@ -1596,7 +1596,7 @@ public sealed partial class MainWindow : Window
 
     private async void LaunchButton_Click(object sender, RoutedEventArgs args)
     {
-        if (PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || _waitingForNoticePolicy)
+        if (PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || _admission.Waiting)
             return;
         PlayThemeSound("selected");
         // 仅在当前动作真正需要游戏目录时才先引导选择目录；未部署端口（允许先下载）与契约明确无需游戏目录的端口不拦截。

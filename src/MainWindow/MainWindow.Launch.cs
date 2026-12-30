@@ -495,21 +495,20 @@ public sealed partial class MainWindow
     /// </summary>
     private async Task RunLaunchFlowAsync(bool fromButton = false, LaunchTrial? trial = null)
     {
-        if (_closed || _updateHandoffInProgress || _closingForExplicitUpdate || _exitRequested || RequiredUpdateBlocking ||
-            SkinEditorOpen || _launchInFlight || _waitingForNoticePolicy)
-            return;
-        if (_clearingShaders)
+        LaunchSelection Selection() => new(SelectedRepository, RepositoryPickerPanel.SelectedVersion);
+        bool Blocked() => _closed || _exitRequested || _closingForExplicitUpdate || _updateHandoffInProgress ||
+            _launchInFlight || SkinEditorOpen || RequiredUpdateBlocking;
+        var admission = await _admission.CheckAsync(Selection, Blocked, () => _clearingShaders,
+            RefreshLaunchNoticesAsync, _modules.GameLaunch.Token);
+        if (admission != LaunchAdmissionResult.Ready)
         {
-            SetLaunchHint(_text.Get("precompileClearing"));
+            if (!_closed && !_exitRequested && !_admission.Waiting)
+            {
+                if (admission == LaunchAdmissionResult.Clearing) SetLaunchHint(_text.Get("precompileClearing"));
+                else if (RequiredUpdateBlocking) ProcessNotices();
+            }
             return;
         }
-        // Preserve the clicked repository and version across the first online policy check.
-        var pendingRepository = SelectedRepository;
-        var pendingVersion = RepositoryPickerPanel.SelectedVersion;
-        if (pendingRepository is { Length: > 0 } && !await LaunchAllowedByNoticesAsync()) return;
-        if (_closed || _exitRequested || _closingForExplicitUpdate || _updateHandoffInProgress || _launchInFlight ||
-            SkinEditorOpen || RequiredUpdateBlocking || _clearingShaders || pendingRepository != SelectedRepository ||
-            pendingVersion != RepositoryPickerPanel.SelectedVersion) return;
         using var operation = _portOperation.TryEnter();
         if (operation is null)
         {
@@ -523,7 +522,7 @@ public sealed partial class MainWindow
             return;
         }
         // A later catalog refresh must not silently change the version after this point.
-        string requestedVersion = pendingVersion;
+        string requestedVersion = RepositoryPickerPanel.SelectedVersion;
         if (trial is not null)
         {
             if (!trial.Matches(_settingsSession.Current.FindInstalled(repo)) ||

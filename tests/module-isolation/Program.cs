@@ -91,6 +91,41 @@ using (var independent = new SemaphoreSlim(1, 1))
     firstWindow.Dialogs.Release();
     Check(secondWindow.Dialogs.Wait(0), "next window receives released dialog slot");
 }
+foreach (string change in new[] { "repo", "version", "clearing", "update", "close", "unchanged" })
+{
+    var admission = new LaunchAdmission();
+    var choice = new LaunchSelection("first", "v1");
+    var pendingNotice = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var close = new CancellationTokenSource();
+    bool clearingShaders = false, blockedByUpdate = false;
+    Task<LaunchAdmissionResult> Click() => admission.CheckAsync(() => choice, () => blockedByUpdate,
+        () => clearingShaders, () => pendingNotice.Task, close.Token);
+    var firstClick = Click();
+    Check(admission.Waiting && await Click() == LaunchAdmissionResult.Blocked, "notice reentry " + change);
+    if (change == "repo") choice = choice with { Repo = "other" };
+    if (change == "version") choice = choice with { Version = "v2" };
+    if (change == "clearing") clearingShaders = true;
+    if (change == "update") blockedByUpdate = true;
+    if (change == "close") close.Cancel();
+    pendingNotice.SetResult();
+    Check(await firstClick == (change == "unchanged" ? LaunchAdmissionResult.Ready : LaunchAdmissionResult.Blocked)
+        && !admission.Waiting, "notice revalidation " + change);
+}
+{
+    var admission = new LaunchAdmission();
+    var choice = new LaunchSelection("repo", "v1");
+    Check(await admission.CheckAsync(() => throw new Exception("closed picker read"), () => true, () => false,
+        () => throw new Exception(), default) == LaunchAdmissionResult.Blocked, "closed window skips picker read");
+    var slow = new TaskCompletionSource();
+    Check(await admission.CheckAsync(() => choice, () => false, () => false, () => slow.Task, default, 0)
+        == LaunchAdmissionResult.Ready && !slow.Task.IsCompleted, "notice timeout preserves shared check");
+    slow.SetResult();
+    try { await admission.CheckAsync(() => choice, () => false, () => false,
+        () => throw new InvalidOperationException(), default); }
+    catch (InvalidOperationException) { Check(!admission.Waiting, "notice failure releases admission"); }
+    Check(await admission.CheckAsync(() => new(null, ""), () => false, () => false,
+        () => throw new Exception(), default) == LaunchAdmissionResult.Ready, "no repository needs no policy check");
+}
 bool shaderOwner = true;
 using (var otherShader = new ShaderSession(() => true, default))
 using (var staleShader = new ShaderSession(() => shaderOwner, default))

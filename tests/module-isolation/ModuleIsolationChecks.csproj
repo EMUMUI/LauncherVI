@@ -23,6 +23,7 @@
     <Compile Include="../../src/Launch/InstallDecision.cs" />
     <Compile Include="../../src/Shell/WindowChromeState.cs" />
     <Compile Include="../../src/Launch/ShaderOutcome.cs" />
+    <Compile Include="../../src/Launch/LaunchAdmission.cs" />
     <Compile Include="../../src/Launch/LaunchPreparation.cs" />
     <Compile Include="../../src/Launch/GameLaunchFlow.cs" />
     <Compile Include="../../src/Updates/StartupUpdateCheck.cs" />
