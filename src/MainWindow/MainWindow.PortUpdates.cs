@@ -294,7 +294,7 @@ public sealed partial class MainWindow
             IDisposable? slot = null;
             LauncherJob? job = null;
             LauncherJobState state = LauncherJobState.Failed;
-            DeployOutcome? outcome = null;
+            PortUpdateResult? outcome = null;
             string? failure = null;
             var download = new RepositoryDownloadTrace(targetVersion);
             using var taskCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation, taskHandle.Token);
@@ -327,11 +327,11 @@ public sealed partial class MainWindow
                 // Component downloads acquire their own slots, even with a limit of one.
                 slot?.Dispose();
                 slot = null;
-                if (!silent && outcome.Ok && outcome.Port is { } port)
+                linked.Token.ThrowIfCancellationRequested();
+                if (!silent && outcome is { Port: { } port, Build: { } build }
+                    && LauncherWorkshopRegistry.SameNormalizedPath(build.Directory, port.PortDir))
                 {
-                    var build = LauncherInstalledBuilds.Load().FirstOrDefault(b =>
-                        LauncherWorkshopRegistry.SameNormalizedPath(b.Directory, port.PortDir));
-                    if (build != null && !await EnsureExtrasAsync(job, port, repo, new RequiredExtraPolicy(), linked.Token, build))
+                    if (!await EnsureExtrasAsync(job, port, repo, new RequiredExtraPolicy(), linked.Token, build))
                     {
                         state = LauncherJobState.Cancelled;
                         taskHandle.Cancelled(_text.Get("consoleStateCancelled"));

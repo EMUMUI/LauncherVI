@@ -230,6 +230,12 @@ Check(live.FindInstalled(repo)?.Version == "v2" && !live.IsShaderCompiled(repo, 
     && live.IsShaderCompiled("other", "v1") && live.Notifications.Volume == 90,
     "irreversible install registered before cancellation, unrelated data retained");
 
+var committedBuild = new InstalledBuild { Repo = repo, Version = "v2" };
+LauncherRepositoryInstall.Install = new();
+LauncherRepositoryInstall.Install.SetResult(new(committedBuild));
+var applied = await LauncherUpdates.ApplyAsync(registration, new(), repo, "v2", default);
+Check(applied.Ok && ReferenceEquals(applied.Build, committedBuild), "update returns the registered build without another inventory lookup");
+
 Check(Store.TryRecordLaunch() && Store.Load(false).Stats.Launches == 1 && live.Stats.LastLaunchAt.Length != 0 &&
     live.Notifications.Volume == 90, "record launch against the latest settings");
 var projection = live.WithIsolatedParameters(repo);
@@ -273,7 +279,7 @@ Check(!Store.TrySetScoutConsent(true, false, 42) && live.Telemetry.ConsentState 
 LauncherRepositoryInstall.Install = new();
 LauncherRepositoryInstall.Install.SetResult(new(new() { Repo = repo, Version = "v3" }));
 var failed = await LauncherUpdates.ApplyAsync(registration, new(), repo, "v3", default);
-Check(failed.Error is { Length: > 0 } && live.FindInstalled(repo)?.Version == "v2", "failed registration not published");
+Check(failed.Build is null && failed.Error is { Length: > 0 } && live.FindInstalled(repo)?.Version == "v2", "failed registration not published");
 try { await LauncherUpdates.CheckAsync(registration, default); throw new Exception("unchecked save"); }
 catch (IOException) { }
 Check(File.ReadAllText(LauncherPaths.SettingsFile) == before && live.Updates.LastCheckAt == fast.CheckedAt,

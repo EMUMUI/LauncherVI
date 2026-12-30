@@ -422,7 +422,7 @@ internal static class LauncherUpdates
             : DateTime.MinValue;
 
     /// <summary>只安装本批检查时选定的版本。目标缺失时不得退回自动选版。</summary>
-    internal static async Task<DeployOutcome> ApplyAsync(LauncherRepositoryRegistration registration,
+    internal static async Task<PortUpdateResult> ApplyAsync(LauncherRepositoryRegistration registration,
         LauncherJob job, string repo, string? targetVersion,
         CancellationToken cancellation, RepositoryDownloadTrace? trace = null, bool deferMods = false,
         Action<ModMigrationSummary>? reportMigration = null,
@@ -431,7 +431,7 @@ internal static class LauncherUpdates
     {
         cancellation.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(targetVersion))
-            return new DeployOutcome { Error = "更新目标已失效，请重新检查更新" };
+            return new PortUpdateResult { Error = "更新目标已失效，请重新检查更新" };
         var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
         RepositoryCatalog repoCatalog = await downloader.FetchCatalogAsync(cancellation, allowOffline: false).ConfigureAwait(true);
         cancellation.ThrowIfCancellationRequested();
@@ -452,7 +452,7 @@ internal static class LauncherUpdates
         {
             string message = string.IsNullOrWhiteSpace(install.Message) ? "从本站仓库目录下载失败" : install.Message;
             job.Log(message, "warn");
-            return new DeployOutcome { Error = message, Skipped = install.Failure == RepositoryInstallFailure.MirrorQuota };
+            return new PortUpdateResult { Error = message, Skipped = install.Failure == RepositoryInstallFailure.MirrorQuota };
         }
 
         cancellation.ThrowIfCancellationRequested();
@@ -466,6 +466,15 @@ internal static class LauncherUpdates
 
         job.Log($"已从本站仓库目录更新到 {build.Version}");
         if (install.Migration is { } migration) reportMigration?.Invoke(migration);
-        return new DeployOutcome { Port = installedPort };
+        return new PortUpdateResult { Port = installedPort, Build = build };
     }
+}
+
+internal sealed class PortUpdateResult
+{
+    internal InstalledPort? Port { get; init; }
+    internal InstalledBuild? Build { get; init; }
+    internal string? Error { get; init; }
+    internal bool Skipped { get; init; }
+    internal bool Ok => Port is not null && Build is not null;
 }
