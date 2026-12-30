@@ -38,6 +38,9 @@ public sealed partial class MainWindow
         internal PluginOverlayContext Context = null!;
         internal bool WantsHitTest;
         internal bool HiddenByPlugin;
+#if MODULE_FAULT_TESTS
+        internal bool ProbeGeometry;
+#endif
 
         /// <summary>上次落进元素上的可见性，避免每次事件都重写一遍属性。</summary>
         internal bool AppliedVisible = true;
@@ -318,6 +321,51 @@ public sealed partial class MainWindow
             old.Context.SoundRequested != null || next.WantsHitTest == hit)
             throw new InvalidOperationException("Overlay remount failed");
         next.Context.SetHitTestVisible(hit);
+        if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_REMOTE") == "1")
+        {
+            OverlayMount? Remote() => _overlayMounts.SingleOrDefault(m => m.Plugin.Manifest.Id == "probe.overlay");
+            async Task WaitAsync(Func<bool> ready, [System.Runtime.CompilerServices.CallerArgumentExpression("ready")] string stage = "")
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    if (ready()) return;
+                    await Task.Delay(100, _modules.Widgets.Token);
+                }
+                LauncherLog.Write("modules", "overlay timeout " + stage + " " +
+                    ((Remote()?.Element as Microsoft.UI.Xaml.Controls.Border)?.Child as Microsoft.UI.Xaml.Controls.Button)?.Content);
+                throw new InvalidOperationException("Worker overlay probe timed out");
+            }
+            await WaitAsync(() => Remote() is { Element.IsLoaded: true, WantsHitTest: true });
+            var remote = Remote()!;
+            var border = (Microsoft.UI.Xaml.Controls.Border)remote.Element;
+            var button = () => border.Child as Microsoft.UI.Xaml.Controls.Button;
+            await WaitAsync(() => button()?.Content?.ToString()?.StartsWith("worker:") == true);
+            remote.ProbeGeometry = true;
+            for (int i = 1; i <= 100; i++)
+                remote.Context.UpdateGeometry(i, 200, 1, new Windows.Foundation.Rect(1, 2, 30, 40));
+            await WaitAsync(() => button()?.Content?.ToString() == "worker:100:30");
+            remote.Context.UpdateGeometry(0, 200, 1);
+            await WaitAsync(() => remote.HiddenByPlugin);
+            remote.Context.UpdateGeometry(500, 200, 1);
+            await WaitAsync(() => !remote.HiddenByPlugin && button()?.Content?.ToString() == "worker:500:0");
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button()!)).Invoke();
+            await WaitAsync(() => !remote.WantsHitTest && button()?.Content?.ToString() == "clicked");
+            foreach (int width in new[] { 601, 602 })
+            {
+                if (width == 602)
+                {
+                    if (!_pluginHost!.SetEnabled("probe.overlay", true)) throw new InvalidOperationException("Overlay restart");
+                    await WaitAsync(() => Remote() is { Element.IsLoaded: true, WantsHitTest: true });
+                    remote = Remote()!;
+                    remote.ProbeGeometry = true;
+                }
+                if (remote.Plugin.Worker == null) throw new InvalidOperationException("Missing worker");
+                remote.Context.UpdateGeometry(width, 201, 1, new Windows.Foundation.Rect(1, 2, 47, 40));
+                await WaitAsync(() => Remote() == null && !remote.Element.IsLoaded);
+                if (!next.Element.IsLoaded) throw new InvalidOperationException("Overlay peer lost");
+            }
+        }
         LauncherLog.Write("modules", "overlay remount passed");
     }
 #endif
@@ -358,6 +406,9 @@ public sealed partial class MainWindow
         {
             mount.Element.Width = width;
             mount.Element.Height = height;
+#if MODULE_FAULT_TESTS
+            if (mount.ProbeGeometry) continue;
+#endif
             mount.Context.UpdateGeometry(width, height, scale, anchorRect);
             if (mount.Plugin.IsDanmakuWidget && !OnLaunchPage && HomeProfile.Visibility == Visibility.Visible)
                 mount.Context.UpdateWidgetLayout(true, null, accountSlot);

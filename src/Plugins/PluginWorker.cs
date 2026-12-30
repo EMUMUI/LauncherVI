@@ -16,12 +16,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
-        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0,
+        ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
     private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released,
-        ModDefinition[]? Mods, ModContribution? Contribution);
+        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -101,6 +101,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Revoke();
+        _overlay?.Detach();
         try { Unsubscribe(); }
         catch (Exception error) { LauncherLog.Write("plugins", error.Message); }
     }
@@ -202,6 +203,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 var request = _first;
                 while (true)
                 {
+                    if (request.Op == "geometry")
+                        request = request with { Geometry = Interlocked.Exchange(ref _pendingArea, null) };
                     if (request.Contribution != null && request.ModVersion != ModVersion)
                     {
                         request.Contribution.TrySetCanceled();
@@ -217,6 +220,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         request.Contribution?.TrySetResult(reply.Contribution);
                         Publish(() =>
                         {
+                            if (reply.Overlay is { } frame)
+                            {
+                                _overlay ??= new OverlayProxy(this);
+                                _plugin.OverlayProvider = _overlay;
+                                _overlay.Update(frame);
+                            }
                             if (reply.Mods != null)
                             {
                                 _plugin.WorkerMods = reply.Mods;
@@ -358,7 +367,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
             var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
             if (widgets.Length > 64 || commands.Length > 128
-                || instance is ISurfaceProvider or IOverlaySurfaceProvider)
+                || instance is ISurfaceProvider)
                 throw new NotSupportedException();
             void Execute(string id, string? argument)
             {
@@ -366,11 +375,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     commands.FirstOrDefault(c => c.Id == id)?.Execute?.Invoke();
             }
 
-            var native = widgets.Any(NeedsNative) ? new NativeViews(Execute) : null;
+            var overlay = instance as IOverlaySurfaceProvider;
+            var native = widgets.Any(NeedsNative) || overlay != null ? new NativeViews(Execute) : null;
             return native is null ? Exchange() : native.Run(Exchange);
 
             int Exchange()
             {
+                Area? area = null;
                 while (true)
                 {
                     native?.BeginSnapshot();
@@ -378,12 +389,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
                         NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
                         commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
-                        instance is IGameProcessObserver, released, mods, contribution);
+                        instance is IGameProcessObserver, released, mods, contribution,
+                        overlay == null ? null : native!.RenderOverlay(overlay, host, area));
                     writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
                     mods = null;
                     contribution = null;
                     var request = Next();
                     if (request.Op == "stop") break;
+                    area = request.Geometry;
                     host.Notify(request);
                     if (request.Mod is { } contextForMod && instance is IModProvider provider)
                     {
@@ -418,6 +431,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;
         private LauncherText? _text;
+        internal string Text(string key)
+        {
+            if (_text?.Language != Language)
+                _text = new LauncherText(global::System.Globalization.CultureInfo.CurrentUICulture, Language);
+            return _text.Get(key);
+        }
         internal IWidgetContext WidgetContext(WidgetDescriptor widget) => new Context(this, widget);
         internal UiNode? Render(WidgetDescriptor widget)
         {
@@ -435,12 +454,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             public string Language { get; } = host.Language;
             public IPluginSettings Settings => host.Settings;
             public ILauncherInfo Launcher => host.Launcher;
-            public string Text(string key)
-            {
-                if (host._text?.Language != Language)
-                    host._text = new LauncherText(global::System.Globalization.CultureInfo.CurrentUICulture, Language);
-                return host._text.Get(key);
-            }
+            public string Text(string key) => host.Text(key);
             public WidgetPlacement Placement { get; } = new()
             {
                 PluginId = host.Manifest.Id, WidgetId = widget.Id,

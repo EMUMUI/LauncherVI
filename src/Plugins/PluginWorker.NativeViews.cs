@@ -15,7 +15,7 @@ internal sealed partial class PluginWorker
 
     // The pipe loop and XAML dispatcher both live in the disposable worker.
     // Only the bounded declarative snapshot crosses the process boundary.
-    private sealed class NativeViews(Action<string, string?> execute)
+    private sealed partial class NativeViews(Action<string, string?> execute)
     {
         private readonly Dictionary<WidgetDescriptor, IWidgetView> _views = [];
         private DispatcherQueue _queue = null!;
@@ -111,6 +111,11 @@ internal sealed partial class PluginWorker
                     else _queue.TryEnqueue(Dispatch);
                 }
             }) || fallback) throw new NotSupportedException("Native widget fallback unavailable");
+            return Capture(view.Root);
+        });
+
+        private UiNode Capture(UIElement root)
+        {
             int count = 0;
             UiNode Snapshot(UIElement element, int depth)
             {
@@ -132,8 +137,8 @@ internal sealed partial class PluginWorker
                     _ => throw new NotSupportedException(element.GetType().Name)
                 };
             }
-            return Snapshot(view.Root, 0);
-        });
+            return Snapshot(root, 0);
+        }
 
         internal void Release()
         {

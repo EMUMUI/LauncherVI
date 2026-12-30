@@ -101,7 +101,14 @@ public sealed partial class MainWindow
                 });
                 return;
             }
-            DispatcherQueue.TryEnqueue(RefreshPluginSurfaceWidgets);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_closed) return;
+                var provider = _pluginHost?.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == pluginId);
+                var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == pluginId);
+                if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
+                RefreshPluginSurfaceWidgets();
+            });
         };
         _pluginHost.CleanupRemoved();
         _pluginHost.Start();

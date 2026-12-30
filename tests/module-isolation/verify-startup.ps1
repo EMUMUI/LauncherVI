@@ -2,6 +2,7 @@
 [CmdletBinding(DefaultParameterSetName='Startup')]
 param(
     [Parameter(ParameterSetName='Overlay', Mandatory)][switch]$Overlay,
+    [Parameter(ParameterSetName='Overlay')][switch]$RemoteOverlay,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
     [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
@@ -39,6 +40,18 @@ if ($ModuleName) {
 if ($Overlay) { $modules = @('overlay') }
 foreach ($module in $modules) {
     $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
+    if ($RemoteOverlay) {
+        if (!$env:GTAVI_TMP) { throw 'Set GTAVI_TMP for the overlay fixture' }
+        $fixture = "$PSScriptRoot/../plugin-manifest/host"
+        dotnet build $fixture -c Debug -p:NuGetAudit=false
+        if ($LASTEXITCODE) { throw 'Overlay fixture build failed' }
+        '[]' | Set-Content "$($data.FullName)/plugins-disabled.json" -Encoding utf8
+        $destination = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.overlay" -Force
+        Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $destination.FullName
+        @{id='probe.overlay';name='Overlay';version='1.0.0';contractVersion=11;overlay=$true;defaultEnabled=$true
+          entryAssembly='PluginHostChecks.dll';entryType='OverlayFixture'} |
+            ConvertTo-Json | Set-Content "$($destination.FullName)/plugin.json" -Encoding utf8
+    }
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
     $info.UseShellExecute = $false
     $info.WindowStyle = 'Hidden'
@@ -50,6 +63,7 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
     if ($Overlay) {
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'overlay'
+        $info.EnvironmentVariables['LAUNCHER_VI_PROBE_REMOTE'] = if ($RemoteOverlay) { '1' } else { '0' }
         $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
     } else {
         $info.EnvironmentVariables['LAUNCHER_VI_FAIL_START'] = $module
@@ -75,6 +89,13 @@ foreach ($module in $modules) {
         $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
         if ($Overlay) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
+            if ($RemoteOverlay) {
+                foreach ($width in 601,602) {
+                    $workerId = [int](Get-Content "$($data.FullName)/fault-$width" -Raw)
+                    if (Get-Process -Id $workerId -ErrorAction SilentlyContinue) { throw "Worker still alive $workerId" }
+                }
+                Write-Output "PASS remote overlay geometry, visibility, click, crash, restart and timeout"
+            }
             Write-Output "PASS overlay remount"
             continue
         }

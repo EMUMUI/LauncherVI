@@ -869,3 +869,31 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
         }
     }
 }
+
+public sealed class OverlayFixture : ILauncherPlugin, IOverlaySurfaceProvider
+{
+    public void Initialize(IPluginHost host) { }
+    public void Shutdown() { }
+    public Microsoft.UI.Xaml.FrameworkElement CreateOverlay(IOverlayContext context)
+    {
+        var button = new Microsoft.UI.Xaml.Controls.Button { Content = "waiting" };
+        context.SetHitTestVisible(true);
+        context.GeometryChanged += (_, args) =>
+        {
+            if (args.Width is 601 or 602 && args.Height == 201 && context.AnchorRect.Width == 47)
+            {
+                File.WriteAllText(Path.Combine(context.DataDirectory, $"fault-{(int)args.Width}"), Environment.ProcessId.ToString());
+                if (args.Width == 601) Environment.Exit(88);
+                Thread.Sleep(Timeout.Infinite);
+            }
+            button.Content = $"worker:{(int)args.Width}:{(int)context.AnchorRect.Width}";
+            context.SetOverlayVisible(args.Width > 0);
+        };
+        button.Click += (_, _) =>
+        {
+            button.Content = "clicked";
+            context.SetHitTestVisible(false);
+        };
+        return button;
+    }
+}
