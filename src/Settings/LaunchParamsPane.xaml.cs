@@ -892,7 +892,7 @@ public sealed partial class LaunchParamsPane : UserControl
             (Brush)Resources["PaneTextBrush"],
             (Brush)Resources["PaneMutedBrush"],
             (Brush)Resources["PaneAccentBrush"],
-            LauncherDialogTheme.RoundedFromResources());
+            LauncherCornerStyle.RoundedFor(this));
         if (repo == LauncherLocalRepository.Id)
         {
             string executable = settings.Ui.CustomRepositoryExecutable;

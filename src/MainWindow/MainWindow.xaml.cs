@@ -78,7 +78,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
-        LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs)
+        LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs)
     {
         _settingsSession = settings;
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
         {
             _modules.Theme.Start("themes.scan", () => initialThemeScan = BeginThemeScan());
             InitializeComponent();
+            Root.Resources[LauncherCornerStyle.StateKey] = new WindowChromeState(dialogs);
             RegisterShutdown();
             BindAccountConsumers();
             LoopingMotion.Register(Root, _hostWindowState);

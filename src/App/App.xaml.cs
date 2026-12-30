@@ -189,6 +189,8 @@ public partial class App : Application
         }
     }
 
+    private readonly ThreadLocal<SemaphoreSlim> _dialogs = new(() => new(1, 1));
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         if (StartupResourceError is null)
@@ -248,7 +250,7 @@ public partial class App : Application
                 new(Program.Runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, () => Program.Runtime.Settings,
                     Engine.LauncherSettingsStore.InstalledVersionsForUpdate, Engine.LauncherSettingsStore.TryCommit,
                     Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort)),
-            Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs);
+            Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs, _dialogs.Value!);
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

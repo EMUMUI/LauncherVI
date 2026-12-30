@@ -698,7 +698,7 @@ public sealed partial class SettingsPane : UserControl
             _appearance = settings;
             _pendingAppearance = (settings, palette, text, highContrast, signedIn, style);
             SetPaletteResources(palette, highContrast);
-            _personalizationTheme = LauncherDialogTheme.FromPalette(palette, LauncherDialogTheme.RoundedFromResources());
+            _personalizationTheme = LauncherDialogTheme.FromPalette(palette, LauncherCornerStyle.RoundedFor(this));
             UpdateWallpaperControls();
             if (_lastThemeSelection != (settings.ActiveThemePackId, settings.HasWallpaper))
                 UpdateThemePackControls();
@@ -765,7 +765,7 @@ public sealed partial class SettingsPane : UserControl
         ApplyPortUpdateLocalization();
         ApplyPagePalette(palette, highContrast);
         ApplyRoundedSettings();
-        _repositoryManagePane?.ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources());
+        _repositoryManagePane?.ApplyCornerStyle(LauncherCornerStyle.RoundedFor(this));
         // 设置面板三层：完整档保留毛玻璃（按深浅主题调校 TintOpacity / Luminosity / FallbackColor，
         // 避免浅色主题下对透明窗口模糊出浑浊深灰），极速档按同一批参数折算等效压暗实色。
         Color backdropTint = highContrast
@@ -1383,7 +1383,7 @@ public sealed partial class SettingsPane : UserControl
         ApplyPortUpdatePalette((Brush)Resources["SurfaceBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
-        var dialogTheme = LauncherDialogTheme.FromPalette(palette, LauncherDialogTheme.RoundedFromResources());
+        var dialogTheme = LauncherDialogTheme.FromPalette(palette, LauncherCornerStyle.RoundedFor(this));
         _personalizationTheme = dialogTheme;
         GameDirectoryControl.StorageTheme = () => dialogTheme;
         ModsControl.DialogTheme = dialogTheme;
@@ -1549,7 +1549,7 @@ public sealed partial class SettingsPane : UserControl
     {
         // 窗口风格选 Win10 时整窗直角：外壳已经把 ControlCornerRadius 写成 0，
         // 这里沿用同一个判据，设置页的卡片 / 字段才不会和主界面两套观感。
-        bool rounded = LauncherDialogTheme.RoundedFromResources();
+        bool rounded = LauncherCornerStyle.RoundedFor(this);
         var surfaceDesign = new CornerRadius(0);
         var controlDesign = new CornerRadius(6);
         var badgeDesign = new CornerRadius(4);

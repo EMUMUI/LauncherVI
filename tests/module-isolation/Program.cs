@@ -70,6 +70,27 @@ Check(InstallPolicy.For(true, false, true) == InstallDecision.Install, "switch b
 Check(InstallPolicy.For(false, true, true) == InstallDecision.VerifyOnly, "retired import cannot be repaired");
 Check(InstallPolicy.For(false, true, false) == InstallDecision.VerifyOnly, "retired installation requires validation");
 Check(InstallPolicy.For(false, false, true) == InstallDecision.VerifyOrRepair, "live import permits repair");
+using (var dialogs = new SemaphoreSlim(1, 1))
+using (var independent = new SemaphoreSlim(1, 1))
+{
+    var firstWindow = new WindowChromeState(dialogs);
+    var secondWindow = new WindowChromeState(dialogs);
+    var otherThread = new WindowChromeState(independent);
+    firstWindow.Set(false, 8);
+    secondWindow.Set(true, 13);
+    Check(firstWindow.Resolve(true, 10) == 0 && secondWindow.Resolve(false, 10) == 13,
+        "window corner preferences independent");
+    firstWindow.Set(null, null);
+    Check(firstWindow.Resolve(true, 10) == 10 && secondWindow.Resolve(false, 10) == 13,
+        "skin reset isolated");
+    secondWindow.Set(null, null);
+    Check(secondWindow.Resolve(false, 10) == 0 && firstWindow.Resolve(true, 8) == 8,
+        "reverse skin reset isolated");
+    Check(firstWindow.Dialogs.Wait(0) && !secondWindow.Dialogs.Wait(0) && otherThread.Dialogs.Wait(0),
+        "dialog queue scoped to UI thread");
+    firstWindow.Dialogs.Release();
+    Check(secondWindow.Dialogs.Wait(0), "next window receives released dialog slot");
+}
 bool shaderOwner = true;
 using (var otherShader = new ShaderSession(() => true, default))
 using (var staleShader = new ShaderSession(() => shaderOwner, default))

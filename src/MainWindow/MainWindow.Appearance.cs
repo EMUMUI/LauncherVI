@@ -537,13 +537,12 @@ public sealed partial class MainWindow
 
     private bool ApplyWindowStyle(bool rounded)
     {
-        LauncherCornerStyle.ThemeRounded = ActiveSkinPack?.Skin?.Appearance.WindowStyle is "windows10" or "windows11" or "custom"
-            ? rounded : null;
+        LauncherCornerStyle.State(Root)?.Set(rounded, _skinPolicy.Radius);
         if (_appliedWindowStyle == EffectiveWindowStyle && _appliedSkinRadius == _skinPolicy.Radius)
             return false;
 
         _appliedWindowStyle = EffectiveWindowStyle;
-        _appliedSkinRadius = LauncherCornerStyle.ThemeRadius = _skinPolicy.Radius;
+        _appliedSkinRadius = _skinPolicy.Radius;
         // 图标字体跟着窗口风格走：Win11 用 Fluent 图标字体（带回退），Win10 上的
         // Fluent Icons 字体不一定存在，退回纯 MDL2，才不会出现方框或错位字形。
         ApplyWindowStyleIconFont(rounded);

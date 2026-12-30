@@ -710,7 +710,7 @@ internal sealed partial class LauncherWidgetsSurface : Grid
                 PluginDirectory = c.PluginDirectory,
                 AttachFade = _motionEnabled() ? LauncherButtonMotion.AttachFade : null,
                 Command = presentation.Command is null ? null : presentation.Invoke,
-                Rounded = LauncherCornerStyle.Rounded,
+                Rounded = LauncherCornerStyle.RoundedFor(this),
                 HighContrast = _isHighContrast(),
                 IsDark = _isDark(),
                 PlaySound = _playSound,

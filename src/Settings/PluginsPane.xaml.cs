@@ -655,7 +655,7 @@ public sealed partial class PluginsPane : UserControl
         LauncherCornerStyle.Sweep(body);
         TrackPluginEditor(body);
         var theme = LauncherDialogTheme.FromBrushes(_cardBrush, _lineBrush, _textBrush, _textBrush, _mutedBrush,
-            _accentBrush, LauncherDialogTheme.RoundedFromResources());
+            _accentBrush, LauncherCornerStyle.RoundedFor(this));
         var dialog = LauncherDialog.Create(root, theme, settings.TitleFor(UiLanguage),
             LauncherDialog.Scroll(body, Math.Clamp(root.Size.Height - 196, 150, 490)),
             closeButtonText: _text("close"), defaultButton: ContentDialogButton.Close, useNativeTitle: true);

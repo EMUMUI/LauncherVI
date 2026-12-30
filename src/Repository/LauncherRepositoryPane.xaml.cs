@@ -301,7 +301,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
     /// <summary>本页的弹窗配色：跟这里已经应用过的画刷与窗口圆角保持一致。</summary>
     private LauncherDialogTheme DialogTheme() => LauncherDialogTheme.FromBrushes(_cardBrush, _lineBrush,
-        _titleBrush, _textBrush, _mutedBrush, _accentBrush, LauncherDialogTheme.RoundedFromResources());
+        _titleBrush, _textBrush, _mutedBrush, _accentBrush, LauncherCornerStyle.RoundedFor(this));
 
     internal void ApplyPalette(Brush card, Brush line, Brush title, Brush text, Brush muted,
         Brush accent, Brush accentSoft, Brush onAccentSoft)

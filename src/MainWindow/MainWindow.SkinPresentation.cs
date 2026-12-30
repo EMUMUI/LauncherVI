@@ -174,7 +174,6 @@ public sealed partial class MainWindow
             background.Dispose();
             _skinBackground = null;
         }
-        LauncherCornerStyle.ThemeRounded = null;
-        LauncherCornerStyle.ThemeRadius = null;
+        LauncherCornerStyle.State(Root)?.Set(null, null);
     }
 }

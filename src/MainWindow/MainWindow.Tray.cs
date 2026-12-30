@@ -150,7 +150,7 @@ public sealed partial class MainWindow
             // 正文套一层限高滚动，长文案在窄窗口里也不会被切掉。
             var dialog = LauncherDialog.Create(
                 Content.XamlRoot,
-                LauncherDialogTheme.FromPalette(_palette, LauncherDialogTheme.RoundedFromResources()),
+                LauncherDialogTheme.FromPalette(_palette, LauncherCornerStyle.RoundedFor(Root)),
                 _text.Get("trayCloseTitle"),
                 LauncherDialog.Scroll(body, 220),
                 _text.Get("trayCloseMinimize"),
@@ -314,7 +314,7 @@ public sealed partial class MainWindow
             if (_hiddenInTray || !AppWindow.IsVisible || IsWindowMinimized()) ShowFromTray();
             else BringWindowToForeground();
             var dialog = LauncherDialog.Create(Content.XamlRoot,
-                LauncherDialogTheme.FromPalette(_palette, LauncherDialogTheme.RoundedFromResources()),
+                LauncherDialogTheme.FromPalette(_palette, LauncherCornerStyle.RoundedFor(Root)),
                 _text.Get("taskCenterTitle"), new TextBlock
                 {
                     Text = _text.Get("taskExitWarning"),

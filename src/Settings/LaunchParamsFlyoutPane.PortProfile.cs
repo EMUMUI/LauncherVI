@@ -42,7 +42,7 @@ public sealed partial class LaunchParamsFlyoutPane
         if (_activeFlyoutProfile is not { } profile || XamlRoot is null) return;
         var theme = LauncherDialogTheme.FromBrushes((Brush)Resources["FpSurfaceBrush"], (Brush)Resources["FpLineBrush"],
             (Brush)Resources["FpTitleBrush"], (Brush)Resources["FpTextBrush"], (Brush)Resources["FpMutedBrush"],
-            (Brush)Resources["FpAccentStrongBrush"], LauncherDialogTheme.RoundedFromResources());
+            (Brush)Resources["FpAccentStrongBrush"], LauncherCornerStyle.RoundedFor(this));
         var result = await _gameControls.ManageAsync(XamlRoot, theme, _activeFlyoutRepo, profile,
             FlyoutLocale(), Text, () => IsCurrentFlyoutProfile(profile));
         if (result is bool saved) PinsChanged(saved);
