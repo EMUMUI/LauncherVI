@@ -50,8 +50,9 @@ internal sealed partial class PluginWorker
             return loop is { IsCompleted: true } ? loop.GetAwaiter().GetResult() : 1;
         }
 
-        private T Invoke<T>(Func<T> call)
+        internal T Invoke<T>(Func<T> call)
         {
+            if (_queue.HasThreadAccess) return call();
             var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!_queue.TryEnqueue(() =>
             {

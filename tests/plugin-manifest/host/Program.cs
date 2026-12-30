@@ -190,7 +190,11 @@ Check(Ready("probe.native.click") && File.ReadAllText(Marker("probe.native.click
 Press(new UiNode { Command = "launcher.native.click", Argument = "own" });
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "6", 5000),
     "plugin command with native routing name completes");
+Check(((ILaunchHandoffObserver)Worker("probe.native")).PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(),
+    "native handoff yields on background thread");
 Check((bool)Call(host, "SetEnabled", "probe.native", false) && Ready("probe.native.disposed"), "native view disposed on its dispatcher");
+Check(Ready("probe.native.shutdown") && File.ReadAllText(Marker("probe.native.shutdown")) == "True",
+    "native shutdown runs on view thread");
 Check(File.ReadAllText(Marker("probe.native.commands")) == "action/参数,legacy,launcher.native.click/own,",
     "native commands preserve arguments and legacy fallback, ignore stale and disposed contexts");
 Check(Ready("probe.command"), "second healthy worker started");
@@ -804,14 +808,29 @@ sealed class SlowDialogs : IPluginDialogService
         throw new NotSupportedException();
 }
 
-public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10, ICommandProvider
+public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10, ICommandProvider, IPluginSettingsObserver, ILaunchHandoffObserver
 {
     private string _path = "";
     public void Initialize(IPluginHost host) =>
         _path = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
-    public void Shutdown() { }
+    private int _owner;
+    public void Shutdown() => File.WriteAllText(_path + ".shutdown", (_owner == Environment.CurrentManagedThreadId).ToString());
+    public void OnSettingsChanged()
+    {
+        if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("settings thread");
+    }
+    public void OnGameLaunching(LaunchSessionInfo session) { }
+    public void OnGameStarted(LaunchSessionInfo session) { }
+    public void OnGameExited(GameExitInfo session) { }
+    public async Task<bool> PrepareForGameLaunchAsync(CancellationToken token)
+    {
+        if (Environment.CurrentManagedThreadId == _owner) return false;
+        await Task.Yield();
+        return true;
+    }
     public bool TryExecuteCommand(string id, string? argument)
     {
+        if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("command thread");
         if (id == "legacy") return false;
         File.AppendAllText(_path + ".commands", id + "/" + argument + ",");
         return true;
@@ -819,7 +838,7 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
     public IEnumerable<PluginCommand> GetCommands() =>
         [new() { Id = "legacy", Execute = () => File.AppendAllText(_path + ".commands", "legacy,") }];
     public IEnumerable<WidgetDescriptor> GetWidgets() =>
-        [new() { Id = "native", Title = "Native", CreateView = () => new NativeCard(_path) }];
+        [new() { Id = "native", Title = "Native", CreateView = () => { _owner = Environment.CurrentManagedThreadId; return new NativeCard(_path); } }];
 
     private sealed class NativeCard : IWidgetView
     {

@@ -379,47 +379,57 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var native = widgets.Any(NeedsNative) || overlay != null ? new NativeViews(Execute) : null;
             return native is null ? Exchange() : native.Run(Exchange);
 
+            T OnViewThread<T>(Func<T> work) => native == null ? work() : native.Invoke(work);
+
             int Exchange()
             {
                 Area? area = null;
                 while (true)
                 {
-                    native?.BeginSnapshot();
-                    var reply = new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
-                        w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
-                        NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
-                        commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
-                        instance is IGameProcessObserver, released, mods, contribution,
-                        overlay == null ? null : native!.RenderOverlay(overlay, host, area));
+                    var reply = OnViewThread(Snapshot);
+                    Reply Snapshot()
+                    {
+                        native?.BeginSnapshot();
+                        return new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
+                            w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
+                            NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
+                            commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
+                            instance is IGameProcessObserver, released, mods, contribution,
+                            overlay == null ? null : native!.RenderOverlay(overlay, host, area));
+                    }
                     writer.Send(new(Reply: reply)).GetAwaiter().GetResult();
                     mods = null;
                     contribution = null;
                     var request = Next();
                     if (request.Op == "stop") break;
                     area = request.Geometry;
-                    host.Notify(request);
+                    OnViewThread(() =>
+                    {
+                        host.Notify(request);
+                        if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
+                            processObserver.OnGameProcessChanged(change);
+                        if (instance is ILaunchObserver observer)
+                        {
+                            if (request.Op == "launch") observer.OnGameLaunching(request.Launch!);
+                            if (request.Op == "started") observer.OnGameStarted(request.Launch!);
+                            if (request.Op == "exit") observer.OnGameExited(request.Exit!);
+                        }
+                        if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
+                        if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true)
+                            Execute(request.Id, request.Argument);
+                        return true;
+                    });
+                    if (request.Op == "release" && instance is ILaunchHandoffObserver handoff)
+                        released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
                     if (request.Mod is { } contextForMod && instance is IModProvider provider)
                     {
                         contextForMod.Settings = host.Settings;
                         contextForMod.Log = host.Log;
                         contribution = provider.Contribute(contextForMod);
                     }
-                    if (request.ProcessEvent is { } change && instance is IGameProcessObserver processObserver)
-                        processObserver.OnGameProcessChanged(change);
-                    if (instance is ILaunchObserver observer)
-                    {
-                        if (request.Op == "launch") observer.OnGameLaunching(request.Launch!);
-                        if (request.Op == "started") observer.OnGameStarted(request.Launch!);
-                        if (request.Op == "exit") observer.OnGameExited(request.Exit!);
-                        if (request.Op == "release" && observer is ILaunchHandoffObserver handoff)
-                            released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
-                    }
-                    if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
-                    if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true)
-                        Execute(request.Id, request.Argument);
                 }
                 native?.Release();
-                instance.Shutdown();
+                OnViewThread(() => { instance.Shutdown(); return true; });
                 return 0;
             }
         }
