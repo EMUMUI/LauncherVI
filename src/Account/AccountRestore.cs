@@ -4,9 +4,9 @@ using System.Text.Json;
 
 namespace LauncherVI;
 
-internal sealed record AccountRestore(LauncherAccount Profile, LauncherSessionState.Snapshot? Session)
+internal static class AccountRestore
 {
-    internal static async Task<AccountRestore?> RunAsync(Action restoring, CancellationToken token)
+    internal static async Task<RestoredAccount?> RunAsync(Action restoring, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var expected = LauncherAccountClient.CurrentSession;

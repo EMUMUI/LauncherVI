@@ -4,10 +4,13 @@ using Snapshot = LauncherVI.LauncherSessionState.Snapshot;
 
 namespace LauncherVI;
 
+internal sealed record RestoredAccount(LauncherAccount Profile, Snapshot? Session);
+
 internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken> network,
     Func<bool> disabled, Func<LauncherSignInCallback, CancellationToken, Action<Uri>,
         Task<(LauncherAccount Account, Snapshot Session)>> signIn,
-    Func<Uri, Task<bool>> open, Func<Snapshot, Task> revoke)
+    Func<Uri, Task<bool>> open, Func<Snapshot, Task> revoke,
+    Func<Action, CancellationToken, Task<RestoredAccount?>> restore)
 {
     private SignInAttempt? _attempt;
     private Uri? _page;
@@ -15,6 +18,33 @@ internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken>
     internal bool Busy => _attempt != null;
     internal Task CancelAsync() => _attempt?.CancelAsync() ?? Task.CompletedTask;
     internal Task SignOutAsync() => revoke(session());
+
+    private CancellationTokenSource? _restore;
+    internal bool Restoring => _restore is { IsCancellationRequested: false };
+
+    internal async Task RestoreAsync(CancellationToken lifetime, Func<bool> signedOut,
+        Action restoring, Action<LauncherAccount> remember, Func<LauncherAccount, Snapshot, CancellationToken, Task> apply)
+    {
+        if (_restore != null || Busy || lifetime.IsCancellationRequested || !signedOut()) return;
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _restore = pending;
+        try
+        {
+            var result = await restore(restoring, pending.Token);
+            if (result == null || pending.IsCancellationRequested || Busy || !signedOut()) return;
+            if (result.Session == null) remember(result.Profile);
+            else if (result.Session.SameLogin(session()))
+                await apply(result.Profile, result.Session, pending.Token);
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        finally { _restore = null; }
+    }
+
+    private static async Task CancelRestoreAsync(CancellationTokenSource pending)
+    {
+        try { await pending.CancelAsync().ConfigureAwait(false); }
+        catch (AggregateException) { /* A failed cancellation listener cannot block interactive login. */ }
+    }
 
     internal async Task<bool?> OpenAsync()
     {
@@ -44,6 +74,7 @@ internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken>
         if (Busy || lifetime.IsCancellationRequested || connection.IsCancellationRequested || disabled()) return;
         using var attempt = new SignInAttempt(lifetime, connection);
         _attempt = attempt;
+        if (_restore is { } pending) _ = CancelRestoreAsync(pending);
         Snapshot? exchanged = null;
         bool Connected() => !lifetime.IsCancellationRequested && !connection.IsCancellationRequested
             && connection == network() && !disabled();

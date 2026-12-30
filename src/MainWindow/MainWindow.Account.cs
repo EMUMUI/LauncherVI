@@ -319,35 +319,23 @@ public sealed partial class MainWindow
     /// 文件里，账号页只多一句"需要重新登录"。
     /// </para>
     /// </summary>
-    private bool _restoringAccount;
-
     private async Task RestoreAccountAsync()
     {
-        _restoringAccount = true;
-        try { await RestoreStoredAccountAsync(); }
+        try
+        {
+            await _signIn.RestoreAsync(_modules.Token, () => !_closed && _account is null,
+                () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), profile =>
+                {
+                    _rememberedAccount = profile;
+                    _accountStatus = "accountNeedsSignIn";
+                    UpdateAccountDisplay();
+                }, ApplyAccountAsync);
+        }
         finally
         {
-            _restoringAccount = false;
-            if (!_closed && _account is null) GreetingSignedOutText.Text = _text.Get("greetingSignedOut");
+            if (!_closed && !_signIn.Restoring && _account is null)
+                GreetingSignedOutText.Text = _text.Get("greetingSignedOut");
         }
-    }
-
-    private async Task RestoreStoredAccountAsync()
-    {
-        if (_closed || _account is not null || _signIn.Busy)
-            return;
-        var restored = await AccountRestore.RunAsync(
-            () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), _modules.Token);
-        if (_closed || restored is null || _account is not null || _signIn.Busy) return;
-        if (restored.Session is not { } session)
-        {
-            _rememberedAccount = restored.Profile;
-            _accountStatus = "accountNeedsSignIn";
-            UpdateAccountDisplay();
-            return;
-        }
-        if (session.SameLogin(LauncherAccountClient.CurrentSession))
-            await ApplyAccountAsync(restored.Profile, session, _modules.Token);
     }
 
     private void ExpireAccountSession(LauncherAccount account, LauncherSessionState.Snapshot session)

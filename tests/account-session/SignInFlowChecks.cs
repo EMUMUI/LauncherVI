@@ -14,6 +14,35 @@ internal static class SignInFlowChecks
             Console.WriteLine("PASS sign-in " + name);
         }
 
+        foreach (var phase in new[] { "load", "avatar", "close", "remember", "success" })
+        {
+            using var lifetime = new CancellationTokenSource();
+            var session = new Snapshot(42, "test", null);
+            var profile = new LauncherAccount("test", "", "", []) { Uid = 42 };
+            var loaded = new TaskCompletionSource<RestoredAccount?>();
+            var avatar = new TaskCompletionSource();
+            int reads = 0, commits = 0, remembered = 0;
+            var flow = new SignInFlow(() => session, () => default, () => false,
+                (_, _, _) => throw new LauncherAuthorizationDeniedException(), _ => throw new Exception(),
+                _ => throw new Exception(), (_, _) => { reads++; return loaded.Task; });
+            Task Restore() => flow.RestoreAsync(lifetime.Token, () => true, () => { }, _ => remembered++,
+                async (_, _, token) => { await avatar.Task; token.ThrowIfCancellationRequested(); commits++; });
+            var active = Restore();
+            await Restore();
+            Check(reads == 1 && flow.Restoring, phase + " one restore");
+            var result = new RestoredAccount(profile, phase == "remember" ? null : session);
+            if (phase == "avatar") loaded.SetResult(result);
+            if (phase == "close") lifetime.Cancel();
+            if (phase is "load" or "avatar")
+                await flow.RunAsync(new("en", "", "", ""), lifetime.Token, _ => true, () => { }, () => { },
+                    (_, _, _) => throw new Exception(), _ => { }, _ => throw new Exception());
+            loaded.TrySetResult(result);
+            avatar.SetResult();
+            await active;
+            Check(!flow.Restoring && commits == (phase == "success" ? 1 : 0) &&
+                remembered == (phase == "remember" ? 1 : 0), phase + " restore completion");
+        }
+
         foreach (var mode in new[] { "late", "cancel", "network", "replaced", "denied", "close" })
         {
             using var network = new CancellationTokenSource();
@@ -29,7 +58,7 @@ internal static class SignInFlowChecks
             var flow = new SignInFlow(() => login, () => network.Token, () => false,
                 (_, _, publish) => { starts++; publish(new Uri("https://test.invalid")); return exchange.Task; },
                 _ => { opens++; return browser.Task; },
-                expected => { if (login.SameLogin(expected)) revokes++; return Task.CompletedTask; });
+                expected => { if (login.SameLogin(expected)) revokes++; return Task.CompletedTask; }, (_, _) => throw new Exception());
             Task Run() => flow.RunAsync(new("en", "", "", ""), lifetime.Token,
                 work => { pending = work; return true; }, () => { }, () => pages++,
                 (_, _, _) => { commits++; return applied.Task; }, failure => error = failure, work => _ = work());

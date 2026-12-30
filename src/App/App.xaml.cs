@@ -259,7 +259,7 @@ public partial class App : Application
                 LauncherAccountClient.OpenAuthorizationPageAsync),
             new(preferences.Session, preferences.Network, () => LauncherOnlineStatus.AccountsDisabled,
                 LauncherAccountClient.SignInAsync, LauncherAccountClient.OpenAuthorizationPageAsync,
-                LauncherAccountClient.RevokeAsync));
+                LauncherAccountClient.RevokeAsync, AccountRestore.RunAsync));
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {
