@@ -78,20 +78,13 @@ public sealed partial class MainWindow
 
                 if (!_updateOperation.TryBegin(action)) return;
                 versions.Text = Versions(release.Version);
-                int last = -1;
-                bool launched = await DownloadAndStartUpdateAsync(release, action.Token, (received, total) =>
+                bool launched = await DownloadAndStartUpdateAsync(release, action.Token, percent =>
                 {
-                    if (total <= 0 || action.IsCancellationRequested) return;
-                    int percent = (int)Math.Clamp(received * 100d / total, 0, 100);
-                    if (Interlocked.Exchange(ref last, percent) == percent) return;
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!ReferenceEquals(installing, action) || !Active() || _updateHandoffInProgress) return;
-                        progress.IsIndeterminate = false;
-                        progress.Value = percent;
-                        status.Text = string.Format(CultureInfo.CurrentCulture,
-                            _text.Get("updateDialogDownloadingFormat"), percent);
-                    });
+                    if (!ReferenceEquals(installing, action) || !Active()) return;
+                    progress.IsIndeterminate = false;
+                    progress.Value = percent;
+                    status.Text = string.Format(CultureInfo.CurrentCulture,
+                        _text.Get("updateDialogDownloadingFormat"), percent);
                 }, () =>
                 {
                     // Preparing the verified package may take longer than the advisory's remaining lifetime.

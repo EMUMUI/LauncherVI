@@ -31,8 +31,42 @@ namespace LauncherVI
                 Posted.SetResult(() => callback(state));
         }
 
+        private static void CheckProgress()
+        {
+            var pending = new Queue<Action>();
+            var seen = new List<int>();
+            bool Post(Action work) { pending.Enqueue(work); return true; }
+            foreach (var stop in new[] { "cancel", "dispose", "network" })
+            {
+                using var source = new CancellationTokenSource();
+                using var reports = new UpdateDownloadProgress(source.Token, Post, seen.Add);
+                reports.Report(1, 0);
+                Check(pending.Count == 0, "invalid download total");
+                for (int i = 0; i <= 900; ++i) reports.Report(i, 1000);
+                Check(pending.Count == 1, "progress flooded dispatcher");
+                pending.Dequeue()();
+                reports.Report(901, 1000);
+                Check(pending.Count == 0, "duplicate percentage");
+                reports.Report(0, 1000);
+                pending.Dequeue()();
+                reports.Report(1000, 1000);
+                if (stop == "cancel") source.Cancel();
+                if (stop == "dispose") reports.Dispose();
+                if (stop == "network")
+                {
+                    MainWindow.LauncherOnlineStatus.ManualOffline = true;
+                    MainWindow.LauncherOnlineStatus.ManualOffline = false;
+                }
+                pending.Dequeue()();
+                Check(seen.SequenceEqual([90, 0]), $"late progress after {stop}");
+                seen.Clear();
+            }
+            Console.WriteLine("PASS: coalesced progress, mirror restart, cancellation, disposal and network change");
+        }
+
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
+            CheckProgress();
             await CheckDialogAsync();
             string staging = Directory.CreateDirectory(Path.Combine(root, "transfer", "staging")).FullName;
             string unrelated = Path.Combine(staging, "unrelated.zip");

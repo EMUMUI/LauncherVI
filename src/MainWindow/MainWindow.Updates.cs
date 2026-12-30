@@ -262,10 +262,19 @@ public sealed partial class MainWindow
         PublishUpdateState(_lastUpdateSnapshot);
     }
 
-    private Task<string> TrackPackageDownloadAsync(UpdateFeedClient feed, UpdateRelease release,
-        string staging, CancellationToken token, Action<long, long> progress, bool background) =>
-        new UpdatePackageTransfer(_updateCoordinator, _text.Get)
-            .DownloadAsync(feed, release, staging, token, progress, background);
+    private async Task<string> TrackPackageDownloadAsync(UpdateFeedClient feed, UpdateRelease release,
+        string staging, CancellationToken token, Action<int> progress, bool background)
+    {
+        var dispatcher = DispatcherQueue;
+        using var reports = new UpdateDownloadProgress(token, callback => dispatcher.TryEnqueue(() => callback()),
+            percent =>
+            {
+                if (!_closed && !_exitRequested && !_updateHandoffInProgress && ReferenceEquals(release, _availableUpdate))
+                    progress(percent);
+            });
+        return await new UpdatePackageTransfer(_updateCoordinator, _text.Get)
+            .DownloadAsync(feed, release, staging, token, reports.Report, background);
+    }
 
     private async Task StartBackgroundDownloadAsync(UpdateRelease release)
     {
@@ -283,25 +292,12 @@ public sealed partial class MainWindow
             EnsureUpdateRuntimeMatches(release);
             using var feed = CreateUpdateOperationClient();
             string staging = _staging.UpdateStagingDirectory();
-            int lastWhole = -1;
-            var dispatcher = DispatcherQueue;
             var network = OnlineOperation.SessionToken;
-            string package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, (received, total) =>
+            string package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, whole =>
             {
-                if (_closed || cts.IsCancellationRequested || total <= 0)
-                    return;
-                int whole = (int)Math.Clamp(received * 100d / total, 0, 100);
-                if (whole == lastWhole)
-                    return;
-                lastWhole = whole;
-                dispatcher.TryEnqueue(() =>
-                {
-                    if (!_closed && !_exitRequested && !cts.IsCancellationRequested && _backgroundDownload.Owns(cts))
-                    {
-                        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
-                            IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
-                    }
-                });
+                if (_backgroundDownload.Owns(cts))
+                    PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
+                        IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
             }, background: true);
 
             var verified = UpdatePackageTransfer.StageBackground(staging, package, release, network, cts.Token,
@@ -438,7 +434,6 @@ public sealed partial class MainWindow
         AttachDialogBackSound(dialog);
 
         var download = new UpdateOperation();
-        var dispatcher = DispatcherQueue;
 
         void ShowIdleState()
         {
@@ -470,16 +465,9 @@ public sealed partial class MainWindow
             dialog.IsPrimaryButtonEnabled = false;
             dialog.IsSecondaryButtonEnabled = false;
 
-            void Report(double percent)
+            void Report(int whole)
             {
-                if (token.IsCancellationRequested) return;
-                int whole = (int)Math.Clamp(percent, 0, 100);
-                if (!dispatcher.HasThreadAccess)
-                {
-                    dispatcher.TryEnqueue(() => Report(whole));
-                    return;
-                }
-                if (_closed || _exitRequested || _updateHandoffInProgress || !download.IsActive(token)) return;
+                if (!download.IsActive(token)) return;
                 string caption = string.Format(CultureInfo.CurrentCulture,
                     _text.Get("updateDialogDownloadingFormat"), whole);
                 progressBar.IsIndeterminate = false;
@@ -490,12 +478,7 @@ public sealed partial class MainWindow
 
             try
             {
-                bool launched = await DownloadAndStartUpdateAsync(release, token,
-                    (received, total) =>
-                    {
-                        if (total > 0)
-                            Report(received * 100d / total);
-                    }, () =>
+                bool launched = await DownloadAndStartUpdateAsync(release, token, Report, () =>
                     {
                         progressText.Text = _text.Get("updateDialogStartingHelper");
                     }).ConfigureAwait(true);
@@ -628,19 +611,12 @@ public sealed partial class MainWindow
         {
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
                 IsWorking: true, SourceConfigured: true));
-            var dispatcher = PreferencesPane.DispatcherQueue;
             bool launched = await DownloadAndStartUpdateAsync(release, action.Token,
-                (received, total) =>
+                percent =>
                 {
-                    if (_closed || action.IsCancellationRequested || total <= 0)
-                        return;
-                    double percent = Math.Clamp(received * 100d / total, 0, 100);
-                    dispatcher.TryEnqueue(() =>
-                    {
-                        if (!_closed && !_exitRequested && !action.IsCancellationRequested && _updateOperation.Owns(action))
-                            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
-                                percent, IsWorking: true, SourceConfigured: true));
-                    });
+                    if (_updateOperation.Owns(action))
+                        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version,
+                            percent, IsWorking: true, SourceConfigured: true));
                 }, () => PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.StartingHelper, release.Version,
                     IsWorking: true, SourceConfigured: true)));
             if (!launched)
@@ -726,7 +702,7 @@ public sealed partial class MainWindow
         new(OnlineOperation.Guard(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download)));
 
     private async Task<bool> DownloadAndStartUpdateAsync(UpdateRelease release, CancellationToken token,
-        Action<long, long> progress, Action startingHelper)
+        Action<int> progress, Action startingHelper)
     {
         if (_exitRequested || GameOrLaunchActive || _portOperation.IsBusy)
         {

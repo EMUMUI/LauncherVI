@@ -70,3 +70,31 @@ internal sealed class UpdatePackageTransfer(LauncherUpdateCoordinator coordinato
         }
     }
 }
+
+// Report runs on the transfer thread. Drain and Dispose run on the window dispatcher.
+internal sealed class UpdateDownloadProgress(CancellationToken token, Func<Action, bool> enqueue,
+    Action<int> render) : IDisposable
+{
+    private readonly CancellationToken _network = OnlineOperation.SessionToken;
+    private int _latest = -1;
+    private int _queued;
+    private volatile bool _closed;
+
+    public void Dispose() => _closed = true;
+
+    internal void Report(long received, long total)
+    {
+        if (_closed || total <= 0 || token.IsCancellationRequested || _network.IsCancellationRequested) return;
+        int percent = (int)Math.Clamp(received * 100d / total, 0, 100);
+        if (Interlocked.Exchange(ref _latest, percent) == percent || Interlocked.Exchange(ref _queued, 1) != 0) return;
+        if (!enqueue(Drain)) Dispose();
+    }
+
+    private void Drain()
+    {
+        Interlocked.Exchange(ref _queued, 0);
+        if (!_closed && !token.IsCancellationRequested && !_network.IsCancellationRequested &&
+            _network == OnlineOperation.SessionToken)
+            render(Volatile.Read(ref _latest));
+    }
+}
