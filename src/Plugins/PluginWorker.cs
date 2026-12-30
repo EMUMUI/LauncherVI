@@ -441,7 +441,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         private IHttpAccess? _http;
         public IHttpAccess Http => _http ??= new PluginHttpAccess(() => Sync<PluginHttpAccess.Route>(new("route")));
         public IHostWindowState Window => this;
-        public IPluginAccount Account => throw new NotSupportedException();
+        public IPluginAccount Account => this;
         public IThemeService Theme => this;
         private IStorageService? _storage;
         public IStorageService Storage => _storage ??= new PluginStorageService(Manifest.Id, () => first.Folder!,

@@ -231,6 +231,49 @@ using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
     stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8);
     Check(Ready("probe.process.connected"), "worker HTTP resumes in new network session");
 }
+using (var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+using (var external = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+{
+    site.Start();
+    external.Start();
+    Environment.SetEnvironmentVariable("LAUNCHER_AUTH_ORIGIN", $"http://{site.LocalEndpoint}");
+    File.WriteAllText(Marker("probe.process.site"), $"http://{site.LocalEndpoint}/");
+    File.WriteAllText(Marker("probe.process.external"), $"http://{external.LocalEndpoint}/");
+    var accountType = app.GetType("LauncherVI.LauncherAccount")!;
+    var user = Activator.CreateInstance(accountType, "fixture", "Tester", "avatar", new string[] { "probe" })!;
+    accountType.GetProperty("Uid")!.SetValue(user, 456L);
+    var sessions = app.GetType("LauncherVI.LauncherAccountClient")!.GetField("Sessions", Members)!.GetValue(null)!;
+    void Login()
+    {
+        var stored = Activator.CreateInstance(app.GetType("LauncherVI.LauncherStoredSession")!, "local-test", user, null, null)!;
+        Call(sessions, "Activate", sessions.GetType().GetProperty("Current", Members)!.GetValue(sessions)!, stored, true);
+        var source = System.Linq.Expressions.Expression.Lambda(System.Linq.Expressions.Expression.Constant(user, accountType)).Compile();
+        Call(host, "AttachAccount", source, null!);
+    }
+    Check(Ready("probe.process.guest"), "guest worker gets no authorized client");
+    Login();
+    Check(Ready("probe.process.login"), "account change delivered with display data");
+    void Respond(System.Net.Sockets.TcpListener server, bool authorized)
+    {
+        using var socket = server.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
+        var stream = socket.GetStream();
+        stream.ReadTimeout = 3000;
+        using var reader = new StreamReader(stream);
+        bool identity = false;
+        while (reader.ReadLine() is { Length: > 0 } line)
+            if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) identity = line.EndsWith("Bearer local-test");
+        Check(identity == authorized, authorized ? "site sees fixture identity" : "other origin stays anonymous");
+        stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 65537\r\nConnection: close\r\n\r\n"u8);
+        stream.Write(new byte[65537]);
+    }
+    Send("probe.process", "account");
+    Respond(site, true);
+    Respond(external, false);
+    Check(Ready("probe.process.streamed"), "worker reads multi-frame account responses");
+    Login();
+    Send("probe.process", "stale");
+    Check(Ready("probe.process.stale") && !site.Pending(), "old account client rejected on same UID relogin");
+}
 bool desktop = Environment.GetEnvironmentVariable("VI_PICKER_TEST") == "1";
 System.Diagnostics.Process OpenPicker()
 {
@@ -475,6 +518,7 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
     protected string _file = "";
     protected IPluginHost? _bridge;
+    private System.Net.Http.HttpClient? _authorized;
     public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -505,6 +549,17 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         }
         if (id == "probe.new") host.Services.Get<IPluginNotifications>().Register("worker", "Worker");
         _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
+        if (id == "probe.process")
+        {
+            var account = host.Services.Get<IPluginAccount>();
+            if (!account.SignedIn && account.CreateAuthorizedClient() == null)
+                File.WriteAllText(_file + ".guest", "ok");
+            account.Changed += (_, _) =>
+            {
+                if (account.SignedIn && account.DisplayName == "Tester" && account.AvatarUrl == "avatar" && account.BadgeId == "probe")
+                    File.WriteAllText(_file + ".login", "ok");
+            };
+        }
         File.WriteAllText(_file + ".entered", Environment.ProcessId.ToString());
         if (id == "probe.idle" && Environment.ProcessPath!.EndsWith("LauncherVI.exe"))
         {
@@ -533,6 +588,18 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "account", Execute = () =>
+            {
+                _authorized = bridge.Account.CreateAuthorizedClient()!;
+                foreach (var suffix in new[] { ".site", ".external" })
+                    if (_authorized.GetByteArrayAsync(File.ReadAllText(_file + suffix)).GetAwaiter().GetResult().Length != 65537) return;
+                File.WriteAllText(_file + ".streamed", "ok");
+            }};
+            yield return new() { Id = "stale", Execute = () =>
+            {
+                try { _authorized!.GetAsync(File.ReadAllText(_file + ".site")).GetAwaiter().GetResult(); }
+                catch (System.Net.Http.HttpRequestException) { File.WriteAllText(_file + ".stale", "ok"); }
+            }};
             yield return new() { Id = "http", Execute = () =>
             {
                 using var client = bridge.Services.Get<IHttpAccess>().CreateClient();

@@ -11,7 +11,7 @@ internal sealed partial class PluginWorker
 {
     private sealed record Call(string Op, string A = "", string? B = null, string? C = null,
         string? D = null, bool Flag = false, string[]? Rows = null, byte[]? Image = null,
-        IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, string>? Descriptions = null);
+        IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, string>? Descriptions = null, AccountRequest? HttpRequest = null);
     private sealed record Result(bool Ok, JsonElement Value);
     private readonly PluginHostFacade _facade;
     private IPluginQrDialog? _qr;
@@ -25,10 +25,13 @@ internal sealed partial class PluginWorker
         _facade.Events.RepositoryChanged += Repository;
         _facade.ModBridge.Changed += Mods;
         _facade.Theme.Changed += ThemeChanged;
+        _facade.Account.Changed += AccountChanged;
     }
 
     private void Unsubscribe()
     {
+        _facade.Account.Changed -= AccountChanged;
+        CloseAccount();
         lock (_subscriptions)
         {
             foreach (var subscription in _subscriptions.Values) subscription.Dispose();
@@ -98,6 +101,10 @@ internal sealed partial class PluginWorker
                 && _facade.Theme.OverrideBrush(call.A, color);
             case "clearBrush": return _facade.Theme.ClearBrushOverride(call.A);
             case "clearBrushes": _facade.Theme.ClearBrushOverrides(); break;
+            case "account": return AccountInfo();
+            case "account.send": return await SendAccountAsync(call.HttpRequest!);
+            case "account.close": CloseRequest(call.A); break;
+            case "account.read": return await ReadAccountAsync(call.A);
             case "route": return PluginHttpAccess.CurrentRoute();
             case "load": return _facade.System.ReadLoad();
             case "definitions": return _facade.Mods;
@@ -244,6 +251,7 @@ internal sealed partial class PluginWorker
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IPluginAccount) ? Account as T :
             typeof(T) == typeof(IHttpAccess) ? Http as T :
             typeof(T) == typeof(IFilePickerService) ? Files as T :
             typeof(T) == typeof(IThemeService) ? (HasCapability(PluginCapabilities.ThemeRead) ? this as T : null) :
@@ -349,6 +357,7 @@ internal sealed partial class PluginWorker
         {
             switch (request.Op)
             {
+                case "account": AccountUpdated?.Invoke(this, EventArgs.Empty); break;
                 case "active":
                     IsActive = bool.Parse(request.Id);
                     ActiveChanged?.Invoke(this, IsActive);
