@@ -24,6 +24,8 @@
 
 ## 本地命令
 
+云存档使用合成账号与进度。在工作区运行器中执行 `pwsh -NoProfile -File tests/ai-native/Run.ps1 -CloudSavesOnly`，验证首次询问、存档页、登录引导、回环上传、恢复和切号。账号、单槽写入和通知分别使用 `dotnet run --project tests/account-session -- --cloud-saves-only`、`dotnet run --project tests/engine-operations -- --save-folders`、`dotnet run --project tests/notice-dismiss -- --cloud-only`。离屏测试不会启动游戏或访问真实玩家账号。
+
 以下示例在 Windows 的启动器仓库根目录用 PowerShell 7 执行。构建环境见 [快速开始](../../README.md#快速开始)。选择相关命令即可。测试数据只用隔离目录和合成样本，不指向日常游戏、存档或登录目录。
 
 ```powershell

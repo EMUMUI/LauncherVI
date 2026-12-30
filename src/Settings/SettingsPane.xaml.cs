@@ -26,12 +26,17 @@ public sealed partial class SettingsPane : UserControl
     private Engine.LauncherPresets _presetService = null!;
     internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
         Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
-        Ai.AiProtocolClient.RenewSession renew, WorkshopReceivers receivers)
+        Ai.AiProtocolClient.RenewSession renew, WorkshopReceivers receivers,
+        Action<LauncherRepositoryPane>? bindCloudSaves = null)
     {
         AiIntegrationControl.Renew = renew;
         _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
         ConnectionSettingsControl.AttachServices(settings);
-        _bindSaves = pane => pane.AttachServices(settings, repositories, jobs, updates, ports);
+        _bindSaves = pane =>
+        {
+            pane.AttachServices(settings, repositories, jobs, updates, ports);
+            bindCloudSaves?.Invoke(pane);
+        };
         GameDirectoryControl.AttachServices(ports, paths, settings);
         LaunchParamsControl.AttachServices(paths, repositories, settings);
         ModsControl.AttachServices(updates, ports, settings);
@@ -156,6 +161,7 @@ public sealed partial class SettingsPane : UserControl
     private Action<LauncherRepositoryPane> _bindSaves = null!;
     private Action<RepositoryManagePane> _bindManage = null!;
     private LauncherRepositoryPane? _savesPane;
+    internal void RefreshCloudSaveAccess() => _savesPane?.RefreshCloudSaveAccess();
     private RepositoryManagePane? _repositoryManagePane;
 
     private LauncherRepositoryPane EnsureSavesPane()

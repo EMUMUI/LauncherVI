@@ -67,6 +67,7 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         internal Process? Host;
         internal CancellationTokenSource? Run;
         internal StarScoutReportHost? Scout;
+        internal TaskCompletionSource<bool?>? CloudBackup;
         internal void Report(bool deferred)
         {
             var callbacks = Receipts.ToArray();
@@ -113,7 +114,25 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
     internal void ClearAiReply() => Dispatch(() => RemoveNotices(item => item.Id == AiReplyId));
 
     internal void ResetAccount() => Dispatch(() => RemoveNotices(item =>
-        item.Mention || item.Id.StartsWith("account.") || item.Id == AiReplyId));
+        item.Mention || item.Id.StartsWith("account.") || item.Id == AiReplyId || item.CloudBackup != null));
+
+    // One progress window per explicit backup. Never include account, path or save data in the host arguments.
+    internal Action<bool?> BeginCloudBackup()
+    {
+        var result = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var item = new Item("saves.cloud", _text.Get("savesCloudTitle"), _text.Get("savesCloudUploading"))
+            { CloudBackup = result };
+        Dispatch(() =>
+        {
+            RemoveNotices(i => i.CloudBackup != null);
+            Add(item);
+        });
+        return outcome => Dispatch(() =>
+        {
+            if (result.TrySetResult(outcome) && outcome is null)
+                RemoveNotices(i => i == item);
+        });
+    }
 
     private void RemoveNotices(Predicate<Item> match)
     {
@@ -273,6 +292,11 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
             var appearance = _style();
             if (_disposed || item.Closing) return;
             item.Host = process = Host();
+            if (item.CloudBackup is { } backup)
+            {
+                await RunCloudBackupAsync(item, process, appearance, backup.Task, run.Token);
+                return;
+            }
             if (item.Scout != null)
             {
                 await RunScoutAsync(item, process, appearance, run.Token);
@@ -406,20 +430,53 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         });
     }
 
-    private async Task RunScoutAsync(Item item, Process p, NoticeAppearance a, CancellationToken cancellation)
+    private async Task RunCloudBackupAsync(Item item, Process host, NoticeAppearance style, Task<bool?> result,
+        CancellationToken cancellation)
+    {
+        ConfigureProgressHost(host, style, "--cloud-save-backup", item.Title, item.Detail, result.IsCompleted);
+        cancellation.ThrowIfCancellationRequested();
+        host.Start();
+        item.Visible = true;
+        Task exited = host.WaitForExitAsync(cancellation);
+        if (await Task.WhenAny(result, exited) == exited)
+        {
+            await exited;
+            return;
+        }
+        bool? ok = await result;
+        if (ok is null || item.Closing || _disposed || !Allowed(item))
+        {
+            Kill(host);
+            return;
+        }
+        string text = _text.Get(ok.Value ? "savesCloudUploaded" : "savesCloudUploadFailed");
+        string frame = JsonSerializer.Serialize(new { title = item.Title, text, done = true, ok });
+        await host.StandardInput.WriteLineAsync(frame.AsMemory(), cancellation);
+        await host.StandardInput.FlushAsync(cancellation);
+        await exited.WaitAsync(TimeSpan.FromSeconds(30), cancellation);
+    }
+
+    private static void ConfigureProgressHost(Process p, NoticeAppearance a, string mode,
+        string title, string detail, bool resultOnly)
     {
         var args = p.StartInfo.ArgumentList;
-        args.Add("--star-scout-report");
+        args.Add(mode);
         args.Add("--theme=" + a.Theme);
         args.Add("--material=" + a.Material);
         args.Add("--window-style=" + a.WindowStyle);
         args.Add("--accent=" + a.Accent);
-        args.Add("--title=" + _text.Get("noticeScoutTitle"));
-        args.Add("--detail=" + _text.Get("noticeScoutCollect"));
+        args.Add("--title=" + title);
+        args.Add("--detail=" + detail);
         if (a.ReduceMotion) args.Add("--reduce-motion");
-        if (item.Scout!.Done) args.Add("--result-only");
+        if (resultOnly) args.Add("--result-only");
         p.StartInfo.RedirectStandardInput = true;
         p.StartInfo.StandardInputEncoding = new UTF8Encoding(false);
+    }
+
+    private async Task RunScoutAsync(Item item, Process p, NoticeAppearance a, CancellationToken cancellation)
+    {
+        ConfigureProgressHost(p, a, "--star-scout-report", _text.Get("noticeScoutTitle"),
+            _text.Get("noticeScoutCollect"), item.Scout!.Done);
         cancellation.ThrowIfCancellationRequested();
         p.Start();
         item.Visible = true;

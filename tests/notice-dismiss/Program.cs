@@ -10,6 +10,17 @@ if (args.Length >= 2 && args[0] == "--mock-host")
 {
     string mode = args[1];
     string pipeName = args.Length >= 3 ? args[2] : "";
+    if (mode is "backup-ok" or "backup-failed")
+    {
+        if (pipeName != "--cloud-save-backup" || !args.Contains("--title=savesCloudTitle") ||
+            !args.Contains("--detail=savesCloudUploading") || !args.Contains("--reduce-motion")) return 5;
+        using var frame = System.Text.Json.JsonDocument.Parse(Console.ReadLine() ?? "{}");
+        bool success = mode == "backup-ok";
+        var root = frame.RootElement;
+        return root.GetProperty("done").GetBoolean() && root.GetProperty("ok").GetBoolean() == success &&
+            root.GetProperty("text").GetString() == (success ? "savesCloudUploaded" : "savesCloudUploadFailed")
+            ? 0 : 6;
+    }
     if (mode == "stall")
     {
         Thread.Sleep(20_000);
@@ -106,6 +117,37 @@ static LauncherInfoWindowClient NewClient(Func<Process> factory, int connectTime
     client.Attach(new DispatcherQueue(), new LauncherText(),
         () => new NoticeAppearance("Dark", "Mica", "Windows11", "#FF5C9D", true), () => 1);
     return client;
+}
+
+foreach (bool success in new[] { true, false })
+{
+    int calls = 0;
+    using var client = NewClient(() => { calls++; return MakeSelfHost(success ? "backup-ok" : "backup-failed"); });
+    var finish = client.BeginCloudBackup();
+    Assert(client.ActiveNoticeVisible && client.ActiveNoticePid != null, "Cloud backup did not start InfoHost");
+    using var child = Process.GetProcessById(client.ActiveNoticePid!.Value);
+    finish(success);
+    finish(!success);
+    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+    Assert(child.ExitCode == 0 && calls == 1, "Backup did not show the confirmed result exactly once");
+}
+{
+    int calls = 0;
+    using var client = NewClient(() => { calls++; return MakeSelfHost("stall"); });
+    var settings = LauncherRuntime.Settings.Notifications;
+    settings.Quiet = true;
+    client.BeginCloudBackup()(true);
+    Assert(calls == 0, "Muted backup started InfoHost");
+    settings.Quiet = false;
+    var cancel = client.BeginCloudBackup();
+    cancel(null);
+    Assert(await WaitUntilAsync(() => !client.HasActiveNotice, 3000), "Cancelled backup kept InfoHost open");
+    var late = client.BeginCloudBackup();
+    client.ResetAccount();
+    late(true);
+    Assert(await WaitUntilAsync(() => !client.HasActiveNotice, 3000) && calls == 2, "Backup outlived login");
+    Console.WriteLine("PASS cloud backup: started, confirmed, failed, cancelled, muted and signed out");
+    if (args.Contains("--cloud-only")) return 0;
 }
 
 {

@@ -418,6 +418,8 @@ public sealed partial class MainWindow
             if (menuSettings is not null)
                 LauncherLaunch.SyncRuntimeMenuSettings(localPlan, menuSettings, LauncherPaths.DataDir);
             var output = custom.IsLarp ? new LauncherLarpLaunch.Output() : null;
+            var cloud = await PrepareCloudSaveAsync(CustomRepositoryId, localPlan, token);
+            token.ThrowIfCancellationRequested();
             failureStage = "launch-process";
             if (output is null)
             {
@@ -496,7 +498,7 @@ public sealed partial class MainWindow
             {
                 SetLaunchHint(_text.Get("customRepositoryRunning"));
             }
-            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, localPlan, CustomRepositoryId, output, gpu));
+            _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, localPlan, CustomRepositoryId, output, gpu, cloud: cloud));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || attempt is { IsVisible: false })
         {

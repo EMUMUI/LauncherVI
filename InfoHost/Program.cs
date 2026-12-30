@@ -48,7 +48,8 @@ internal static class Program
 #else
         bool isStarScoutDemo = false;
 #endif
-        if (isStarScoutReport || isStarScoutDemo)
+        bool cloudBackup = args.Contains("--cloud-save-backup");
+        if (isStarScoutReport || isStarScoutDemo || cloudBackup)
         {
             string sTheme = GetOption(args, "--theme=", "Dark");
             try
@@ -61,7 +62,8 @@ internal static class Program
                     _application = new InfoApplication(string.Empty, sTheme,
                         GetOption(args, "--material=", "Mica"), GetOption(args, "--window-style=", "Windows11"),
                         GetOption(args, "--accent=", "#D65BFF"),
-                        starScoutMode: isStarScoutDemo ? StarScoutHostMode.Demo : StarScoutHostMode.Stdin,
+                        starScoutMode: cloudBackup ? StarScoutHostMode.CloudBackup :
+                            isStarScoutDemo ? StarScoutHostMode.Demo : StarScoutHostMode.Stdin,
                         resultOnly: args.Contains("--result-only"),
                         reduceMotion: args.Contains("--reduce-motion"),
                         scoutTitle: GetOption(args, "--title=", "星探飞船收集中"),
@@ -111,7 +113,7 @@ internal static class Program
         args.FirstOrDefault(value => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))?[prefix.Length..] ?? fallback;
 }
 
-internal enum StarScoutHostMode { None, Stdin, Demo }
+internal enum StarScoutHostMode { None, Stdin, Demo, CloudBackup }
 
 internal sealed record StarScoutProgressMessage(
     double Percent = 0,
@@ -166,7 +168,12 @@ public sealed partial class InfoApplication : Application
         var window = CreateWindow(_reduceMotion);
         if (!_resultOnly)
         {
-            window.ShowStarScout(_scoutTitle, _scoutDetail, _starScoutMode == StarScoutHostMode.Demo ? 16 : 5);
+            window.ShowStarScout(_scoutTitle, _scoutDetail, _starScoutMode switch
+            {
+                StarScoutHostMode.CloudBackup => -1, // Indeterminate until the server confirms the write.
+                StarScoutHostMode.Demo => 16,
+                _ => 5
+            });
             window.Show();
         }
         _ = _starScoutMode == StarScoutHostMode.Demo

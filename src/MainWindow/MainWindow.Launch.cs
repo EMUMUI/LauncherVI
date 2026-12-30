@@ -785,6 +785,8 @@ public sealed partial class MainWindow
                 }
             }
 
+            var cloud = await PrepareCloudSaveAsync(repo, plan, token);
+            token.ThrowIfCancellationRequested();
             await memory.PrepareAsync("launch", _text.Get("launchStarting"), token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             // Capture the port's output so a refusal ("invalid value for --res", a missing
@@ -820,7 +822,8 @@ public sealed partial class MainWindow
                     benchmarkFpsObserver: benchmarkFpsObserver,
                     exitedBeforeWindow: windowObservation == StartupWindowObservation.ExitedBeforeWindow,
                     runVersion: runVersion, runContract: contractVersion, runPortDir: runPortDir,
-                    recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null));
+                    recoveryCapture: windowObservation == StartupWindowObservation.Seen ? recoveryCapture : null,
+                    cloud: cloud));
             sampling = run;
             int gameGeneration = _stageGeneration;
             var settingsRun = attempt.Settings;
@@ -1755,7 +1758,7 @@ public sealed partial class MainWindow
         GameRunSampling? sampling = null,
         FallbackFpsCollector? benchmarkFpsObserver = null, bool exitedBeforeWindow = false, string? runVersion = null,
         RepositoryVersion? runContract = null, string? runPortDir = null,
-        Task<KnownGoodRun?>? recoveryCapture = null)
+        Task<KnownGoodRun?>? recoveryCapture = null, CloudBackupSession? cloud = null)
     {
         var lifetime = _modules.GameLaunch;
         int generation = _launchFlowGeneration;
@@ -1795,6 +1798,8 @@ public sealed partial class MainWindow
         {
             SetLaunchHint(result.Forced ? _text.Get("launchForceStopped") : null);
             RestoreFromGameMinimize();
+            if (cloud is not null && result.PreparationCompleted && !result.Forced && code == 0 && !exitedBeforeWindow)
+                _ = _modules.Save.RunAsync("saves.exit-backup", () => BackupAfterGameAsync(cloud));
             return;
         }
 
@@ -1821,8 +1826,8 @@ public sealed partial class MainWindow
                     seriesEnabled, adapter), lifetime.Token);
             });
             if (retry is not null && await flow.TryRestartAsync(() => retry.Kind == GameRetryKind.Larp
-                ? TryRestartLarpAsync(retry.Plan, repo, larpGpu, runPortDir, runVersion, runContract)
-                : RetryWithSeriesSAsync(retry.Plan, repo, runPortDir, runVersion, runContract))) return;
+                ? TryRestartLarpAsync(retry.Plan, repo, larpGpu, runPortDir, runVersion, runContract, cloud)
+                : RetryWithSeriesSAsync(retry.Plan, repo, runPortDir, runVersion, runContract, cloud))) return;
         }
 
         if (!flow.CanPresent) return;
