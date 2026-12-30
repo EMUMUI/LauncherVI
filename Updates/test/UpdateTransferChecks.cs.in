@@ -144,8 +144,9 @@ namespace LauncherVI
                             File.WriteAllBytes(zip, contents);
                             if (mode == "disconnect") network.Cancel();
                             return Task.FromResult(zip);
-                        }, (folder, path, session) =>
+                        }, selected =>
                         {
+                            var (folder, path, session, _) = selected;
                             installs++;
                             Check(folder == staging && path == zip && (session is null) == reuse, "package identity");
                             if (mode == "replace") staged = new(release, zip);
@@ -165,6 +166,31 @@ namespace LauncherVI
                     cleared == (mode == "changed" ? 1 : 0) && installs == (reuse || mode == "download" ? 1 : 0) &&
                     downloads == (mode is "download" or "disconnect" ? 1 : 0) &&
                     File.Exists(zip) == (reuse || mode == "download"), $"selection side effects {mode}");
+            }
+            foreach (bool duringPreparation in new[] { true, false })
+            {
+                string file = Path.Combine(staging, "reused.zip");
+                File.WriteAllBytes(file, contents);
+                var original = new VerifiedUpdatePackage(release, file);
+                var staged = original;
+                var ports = new LauncherPortOperation();
+                bool handoff = false;
+                var helper = new MemoryStream();
+                var result = await UpdateInstall.SelectAsync(release, default, () => true, () => false,
+                    () => { }, () => { }, () => staged, () => throw new Exception("replacement cleared"),
+                    () => new CancellationToken(true), () => staging, _ => throw new Exception("unexpected download"),
+                    selected =>
+                    {
+                        var install = new UpdateInstall(ports, selected.Current, () => false, value => handoff = value,
+                            () => staged = new(release, file), selected.Session, () => new CancellationToken(true));
+                        return install.RunAsync(() =>
+                        {
+                            if (duringPreparation) staged = new(release, file);
+                            return Task.FromResult(helper);
+                        }, _ => throw new Exception("stale helper launched"), default);
+                    });
+                Check(result == UpdateInstall.Result.Stale && !ReferenceEquals(original, staged) &&
+                    !ports.IsBusy && !helper.CanRead && !handoff && File.Exists(file), "stale staged handoff");
             }
             Console.WriteLine("PASS: manual selection, offline reuse, withdrawal, package replacement and stale ZIP cleanup");
         }

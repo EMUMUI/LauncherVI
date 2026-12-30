@@ -676,11 +676,12 @@ public sealed partial class MainWindow
             return path;
         }
 
-        Task<UpdateInstall.Result> InstallAsync(string staging, string package, CancellationToken? session)
+        Task<UpdateInstall.Result> InstallAsync(UpdateInstall.Selection selected)
         {
+            var (staging, package, session, ownsSelection) = selected;
             if (session is null)
                 LauncherLog.Write("update", $"复用已验签的后台暂存更新包：{release.Version}");
-            var install = new UpdateInstall(_portOperation, Current, () => GameOrLaunchActive,
+            var install = new UpdateInstall(_portOperation, ownsSelection, () => GameOrLaunchActive,
                 active => _updateHandoffInProgress = active, startingHelper, session, () => _network.NetworkToken);
             return install.InstallAsync(release, staging, package, session is null, LauncherBuildInfo.Version,
                 _staging.EnsureUpdateDataOutsideInstallation, token);
