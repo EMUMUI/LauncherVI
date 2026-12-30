@@ -150,7 +150,7 @@ Launcher VI 2.0 围绕零 WinUI 依赖的 **`Core` 主干** 与 **12 个独立�
 
 ## 许可证
 
-源码采用 [PolyForm 非商业许可证 1.0.0](./LICENSE.md)。第三方组件与素材继续遵循各自许可证，详见 [InfoHost/THIRD-PARTY-NOTICES.txt](./InfoHost/THIRD-PARTY-NOTICES.txt) 与 [`licenses/`](./licenses/)。
+源码采用 [PolyForm 非商业许可证 1.0.0](./LICENSE.md)。第三方组件与素材继续遵循[各自的许可证](./licenses/)。
 
 ## 相关链接
 

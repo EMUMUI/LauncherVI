@@ -61,13 +61,13 @@ internal static class Program
                     SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(dispatcher));
                     _application = new InfoApplication(string.Empty, sTheme,
                         GetOption(args, "--material=", "Mica"), GetOption(args, "--window-style=", "Windows11"),
-                        GetOption(args, "--accent=", "#D65BFF"),
+                        cloudBackup ? "#F4CB7D" : GetOption(args, "--accent=", "#D65BFF"),
                         starScoutMode: cloudBackup ? StarScoutHostMode.CloudBackup :
                             isStarScoutDemo ? StarScoutHostMode.Demo : StarScoutHostMode.Stdin,
                         resultOnly: args.Contains("--result-only"),
                         reduceMotion: args.Contains("--reduce-motion"),
-                        scoutTitle: GetOption(args, "--title=", "星探飞船收集中"),
-                        scoutDetail: GetOption(args, "--detail=", "收集零碎的帧数碎片..."));
+                        scoutTitle: GetOption(args, "--title=", cloudBackup ? "云存档" : "星探飞船收集中"),
+                        scoutDetail: GetOption(args, "--detail=", cloudBackup ? "正在上传至云服务器: 0.00/0.00 MB" : "收集零碎的帧数碎片..."));
                 });
             }
             catch (Exception error)
@@ -168,12 +168,10 @@ public sealed partial class InfoApplication : Application
         var window = CreateWindow(_reduceMotion);
         if (!_resultOnly)
         {
-            window.ShowStarScout(_scoutTitle, _scoutDetail, _starScoutMode switch
-            {
-                StarScoutHostMode.CloudBackup => -1, // Indeterminate until the server confirms the write.
-                StarScoutHostMode.Demo => 16,
-                _ => 5
-            });
+            if (_starScoutMode == StarScoutHostMode.CloudBackup)
+                window.Update(_scoutTitle, _scoutDetail, 0);
+            else
+                window.ShowStarScout(_scoutTitle, _scoutDetail, _starScoutMode == StarScoutHostMode.Demo ? 16 : 5);
             window.Show();
         }
         _ = _starScoutMode == StarScoutHostMode.Demo
@@ -182,7 +180,7 @@ public sealed partial class InfoApplication : Application
 
     private InfoWindow CreateWindow(bool reduceMotion)
     {
-        var window = new InfoWindow(DispatcherQueue.GetForCurrentThread(), reduceMotion);
+        var window = new InfoWindow(DispatcherQueue.GetForCurrentThread(), reduceMotion, _starScoutMode == StarScoutHostMode.CloudBackup);
         _window = window;
         _closeMonitor = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _closeMonitor.Interval = TimeSpan.FromMilliseconds(100);
@@ -307,15 +305,22 @@ public sealed partial class InfoApplication : Application
                 if (msg.Done)
                 {
                     completed = true;
-                    window.CompleteStarScout(msg.Ok, msg.Title, msg.Text);
+                    if (_starScoutMode == StarScoutHostMode.CloudBackup)
+                        window.CompleteInfo(msg.Ok ? InfoOutcome.Success : InfoOutcome.Failure, _scoutTitle, msg.Text);
+                    else
+                        window.CompleteStarScout(msg.Ok, msg.Title, msg.Text);
                     if (_resultOnly) window.Show();
-                    if (msg.Ok) window.PendingAudio = NoticeSound.PlayAsync(msg.Sound, msg.Volume);
+                    if (msg.Ok && _starScoutMode == StarScoutHostMode.Stdin)
+                        window.PendingAudio = NoticeSound.PlayAsync(msg.Sound, msg.Volume);
                     break;
                 }
                 string stageDetail = string.IsNullOrWhiteSpace(msg.Text)
                     ? _scoutDetail
                     : msg.Text.Trim();
-                window.ShowStarScout(string.IsNullOrWhiteSpace(msg.Title) ? _scoutTitle : msg.Title, stageDetail, msg.Percent);
+                if (_starScoutMode == StarScoutHostMode.CloudBackup)
+                    window.Update(_scoutTitle, stageDetail, msg.Percent);
+                else
+                    window.ShowStarScout(string.IsNullOrWhiteSpace(msg.Title) ? _scoutTitle : msg.Title, stageDetail, msg.Percent);
             }
         }
         catch { }

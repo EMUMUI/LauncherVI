@@ -146,7 +146,7 @@ Launcher VI 2.0 organizes its desktop runtime around a WinUI-free **`Core`** bac
 
 ## License
 
-Source code is licensed under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Third-party dependencies and assets remain under their respective licenses — see [InfoHost/THIRD-PARTY-NOTICES.txt](./InfoHost/THIRD-PARTY-NOTICES.txt) and [`licenses/`](./licenses/).
+Source code is licensed under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Third-party dependencies and assets remain under their [respective licenses](./licenses/).
 
 ## Links
 

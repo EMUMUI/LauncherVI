@@ -63,25 +63,29 @@ internal static class CloudSaveChecks
         }
         LauncherOnlineStatus.Current = new();
         var client = LauncherCloudSaveClient.Capture(Renew)!;
-        byte[] archive = [80, 75, 3, 4];
+        const int chunk = 64 * 1024;
+        byte[] archive = new byte[chunk * 2 + 7];
+        new Random(42).NextBytes(archive);
         var item = new CloudSaveItem(new string('a', 32), DateTimeOffset.UtcNow, archive.Length,
             Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant(), "SARC0001~f3a9b5e1a0576e49");
         static byte[] Json(object data) => JsonSerializer.SerializeToUtf8Bytes(data, LauncherData.Json);
         var list = Json(new { ok = true, items = new[] { item } });
         const string path = "/api/launcher/cloud-saves";
         int calls = 0;
+        var progress = new List<(long Sent, long Total)>();
         LauncherData.RequestAsync = async (message, limit, token) =>
         {
             calls++;
             var auth = message.Headers.Authorization;
             Check(auth?.Scheme == "Bearer" && message.Headers.CacheControl?.NoStore == true, "private authenticated request");
-            if (calls == 1) throw new HttpRequestException(null, null, HttpStatusCode.Unauthorized);
-            Check(auth?.Parameter == "renewed", "same login uses the renewed credential");
+            if (calls > 1) Check(auth?.Parameter == "renewed", "same login uses the renewed credential");
             if (message.Method == HttpMethod.Post)
             {
                 Check(message.RequestUri?.AbsolutePath == path && message.Headers.GetValues("X-Save-Slot").Single() == item.SlotId &&
                     message.Content?.Headers.ContentType?.MediaType == "application/zip" &&
-                    archive.SequenceEqual(await message.Content.ReadAsByteArrayAsync(token)), "single slot upload");
+                    message.Content.Headers.ContentLength == archive.Length &&
+                    archive.SequenceEqual(await message.Content.ReadAsByteArrayAsync(token)), "single slot upload with a known length");
+                if (calls == 1) throw new HttpRequestException(null, null, HttpStatusCode.Unauthorized);
                 return Json(new { ok = true, item });
             }
             if (message.RequestUri?.AbsolutePath == path) return list;
@@ -90,11 +94,28 @@ internal static class CloudSaveChecks
             Check(limit == archive.Length, "download capped at advertised size");
             return archive;
         };
-        Check(await client.UploadAsync(item.SlotId, archive, default) == item && renewals == 1, "retry once after a 401");
+        Check(await client.UploadAsync(item.SlotId, archive, default, (sent, total) => progress.Add((sent, total))) == item &&
+            renewals == 1, "retry once after a 401");
+        long[] attempt = [0, chunk, 2 * chunk, archive.Length];
+        Check(progress.All(p => p.Total == archive.Length) && progress.Select(p => p.Sent).SequenceEqual(attempt.Concat(attempt)),
+            "report complete chunks and the last partial chunk, resetting on renewal");
         Check((await client.ListAsync(default)).Single() == item, "list backup metadata");
         Check(archive.SequenceEqual(await client.DownloadAsync(item, default)), "verified download");
         await client.DeleteAsync(item, default);
         Check(calls == 5, "delete acknowledged");
+
+        using var interrupted = new CancellationTokenSource();
+        using var body = new MemoryStream();
+        LauncherData.RequestAsync = async (message, _, token) =>
+        {
+            await message.Content!.CopyToAsync(body, token);
+            return Json(new { ok = true, item });
+        };
+        await Reject<OperationCanceledException>(() => client.UploadAsync(item.SlotId, archive, interrupted.Token, (sent, _) =>
+        {
+            if (sent == chunk && body.Length == sent) interrupted.Cancel();
+        }), "cancel a partially sent upload");
+        Check(body.Length == chunk, "progress follows each completed write and cancellation stops the next one");
 
         LauncherData.RequestAsync = (_, _, _) => Task.FromResult(new byte[archive.Length]);
         await Reject<InvalidDataException>(() => client.DownloadAsync(item, default), "corrupt download");

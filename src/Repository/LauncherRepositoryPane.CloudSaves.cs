@@ -13,7 +13,7 @@ public sealed partial class LauncherRepositoryPane
     internal Func<LauncherCloudSaveClient?>? CaptureCloudSaves { get; set; }
     internal Func<bool>? ReadCloudSavesEnabled { get; set; }
     internal Action<bool>? SetCloudSavesEnabled { get; set; }
-    internal Func<Action<bool?>>? ShowCloudBackup { get; set; }
+    internal Func<(Action<long, long> Report, Action<bool?> Finish)>? ShowCloudBackup { get; set; }
     internal CancellationToken SaveLifetime { get; set; }
     internal FrameworkElement CloudPreferenceTarget => SavesCloudToggle;
     private bool _readingCloudPreference;
@@ -150,7 +150,7 @@ public sealed partial class LauncherRepositoryPane
         if (!SaveRowsCurrent || !ReferenceEquals(view, _selectedSaveView) || !scope.Matches(_access.Current))
             throw new WorkshopSaveChangedException();
         if (PortInUse?.Invoke() == true) { ShowSavesNotice("shaderCleanupBusy"); return; }
-        var complete = ShowCloudBackup?.Invoke();
+        var notice = ShowCloudBackup?.Invoke();
         bool? outcome = null;
         try
         {
@@ -158,7 +158,7 @@ public sealed partial class LauncherRepositoryPane
             byte[] bytes = await Task.Run(() => LauncherSaves.PackCloudSave(_saveAccess, settings, scope, slot, ct), ct);
             if (ReadCloudSavesEnabled?.Invoke() != true) throw new OperationCanceledException();
             if (!scope.Matches(_access.Current)) throw new WorkshopSaveChangedException();
-            await client.UploadAsync(slot.Id, bytes, ct);
+            await client.UploadAsync(slot.Id, bytes, ct, notice?.Report);
             ct.ThrowIfCancellationRequested();
             if (!client.IsCurrent) throw new LauncherAuthorizationUnavailableException();
             outcome = true;
@@ -169,7 +169,7 @@ public sealed partial class LauncherRepositoryPane
             outcome = false;
             throw;
         }
-        finally { complete?.Invoke(ct.IsCancellationRequested || !client.IsCurrent ? null : outcome); }
+        finally { notice?.Finish(ct.IsCancellationRequested || !client.IsCurrent ? null : outcome); }
     }
 
     private string CloudSlotLabel(CloudSaveItem item)

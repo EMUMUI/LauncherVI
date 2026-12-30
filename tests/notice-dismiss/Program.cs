@@ -10,16 +10,30 @@ if (args.Length >= 2 && args[0] == "--mock-host")
 {
     string mode = args[1];
     string pipeName = args.Length >= 3 ? args[2] : "";
-    if (mode is "backup-ok" or "backup-failed")
+    if (mode is "backup-ok" or "backup-failed" or "pack-failed")
     {
+        bool resultOnly = mode == "pack-failed";
         if (pipeName != "--cloud-save-backup" || !args.Contains("--title=savesCloudTitle") ||
-            !args.Contains("--detail=savesCloudUploading") || !args.Contains("--reduce-motion")) return 5;
-        using var frame = System.Text.Json.JsonDocument.Parse(Console.ReadLine() ?? "{}");
-        bool success = mode == "backup-ok";
-        var root = frame.RootElement;
-        return root.GetProperty("done").GetBoolean() && root.GetProperty("ok").GetBoolean() == success &&
-            root.GetProperty("text").GetString() == (success ? "savesCloudUploaded" : "savesCloudUploadFailed")
-            ? 0 : 6;
+            !args.Contains("--accent=#F4CB7D") || !args.Contains("--reduce-motion") ||
+            args.Contains("--result-only") != resultOnly ||
+            (!resultOnly && !args.Contains("--detail=Uploading: 0.00/1.00 MB"))) return 5;
+        int frames = 0;
+        while (Console.ReadLine() is { } line)
+        {
+            using var frame = System.Text.Json.JsonDocument.Parse(line);
+            var root = frame.RootElement;
+            if (root.GetProperty("title").GetString() != "savesCloudTitle" || root.TryGetProperty("sound", out _)) return 6;
+            if (root.GetProperty("done").GetBoolean())
+            {
+                bool success = mode == "backup-ok";
+                return frames == (resultOnly ? 0 : 2) && root.GetProperty("ok").GetBoolean() == success &&
+                    root.GetProperty("text").GetString() == (success ? "Backed up 1/1" : "savesCloudUploadFailed") ? 0 : 7;
+            }
+            if (root.GetProperty("percent").GetInt32() != (frames == 0 ? 58 : 100) ||
+                root.GetProperty("text").GetString() != (frames == 0 ? "Uploading: 0.58/1.00 MB" : "Uploading: 1.00/1.00 MB")) return 8;
+            Console.WriteLine(++frames);
+        }
+        return 9;
     }
     if (mode == "stall")
     {
@@ -119,32 +133,54 @@ static LauncherInfoWindowClient NewClient(Func<Process> factory, int connectTime
     return client;
 }
 
+static Process BackupHost(string mode, TaskCompletionSource<int> exited)
+{
+    var child = MakeSelfHost(mode);
+    child.EnableRaisingEvents = true;
+    child.Exited += (_, _) => exited.TrySetResult(child.ExitCode);
+    return child;
+}
+
 foreach (bool success in new[] { true, false })
 {
     int calls = 0;
-    using var client = NewClient(() => { calls++; return MakeSelfHost(success ? "backup-ok" : "backup-failed"); });
-    var finish = client.BeginCloudBackup();
-    Assert(client.ActiveNoticeVisible && client.ActiveNoticePid != null, "Cloud backup did not start InfoHost");
-    using var child = Process.GetProcessById(client.ActiveNoticePid!.Value);
+    Process? mock = null;
+    var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var client = NewClient(() => { calls++; return mock = BackupHost(success ? "backup-ok" : "backup-failed", exited); });
+    LauncherRuntime.Settings.Notifications.Volume = 100;
+    LauncherRuntime.Settings.Notifications.ScoutSound = true;
+    var (report, finish) = client.BeginCloudBackup();
+    report(580_000, 1_000_000);
+    Assert(await WaitUntilAsync(() => client.ActiveNoticeVisible && client.ActiveNoticePid != null, 5000), "Cloud backup did not start InfoHost");
+    Assert(await mock!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "1", "Missing upload progress");
+    report(1_000_000, 1_000_000);
+    Assert(await mock.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "2", "Missing final byte count");
     finish(success);
     finish(!success);
-    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-    Assert(child.ExitCode == 0 && calls == 1, "Backup did not show the confirmed result exactly once");
+    Assert(await exited.Task.WaitAsync(TimeSpan.FromSeconds(8)) == 0 && calls == 1, "Backup did not show the confirmed result exactly once");
+}
+{
+    var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var client = NewClient(() => BackupHost("pack-failed", exited));
+    client.BeginCloudBackup().Finish(false);
+    Assert(await exited.Task.WaitAsync(TimeSpan.FromSeconds(8)) == 0, "Packing failure must show only the failure result");
 }
 {
     int calls = 0;
     using var client = NewClient(() => { calls++; return MakeSelfHost("stall"); });
     var settings = LauncherRuntime.Settings.Notifications;
     settings.Quiet = true;
-    client.BeginCloudBackup()(true);
+    client.BeginCloudBackup().Finish(true);
     Assert(calls == 0, "Muted backup started InfoHost");
     settings.Quiet = false;
     var cancel = client.BeginCloudBackup();
-    cancel(null);
+    cancel.Report(0, 100);
+    Assert(await WaitUntilAsync(() => client.ActiveNoticeVisible, 5000), "Cancelled upload did not start");
+    cancel.Finish(null);
     Assert(await WaitUntilAsync(() => !client.HasActiveNotice, 3000), "Cancelled backup kept InfoHost open");
     var late = client.BeginCloudBackup();
     client.ResetAccount();
-    late(true);
+    late.Finish(true);
     Assert(await WaitUntilAsync(() => !client.HasActiveNotice, 3000) && calls == 2, "Backup outlived login");
     Console.WriteLine("PASS cloud backup: started, confirmed, failed, cancelled, muted and signed out");
     if (args.Contains("--cloud-only")) return 0;

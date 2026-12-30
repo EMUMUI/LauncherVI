@@ -87,7 +87,7 @@ internal static class CloudSaveConsent
 
 internal sealed record CloudBackupSession(CloudSaveRun Run, LauncherCloudSaveClient Client, int Revision)
 {
-    internal async Task UploadLatestAsync(SaveAccess access, Func<bool> allowed, Func<Action<bool?>> show,
+    internal async Task UploadLatestAsync(SaveAccess access, Func<bool> allowed, Func<(Action<long, long> Report, Action<bool?> Finish)> show,
         CancellationToken token)
     {
         bool Current() => !token.IsCancellationRequested && Client.IsCurrent && allowed();
@@ -95,15 +95,15 @@ internal sealed record CloudBackupSession(CloudSaveRun Run, LauncherCloudSaveCli
         var settings = access.ReadSettings();
         var slot = await Task.Run(() => Run.LatestChange(settings, token), token);
         if (slot is null || !Current()) return;
-        var finish = show();
+        var notice = show();
         bool success = false;
         try
         {
             var zip = await Task.Run(() => LauncherSaves.PackCloudSave(access, settings, Run.Scope, slot, token), token);
             if (!Current() || !Run.Scope.Matches(access.ReadSettings())) return;
-            await Client.UploadAsync(slot.Id, zip, token);
+            await Client.UploadAsync(slot.Id, zip, token, notice.Report);
             success = true;
         }
-        finally { finish(Current() ? success : null); }
+        finally { notice.Finish(Current() ? success : null); }
     }
 }

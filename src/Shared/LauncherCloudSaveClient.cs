@@ -52,12 +52,13 @@ internal sealed class LauncherCloudSaveClient
         return items;
     }
 
-    internal async Task<CloudSaveItem> UploadAsync(string slotId, byte[] bytes, CancellationToken cancellation)
+    internal async Task<CloudSaveItem> UploadAsync(string slotId, byte[] bytes, CancellationToken cancellation,
+        Action<long, long>? report = null)
     {
         Check(cancellation);
         if (!ValidSlot(slotId) || bytes.Length == 0) throw new InvalidDataException();
         if (bytes.Length > MaxPackage) throw new HttpRequestException(null, null, HttpStatusCode.RequestEntityTooLarge);
-        byte[] response = await SendAsync(HttpMethod.Post, Path, MaxMetadata, cancellation, slotId, bytes).ConfigureAwait(false);
+        byte[] response = await SendAsync(HttpMethod.Post, Path, MaxMetadata, cancellation, slotId, bytes, report).ConfigureAwait(false);
         var item = Metadata(response).Item ?? throw new InvalidDataException();
         Validate(item);
         if (item.SlotId != slotId || !Matches(item, bytes)) throw new InvalidDataException();
@@ -114,13 +115,13 @@ internal sealed class LauncherCloudSaveClient
     }
 
     private async Task<byte[]> SendAsync(HttpMethod method, string path, int maxBytes, CancellationToken cancellation,
-        string? slotId = null, byte[]? upload = null)
+        string? slotId = null, byte[]? upload = null, Action<long, long>? report = null)
     {
         Check(cancellation);
         using var online = new OnlineOperation(OnlineFeature.Account, cancellation);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _session.Scope.Network);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
-        try { return await TransferAsync(method, path, maxBytes, timeout.Token, slotId, upload).ConfigureAwait(false); }
+        try { return await TransferAsync(method, path, maxBytes, timeout.Token, slotId, upload, report).ConfigureAwait(false); }
         catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested && IsCurrent)
         {
             // A timeout can follow a successful server commit. Let the UI request a list refresh.
@@ -129,7 +130,7 @@ internal sealed class LauncherCloudSaveClient
     }
 
     private async Task<byte[]> TransferAsync(HttpMethod method, string path, int maxBytes, CancellationToken token,
-        string? slotId, byte[]? upload)
+        string? slotId, byte[]? upload, Action<long, long>? report)
     {
         var origins = LauncherAccountClient.ResolveAuthOrigins();
         bool retried = false;
@@ -148,7 +149,8 @@ internal sealed class LauncherCloudSaveClient
                 if (upload is not null)
                 {
                     request.Headers.Add("X-Save-Slot", slotId);
-                    request.Content = new ByteArrayContent(upload);
+                    report?.Invoke(0, upload.Length);
+                    request.Content = report is null ? new ByteArrayContent(upload) : new UploadContent(upload, report);
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
                 }
                 try { return await LauncherData.RequestAsync(request, maxBytes, token).ConfigureAwait(false); }
@@ -165,5 +167,31 @@ internal sealed class LauncherCloudSaveClient
             }
         }, token).ConfigureAwait(false);
         return result.Value;
+    }
+
+    // Count bytes accepted by the HTTP stream. Only the verified server receipt completes the backup.
+    private sealed class UploadContent(byte[] bytes, Action<long, long> report) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
+        {
+            int sent = 0;
+            while (sent < bytes.Length)
+            {
+                token.ThrowIfCancellationRequested();
+                int count = Math.Min(64 * 1024, bytes.Length - sent);
+                await stream.WriteAsync(bytes.AsMemory(sent, count), token).ConfigureAwait(false);
+                sent += count;
+                report(sent, bytes.Length);
+            }
+        }
     }
 }

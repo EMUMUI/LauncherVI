@@ -1,10 +1,6 @@
 # Launcher VI InfoHost
 
-This module vendors Dafeiyu-Go's WinUI information window for Launcher VI.
-
-Source repository: `G:/DeepSeek DSH/DSH Works/Project/Dafeiyu-Go/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run`
-
-Source revision: `19ba427d17575aa2465adf3e6619d49cba07694f`, with the source working-tree changes present on November 28, 2026. The copied files are kept under `Shared/` so Launcher VI builds do not depend on the sibling checkout.
+Launcher VI and Dafeiyu-Go share the same author's WinUI notification window. Its source lives in `Shared/` so Launcher VI builds independently.
 
 `LauncherVI.InfoHost.csproj` builds the helper as a self-contained WinUI process. It stays a separate process on purpose — it owns its own `Application` instance (WinUI allows one per process), so a crash or a hang in the notice window cannot take the launcher's UI with it.
 
@@ -17,6 +13,8 @@ The named pipe accepts one UTF-8 JSON line with `Command = "Notice"`. A normal n
 `SoundOnly` plays a preview or a full-screen mention without creating a window. Release builds accept only `message` for previews. Debug builds also allow `scout` and `track1` through `track10`. An omitted sound is silent. The volume defaults to 50 on a scale of 0 to 100. The helper decodes the embedded MP3 in memory with Windows MediaPlayer.
 
 `--star-scout-report` reads progress frames from stdin. Only a frame with `done` and `ok` both true can play the requested completion sound. An incomplete stream closes quietly. `--result-only` waits for the completion frame before showing the window. A frame with `silentClose` set dismisses it without showing a result. The silent `--star-scout-demo` is available in Debug builds only.
+
+`--cloud-save-backup` reads silent progress updates from stdin. The launcher sends the uploaded and total sizes in MB and a percentage. A full progress bar still waits for the server receipt. A successful result shows a gold cloud and sweeps the window once if motion is enabled. A failed result shows only an X. The launcher can also use `--result-only` for a queued result or a failure before upload.
 
 ## Embedded audio
 

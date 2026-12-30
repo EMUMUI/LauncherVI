@@ -53,6 +53,22 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
     public long CurrentUid => _uid?.Invoke() ?? 0;
     public bool IsDeferred(bool everyone) => Settings.Allows(everyone ? "mention.all" : "mention.direct") && Blocked;
 
+    private sealed record UploadProgress(long Sent, long Total);
+
+    private sealed class CloudBackupNotice
+    {
+        internal readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool?> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal UploadProgress? Latest;
+
+        // Network callbacks must never wait for the dispatcher or InfoHost's stdin.
+        internal void Report(long sent, long total)
+        {
+            Interlocked.Exchange(ref Latest, new UploadProgress(sent, total));
+            Ready.TrySetResult();
+        }
+    }
+
     private sealed class Item(string id, string title, string detail)
     {
         internal string Id = id, Title = title, Detail = detail;
@@ -67,7 +83,7 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         internal Process? Host;
         internal CancellationTokenSource? Run;
         internal StarScoutReportHost? Scout;
-        internal TaskCompletionSource<bool?>? CloudBackup;
+        internal CloudBackupNotice? CloudBackup;
         internal void Report(bool deferred)
         {
             var callbacks = Receipts.ToArray();
@@ -117,22 +133,25 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         item.Mention || item.Id.StartsWith("account.") || item.Id == AiReplyId || item.CloudBackup != null));
 
     // One progress window per explicit backup. Never include account, path or save data in the host arguments.
-    internal Action<bool?> BeginCloudBackup()
+    internal (Action<long, long> Report, Action<bool?> Finish) BeginCloudBackup()
     {
-        var result = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var item = new Item("saves.cloud", _text.Get("savesCloudTitle"), _text.Get("savesCloudUploading"))
-            { CloudBackup = result };
+        var backup = new CloudBackupNotice();
+        var item = new Item("saves.cloud", _text.Get("savesCloudTitle"), "") { CloudBackup = backup };
         Dispatch(() =>
         {
             RemoveNotices(i => i.CloudBackup != null);
             Add(item);
         });
-        return outcome => Dispatch(() =>
+        void Finish(bool? outcome) => Dispatch(() =>
         {
-            if (result.TrySetResult(outcome) && outcome is null)
+            if (backup.Result.TrySetResult(outcome) && outcome is null)
                 RemoveNotices(i => i == item);
         });
+        return (backup.Report, Finish);
     }
+
+    private string UploadDetail(long sent, long total) => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        _text.Get("savesCloudUploadProgress"), sent / 1_000_000d, total / 1_000_000d);
 
     private void RemoveNotices(Predicate<Item> match)
     {
@@ -294,7 +313,7 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
             item.Host = process = Host();
             if (item.CloudBackup is { } backup)
             {
-                await RunCloudBackupAsync(item, process, appearance, backup.Task, run.Token);
+                await RunCloudBackupAsync(item, process, appearance, backup, run.Token);
                 return;
             }
             if (item.Scout != null)
@@ -430,15 +449,40 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
         });
     }
 
-    private async Task RunCloudBackupAsync(Item item, Process host, NoticeAppearance style, Task<bool?> result,
+    private async Task RunCloudBackupAsync(Item item, Process host, NoticeAppearance style, CloudBackupNotice backup,
         CancellationToken cancellation)
     {
-        ConfigureProgressHost(host, style, "--cloud-save-backup", item.Title, item.Detail, result.IsCompleted);
+        var result = backup.Result.Task;
+        // Packing can fail before the ZIP size is known. In that case show only the result.
+        await Task.WhenAny(backup.Ready.Task, result).WaitAsync(cancellation);
+        if (item.Closing || _disposed || !Allowed(item) || (result.IsCompleted && await result is null)) return;
+        var initial = Volatile.Read(ref backup.Latest);
+        string detail = initial == null ? "" : UploadDetail(0, initial.Total);
+        ConfigureProgressHost(host, style with { Accent = "#F4CB7D" }, "--cloud-save-backup", item.Title, detail, result.IsCompleted);
         cancellation.ThrowIfCancellationRequested();
         host.Start();
         item.Visible = true;
         Task exited = host.WaitForExitAsync(cancellation);
-        if (await Task.WhenAny(result, exited) == exited)
+        // Sample only the latest byte count. A slow host must not queue a frame per chunk.
+        UploadProgress? shown = null;
+        while (!result.IsCompleted && !exited.IsCompleted)
+        {
+            var progress = Volatile.Read(ref backup.Latest);
+            if (progress is { Total: > 0 } && progress != shown)
+            {
+                shown = progress;
+                string update = JsonSerializer.Serialize(new
+                {
+                    title = item.Title, text = UploadDetail(progress.Sent, progress.Total),
+                    percent = (int)(100L * progress.Sent / progress.Total), done = false
+                });
+                await host.StandardInput.WriteLineAsync(update.AsMemory(), cancellation);
+                await host.StandardInput.FlushAsync(cancellation);
+            }
+            await Task.WhenAny(result, exited, Task.Delay(200, cancellation));
+            cancellation.ThrowIfCancellationRequested();
+        }
+        if (exited.IsCompleted)
         {
             await exited;
             return;
@@ -449,7 +493,8 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
             Kill(host);
             return;
         }
-        string text = _text.Get(ok.Value ? "savesCloudUploaded" : "savesCloudUploadFailed");
+        // Both manual and exit backups send exactly one slot per request.
+        string text = ok.Value ? string.Format(_text.Get("savesCloudUploadCount"), 1, 1) : _text.Get("savesCloudUploadFailed");
         string frame = JsonSerializer.Serialize(new { title = item.Title, text, done = true, ok });
         await host.StandardInput.WriteLineAsync(frame.AsMemory(), cancellation);
         await host.StandardInput.FlushAsync(cancellation);

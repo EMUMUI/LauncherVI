@@ -45,6 +45,7 @@ public sealed partial class LauncherRepositoryPane
         int login = 0, notices = 0;
         bool enabled = false;
         List<bool?> results = [];
+        List<(long Sent, long Total)> uploads = [];
         var pane = new LauncherRepositoryPane
         {
             _access = new(() => settings, runtime.Save, LauncherSettingsStore.Reload, LauncherSettingsStore.TryCommit,
@@ -59,7 +60,7 @@ public sealed partial class LauncherRepositoryPane
                 if (value && LauncherAccountClient.CurrentSession.Uid <= 0) login++;
                 else enabled = value;
             },
-            ShowCloudBackup = () => { notices++; return results.Add; },
+            ShowCloudBackup = () => { notices++; uploads.Clear(); return ((sent, total) => uploads.Add((sent, total)), results.Add); },
         };
         window.Content = new Grid { Children = { pane } };
         window.AppWindow.IsShownInSwitchers = false;
@@ -109,6 +110,8 @@ public sealed partial class LauncherRepositoryPane
         var receive = ReceiveCloudSaveAsync(server, slot, timeout.Token);
         await Respond(pane.SaveCloudBackupButton, "SavesCloudConfirmBackup", true);
         var (item, archive) = await receive;
+        if (uploads.Count < 2 || uploads[0] != (0, archive.Length) || uploads[^1] != (archive.Length, archive.Length))
+            throw new InvalidOperationException("Manual upload progress mismatch.");
         if (notices != 1 || results is not [true] || File.ReadAllText(Path.Combine(dir, "0")) != "ASAV fixture")
             throw new InvalidOperationException("Backup notification or original slot mismatch.");
         Program.Record("PASS confirmed single-slot upload and InfoHost callback");
@@ -161,7 +164,9 @@ public sealed partial class LauncherRepositoryPane
         File.WriteAllText(progress, "ASAV fixture");
         var transfer = ReceiveCloudSaveAsync(server, slot, timeout.Token);
         await automatic.UploadLatestAsync(pane._saveAccess, () => true, pane.ShowCloudBackup, timeout.Token);
-        await transfer;
+        var (_, automaticArchive) = await transfer;
+        if (uploads.Count < 2 || uploads[0] != (0, automaticArchive.Length) || uploads[^1] != (automaticArchive.Length, automaticArchive.Length))
+            throw new InvalidOperationException("Automatic upload progress mismatch.");
         await automatic.UploadLatestAsync(pane._saveAccess, () => true, pane.ShowCloudBackup, timeout.Token);
         if (notices != 2 || results is not [true, true] || server.Pending())
             throw new InvalidOperationException("Exit backup must upload one changed slot exactly once.");
