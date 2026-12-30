@@ -195,6 +195,8 @@ internal sealed class ShaderPreflight(Func<string, string, RepositoryVersion?> v
             return null;
         }
 
+        job.Log($"启动前预检未通过：着色器缓存{(probe.Step == LauncherPrecompile.CacheProbeStep.Create ? "创建" : "写入")}"
+                + $"失败 —— {probe.Dir}：{probe.Error}", "error");
         return probe;
     }
 }

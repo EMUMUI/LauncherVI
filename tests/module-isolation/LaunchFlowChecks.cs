@@ -63,6 +63,33 @@ internal static class LaunchFlowChecks
         check(guard.Current() && guard.Saved == ("original", "v1"), "deployment accepts version without losing initial settings");
         picker = new("different", "v2");
         check(!guard.Current(), "same version in a different repository is stale");
+        foreach (string scenario in new[] { "report", "cancel", "changed", "late" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            using var cancel = new CancellationTokenSource();
+            bool active = scenario != "changed";
+            if (scenario == "cancel") cancel.Cancel();
+            var task = new LauncherJob("launch", "probe");
+            var probe = new GameLaunchFlow(new(), modules.GameLaunch, task,
+                new LaunchStages(true, false, false, "", () => active));
+            int reports = 0, dialogs = 0;
+            try
+            {
+                await probe.RejectPreflightAsync("detail", () =>
+                {
+                    reports++;
+                    if (scenario == "late") active = false;
+                    throw new IOException();
+                }, () => { dialogs++; return Task.CompletedTask; }, cancel.Token);
+                check(scenario == "report" && task.State == LauncherJobState.Failed && dialogs == 1,
+                    "preflight failure survives a broken reporter");
+            }
+            catch (OperationCanceledException)
+            {
+                check(scenario != "report" && reports == (scenario == "late" ? 1 : 0) && dialogs == 0,
+                    $"preflight suppresses obsolete diagnostics {scenario}");
+            }
+        }
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);

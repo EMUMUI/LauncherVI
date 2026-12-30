@@ -198,33 +198,35 @@ public sealed partial class MainWindow
     private bool? ContractNeedsGamePath(string repo, string version, LauncherAdapter? adapter) =>
         GamePathRequirements.NeedsGamePath(version.Length == 0 ? null : VersionFor(repo, version), adapter);
 
-    private async Task<bool> PreflightGamePathAsync(LauncherJob job, string repo, LauncherAdapter? adapter,
+    private async Task<bool> PreflightGamePathAsync(GameLaunchFlow flow, LaunchStages stages, LauncherJob job, string repo, LauncherAdapter? adapter,
         string wanted, CancellationToken token)
     {
         string version = wanted.Length > 0 ? wanted : _settingsSession.Current.FindInstalled(repo)?.Version ?? "";
         bool needsPath = ContractNeedsGamePath(repo, version, adapter) == true;
         var problem = await _gamePreflight.CheckAsync(job, needsPath, token);
-        token.ThrowIfCancellationRequested();
+        stages.EnsureCurrent(token);
         if (problem is null) return true;
         if (problem.Hint is { } hint)
         {
-            ReportLaunchJobFailure(job, "launch-game-dir", problem.Message, operation: problem.Operation);
+            _modules.GameLaunch.TryRun("launch.directory-report", () =>
+                ReportLaunchJobFailure(job, "launch-game-dir", problem.Message, operation: problem.Operation));
+            stages.EnsureCurrent(token);
             SetLaunchHintSticky(_text.Get(hint));
         }
         else
         {
-            ReportLaunchJobFailure(job, "launch-archives", operation: problem.Operation);
-            job.Finish(LauncherJobState.Failed, null, problem.Message);
-            await FailAsync(_text.Get("launchGameArchivesTitle"), problem.Message);
+            return await flow.RejectPreflightAsync(problem.Message,
+                () => ReportLaunchJobFailure(job, "launch-archives", operation: problem.Operation),
+                () => FailAsync(_text.Get("launchGameArchivesTitle"), problem.Message), token);
         }
         return false;
     }
 
-    private async Task<bool> PreflightCacheDirAsync(LauncherJob job, string repo, InstalledPort installed,
+    private async Task<bool> PreflightCacheDirAsync(GameLaunchFlow flow, LaunchStages stages, LauncherJob job, string repo, InstalledPort installed,
         CancellationToken token)
     {
         var error = await _shaderPreflight.ProbeAsync(job, _settingsSession.Current, repo, installed, token);
-        token.ThrowIfCancellationRequested();
+        stages.EnsureCurrent(token);
         if (error is not { } probe) return true;
         string step = _text.Get(probe.Step == LauncherPrecompile.CacheProbeStep.Create
             ? "launchCacheStepCreate"
@@ -238,12 +240,9 @@ public sealed partial class MainWindow
         if (context.Length > 0)
             detail += "\n" + context;
 
-        job.Log($"启动前预检未通过：着色器缓存{(probe.Step == LauncherPrecompile.CacheProbeStep.Create ? "创建" : "写入")}"
-                + $"失败 —— {probe.Dir}：{probe.Error}", "error");
-        ReportLaunchJobFailure(job, "launch-cache", probe.Error, operation: probe.Step.ToString());
-        job.Finish(LauncherJobState.Failed, null, detail);
-        await FailAsync(_text.Get("launchCacheFailedTitle"), detail).ConfigureAwait(true);
-        return false;
+        return await flow.RejectPreflightAsync(detail,
+            () => ReportLaunchJobFailure(job, "launch-cache", probe.Error, operation: probe.Step.ToString()),
+            () => FailAsync(_text.Get("launchCacheFailedTitle"), detail), token);
     }
 
     /// <summary>
@@ -506,14 +505,14 @@ public sealed partial class MainWindow
                 pathReady: async (afterDeploy, version) =>
                 {
                     if (afterDeploy && _inlineLaunchLoading) SetLaunchButtonState(starting: true);
-                    bool ready = await PreflightGamePathAsync(job, repo, adapter, version, token);
+                    bool ready = await PreflightGamePathAsync(flow, stages, job, repo, adapter, version, token);
                     if (afterDeploy && ready && !token.IsCancellationRequested) StartStage(_text.Get("launchStarting"));
                     return ready;
                 },
                 install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,
                     LaunchCurrent, guard),
                 deployed: RenderRepositorySelection,
-                cacheReady: item => PreflightCacheDirAsync(job, repo, item, token),
+                cacheReady: item => PreflightCacheDirAsync(flow, stages, job, repo, item, token),
                 extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
                 prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
                 compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token);

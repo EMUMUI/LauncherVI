@@ -24,6 +24,18 @@ internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifeti
         if (!current()) throw new OperationCanceledException(token);
     }
 
+    internal async Task<bool> RejectPreflightAsync(string detail, Action report,
+        Func<Task> present, CancellationToken token)
+    {
+        stages.EnsureCurrent(token);
+        lifetime.TryRun("launch.preflight-report", report);
+        stages.EnsureCurrent(token);
+        job.Finish(LauncherJobState.Failed, null, detail);
+        stages.EnsureCurrent(token);
+        await lifetime.RunAsync("launch.preflight-error", present);
+        return false;
+    }
+
     internal string PlanError(PlanFailure failure, string contractError, string directory,
         Func<string, string> text, Action<string, string?, string?> report)
     {
