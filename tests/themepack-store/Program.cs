@@ -422,7 +422,13 @@ internal static partial class Program
             CheckExtractionLeases(testRoot);
             Environment.SetEnvironmentVariable("LAUNCHER_THEME_DIR", storePath);
 
-            Assert(store.Uninstall(installed.Id), "installed package uninstalls");
+            var confirmed = store.LoadInstalled().Single(item => item.Id == installed.Id);
+            string currentManifest = Path.Combine(confirmed.RootPath, "theme.json");
+            File.AppendAllText(currentManifest, " ");
+            AssertThrows<LauncherThemePackStoreException>(() => store.Uninstall(installed.Id, confirmed: confirmed),
+                "changed manifest rejects stale removal");
+            var replacement = store.LoadInstalled().Single(item => item.Id == installed.Id);
+            Assert(store.Uninstall(installed.Id, confirmed: replacement), "fresh confirmation removes replacement");
             Console.WriteLine("PASS exact HRESULT classification and transient move policy");
             Console.WriteLine("PASS capacity boundary and small-package install/reload/uninstall");
             Console.WriteLine("PASS transactional theme upgrade, ID/resource validation and swap recovery");

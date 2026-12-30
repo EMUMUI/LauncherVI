@@ -437,10 +437,11 @@ public sealed partial class MainWindow
             if (_closed) return;
             if (!ReferenceEquals(inventory, _installedThemePacks) || !ReferenceEquals(incompatible, _incompatibleThemes)) break;
             var confirmed = incompatible.FirstOrDefault(p => p.Id == id);
-            if (PreferencesPane.IsThemeBusy(id) || (confirmed is null && !inventory.Any(p => p.Id == id))) continue;
+            var pack = inventory.FirstOrDefault(p => p.Id == id);
+            if (PreferencesPane.IsThemeBusy(id) || (confirmed is null && pack is null)) continue;
             try
             {
-                if (!await Task.Run(() => store.Uninstall(id, confirmed))) continue;
+                if (!await Task.Run(() => store.Uninstall(id, confirmed, pack))) continue;
                 if (_closed || _exitRequested) return;
                 if (!ReferenceEquals(inventory, _installedThemePacks) || !ReferenceEquals(incompatible, _incompatibleThemes)) break;
                 removed++;
@@ -473,8 +474,9 @@ public sealed partial class MainWindow
         {
             var inventory = _installedThemePacks;
             var incompatible = _incompatibleThemes;
-            var confirmed = incompatible.FirstOrDefault(pack => pack.Id == id);
-            bool removed = await Task.Run(() => store.Uninstall(id, confirmed));
+            var confirmed = incompatible.FirstOrDefault(item => item.Id == id);
+            var pack = inventory.FirstOrDefault(item => item.Id == id);
+            bool removed = await Task.Run(() => store.Uninstall(id, confirmed, pack));
             if (_closed || _exitRequested) return;
             if (removed && ReferenceEquals(inventory, _installedThemePacks) && ReferenceEquals(incompatible, _incompatibleThemes))
                 PreferencesPane.ForgetThemeInstall(id);

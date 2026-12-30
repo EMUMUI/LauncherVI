@@ -21,6 +21,7 @@ internal sealed record LauncherThemeSound(
 
 internal sealed class LauncherThemePack
 {
+    internal string ManifestDigest { get; init; } = string.Empty;
     // Original classic archives bundled every game's UI sounds. Keep their manifests and
     // inventories intact for verification and export, but expose only the matching family.
     internal static string? ClassicProfile(string? id) => id switch
@@ -189,14 +190,14 @@ internal sealed class LauncherThemePackValidationException : LauncherThemePackSt
 }
 
 // Metadata only. A newer version's settings, markup and assets must never reach a renderer.
-internal sealed record LauncherThemePackIncompatibility(string Id, string DisplayName, string MinLauncherVersion);
+internal sealed record LauncherThemePackIncompatibility(string Id, string DisplayName, string MinLauncherVersion, string ManifestDigest = "");
 
 internal sealed class LauncherThemePackVersionException : LauncherThemePackStoreException
 {
-    internal LauncherThemePackVersionException(string id, string name, string minimum, string sourcePath)
+    internal LauncherThemePackVersionException(string id, string name, string minimum, string sourcePath, string digest)
         : base(LauncherVersionRequirement.Label(minimum, "en"), sourcePath)
     {
-        Requirement = new(id, name, minimum);
+        Requirement = new(id, name, minimum, digest);
     }
 
     internal LauncherThemePackIncompatibility Requirement { get; }
@@ -371,7 +372,7 @@ internal sealed class LauncherThemePackStore
     /// <exception cref="LauncherThemePackStoreException">The target is not a normal directory or contains a reparse point.</exception>
     /// <exception cref="IOException">A filesystem operation failed.</exception>
     /// <exception cref="UnauthorizedAccessException">The store or package cannot be accessed.</exception>
-    internal bool Uninstall(string id, LauncherThemePackIncompatibility? confirmedIncompatible = null)
+    internal bool Uninstall(string id, LauncherThemePackIncompatibility? confirmedIncompatible = null, LauncherThemePack? confirmed = null)
     {
         if (!IsAsciiSlug(id, maxLength: 64))
             throw new ArgumentException("The theme ID must be a lowercase ASCII slug.", nameof(id));
@@ -403,8 +404,9 @@ internal sealed class LauncherThemePackStore
             // Re-read under the store lock, including when the theme has since become compatible.
             try
             {
-                _ = ReadManifest(GetContainedPath(targetPath, ManifestFileName), id, expectedMinLauncherVersion: null);
-                if (confirmedIncompatible != null)
+                var current = ReadManifest(GetContainedPath(targetPath, ManifestFileName), id, expectedMinLauncherVersion: null);
+                if (confirmedIncompatible != null || (confirmed != null &&
+                    (confirmed.Id != id || confirmed.ManifestDigest != current.Digest)))
                     throw new LauncherThemePackStoreException("The theme changed after uninstall confirmation.", targetPath);
             }
             catch (LauncherThemePackVersionException error) when (error.Requirement == confirmedIncompatible)
@@ -1055,7 +1057,7 @@ internal sealed class LauncherThemePackStore
         }
     }
 
-    private (string Minimum, bool Raised) ResolveMinimum(JsonElement root, string manifestPath, string? expectedDirectoryId,
+    private (string Minimum, bool Raised) ResolveMinimum(JsonElement root, string manifestPath, string digest, string? expectedDirectoryId,
         string? expectedMinLauncherVersion)
     {
         string embedded = LauncherVersionRequirement.Read(root);
@@ -1081,7 +1083,7 @@ internal sealed class LauncherThemePackStore
             string name = root.TryGetProperty("displayName", out var display) && display.ValueKind == JsonValueKind.String &&
                 display.GetString() is { } label && IsDisplayText(label, 128) ? label : id;
             throw new LauncherThemePackVersionException(id, name, embeddedVersion == null && embedded.Length > 0
-                ? "?" : minimum, manifestPath);
+                ? "?" : minimum, manifestPath, digest);
         }
 
         return (minimum, raised);
@@ -1089,7 +1091,7 @@ internal sealed class LauncherThemePackStore
 
     // A higher catalogue minimum must survive offline restarts, downgrades and re-export.
     // Write only to the newly extracted staging copy, preserving the downloaded archive.
-    private static void PersistCatalogueMinimum(JsonElement root, string manifestPath, string minimum)
+    private static byte[] PersistCatalogueMinimum(JsonElement root, string manifestPath, string minimum)
     {
         using var output = new MemoryStream();
         using (var writer = new Utf8JsonWriter(output))
@@ -1106,10 +1108,12 @@ internal sealed class LauncherThemePackStore
         }
         if (output.Length > MaxManifestBytes)
             throw Validation("The installed theme manifest would exceed the size limit.", manifestPath);
-        File.WriteAllBytes(manifestPath, output.ToArray());
+        var bytes = output.ToArray();
+        File.WriteAllBytes(manifestPath, bytes);
+        return bytes;
     }
 
-    private (LauncherThemeManifest Manifest, string Minimum) ReadManifest(string manifestPath,
+    private (LauncherThemeManifest Manifest, string Minimum, string Digest) ReadManifest(string manifestPath,
         string? expectedDirectoryId, string? expectedMinLauncherVersion)
     {
         if (!TryGetAttributes(manifestPath, out var attributes) ||
@@ -1131,14 +1135,16 @@ internal sealed class LauncherThemePackStore
             if (root.ValueKind != JsonValueKind.Object)
                 throw Validation("theme.json must contain a JSON object.", manifestPath);
             ValidateObjectProperties(root, manifestPath);
-            var (minimum, raised) = ResolveMinimum(root, manifestPath, expectedDirectoryId, expectedMinLauncherVersion);
+            static string Digest(byte[] bytes) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            string digest = Digest(manifestBytes);
+            var (minimum, raised) = ResolveMinimum(root, manifestPath, digest, expectedDirectoryId, expectedMinLauncherVersion);
             var manifest = root.Deserialize<LauncherThemeManifest>(ManifestJsonOptions)
                 ?? throw Validation("theme.json must contain a JSON object.", manifestPath);
             if (expectedDirectoryId != null && manifest.Id != expectedDirectoryId)
                 throw Validation("The installed directory name must exactly match the manifest ID.", manifestPath);
             if (raised)
-                PersistCatalogueMinimum(root, manifestPath, minimum);
-            return (manifest, minimum);
+                digest = Digest(PersistCatalogueMinimum(root, manifestPath, minimum));
+            return (manifest, minimum, digest);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
@@ -1153,7 +1159,7 @@ internal sealed class LauncherThemePackStore
         EnsureOrdinaryDirectory(packageRoot, rootAttributes, "A theme package root must be a normal directory.");
 
         var manifestPath = GetContainedPath(packageRoot, ManifestFileName);
-        var (manifest, minimum) = ReadManifest(manifestPath, expectedDirectoryId, expectedMinLauncherVersion);
+        var (manifest, minimum, digest) = ReadManifest(manifestPath, expectedDirectoryId, expectedMinLauncherVersion);
         var inventory = ReadDirectoryInventory(packageRoot);
         if (!inventory.Files.Contains(ManifestFileName))
             throw Validation("The theme package is missing its root theme.json file.", packageRoot);
@@ -1241,7 +1247,7 @@ internal sealed class LauncherThemePackStore
             validated.LauncherIntroVideo, validated.LauncherIntroAudio, validated.GameLaunchAudioTracks,
             validated.LauncherIntroFrames, validated.OptionalFiles,
             validated.GameLaunchIntroFrames, validated.GameLaunchLoopFrames, sounds,
-            Path.GetFullPath(packageRoot), validated.GameLaunchLoopVideo, skin, minimum);
+            Path.GetFullPath(packageRoot), validated.GameLaunchLoopVideo, skin, minimum) { ManifestDigest = digest };
     }
 
     // Keep installed stock packs and their saved IDs usable without rewriting their manifests.
