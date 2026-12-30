@@ -260,10 +260,13 @@ namespace LauncherVI
             var pending = new Queue<Action>();
             var seen = new List<int>();
             bool Post(Action work) { pending.Enqueue(work); return true; }
-            foreach (var stop in new[] { "cancel", "dispose", "network" })
+            foreach (var stop in new[] { "cancel", "dispose", "network", "swapped" })
             {
                 using var source = new CancellationTokenSource();
-                using var reports = new UpdateDownloadProgress(source.Token, Post, seen.Add);
+                using var replacement = new CancellationTokenSource();
+                bool swapped = false;
+                var session = new UpdateNetworkSession(() => swapped ? replacement.Token : OnlineOperation.SessionToken);
+                using var reports = new UpdateDownloadProgress(source.Token, session, Post, seen.Add);
                 reports.Report(1, 0);
                 Check(pending.Count == 0, "invalid download total");
                 for (int i = 0; i <= 900; ++i) reports.Report(i, 1000);
@@ -274,6 +277,7 @@ namespace LauncherVI
                 reports.Report(0, 1000);
                 pending.Dequeue()();
                 reports.Report(1000, 1000);
+                swapped = stop == "swapped";
                 if (stop == "cancel") source.Cancel();
                 if (stop == "dispose") reports.Dispose();
                 if (stop == "network")
@@ -330,7 +334,7 @@ namespace LauncherVI
             {
                 string zip = Path.Combine(staging, $"{Guid.NewGuid():N}-{release.PackageFile}");
                 File.WriteAllBytes(zip, contents);
-                var network = OnlineOperation.SessionToken;
+                var network = new UpdateNetworkSession(() => OnlineOperation.SessionToken);
                 if (reason == "network")
                 {
                     MainWindow.LauncherOnlineStatus.ManualOffline = true;
@@ -346,7 +350,7 @@ namespace LauncherVI
                 catch (IOException error) when (reason == "exception" && error.Message == "predicate") { }
                 Check(!File.Exists(zip) && File.Exists(unrelated), $"wrong cleanup after {reason}");
             }
-            foreach (var mode in new[] { "success", "cancel", "reenter", "stale", "network", "failure", "replace" })
+            foreach (var mode in new[] { "success", "cancel", "reenter", "stale", "network", "swapped", "failure", "replace" })
             {
                 var operation = new UpdateOperation();
                 using var successor = new CancellationTokenSource();
@@ -355,7 +359,10 @@ namespace LauncherVI
                 List<UpdateUiActivity> states = [];
                 int started = 0, resumed = 0, accepted = 0, failed = 0;
                 bool eligible = true;
-                await BackgroundUpdate.RunAsync(operation, release, default, () => true, () => eligible,
+                using var sessionReplacement = new CancellationTokenSource();
+                bool sessionChanged = false;
+                await BackgroundUpdate.RunAsync(operation, release, default,
+                    () => sessionChanged ? sessionReplacement.Token : OnlineOperation.SessionToken, () => true, () => eligible,
                     (_, progress) =>
                     {
                         started++;
@@ -366,6 +373,7 @@ namespace LauncherVI
                             MainWindow.LauncherOnlineStatus.ManualOffline = true;
                             MainWindow.LauncherOnlineStatus.ManualOffline = false;
                         }
+                        sessionChanged = mode == "swapped";
                         if (mode == "stale") eligible = false;
                         if (mode == "replace")
                         {
@@ -394,10 +402,13 @@ namespace LauncherVI
             foreach (var (background, cancelBy) in new[]
             {
                 (true, "task"), (false, "dialog"), (true, "network"), (false, "network"),
-                (true, "none"), (false, "none")
+                (true, "swapped"), (false, "swapped"), (true, "none"), (false, "none")
             })
             {
-                var transfer = new UpdatePackageTransfer(coordinator, name => name);
+                using var replacement = new CancellationTokenSource();
+                bool swapped = false;
+                var transfer = new UpdatePackageTransfer(coordinator, name => name,
+                    new UpdateNetworkSession(() => swapped ? replacement.Token : OnlineOperation.SessionToken));
                 var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var feed = new UpdateFeedClient(OnlineOperation.Guard(new AsyncFakeHandler
                 {
@@ -420,6 +431,7 @@ namespace LauncherVI
                 Check(File.ReadAllBytes(file).SequenceEqual(contents), "verified package was not closed");
                 if (cancelBy == "task" || !background)
                     Check(coordinator.Cancel(active.Id) == background, "wrong cancellation owner");
+                swapped = cancelBy == "swapped";
                 if (cancelBy == "dialog") dialog.Cancel();
                 if (cancelBy == "network")
                 {
@@ -447,7 +459,7 @@ namespace LauncherVI
         private static async Task CheckNetworkSwitchAsync(string staging, UpdateRelease release, string key, Uri[] feeds)
         {
             var coordinator = new LauncherUpdateCoordinator(() => 1);
-            var transfer = new UpdatePackageTransfer(coordinator, name => name);
+            var transfer = new UpdatePackageTransfer(coordinator, name => name, new UpdateNetworkSession(() => OnlineOperation.SessionToken));
             var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             int requests = 0;
             using var feed = new UpdateFeedClient(OnlineOperation.Guard(new AsyncFakeHandler

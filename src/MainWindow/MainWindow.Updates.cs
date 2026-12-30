@@ -228,13 +228,14 @@ public sealed partial class MainWindow
         string staging, CancellationToken token, Action<int> progress, bool background)
     {
         var dispatcher = DispatcherQueue;
-        using var reports = new UpdateDownloadProgress(token, callback => dispatcher.TryEnqueue(() => callback()),
+        var network = new UpdateNetworkSession(() => _network.NetworkToken);
+        using var reports = new UpdateDownloadProgress(token, network, callback => dispatcher.TryEnqueue(() => callback()),
             percent =>
             {
                 if (!_closed && !_exitRequested && !_updateHandoffInProgress && ReferenceEquals(release, _availableUpdate))
                     progress(percent);
             });
-        return await new UpdatePackageTransfer(_updateCoordinator, _text.Get)
+        return await new UpdatePackageTransfer(_updateCoordinator, _text.Get, network)
             .DownloadAsync(feed, release, staging, token, reports.Report, background);
     }
 
@@ -244,7 +245,7 @@ public sealed partial class MainWindow
         bool Eligible() => !_updateOperation.Busy && !_network.ManualOffline &&
             !_updateHandoffInProgress && EligibleForSilentUpdate(release) && !GameOrLaunchActive;
 
-        return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Token, Current, Eligible,
+        return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Token, () => _network.NetworkToken, Current, Eligible,
             DownloadAsync, PublishUpdateState, Accept,
             error => LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}"),
             () =>

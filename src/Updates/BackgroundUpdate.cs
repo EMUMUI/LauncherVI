@@ -12,18 +12,18 @@ internal static class BackgroundUpdate
     internal readonly record struct Download(string Directory, string Path, Uri? Source);
 
     internal static async Task RunAsync(UpdateOperation operation, UpdateRelease release, CancellationToken lifetime,
-        Func<bool> current, Func<bool> eligible, Func<CancellationToken, Action<int>, Task<Download>> download,
+        Func<CancellationToken> readNetwork, Func<bool> current, Func<bool> eligible, Func<CancellationToken, Action<int>, Task<Download>> download,
         Action<UpdateUiSnapshot> publish, Action<VerifiedUpdatePackage, Uri?> accept, Action<Exception> failed,
         Action resume)
     {
-        var network = OnlineOperation.SessionToken;
-        if (lifetime.IsCancellationRequested || network.IsCancellationRequested || operation.Busy ||
+        var network = new UpdateNetworkSession(readNetwork);
+        if (lifetime.IsCancellationRequested || !network.Current || operation.Busy ||
             !current() || !eligible()) return;
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime, network);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime, network.Token);
         if (!operation.TryBegin(request, automatic: true)) return;
 
         bool Owns() => operation.Owns(request) && !lifetime.IsCancellationRequested && current();
-        bool Active() => Owns() && !request.IsCancellationRequested && network == OnlineOperation.SessionToken && eligible();
+        bool Active() => Owns() && !request.IsCancellationRequested && network.Current && eligible();
         void Progress(int percent)
         {
             if (Active()) publish(new(UpdateUiActivity.Downloading, release.Version, percent,
