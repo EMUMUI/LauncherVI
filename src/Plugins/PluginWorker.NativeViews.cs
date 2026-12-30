@@ -15,7 +15,7 @@ internal sealed partial class PluginWorker
 
     // The pipe loop and XAML dispatcher both live in the disposable worker.
     // Only the bounded declarative snapshot crosses the process boundary.
-    private sealed class NativeViews
+    private sealed class NativeViews(Action<string, string?> execute)
     {
         private readonly Dictionary<WidgetDescriptor, IWidgetView> _views = [];
         private DispatcherQueue _queue = null!;
@@ -61,26 +61,31 @@ internal sealed partial class PluginWorker
             return result.Task.GetAwaiter().GetResult();
         }
 
-        private const string ClickCommand = "launcher.native.click";
+        private readonly string _clickCommand = "launcher.native.click." + Guid.NewGuid().ToString("N");
+        private long _generation;
         private readonly Dictionary<string, Button> _buttons = [];
 
-        internal void BeginSnapshot() => _buttons.Clear();
+        internal void BeginSnapshot() => Invoke(() =>
+        {
+            _buttons.Clear();
+            return ++_generation;
+        });
 
         private UiNode CaptureButton(Button button, string label)
         {
             string id = Guid.NewGuid().ToString("N");
             if (button.IsEnabled) _buttons.Add(id, button);
-            return new UiNode { Kind = UiNodeKindName.Button, Text = label, Command = ClickCommand,
+            return new UiNode { Kind = UiNodeKindName.Button, Text = label, Command = _clickCommand,
                 Argument = id, Disabled = !button.IsEnabled };
         }
 
         internal bool TryClick(string command, string? id)
         {
-            if (command != ClickCommand) return false;
-            if (id != null && _buttons.TryGetValue(id, out var button))
+            if (command != _clickCommand) return false;
+            if (id != null)
                 Invoke(() =>
                 {
-                    if (button.IsEnabled && button.Visibility == Visibility.Visible)
+                    if (_buttons.TryGetValue(id, out var button) && button.IsEnabled && button.Visibility == Visibility.Visible)
                         ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
                     return true;
                 });
@@ -91,11 +96,20 @@ internal sealed partial class PluginWorker
         {
             if (!_views.TryGetValue(widget, out var view))
                 _views.Add(widget, view = widget.CreateView!());
+            long generation = _generation;
             bool fallback = false;
             if (!view.Update(new UiNode(), new WidgetViewContext
             {
                 Widget = context, BringToFront = () => { }, ShowFallback = () => fallback = true,
-                Command = (_, _) => throw new NotSupportedException("Native command")
+                Command = (id, argument) =>
+                {
+                    void Dispatch()
+                    {
+                        if (generation == _generation && !fallback) execute(id, argument);
+                    }
+                    if (_queue.HasThreadAccess) Dispatch();
+                    else _queue.TryEnqueue(Dispatch);
+                }
             }) || fallback) throw new NotSupportedException("Native widget fallback unavailable");
             int count = 0;
             UiNode Snapshot(UIElement element, int depth)
@@ -125,6 +139,8 @@ internal sealed partial class PluginWorker
         {
             Invoke(() =>
             {
+                _generation++;
+                _buttons.Clear();
                 foreach (var view in _views.Values)
                     try { view.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }
                 return true;

@@ -187,7 +187,12 @@ Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].T
 Press(nativeCards[0].Body!.Children[2]);
 Check(Ready("probe.native.click") && File.ReadAllText(Marker("probe.native.click")) == "x",
     "native button click runs once on widget dispatcher");
+Press(new UiNode { Command = "launcher.native.click", Argument = "own" });
+Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "6", 5000),
+    "plugin command with native routing name completes");
 Check((bool)Call(host, "SetEnabled", "probe.native", false) && Ready("probe.native.disposed"), "native view disposed on its dispatcher");
+Check(File.ReadAllText(Marker("probe.native.commands")) == "action/参数,legacy,launcher.native.click/own,",
+    "native commands preserve arguments and legacy fallback, ignore stale and disposed contexts");
 Check(Ready("probe.command"), "second healthy worker started");
 void Hang(string id)
 {
@@ -795,12 +800,20 @@ sealed class SlowDialogs : IPluginDialogService
         throw new NotSupportedException();
 }
 
-public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
+public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10, ICommandProvider
 {
     private string _path = "";
     public void Initialize(IPluginHost host) =>
         _path = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
     public void Shutdown() { }
+    public bool TryExecuteCommand(string id, string? argument)
+    {
+        if (id == "legacy") return false;
+        File.AppendAllText(_path + ".commands", id + "/" + argument + ",");
+        return true;
+    }
+    public IEnumerable<PluginCommand> GetCommands() =>
+        [new() { Id = "legacy", Execute = () => File.AppendAllText(_path + ".commands", "legacy,") }];
     public IEnumerable<WidgetDescriptor> GetWidgets() =>
         [new() { Id = "native", Title = "Native", CreateView = () => new NativeCard(_path) }];
 
@@ -808,6 +821,7 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
     {
         private readonly string _path;
         private readonly Microsoft.UI.Xaml.Controls.TextBlock _text = new();
+        private WidgetViewContext? _context;
         private readonly int _owner = Environment.CurrentManagedThreadId;
         private int _count;
         public Microsoft.UI.Xaml.FrameworkElement Root { get; }
@@ -824,6 +838,11 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
             foreach (bool enabled in new[] { true, false })
             {
                 var button = new Microsoft.UI.Xaml.Controls.Button { Content = "click", IsEnabled = enabled };
+                button.Click += (_, _) =>
+                {
+                    _context!.Command("action", "参数");
+                    _context.Command("legacy", null);
+                };
                 button.Click += (_, _) => File.AppendAllText(path + ".click",
                     _owner == Environment.CurrentManagedThreadId ? "x" : "wrong thread");
                 panel.Children.Add(button);
@@ -833,12 +852,15 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider
 
         public bool Update(UiNode body, WidgetViewContext context)
         {
+            _context?.Command("stale", null);
+            _context = context;
             _text.Text = (++_count).ToString();
             return true;
         }
 
         public void Dispose()
         {
+            _context?.Command("disposed", null);
             if (_owner == Environment.CurrentManagedThreadId) File.WriteAllText(_path + ".disposed", "ok");
         }
     }

@@ -360,7 +360,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             if (widgets.Length > 64 || commands.Length > 128
                 || instance is ISurfaceProvider or IOverlaySurfaceProvider)
                 throw new NotSupportedException();
-            var native = widgets.Any(NeedsNative) ? new NativeViews() : null;
+            void Execute(string id, string? argument)
+            {
+                if ((instance as ICommandProviderV10)?.TryExecuteCommand(id, argument) != true)
+                    commands.FirstOrDefault(c => c.Id == id)?.Execute?.Invoke();
+            }
+
+            var native = widgets.Any(NeedsNative) ? new NativeViews(Execute) : null;
             return native is null ? Exchange() : native.Run(Exchange);
 
             int Exchange()
@@ -396,9 +402,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
                     }
                     if (request.Op == "settings") (instance as IPluginSettingsObserver)?.OnSettingsChanged();
-                    if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true &&
-                        (instance as ICommandProviderV10)?.TryExecuteCommand(request.Id, request.Argument) != true)
-                        commands.FirstOrDefault(c => c.Id == request.Id)?.Execute?.Invoke();
+                    if (request.Op == "command" && native?.TryClick(request.Id, request.Argument) != true)
+                        Execute(request.Id, request.Argument);
                 }
                 native?.Release();
                 instance.Shutdown();
