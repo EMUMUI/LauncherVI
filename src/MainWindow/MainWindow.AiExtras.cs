@@ -36,31 +36,28 @@ public sealed partial class MainWindow
     {
         if (!DispatcherQueue.HasThreadAccess || _closed || token.IsCancellationRequested || !canProceed())
             return "cancelled";
-        using var operation = _portOperation.TryEnter();
-        if (operation is null || ShaderCacheInUse()) return "busy";
         var settings = _settingsSession.Current;
-        var plan = SelectedAiExtra();
-        if (plan is null || (plan.Repo, plan.Version, plan.ExtraId) != (repo, build, extraId))
-            return "target_changed";
+        bool Current() => !_closed && !_exitRequested && settings == _settingsSession.Current && canProceed();
+        return await ManagedExtraRequest.RunAsync(_portOperation, repo, build, extraId,
+            ShaderCacheInUse, Current, SelectedAiExtra,
+            () => (settings.EffectivePortsDir, settings.FindInstalled(repo)?.Exe),
+            async () =>
+            {
+                var local = await LauncherRepositoryInstall.FindVerifiedLocalAsync(
+                    ActiveRepositoryCatalog, settings, repo, build, token);
+                return (local?.Directory, local?.FileName);
+            }, AskAiExtraAsync, ManagedExtraInstaller.InstallAsync,
+            plan =>
+            {
+                if (_extraChoices.ExtraState(settings, repo, extraId) != plan.InstalledState)
+                    _extraChoices.MarkExtraState(repo, extraId, plan.InstalledState);
+            }, () => ShowLauncherNotice("extras.quota", _text.Get("aiExtraInstallTitle"),
+                LauncherConnectionText.Get(_text.Language, "quotaRefused")), token);
+    }
 
-        ManagedExtraPlan? Current() =>
-            !_closed && !token.IsCancellationRequested && canProceed() && settings == _settingsSession.Current
-                ? SelectedAiExtra() : null;
-
-        // Pin the selected executable against replacement while its hash is verified,
-        // during the dialog and until the last DLL is committed or rolled back.
-        if (settings.FindInstalled(repo) is not { } port ||
-            !LauncherPaths.TryResolveFileInside(settings.EffectivePortsDir, Path.Combine(plan.Target, port.Exe),
-                out string executable)) return "target_changed";
-        using var pin = File.OpenRead(executable);
-        var local = await LauncherRepositoryInstall.FindVerifiedLocalAsync(
-            ActiveRepositoryCatalog, settings, repo, build, token);
-        if (local is null || !string.Equals(local.Directory, plan.Target, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(local.FileName, port.Exe, StringComparison.OrdinalIgnoreCase) ||
-            Current()?.Identity != plan.Identity)
-            return "target_changed";
-
-        if (Root.XamlRoot is not { } root) return "cancelled";
+    private async Task<bool> AskAiExtraAsync(ManagedExtraPlan plan, Func<bool> current, CancellationToken token)
+    {
+        if (Root.XamlRoot is not { } root) return false;
         var theme = LauncherDialogTheme.FromPalette(_palette, _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         string body = string.Format(CultureInfo.CurrentCulture, _text.Get("aiExtraInstallConfirm"),
             plan.Repo, plan.Version, plan.Target, string.Join("\n", plan.Files),
@@ -75,32 +72,12 @@ public sealed partial class MainWindow
             try { dialog.Hide(); }
             catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
         }
-        dialog.Opened += (_, _) => { if (Current()?.Identity != plan.Identity) Dismiss(); };
+        dialog.Opened += (_, _) => { if (!current()) Dismiss(); };
         using (token.Register(() => dispatcher.TryEnqueue(Dismiss)))
         {
             if (await LauncherDialog.ShowSerializedAsync(dialog, "ai") != ContentDialogResult.Primary ||
-                token.IsCancellationRequested || _closed || !canProceed()) return "cancelled";
+                token.IsCancellationRequested || _closed || !current()) return false;
         }
-        var result = await ManagedExtraInstaller.InstallAsync(plan, Current, token);
-        if (result == ManagedExtraResult.Changed) return "target_changed";
-        if (result == ManagedExtraResult.MirrorQuota)
-        {
-            if (!_closed)
-                ShowLauncherNotice("extras.quota", _text.Get("aiExtraInstallTitle"),
-                    LauncherConnectionText.Get(_text.Language, "quotaRefused"));
-            return "install_failed";
-        }
-        if (result == ManagedExtraResult.Failed) return "install_failed";
-        // A later settings I/O error must not turn a committed repair into a second install.
-        if (!_closed && settings == _settingsSession.Current && SelectedAiExtra()?.Identity == plan.Identity &&
-            _extraChoices.ExtraState(settings, repo, extraId) != plan.InstalledState)
-        {
-            try { _extraChoices.MarkExtraState(repo, extraId, plan.InstalledState); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                LauncherLog.Write("ai", "install_extra: state_save_failed");
-            }
-        }
-        return result == ManagedExtraResult.AlreadyInstalled ? "unchanged" : "completed";
+        return true;
     }
 }

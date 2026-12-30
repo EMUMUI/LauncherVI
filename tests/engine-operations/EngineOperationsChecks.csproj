@@ -24,6 +24,7 @@
     <Compile Include="../../src/Engine/LauncherPortOperation.cs" Link="LauncherPortOperation.cs" />
     <Compile Include="RequiredExtraChecks.cs" />
     <Compile Include="HostedDownloadChecks.cs" />
+    <Compile Include="../../src/Engine/ManagedExtraRequest.cs" />
     <Compile Include="../../src/Engine/ManagedExtraInstaller.cs" Link="ManagedExtraInstaller.cs" />
     <Compile Include="ManagedExtraChecks.cs" />
     <Compile Include="LaunchCheckTests.cs" />

@@ -39,6 +39,39 @@ internal static class ManagedExtraChecks
             ManagedExtraInstaller.Plan(installed ?? Installed(), v ?? version, context, id);
         var plan = Plan()!;
         check(plan is not null && plan.Files.SequenceEqual(names), "only exact MinGW DLLs shown for approval");
+        foreach (string mode in new[] { "busy", "decline", "change", "cancel", "success", "save-error" })
+        {
+            var ports = new LauncherPortOperation();
+            using var stop = new CancellationTokenSource();
+            var selected = plan;
+            int installs = 0, saves = 0;
+            string requestResult = await ManagedExtraRequest.RunAsync(ports, repo, "v", id, () => mode == "busy",
+                () => true, () => selected, () => (root, "game.exe"),
+                () => Task.FromResult<(string?, string?)>((target, "game.exe")),
+                (_, current, _) =>
+                {
+                    check(ports.IsBusy && current(), "approval owns lease " + mode);
+                    try
+                    {
+                        using var writer = File.OpenWrite(Path.Combine(target, "game.exe"));
+                        throw new Exception("unprotected executable");
+                    }
+                    catch (IOException) { }
+                    if (mode == "change") selected = null;
+                    if (mode == "cancel") stop.Cancel();
+                    return Task.FromResult(mode != "decline");
+                },
+                (_, _, _) => { installs++; return Task.FromResult(ManagedExtraResult.Installed); },
+                _ => { saves++; if (mode == "save-error") throw new IOException(); },
+                () => throw new Exception("unexpected quota"), stop.Token);
+            string expected = mode switch
+            {
+                "busy" => "busy", "change" => "target_changed", "cancel" or "decline" => "cancelled", _ => "completed"
+            };
+            using var unlocked = File.OpenWrite(Path.Combine(target, "game.exe"));
+            check(!ports.IsBusy && requestResult == expected && installs == (expected == "completed" ? 1 : 0)
+                && saves == installs, "managed request " + mode);
+        }
         foreach (var invalid in new[]
         {
             spec.Replace(sha, "abc"), spec.Replace("https:", "http:"),
