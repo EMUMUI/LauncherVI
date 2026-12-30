@@ -11,6 +11,22 @@ internal sealed class GameRunSampling(LaunchSessions.Attempt attempt, ModuleLife
     private readonly TaskCompletionSource _metrics = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Func<GameRunSampling, Task>? _watch = watch;
     private int _metricsQueued;
+    private readonly TaskCompletionSource _observed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Cleanup belongs to the original attempt even if another game is visible now.
+    internal static async Task EnsureWatcherAsync(ModuleLifetime lifetime, LaunchSessions.Attempt? owner,
+        Func<LaunchSessions.Attempt, Task> fallback, GameRunSampling? sample = null)
+    {
+        if (owner == null) return;
+        lifetime.Cleanup("game.abort", owner.AbortPreparation);
+        if (sample != null)
+        {
+            await sample.ObserveExitAsync(preparationCompleted: false);
+            if (!owner.Watching) await sample._observed.Task;
+        }
+        if (!owner.Watching && owner.Process != null)
+            await lifetime.CompleteAsync("game.exit", () => fallback(owner));
+    }
 
     internal Task<GameRunExitOutcome> Outcome => _exit.Task;
     internal bool PreparationCompleted { get; private set; }
@@ -42,6 +58,7 @@ internal sealed class GameRunSampling(LaunchSessions.Attempt attempt, ModuleLife
         {
             // No game, a cancelled wait, or a failed observer has no authoritative code.
             Publish(null, attempt.HasStartedGame && attempt.Forced, null);
+            _observed.TrySetResult();
         }
     }
 

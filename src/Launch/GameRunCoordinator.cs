@@ -16,20 +16,26 @@ internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptur
 
 internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes)
 {
+    private LaunchSessions.Attempt? _attempt;
+    private GameRunSampling? _sampling;
+
+    internal void EnsureWatcher(Func<LaunchSessions.Attempt, Task> fallback) =>
+        _ = lifetime.CompleteAsync("game.interrupted", () =>
+            GameRunSampling.EnsureWatcherAsync(lifetime, _attempt, fallback, _sampling));
+
     internal async Task LaunchAsync(LaunchPlanSelection selected, LaunchStages stages, LauncherJob job,
         string repo, InstalledPort installed, LaunchTrial? trial, LaunchRecovery recovery,
         Func<LauncherSettings, Task<bool>> save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
-        Action<LaunchSessions.Attempt> registerAttempt, Action<GameRunSampling> registerSampling,
         Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
         Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
-            () => selected.Saves.ApplyAsync(save), memory, begin, registerAttempt, token);
+            () => selected.Saves.ApplyAsync(save), memory, begin, owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
         var (view, reporting) = bind(run.Attempt);
-        bool started = await StartAsync(run, selected.Current, view, reporting, registerSampling,
+        bool started = await StartAsync(run, selected.Current, view, reporting,
             (owner, fps, observation) => watch(run, owner, fps,
                 observation == StartupWindowObservation.ExitedBeforeWindow,
                 observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
@@ -37,7 +43,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
     }
 
     private async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting,
-        Action<GameRunSampling> register, Func<GameRunSampling, FallbackFpsCollector, StartupWindowObservation, Task> watch,
+        Func<GameRunSampling, FallbackFpsCollector, StartupWindowObservation, Task> watch,
         CancellationToken token)
     {
         var (attempt, job, repo, runVersion, runPortDir, plan, mode, nerrNative, larpOutput, activeParams, showConsole) = request;
@@ -51,7 +57,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
 
         var windowObservation = StartupWindowObservation.Unknown;
         var run = new GameRunSampling(attempt, lifetime, owner => watch(owner, benchmarkFpsObserver, windowObservation));
-        register(run);
+        _sampling = run;
         Process StartProcess() => LauncherExe.StartTracked(plan.Exe, plan.Args, plan.Workdir,
             LarpSafeMode.EnvironmentFor(plan, mode),
             line =>

@@ -404,11 +404,10 @@ public sealed partial class MainWindow
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"), LaunchCurrent);
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
-        GameRunSampling? sampling = null;
-        LaunchSessions.Attempt? attempt = null;
+        var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
         await flow.RunAttemptAsync(LaunchAsync,
             failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
-            () => EnsureStartupWatcher(attempt, sampling), () => CanContinueGameExit(launchGeneration),
+            () => coordinator.EnsureWatcher(WatchInterruptedGameAsync), () => CanContinueGameExit(launchGeneration),
             message => FailAsync(_text.Get("launchFailedTitle"), message), ReturnFromLaunchLoadingAsync,
             key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, flow.Destination, guard));
 
@@ -500,11 +499,10 @@ public sealed partial class MainWindow
                             StartStage(_text.Get("launchStarting"));
                     }, token);
 
-                var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
                 await coordinator.LaunchAsync(selected, stages, job, repo, installed, trial, _recovery,
                     ApplySaveAsync, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
                     version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
-                    owner => attempt = owner, owner => sampling = owner, Bind,
+                    Bind,
                     (run, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, plan, repo, run.LarpOutput,
                         selected.Prepared.Gpu, sampling: owner, benchmarkFpsObserver: fps, exitedBeforeWindow: early,
                         runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,

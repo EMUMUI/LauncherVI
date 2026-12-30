@@ -30,6 +30,54 @@ internal static class GameRunSamplingChecks
             }
         }
 
+        foreach (bool fail in new[] { false, true })
+        {
+            var old = sessions.Begin(new() { RepositoryId = "delayed" });
+            old.AttachGame(new Process(), 1);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delayed = new GameRunSampling(old, modules.GameLaunch, async _ =>
+            {
+                await gate.Task;
+                if (fail) throw new IOException();
+                if (old.TryWatch()) old.Finish(0);
+            });
+            int fallback = 0;
+            Task Watch(LaunchSessions.Attempt owner)
+            {
+                fallback++;
+                if (owner.TryWatch()) owner.Finish(null);
+                return Task.CompletedTask;
+            }
+            var first = delayed.ObserveExitAsync(true);
+            var cleanup = GameRunSampling.EnsureWatcherAsync(modules.GameLaunch, old, Watch, delayed);
+            check(!cleanup.IsCompleted && fallback == 0, "do not race a pending observer");
+            var next = sessions.Begin(new() { RepositoryId = "next" });
+            next.AttachGame(new Process(), 2);
+            gate.SetResult();
+            await Task.WhenAll(first, cleanup).WaitAsync(Deadline);
+            await GameRunSampling.EnsureWatcherAsync(modules.GameLaunch, old, Watch, delayed);
+            check(old.Watching && fallback == (fail ? 1 : 0) && sessions.Active == next && !next.Watching,
+                $"delayed observer cannot take over the next session, failure={fail}");
+            next.Finish(0);
+        }
+
+        {
+            var faults = new List<string>();
+            using var stopping = new ModuleManager(error => faults.Add(error.ToString()!));
+            var owned = new LaunchSessions(TimeProvider.System, _ => { }, _ => { },
+                _ => throw new IOException(), _ => { });
+            var wrapper = owned.Begin(new() { RepositoryId = "wrapper" });
+            wrapper.AttachWrapper(new Process());
+            stopping.RequestStop();
+            await GameRunSampling.EnsureWatcherAsync(stopping.GameLaunch, wrapper, owner =>
+            {
+                if (owner.TryWatch()) owner.Finish(null);
+                throw new IOException();
+            });
+            check(wrapper.Watching && owned.Active == null && faults.Count == 2,
+                "shutdown isolates both abort and synchronous watcher errors");
+        }
+
         foreach (string scenario in new[] { "early", "replaced", "cancel", "directory", "dismiss", "normal" })
         {
             using var replay = new Replay(0);
