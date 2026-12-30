@@ -42,9 +42,8 @@
     <LauncherPowerShell Condition="'$(LauncherPowerShell)' == '' and Exists('$(LOCALAPPDATA)\Microsoft\WindowsApps\pwsh.exe')">$(LOCALAPPDATA)\Microsoft\WindowsApps\pwsh.exe</LauncherPowerShell>
     <LauncherPowerShell Condition="'$(LauncherPowerShell)' == ''">powershell.exe</LauncherPowerShell>
   </PropertyGroup>
+  <Import Project="bootstrap/Runtime.props" />
   <ItemGroup>
-    <!-- 锁定 .NET 8.0.31 自包含运行时，避免本机 SDK 升级后运行时指纹漂移打断在线热更新。 -->
-    <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="8.0.31" />
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
   </ItemGroup>
   <ItemGroup>
