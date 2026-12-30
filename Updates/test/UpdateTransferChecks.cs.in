@@ -170,6 +170,49 @@ namespace LauncherVI
                 catch (IOException error) when (reason == "exception" && error.Message == "predicate") { }
                 Check(!File.Exists(zip) && File.Exists(unrelated), $"wrong cleanup after {reason}");
             }
+            foreach (var mode in new[] { "success", "cancel", "reenter", "stale", "network", "failure", "replace" })
+            {
+                var operation = new UpdateOperation();
+                using var successor = new CancellationTokenSource();
+                var folder = Directory.CreateDirectory(Path.Combine(staging, mode, "staging")).FullName;
+                var zip = Path.Combine(folder, $"{Guid.NewGuid():N}-{release.PackageFile}");
+                List<UpdateUiActivity> states = [];
+                int started = 0, resumed = 0, accepted = 0, failed = 0;
+                bool eligible = true;
+                await BackgroundUpdate.RunAsync(operation, release, default, () => true, () => eligible,
+                    (_, progress) =>
+                    {
+                        started++;
+                        if (mode == "failure") throw new IOException();
+                        if (mode == "cancel") throw new OperationCanceledException();
+                        if (mode == "network")
+                        {
+                            MainWindow.LauncherOnlineStatus.ManualOffline = true;
+                            MainWindow.LauncherOnlineStatus.ManualOffline = false;
+                        }
+                        if (mode == "stale") eligible = false;
+                        if (mode == "replace")
+                        {
+                            operation.Stop();
+                            Check(operation.TryBegin(successor), "replacement download admission");
+                        }
+                        progress(90);
+                        File.WriteAllBytes(zip, contents);
+                        return Task.FromResult(new BackgroundUpdate.Download(folder, zip, release.FeedUri));
+                    }, state =>
+                    {
+                        states.Add(state.Activity);
+                        if (mode == "reenter") eligible = false;
+                    }, (package, _) => { Check(package.Matches(release), "package mismatch"); accepted++; },
+                    _ => failed++, () => { Check(!operation.Busy, "resume while busy"); resumed++; });
+                Check(started == (mode == "reenter" ? 0 : 1) && accepted == (mode == "success" ? 1 : 0)
+                    && failed == (mode == "failure" ? 1 : 0) && File.Exists(zip) == (mode == "success"),
+                    $"background ownership {mode}");
+                Check(mode == "replace" ? operation.End(successor) && resumed == 0 && states.Count == 1 :
+                    !operation.Busy && resumed == 1 && states.Count == (mode == "success" ? 3 : 2) &&
+                    states.Last() == (mode == "success" ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available),
+                    $"background completion {mode}");
+            }
             await CheckNetworkSwitchAsync(staging, release, key, feeds);
             var coordinator = new LauncherUpdateCoordinator(() => 1);
             foreach (var (background, cancelBy) in new[]

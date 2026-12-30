@@ -262,36 +262,34 @@ public sealed partial class MainWindow
             .DownloadAsync(feed, release, staging, token, reports.Report, background);
     }
 
-    private async Task StartBackgroundDownloadAsync(UpdateRelease release)
+    private Task StartBackgroundDownloadAsync(UpdateRelease release)
     {
-        if (_closed || _exitRequested || _backgroundDownload.Busy || _updateOperation.Busy || _network.ManualOffline
-            || !ReferenceEquals(_availableUpdate, release) || !EligibleForSilentUpdate(release) || GameOrLaunchActive)
-            return;
+        bool Current() => !_closed && !_exitRequested && ReferenceEquals(_availableUpdate, release);
+        bool Eligible() => !_updateOperation.Busy && !_network.ManualOffline &&
+            !_updateHandoffInProgress && EligibleForSilentUpdate(release) && !GameOrLaunchActive;
 
-        CancelBackgroundDownload();
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        if (!_backgroundDownload.TryBegin(cts, automatic: true)) return;
-        try
+        return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Token, Current, Eligible,
+            DownloadAsync, PublishUpdateState, Accept,
+            error => LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}"),
+            () =>
+            {
+                if (!_closed && !_exitRequested && (_startupUpdate.ResumePending || _verifiedUpdatePackage?.Matches(release) == true))
+                    ResumeSilentUpdate();
+            });
+
+        async Task<BackgroundUpdate.Download> DownloadAsync(CancellationToken token, Action<int> progress)
         {
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, 0,
-                IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
             EnsureUpdateRuntimeMatches(release);
             using var feed = CreateUpdateOperationClient();
             string staging = _staging.UpdateStagingDirectory();
-            var network = OnlineOperation.SessionToken;
-            string package = await TrackPackageDownloadAsync(feed, release, staging, cts.Token, whole =>
-            {
-                if (_backgroundDownload.Owns(cts))
-                    PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Downloading, release.Version, whole,
-                        IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
-            }, background: true);
+            string package = await TrackPackageDownloadAsync(feed, release, staging, token, progress, background: true);
+            return new(staging, package, feed.LastDownloadFeedUri);
+        }
 
-            var verified = UpdatePackageTransfer.StageBackground(staging, package, release, network, cts.Token,
-                () => !_closed && !_exitRequested && _backgroundDownload.Owns(cts)
-                    && ReferenceEquals(_availableUpdate, release) && EligibleForSilentUpdate(release));
-            if (verified is null) return;
+        void Accept(VerifiedUpdatePackage verified, Uri? source)
+        {
             _verifiedUpdatePackage = verified;
-            if (feed.LastDownloadFeedUri is { } dlFeed)
+            if (source is { } dlFeed)
             {
                 _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(dlFeed);
                 LauncherLog.Write("update", $"后台静默更新包已就绪：{release.Version}（来源 {_activeUpdateSourceLabel} / {dlFeed.Host}），正在准备退出时交接");
@@ -299,35 +297,6 @@ public sealed partial class MainWindow
             else
             {
                 LauncherLog.Write("update", $"后台静默更新包已就绪：{release.Version}，正在准备退出时交接");
-            }
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.ReadyToInstall, release.Version,
-                CanInstall: true, SourceConfigured: true));
-        }
-        catch (OperationCanceledException)
-        {
-            if (!_closed && !_exitRequested && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
-            {
-                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
-                    CanInstall: true, SourceConfigured: true));
-            }
-        }
-        catch (Exception error) when (error is UpdateRuntimeChangedException or HttpRequestException or IOException
-            or InvalidOperationException or InvalidDataException or CryptographicException or JsonException
-            or ArgumentException or UnauthorizedAccessException or SecurityException)
-        {
-            LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}");
-            if (!_closed && !_exitRequested && _backgroundDownload.Owns(cts) && _availableUpdate is not null)
-            {
-                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
-                    CanInstall: true, SourceConfigured: true));
-            }
-        }
-        finally
-        {
-            if (_backgroundDownload.End(cts))
-            {
-                if (!_closed && (_startupUpdate.ResumePending || _verifiedUpdatePackage?.Matches(release) == true))
-                    ResumeSilentUpdate();
             }
         }
     }
