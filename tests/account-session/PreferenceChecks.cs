@@ -58,9 +58,12 @@ internal static partial class PreferenceChecks
         public override long GetTimestamp() => Seconds;
     }
 
-    private sealed class Card
+    private sealed class Card(PreferenceAccess? access = null)
     {
-        private readonly AccountPreferences _preferences = new();
+        private readonly AccountPreferences _preferences = new(access ?? new(() => LauncherAccountClient.CurrentSession, () => LauncherOnlineStatus.AccountRouting,
+                () => LauncherOnlineStatus.Current, () => LauncherOnlineStatus.NetworkToken,
+                () => { var site = LauncherConnectionRuntime.SiteRouteDecision; return (site.EffectiveSource, site.Automatic); },
+                LauncherAccountClient.GetPreferencesAsync, LauncherAccountClient.SavePreferencesAsync));
         internal bool Busy, Closed;
         internal int Refreshes, Renewals, Errors;
         internal string? Color;
@@ -89,6 +92,31 @@ internal static partial class PreferenceChecks
         {
             Console.WriteLine((ok ? "PASS" : "FAIL") + " preferences " + message);
             if (!ok) failures.Add(message);
+        }
+
+        foreach (bool switchRoute in new[] { true, false })
+        foreach (bool replaceFirst in new[] { true, false })
+        {
+            var left = new Snapshot(21, "left", null);
+            var right = new Snapshot(22, "right", null);
+            var pendingPair = new TaskCompletionSource<LauncherAccountPreferencesResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var leftRoute = new OnlineStatusSnapshot();
+            var rightRoute = new OnlineStatusSnapshot();
+            Card Create(Func<Snapshot> session, Func<OnlineStatusSnapshot> route) =>
+                new(new PreferenceAccess(session, route, route, () => default, () => default,
+                    (_, _) => pendingPair.Task, (_, _, _, _) => throw new Exception()));
+            var first = Create(() => left, () => leftRoute);
+            var second = Create(() => right, () => rightRoute);
+            var both = Task.WhenAll(first.Request(), second.Request());
+            if (switchRoute && replaceFirst) leftRoute = new(AccountRouteVersion: 1);
+            else if (switchRoute) rightRoute = new(AccountRouteVersion: 1);
+            else if (replaceFirst) left = new Snapshot(21, "replacement", null);
+            else right = new Snapshot(22, "replacement", null);
+            pendingPair.SetResult(new("blue"));
+            await both;
+            Check((replaceFirst ? first : second).Color == null && (replaceFirst ? second : first).Color == "blue",
+                $"isolated preference clients reject stale result first={replaceFirst} route={switchRoute}");
         }
 
         var clock = new Clock();

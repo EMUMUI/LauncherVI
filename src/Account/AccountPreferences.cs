@@ -8,8 +8,10 @@ using System.Text.Json;
 namespace LauncherVI;
 
 // Requests are started on the window dispatcher. A newer explicit edit supersedes an older GET.
-internal sealed class AccountPreferences
+internal sealed class AccountPreferences(PreferenceAccess access)
 {
+    internal bool AccountsDisabled => access.Routing().AccountsDisabled;
+    internal bool Matches(long uid) => access.Session().Uid == uid;
     internal enum Failure { Interrupted, Load, Save }
 
     private PreferenceScope? _scope;
@@ -21,11 +23,11 @@ internal sealed class AccountPreferences
         Action<LauncherAccountPreferencesResponse> apply, Action<Failure> failed, Func<string, Task> rejected,
         Action refresh, CancellationToken token)
     {
-        var session = LauncherAccountClient.CurrentSession;
-        var route = LauncherOnlineStatus.AccountRouting;
-        var scope = PreferenceScope.Capture(session, route);
-        var requestSession = new PreferenceSession(session, scope);
-        bool OwnsCard() => visible() && session.SameLogin(LauncherAccountClient.CurrentSession);
+        var session = access.Session();
+        var route = access.Routing();
+        var scope = access.Capture(session, route);
+        var requestSession = new PreferenceSession(session, scope, access);
+        bool OwnsCard() => visible() && session.SameLogin(access.Session());
         bool Available() => !token.IsCancellationRequested && requestSession.Current && visible();
         var failure = selection is null ? Failure.Load : Failure.Save;
         if (!Available())
@@ -61,14 +63,14 @@ internal sealed class AccountPreferences
             if (!Current()) return;
             if (selection is not null)
             {
-                var result = await LauncherAccountClient.SavePreferencesAsync(requestSession, selection.Color, selection.RankTags, linked.Token);
+                var result = await access.Save(requestSession, selection.Color, selection.RankTags, linked.Token);
                 if (!Current()) return;
                 _requests.Invalidate();
                 failure = Failure.Load;
                 saved(result);
                 if (!Current()) return;
             }
-            var response = await LauncherAccountClient.GetPreferencesAsync(requestSession, linked.Token);
+            var response = await access.Read(requestSession, linked.Token);
             if (!Current()) return;
             apply(response);
             applied = true;
@@ -76,7 +78,7 @@ internal sealed class AccountPreferences
         }
         catch (HttpRequestException error) when (background && error.StatusCode == HttpStatusCode.Unauthorized)
         {
-            if (Current() && session.Token is { } value && ReferenceEquals(session, LauncherAccountClient.CurrentSession))
+            if (Current() && session.Token is { } value && ReferenceEquals(session, access.Session()))
                 await rejected(value);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or

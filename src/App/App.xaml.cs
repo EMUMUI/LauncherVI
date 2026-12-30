@@ -250,7 +250,11 @@ public partial class App : Application
                 new(Program.Runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, () => Program.Runtime.Settings,
                     Engine.LauncherSettingsStore.InstalledVersionsForUpdate, Engine.LauncherSettingsStore.TryCommit,
                     Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort)),
-            Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs, _dialogs.Value!);
+            Program.Runtime.PortOperation, Program.Runtime.UpdateCoordinator, Program.Runtime.Jobs, _dialogs.Value!,
+            new(() => LauncherAccountClient.CurrentSession, () => LauncherOnlineStatus.AccountRouting,
+                () => LauncherOnlineStatus.Current, () => LauncherOnlineStatus.NetworkToken,
+                () => { var site = LauncherConnectionRuntime.SiteRouteDecision; return (site.EffectiveSource, site.Automatic); },
+                LauncherAccountClient.GetPreferencesAsync, LauncherAccountClient.SavePreferencesAsync));
         _window = window;
         if (attempt is { } boot && Updates.UpdateWatchdog.TryGetCurrentInstallDirectory() is { } install)
         {

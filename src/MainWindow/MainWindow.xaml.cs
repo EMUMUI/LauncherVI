@@ -78,9 +78,10 @@ public sealed partial class MainWindow : Window
     internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
-        LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs)
+        LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs, PreferenceAccess preferences)
     {
         _settingsSession = settings;
+        _preferences = new(preferences);
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;

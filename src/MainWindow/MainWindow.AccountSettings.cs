@@ -2,11 +2,11 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private readonly AccountPreferences _preferences = new();
+    private readonly AccountPreferences _preferences;
 
     private void AccountPreferencesLoadRequested(object? sender, EventArgs args)
     {
-        if (_account is null || LauncherOnlineStatus.AccountsDisabled)
+        if (_account is null || _preferences.AccountsDisabled)
         {
             PreferencesPane.SetAccountPreferences(null);
             return;
@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         long uid = _account.Uid;
         _ = _modules.Account.RunAsync("account.preferences.request", () => _preferences.RequestAsync(
             selection, background, force, PreferencesPane.IsOpen,
-            () => !_closed && _account?.Uid == uid && LauncherAccountClient.CurrentSession.Uid == uid,
+            () => !_closed && _account?.Uid == uid && _preferences.Matches(uid),
             () => PreferencesPane.SetAccountPreferencesSaving(true,
                 _text.Get(selection is null ? "accountPreferenceLoading" : "accountPreferenceSaving")),
             saved =>
