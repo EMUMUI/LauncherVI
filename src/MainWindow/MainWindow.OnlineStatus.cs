@@ -107,7 +107,7 @@ public sealed partial class MainWindow
         {
             if (status.AccountsDisabled)
             {
-                _ = _signIn.CancelAsync();
+                _ = _modules.Account.CompleteAsync("account.cancel", _signIn.CancelAsync);
                 PreferencesPane.SetAuthorizationPageReady(false);
             }
             RefreshAvatarAvailability();

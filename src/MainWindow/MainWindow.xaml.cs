@@ -176,7 +176,7 @@ public sealed partial class MainWindow : Window
                     Summary: "请分析当前运行日志中最近的警告或报错并给出修复建议。",
                     Stage: "console_log",
                     RepoId: SelectedRepository);
-                _ = AiChatDrawer.OpenWithErrorContextAsync(ctx, ConsoleButton, _reduceMotion);
+                _ = _modules.AI.RunAsync("ai.error-context", () => AiChatDrawer.OpenWithErrorContextAsync(ctx, ConsoleButton, _reduceMotion));
             };
             ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
             AiChatDrawer.SoundRequested += (_, id) => PlayThemeSound(id);

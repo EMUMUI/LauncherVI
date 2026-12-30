@@ -491,7 +491,7 @@ Directory.Delete(LauncherPaths.DataDir, true);
 
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow.*.cs"))
 {
-    Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*\w+Async\s*\(");
+    Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*(?:\w+\.)*(?!(?:Run|Observe|Complete)Async\b)\w+Async\s*\(");
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
@@ -527,6 +527,19 @@ Check(failures.SequenceEqual(["sync", "async", "released"]), "startup factories 
 
 await lifecycle.ObserveAsync("game.exit", Task.FromException(new IOException()));
 Check(failures.Last() == "game.exit", "owned process failures observed after shutdown");
+
+using (var stopped = new ModuleManager(_ => { }))
+{
+    stopped.RequestStop();
+    bool opened = false, released = false;
+    await stopped.AI.RunAsync("open", () => { opened = true; return Task.CompletedTask; });
+    await stopped.Account.CompleteAsync("cancel", () => throw new IOException());
+    await stopped.Theme.CompleteAsync("hide", async () => { await Task.Yield(); throw new IOException(); });
+    await stopped.GameLaunch.CompleteAsync("exit", () => { released = true; return Task.CompletedTask; });
+    Check(!opened && released, "stop rejects a new drawer and retains game cleanup");
+    Check(stopped.Account.Health.Failures == 1 && stopped.Theme.Health.Failures == 1 &&
+        stopped.GameLaunch.Health.Failures == 0, "late cleanup failures remain with their modules");
+}
 
 using (var cleanupHost = new ModuleManager(_ => throw new IOException()))
 {

@@ -93,7 +93,7 @@ public sealed partial class MainWindow
             if (Current())
             {
                 if (askAiContext is not null)
-                    _ = AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion);
+                    _ = _modules.AI.RunAsync("ai.error-context", () => AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion));
                 else if (LaunchButton.XamlRoot is not null)
                     LaunchButton.Focus(FocusState.Keyboard);
             }
@@ -486,7 +486,7 @@ public sealed partial class MainWindow
             if (Current())
             {
                 if (crashAskAiContext is not null)
-                    _ = AiChatDrawer.OpenWithErrorContextAsync(crashAskAiContext, LaunchButton, _reduceMotion);
+                    _ = _modules.AI.RunAsync("ai.error-context", () => AiChatDrawer.OpenWithErrorContextAsync(crashAskAiContext, LaunchButton, _reduceMotion));
                 else if (openRepoSettingsAfterClose)
                     OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, LaunchButton, "repositorySection");
                 else if (reviewRecovery)

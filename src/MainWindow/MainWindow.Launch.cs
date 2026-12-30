@@ -1015,7 +1015,7 @@ public sealed partial class MainWindow
         {
             SetLaunchHint(null);
             UpdateLaunchAvailability();
-            _ = AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion);
+            _ = _modules.AI.RunAsync("ai.error-context", () => AiChatDrawer.OpenWithErrorContextAsync(askAiContext, LaunchButton, _reduceMotion));
             return false;
         }
 

@@ -123,7 +123,8 @@ public sealed partial class MainWindow
     private void EnsureStartupWatcher(LaunchSessions.Attempt? attempt, GameRunSampling? sampling = null)
     {
         if (attempt is null) return;
-        if (sampling is not null) _ = sampling.ObserveExitAsync(preparationCompleted: false);
+        if (sampling is not null)
+            _ = _modules.GameLaunch.CompleteAsync("game.interrupted", () => sampling.ObserveExitAsync(preparationCompleted: false));
         attempt.AbortPreparation();
         if (!attempt.Watching && attempt.Process is not null)
             _ = _modules.GameLaunch.ObserveAsync("game.exit", WatchGameExitAsync(attempt, null, attempt.Settings.Repo));
