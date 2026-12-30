@@ -249,6 +249,9 @@ internal sealed class OverlayReplay(
                     LauncherLog.Write("modules", $"Mention list {choices.Items.Count} caret {editor.SelectionStart}");
                     if (choices.Tag == null) throw new InvalidOperationException("Mention list unavailable");
                     worker.ProbeInvalidMention(choices.Tag);
+                    if (!worker.ProbeMention(panel, Windows.System.VirtualKey.Enter, repeated: true) ||
+                        choices.Visibility != Visibility.Visible)
+                        throw new InvalidOperationException("Repeated Enter picked a mention");
                     if (choices.Items.Count != 3 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Down) ||
                         choices.SelectedIndex != 1 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Enter))
                         throw new InvalidOperationException("Mention navigation failed");
@@ -459,6 +462,13 @@ internal sealed class OverlayReplay(
                         await Task.Delay(100, token);
                     if (!PluginWorker.DraftMatches(editor, "") || send.IsEnabled)
                         throw new InvalidOperationException("Empty draft did not disable send");
+                    editor.Text = "blurred";
+                    worker.ProbeEnter(panel);
+                    worker.ProbeBlur(panel);
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "blurred"); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, "blurred") || System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Unfocused keyboard draft submitted");
                     editor.Text = "superseded";
                     worker.ProbeEnter(panel);
                     editor.Text = expected;

@@ -74,7 +74,19 @@ internal sealed partial class PluginWorker
             return true;
         }
 
-        internal bool MentionKey(Grid panel, VirtualKey key)
+        internal bool EditorKey(Grid panel, VirtualKey key, bool repeated)
+        {
+            if (_composing || owner.Lifetime.IsCancellationRequested || !ReferenceEquals(_root?.Child, panel) ||
+                panel.Children[2] is not TextBox { IsEnabled: true, IsReadOnly: false, Visibility: Visibility.Visible })
+                return false;
+            if (key == VirtualKey.Enter && repeated) return true;
+            if (MentionKey(panel, key)) return true;
+            if (key != VirtualKey.Enter) return false;
+            Submit(panel);
+            return true;
+        }
+
+        private bool MentionKey(Grid panel, VirtualKey key)
         {
             if (_choices is not { Visibility: Visibility.Visible } list || !ReferenceEquals(_root?.Child, panel)) return false;
             var editor = (TextBox)panel.Children[2];
@@ -129,6 +141,6 @@ internal sealed partial class PluginWorker
         EnqueueInvalid(pick with { Index = 0, Edit = pick.Edit - 1 });
         void EnqueueInvalid(MentionPick invalid) => Notify(new("danmaku.mention", Pick: invalid));
     }
-    internal bool ProbeMention(Grid panel, VirtualKey key) => _overlay!.MentionKey(panel, key);
+    internal bool ProbeMention(Grid panel, VirtualKey key, bool repeated = false) => _overlay!.EditorKey(panel, key, repeated);
 #endif
 }

@@ -22,7 +22,8 @@ internal sealed partial class PluginWorker
     private sealed record Submission(long Revision, long Edit, string Text, long Generation, bool Keyboard = false);
 
 #if MODULE_FAULT_TESTS
-    internal void ProbeEnter(Grid panel) => _overlay!.Submit(panel);
+    internal void ProbeEnter(Grid panel) => _overlay!.EditorKey(panel, Windows.System.VirtualKey.Enter, false);
+    internal void ProbeBlur(Grid panel) => _overlay!.Blur(panel);
     internal void ProbeInvalidSubmissions(TextBox editor)
     {
         var draft = (Draft)editor.Tag;
@@ -265,6 +266,12 @@ internal sealed partial class PluginWorker
                 Submit(panel, request.Keyboard);
         }
 
+        internal void Blur(Grid panel)
+        {
+            if (ReferenceEquals(_root?.Child, panel) && _pendingSend?.Request.Keyboard == true)
+                CancelSend();
+        }
+
         private TextBox CreateEditor(Grid panel)
         {
             var editor = new TextBox
@@ -280,6 +287,7 @@ internal sealed partial class PluginWorker
                 _pendingSend = null;
                 owner.QueueDraft(++_editSequence, editor.Text, editor.SelectionStart);
             }
+            editor.LostFocus += (_, _) => Blur(panel);
             editor.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Length > MaxDraft;
             editor.TextCompositionStarted += (_, _) =>
             {
@@ -358,14 +366,8 @@ internal sealed partial class PluginWorker
             send.Click += (_, _) => Submit(panel, keyboard: false);
             editor.KeyDown += (_, args) =>
             {
-                if (!args.Handled && !_composing && MentionKey(panel, args.Key))
-                {
+                if (!args.Handled && EditorKey(panel, args.Key, args.KeyStatus.WasKeyDown))
                     args.Handled = true;
-                    return;
-                }
-                if (args.Key != Windows.System.VirtualKey.Enter || args.KeyStatus.WasKeyDown || _composing || args.Handled) return;
-                args.Handled = true;
-                Submit(panel);
             };
             panel.Children.Add(send);
             AddPanels(panel);
