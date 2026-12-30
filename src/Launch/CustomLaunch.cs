@@ -143,3 +143,24 @@ internal sealed class CustomLaunch
         }
     }
 }
+
+internal sealed class ScriptOutput
+{
+    private readonly Queue<string> _tail = new();
+    internal void Observe(string line)
+    {
+        lock (_tail)
+        {
+            if (_tail.Count == 12) _tail.Dequeue();
+            _tail.Enqueue(line);
+        }
+    }
+
+    internal string? Error(string executable, int? exit)
+    {
+        if (exit is null or 0) return null;
+        string detail = $"{executable}\n0x{exit.Value:X8}";
+        lock (_tail)
+            return _tail.Count == 0 ? detail : detail + "\n\n" + string.Join("\n", _tail);
+    }
+}

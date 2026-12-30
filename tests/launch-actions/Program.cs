@@ -51,6 +51,14 @@ try
             order.SequenceEqual(new[] { larp ? "heap" : "script", "memory", "plugin" }.Take(steps)),
             $"custom handoff {larp} {stop}");
     }
+    var tail = new ScriptOutput();
+    Check(tail.Error("script", null) == null && tail.Error("script", 0) == null, "healthy script");
+    Check(tail.Error("script", unchecked((int)0xC000013A)) == "script\n0xC000013A", "Ctrl+C detail");
+    Parallel.For(0, 1000, i => tail.Observe(i.ToString()));
+    Check(tail.Error("script", 7)!.Split('\n').Length == 15, "bounded concurrent tail");
+    for (int i = 0; i < 13; i++) tail.Observe($"line{i}");
+    Check(tail.Error("script", 7) == "script\n0x00000007\n\n" +
+        string.Join("\n", Enumerable.Range(1, 12).Select(i => $"line{i}")), "last twelve lines");
     await CheckCustomAsync();
     Console.WriteLine($"Launch actions: {passed} checks passed.");
     return 0;

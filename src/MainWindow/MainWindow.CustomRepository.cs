@@ -432,61 +432,21 @@ public sealed partial class MainWindow
                     return attempt.IsVisible;
                 }, token) || attempt is null) return;
 
-            if (output is null)
+            var settingsRun = attempt.Settings;
+            var dispatcher = DispatcherQueue;
+            int generation = _stageGeneration;
+            var run = await CustomGameRun.StartAsync(localPlan, attempt, mode, output, custom.AutoLmb,
+                settings.Ui.LogMode, line => ApplyGameStartupLine(line, generation),
+                () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun)), UpdateForceStopButton, token);
+            process = run.Game;
+            if (run.Error is { } detail)
             {
-                var tail = new Queue<string>();
-                int generation = _stageGeneration;
-                process = LauncherExe.StartTracked(localPlan.Exe, localPlan.Args, localPlan.Workdir, localPlan.Env,
-                    line =>
-                    {
-                        LauncherLog.WriteGameOutput("repo", line);
-                        if (custom.AutoLmb) ApplyGameStartupLine(line, generation);
-                        // stdout and stderr may deliver simultaneous callbacks.
-                        lock (tail)
-                        {
-                            if (tail.Count == 12) tail.Dequeue();
-                            tail.Enqueue(line);
-                        }
-                    }, settings.Ui.LogMode, CustomLaunch.IsConsoleHost(localPlan.Exe) ? CustomLaunch.ConsoleOutputEncoding() : null);
-                // Keep the legacy two-second script grace before notifying Started.
-                attempt.AttachGame(process, process.Id, deferStarted: true);
-                UpdateForceStopButton();
-                var exit = await CustomLaunch.ExitCodeSoonAsync(process, TimeSpan.FromSeconds(2), token);
-                token.ThrowIfCancellationRequested();
-                if (exit is { } early && early != 0)
-                {
-                    string detail = $"{localPlan.Exe}\n0x{early:X8}";
-                    lock (tail)
-                    {
-                        if (tail.Count > 0)
-                            detail += "\n\n" + string.Join("\n", tail);
-                    }
-                    if (early != unchecked((int)0xC000013A))
-                        ReportCustomFailure("launch-early-exit", code: early);
-                    ReleaseGameProcess(attempt, early);
-                    await ReturnFromLaunchLoadingAsync();
-                    await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail);
-                    return;
-                }
-                attempt.ReportStarted(process.Id);
-            }
-            else
-            {
-                var settingsRun = attempt.Settings;
-                token.ThrowIfCancellationRequested();
-                var dispatcher = DispatcherQueue;
-                int generation = _stageGeneration;
-                process = LauncherExe.StartTracked(localPlan.Exe, localPlan.Args, localPlan.Workdir,
-                    LarpSafeMode.EnvironmentFor(localPlan, mode),
-                    line =>
-                    {
-                        if (LarpSafeMode.IsBanner(line))
-                            dispatcher.TryEnqueue(() => ConfirmGameSafeMode(settingsRun));
-                        output.Observe(line);
-                        ApplyGameStartupLine(line, generation);
-                        LauncherLog.WriteGameOutput("larp", line);
-                    }, settings.Ui.LogMode);
-                attempt.AttachGame(process, process.Id);
+                if (run.Exit != unchecked((int)0xC000013A))
+                    ReportCustomFailure("launch-early-exit", code: run.Exit);
+                ReleaseGameProcess(attempt, run.Exit);
+                await ReturnFromLaunchLoadingAsync();
+                await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail);
+                return;
             }
             _forceStoppedByUser = false;
             UpdateForceStopButton();
