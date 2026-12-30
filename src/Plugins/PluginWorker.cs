@@ -223,6 +223,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 var request = _first;
                 while (true)
                 {
+                    if (request.Op == "draft.pending")
+                        request = Interlocked.Exchange(ref _pendingDraft, null) ?? throw new InvalidDataException();
                     if (request.Op == "surface")
                         request = request with { Surface = Interlocked.Exchange(ref _pendingSurface, null) };
                     if (request.Op == "geometry")
@@ -473,6 +475,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             Thread.Sleep(Timeout.Infinite);
                         }
 #endif
+                        if (first.Danmaku && request.Op == "danmaku.edit") native?.EditDraft(request.Id, request.Argument);
                         if (first.Danmaku && request.Op == "danmaku.toggle") native?.ToggleBubble(request.Id);
                         if (first.Danmaku && request.Op == "danmaku.style") native?.UpdateDanmaku(request.Argument!);
                         host.Notify(request);

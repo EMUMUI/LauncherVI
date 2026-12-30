@@ -15,7 +15,23 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded);
+    private sealed record Bubble(double X, double Y, double W, double H, string Label, bool Expanded, Draft? Input);
+    private sealed record Draft(double X, double Y, double W, double H, string Placeholder, string Text,
+        bool Enabled, bool ReadOnly, long Applied);
+
+#if MODULE_FAULT_TESTS
+    internal static bool DraftMatches(TextBox editor, string expected) =>
+        editor.Tag is Draft { Applied: > 0 } draft && draft.Text == expected && editor.Text == expected;
+#endif
+
+    private const int MaxDraft = 4096;
+    private Request? _pendingDraft;
+
+    private void QueueDraft(long sequence, string text)
+    {
+        var edit = new Request("danmaku.edit", sequence.ToString(), text);
+        if (Interlocked.Exchange(ref _pendingDraft, edit) == null) Notify(new("draft.pending"));
+    }
 
     private const int MaxEdge = 2048;
     private const int MaxPacket = 360 * 1024;
@@ -30,6 +46,30 @@ internal sealed partial class PluginWorker
     private sealed partial class NativeViews
     {
         private Area? _captureArea;
+
+        private TextBox? _editor;
+        private long _applied;
+
+        private Draft? ReadDraft(FrameworkElement root)
+        {
+            _editor ??= FindPart(root, "DanmakuSendInput") as TextBox;
+            if (_editor is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 } editor ||
+                _dock?.Visibility != Visibility.Visible) return null;
+            var box = editor.TransformToVisual(root).TransformBounds(new Rect(0, 0, editor.ActualWidth, editor.ActualHeight));
+            editor.Opacity = 0;
+            return new(box.X, box.Y, box.Width, box.Height, editor.PlaceholderText, editor.Text,
+                editor.IsEnabled, editor.IsReadOnly, _applied);
+        }
+
+        internal void EditDraft(string id, string? text)
+        {
+            if (!long.TryParse(id, out long sequence) || sequence <= _applied) return;
+            _applied = sequence;
+            if (_editor is not { IsLoaded: true, IsEnabled: true, IsReadOnly: false } editor ||
+                _dock?.Visibility != Visibility.Visible || text is null or { Length: > MaxDraft }) return;
+            editor.Text = text;
+            editor.SelectionStart = text.Length;
+        }
 
         private Button? _bubble;
         private FrameworkElement? _dock;
@@ -49,7 +89,7 @@ internal sealed partial class PluginWorker
             if (_bubble is not { IsEnabled: true, IsLoaded: true, Visibility: Visibility.Visible } button) return null;
             var box = button.TransformToVisual(root).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
             return new(box.X, box.Y, box.Width, box.Height, AutomationProperties.GetName(button),
-                _dock?.Visibility == Visibility.Visible);
+                _dock?.Visibility == Visibility.Visible, ReadDraft(root));
         }
 
         internal void ToggleBubble(string revision)
@@ -105,6 +145,50 @@ internal sealed partial class PluginWorker
 
     private sealed partial class OverlayProxy
     {
+        private long _editSequence;
+        private bool _composing;
+
+        private TextBox CreateEditor(Grid panel)
+        {
+            var editor = new TextBox
+            {
+                Visibility = Visibility.Collapsed, MinWidth = 0, MinHeight = 0,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+            };
+            void SubmitDraft()
+            {
+                if (_composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
+                    editor.Visibility != Visibility.Visible || !ReferenceEquals(_root?.Child, panel) ||
+                    owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Applied == _editSequence)) return;
+                owner.QueueDraft(++_editSequence, editor.Text);
+            }
+            editor.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Length > MaxDraft;
+            editor.TextCompositionStarted += (_, _) => _composing = true;
+            editor.TextCompositionEnded += (_, _) => { _composing = false; SubmitDraft(); };
+            editor.TextChanging += (_, _) => SubmitDraft();
+            return editor;
+        }
+
+        private void UpdateEditor(TextBox editor, Draft? draft)
+        {
+            if (draft is not { W: > 0, H: > 0 })
+            {
+                editor.Visibility = Visibility.Collapsed;
+                _composing = false;
+                return;
+            }
+            editor.Margin = new Thickness(draft.X, draft.Y, 0, 0);
+            editor.Width = draft.W;
+            editor.Height = draft.H;
+            editor.IsEnabled = draft.Enabled;
+            editor.IsReadOnly = draft.ReadOnly;
+            editor.PlaceholderText = draft.Placeholder;
+            editor.Tag = draft;
+            if (!_composing && draft.Applied == _editSequence && editor.Text != draft.Text)
+                editor.Text = draft.Text;
+            editor.Visibility = Visibility.Visible;
+        }
+
         private Grid CreatePanel()
         {
             var panel = new Grid();
@@ -121,6 +205,7 @@ internal sealed partial class PluginWorker
                     owner.Notify(new("danmaku.toggle", revision.ToString()));
             };
             panel.Children.Add(toggle);
+            panel.Children.Add(CreateEditor(panel));
             return panel;
         }
 
@@ -155,8 +240,13 @@ internal sealed partial class PluginWorker
                 toggle.Visibility = Visibility.Visible;
                 AutomationProperties.SetName(toggle, bubble.Label);
                 panel.Tag = bubble.Expanded;
+                UpdateEditor((TextBox)panel.Children[2], bubble.Input);
             }
-            else toggle.Visibility = Visibility.Collapsed;
+            else
+            {
+                toggle.Visibility = Visibility.Collapsed;
+                UpdateEditor((TextBox)panel.Children[2], null);
+            }
             return true;
         }
     }

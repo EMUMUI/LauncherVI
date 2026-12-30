@@ -372,7 +372,9 @@ public sealed partial class MainWindow
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!HasPixels()) throw new InvalidOperationException("Missing transparent danmaku frame");
             var toggle = (Button)panel.Children[1];
-            foreach (bool expanded in new[] { true, false })
+            const string sample = "VI 草稿 🎮";
+            bool edited = false;
+            foreach (bool expanded in new[] { true, false, true, false })
             {
                 if (!toggle.IsLoaded || toggle.Visibility != Visibility.Visible || toggle.Width <= 0)
                     throw new InvalidOperationException("Missing danmaku toggle");
@@ -381,6 +383,29 @@ public sealed partial class MainWindow
                 for (int i = 0; i < 30 && !Equals(panel.Tag, expanded); i++)
                     await Task.Delay(100, _modules.Widgets.Token);
                 if (!Equals(panel.Tag, expanded)) throw new InvalidOperationException("Danmaku toggle failed");
+                if (!expanded) continue;
+                var editor = (TextBox)panel.Children[2];
+                for (int i = 0; i < 30 && editor.Visibility != Visibility.Visible; i++)
+                    await Task.Delay(100, _modules.Widgets.Token);
+                if (editor.Visibility != Visibility.Visible || !editor.IsEnabled || editor.IsReadOnly)
+                    throw new InvalidOperationException("Danmaku input unavailable");
+                if (edited && !PluginWorker.DraftMatches(editor, sample))
+                    throw new InvalidOperationException("Danmaku draft lost on collapse");
+                string expected = edited ? "" : sample;
+                if (!edited)
+                    for (int i = 0; i < 96; i++) editor.Text = "VI" + i;
+                editor.Text = expected;
+                for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                    await Task.Delay(100, _modules.Widgets.Token);
+                if (!PluginWorker.DraftMatches(editor, expected))
+                    throw new InvalidOperationException("Danmaku draft not confirmed");
+                if (!edited)
+                {
+                    editor.Text = new string('界', 4097);
+                    if (!PluginWorker.DraftMatches(editor, expected))
+                        throw new InvalidOperationException("Oversized draft replaced confirmed input");
+                }
+                edited = true;
             }
             next.ProbeGeometry = true;
             try
