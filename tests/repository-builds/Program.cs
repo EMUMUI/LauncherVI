@@ -24,6 +24,7 @@ Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", removalDataDir);
 
 int passed = 0;
 int failures = 0;
+await GraphicsReviewChecks.RunAsync(Check);
 
 void Check(bool condition, string name)
 {

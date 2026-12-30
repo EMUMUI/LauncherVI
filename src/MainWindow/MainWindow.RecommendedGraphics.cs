@@ -9,7 +9,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private bool _reviewingRecommendedGraphics;
+    private readonly GraphicsReview _graphicsReview = new();
 
     private void AddRecommendationActions(StackPanel content, ScoutFpsQuery query, ScoutFpsEstimate estimate)
     {
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         content.Children.Add(buttons);
         content.Children.Add(status);
 
-        bool Current() => !_closed && _visiblePage == ShellPage.Launch && _scoutSection == ScoutSection.Estimate &&
+        bool Current() => !_closed && !_exitRequested && _visiblePage == ShellPage.Launch && _scoutSection == ScoutSection.Estimate &&
             _estimateQuery == query && ReferenceEquals(estimate, _estimateResult) && content.IsLoaded;
 
         void Report(string key)
@@ -51,22 +51,15 @@ public sealed partial class MainWindow
 
         async Task ReviewAsync(bool trial)
         {
-            if (_reviewingRecommendedGraphics || !Current() || Root.XamlRoot is not { } root) return;
-            _reviewingRecommendedGraphics = true;
-            status.Visibility = Visibility.Collapsed;
-            try
+            if (!Current() || Root.XamlRoot is not { } root) return;
+            var owner = _settingsSession.Current;
+            var token = _modules.GameLaunch.Token;
+            bool Valid() => Current() && owner == _settingsSession.Current;
+            Task<GraphicsPreview?> Preview() => RecommendedGraphics.PreviewAsync(
+                () => SelectedGraphicsPort(query.Repo), () => ActiveRepositoryCatalog, owner, advice, trial,
+                _text.Language, Db("On"), Db("Off"), Db("Auto"), token);
+            async Task<bool> Confirm(GraphicsPreview preview)
             {
-                if (_portOperation.IsBusy || ShaderCacheInUse() || _settingsSession.Game.IsRunning)
-                {
-                    Report("GraphicsBusy");
-                    return;
-                }
-                var preview = PreviewRecommendedGraphics(query.Repo, advice, trial);
-                if (preview is null || preview.Changes.Count == 0)
-                {
-                    Report(trial ? "NoTrialChanges" : "NoGraphicsChanges");
-                    return;
-                }
                 string title = Db(trial ? "TrialTitle" : "SaveTitle");
                 string detail = $"{RepositoryColors.Label(preview.Repo)}   {preview.Version}\n\n" +
                     string.Join("\n", preview.Lines) + "\n\n" + Db(trial ? "TrialNotice" : "SaveNotice");
@@ -75,41 +68,18 @@ public sealed partial class MainWindow
                 var dialog = LauncherDialog.Create(root, theme, title, LauncherDialog.Scroll(LauncherDialog.Text(detail, theme)),
                     primaryButtonText: Db(trial ? "TrialStart" : "GraphicsSave"), closeButtonText: _text.Get("cancel"),
                     defaultButton: ContentDialogButton.Close);
-                var confirmed = await LauncherDialog.TryShowSerializedAsync(dialog, "graphics", Current);
-                if (confirmed != ContentDialogResult.Primary || !Current()) return;
-
-                // Re-read values and pins after the dialog. The picker, INI or MCP can change
-                // independently while the confirmation is open. Never apply a stale diff.
-                if (ShaderCacheInUse() || _settingsSession.Game.IsRunning)
-                {
-                    Report("GraphicsBusy");
-                    return;
-                }
-                using var lease = trial ? null : _portOperation.TryEnter();
-                if ((!trial && lease is null) || (trial && _portOperation.IsBusy))
-                {
-                    Report("GraphicsBusy");
-                    return;
-                }
-                var current = PreviewRecommendedGraphics(query.Repo, advice, trial);
-                if (current is null || current.Repo != preview.Repo || current.Version != preview.Version ||
-                    current.Directory != preview.Directory || current.Profile.Id != preview.Profile.Id ||
-                    !current.Lines.SequenceEqual(preview.Lines) || !current.Changes.SequenceEqual(preview.Changes))
-                {
-                    Report("GraphicsChanged");
-                    return;
-                }
-                if (trial)
-                {
-                    await RunWithTrialSettingsAsync(current.Repo, current.Version, current.Changes);
-                    return;
-                }
-                var plan = new GraphicsTierPlan(0, current.Changes, current.Lines, current.Changes.Count, 0, false);
-                var (saved, error) = LauncherGraphicsTier.ApplyPortProfilePlan(_settingsSession.Profiles, _settingsSession.Read, current.Profile, current.Repo, plan,
-                    _settingsSession.Current, current.Directory);
-                if (error is not null || saved != current.Changes.Count) { Report("GraphicsFailed"); return; }
-                UpdateLaunchHint();
-                Report("GraphicsSaved");
+                var confirmed = await LauncherDialog.TryShowSerializedAsync(dialog, "graphics", Valid);
+                return confirmed == ContentDialogResult.Primary;
+            }
+            try
+            {
+                status.Visibility = Visibility.Collapsed;
+                var result = await _graphicsReview.RunAsync(trial, _portOperation, Valid,
+                    () => ShaderCacheInUse() || _settingsSession.Game.IsRunning, Preview, Confirm,
+                    preview => RecommendedGraphics.Save(_settingsSession.Profiles, _settingsSession.Read, preview), RunWithTrialSettingsAsync, token);
+                if (!Valid() || result is null) return;
+                if (result == "GraphicsSaved") UpdateLaunchHint();
+                Report(result);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
@@ -118,7 +88,6 @@ public sealed partial class MainWindow
             {
                 Report("GraphicsFailed");
             }
-            finally { _reviewingRecommendedGraphics = false; }
         }
     }
 
@@ -131,46 +100,5 @@ public sealed partial class MainWindow
             !SameId(installed.Repo, current) || !SameId(installed.Version, RepositoryPickerPanel.SelectedVersion) ||
             (ui.SelectedVersion.Length > 0 && !SameId(installed.Version, ui.SelectedVersion))) return null;
         return installed;
-    }
-
-    private sealed record GraphicsPreview(string Repo, string Version, string Directory, PortLaunchProfile Profile,
-        Dictionary<string, string> Changes, List<string> Lines);
-
-    private GraphicsPreview? PreviewRecommendedGraphics(string repo, ScoutFpsRecommendation advice, bool trial)
-    {
-        if (SelectedGraphicsPort(repo) is not { } port || !Directory.Exists(port.PortDir)) return null;
-        var record = ActiveRepositoryCatalog?.Find(port.Repo);
-        var version = record?.Versions.FirstOrDefault(v => SameId(v.Name, port.Version));
-        if (version is { Retired: true } or { IsLauncherCompatible: false }) return null;
-        var profile = LauncherPortProfiles.ResolveForRepo(port.Repo, version, record, port.PortDir);
-        if (profile is null) return null;
-        var mapped = PortGraphicsAdvice.Map(profile, advice.AvgFps, advice.TargetFps, advice.Resolution,
-            advice.ConsoleProfile, advice.RayTracing, advice.Upscaler);
-        if (mapped is null) return null;
-        var stored = _settingsSession.Current.PortProfileValuesFor(port.Repo);
-        // The ordinary editor tolerates unreadable files. A confirmation must not
-        // mistake an access failure for defaults and preview an incorrect change.
-        PortIniDocument? ini = null;
-        if (profile.Storage.SettingsIni is { } spec)
-        {
-            string path = LauncherPortIniStore.ResolveSettingsIniPath(profile, installDir: port.PortDir);
-            try { ini = PortIniDocument.Parse(File.ReadAllText(path), spec.Delimiter is { Length: > 0 } d ? d : " = "); }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
-        }
-        var changes = new Dictionary<string, string>();
-        var lines = new List<string>();
-        string Display(PortProfileOption option, string raw) => LauncherPortProfiles.IsBooleanKind(option.Kind)
-            ? Db(LauncherPortProfiles.IsTruthy(raw) ? "On" : "Off")
-            : option.Choices.FirstOrDefault(c => c.Value == raw)?.Label(_text.Language) ??
-                (raw.Length == 0 ? Db("Auto") : raw);
-
-        var diff = mapped.Changes(profile, stored, ini,
-            (option, value) => !trial || LaunchTrial.CanApply(profile, option, value));
-        foreach (var (option, before, proposed) in diff)
-        {
-            lines.Add($"{option.Label(_text.Language)}    {Display(option, before)} → {Display(option, proposed)}");
-            changes.Add(option.Key, proposed);
-        }
-        return new(port.Repo, port.Version, port.PortDir, profile, changes, lines);
     }
 }
