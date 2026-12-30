@@ -97,10 +97,11 @@ namespace LauncherVI
                 "manual preview checks must show download guidance without staging a package");
         }
 
-        private Action? _onAvailable;
+        private Action? _onAvailable, _onChecking;
         private void PublishUpdateState(UpdateUiSnapshot snapshot)
         {
             _publications++;
+            if (snapshot.Activity == UpdateUiActivity.Checking) _onChecking?.Invoke();
             _lastUpdateSnapshot = WithExitReadiness(snapshot);
             if (snapshot.Activity == UpdateUiActivity.Available) _onAvailable?.Invoke();
         }
@@ -363,6 +364,29 @@ namespace LauncherVI
             settings.AutoProbeSource = originalProbe;
             await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
             Check(window._downloads == 1 && !window._notes.Task.IsCompleted, "first check blocked on notes or missed download");
+            foreach (var change in new[] { "source", "cancel", "exit", "replace" })
+            {
+                using var caller = new CancellationTokenSource();
+                using var successor = new CancellationTokenSource();
+                var probe = new MainWindow(() => throw new Exception($"stale client created after {change}"));
+                probe._onChecking = () =>
+                {
+                    switch (change)
+                    {
+                        case "source": probe._settingsSession.Current.Updates.PreferredSource = "different"; break;
+                        case "cancel": caller.Cancel(); break;
+                        case "exit": probe._exitRequested = true; break;
+                        case "replace":
+                            probe._updateOperation.Stop();
+                            Check(probe._updateOperation.TryBegin(successor), "successor admission");
+                            break;
+                    }
+                };
+                await probe.CheckForUpdatesAsync(true, cancellation: caller.Token);
+                Check(change == "replace" ? probe._updateOperation.End(successor) : !probe._updateOperation.Busy,
+                    $"unexpected owner after {change}");
+                Check(probe._publications == (change is "exit" or "replace" ? 1 : 2), $"stale publication after {change}");
+            }
             var notesRequest = new UpdateNotesRequest();
             var older = new TaskCompletionSource<UpdateNotesResult>();
             var latest = new TaskCompletionSource<UpdateNotesResult>();

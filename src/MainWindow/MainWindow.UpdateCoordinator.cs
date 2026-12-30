@@ -1,7 +1,3 @@
-using System.IO;
-using System.Net.Http;
-using System.Security.Cryptography;
-using System.Text.Json;
 using LauncherVI.Engine;
 using LauncherVI.Updates;
 
@@ -51,49 +47,39 @@ public sealed partial class MainWindow
         var query = new UpdateDiscovery(!interactive && !verifyRequiredUpdate, settings.AutoProbeSource,
             settings.PreferredSource, RequiredReleaseFilter);
         if (verifyRequiredUpdate && query.RequiredRelease is null) return;
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, cancellation, network);
-        if (!_updateOperation.TryBegin(action, automatic: query.Automatic)) return;
-
-        bool Current(out Func<string, bool>? required)
+        UpdateCheck.State Read()
         {
-            required = null;
-            if (_closed || _exitRequested || action.IsCancellationRequested
-                || network != _network.NetworkToken) return false;
             var live = _settingsSession.Current.Updates;
-            required = RequiredReleaseFilter;
-            return query.StillApplies(EffectiveUpdateMode() == UpdateSettings.ModeManual, live.AutoProbeSource,
-                live.PreferredSource, required is not null);
+            return new(_closed || _exitRequested, _network.NetworkToken, EffectiveUpdateMode() == UpdateSettings.ModeManual,
+                live.AutoProbeSource, live.PreferredSource, RequiredReleaseFilter, _availableUpdate,
+                _verifiedUpdatePackage, _backgroundDownload.Busy);
         }
 
-        // Keep a verified package and its identity intact until a signed manifest supersedes it.
-        UpdateUiActivity resultActivity = _lastUpdateSnapshot.Activity;
-        UpdateRelease? discovered = null;
-        try
-        {
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Checking, IsWorking: true, SourceConfigured: true));
-            using var feed = CreateUpdateOperationClient();
-            UpdateRelease? release;
-            using (var online = new OnlineOperation(OnlineFeature.Updates, action.Token))
+        await UpdateCheck.RunAsync(query, interactive, LauncherBuildInfo.Version, _updateOperation,
+            _lastUpdateSnapshot.Activity, Read, CreateUpdateOperationClient, PublishUpdateState, Bind,
+            error =>
             {
-                release = await query.CheckAsync(feed, LauncherBuildInfo.Version, action.Token);
-                online.Complete(true);
-            }
-            if (!_updateOperation.Owns(action) || !Current(out var required)) return;
+                LauncherLog.Write("update", $"检查更新失败：{error.GetType().Name}");
+                if (!_closed && interactive)
+                    ShowLauncherNotice("launcher.check", _text.Get("updates"), _text.Get("updateFailed"));
+            }, ResumeSilentUpdate,
+            release => _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(release, _modules.Token)),
+            _modules.Token, cancellation, network);
 
-            var decision = UpdateDiscovery.Evaluate(release, required, _availableUpdate, _verifiedUpdatePackage);
-            resultActivity = decision.Activity;
-            if (!decision.Accept) return;
+        void Bind(UpdateCheck.Result result)
+        {
+            var (release, decision, _, _) = result;
             if (query.AutoProbe)
-                LogUpdateProbeRanking(feed.LastProbeResults, release?.FeedUri ?? feed.LastActiveFeedUri);
-            else if (feed.LastActiveFeedUri is { } activeFeed)
+                LogUpdateProbeRanking(result.Probes, release?.FeedUri ?? result.ActiveFeed);
+            else if (result.ActiveFeed is { } activeFeed)
                 LauncherLog.Write("update", $"更新源（固定模式，未测速）：使用 {UpdateFeedClient.FormatSourceLabel(activeFeed)} ({activeFeed.Host})");
 
-            _lastUpdateProbeResults = query.AutoProbe ? feed.LastProbeResults : [];
+            _lastUpdateProbeResults = query.AutoProbe ? result.Probes : [];
             _activeUpdateSourceLabel = release is not null
                 ? UpdateFeedClient.FormatSourceLabel(release.FeedUri)
-                : feed.LastActiveFeedUri is { } verifiedFeed
+                : result.ActiveFeed is { } verifiedFeed
                     ? UpdateFeedClient.FormatSourceLabel(verifiedFeed)
-                    : feed.LastProbeResults.FirstOrDefault(r => r.Reachable)?.SourceLabel;
+                    : result.Probes.FirstOrDefault(r => r.Reachable)?.SourceLabel;
             if (decision.ClearPackage)
                 ClearStagedUpdate();
             _updateNotesRequest.Stop();
@@ -114,42 +100,6 @@ public sealed partial class MainWindow
                 LauncherLog.Write("update", $"发现更新版本 {release.Version}，已自动清除曾触发回退版本 {cleared} 的跳过状态");
             else if (decision.Blocked && !interactive)
                 LauncherLog.Write("update", $"已跳过曾触发自动回退的版本 {release.Version}");
-
-            discovered = release;
-        }
-        catch (OperationCanceledException) when (action.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
-            or InvalidDataException or CryptographicException or JsonException or ArgumentException or OperationCanceledException)
-        {
-            if (!_updateOperation.Owns(action) || !Current(out _)) return;
-            LauncherLog.Write("update", $"检查更新失败：{error.GetType().Name}");
-            resultActivity = UpdateDiscovery.Failure(interactive, _availableUpdate, _verifiedUpdatePackage);
-            if (!_closed && interactive)
-                ShowLauncherNotice("launcher.check", _text.Get("updates"), _text.Get("updateFailed"));
-        }
-        finally
-        {
-            if (_updateOperation.End(action))
-            {
-                if (!_closed && !_exitRequested && !_backgroundDownload.Busy)
-                    PublishUpdateState(new UpdateUiSnapshot(resultActivity,
-                        _availableUpdate?.Version, CanInstall: _availableUpdate is not null,
-                        SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
-                // Download checks the same single-operation guard. Release it before scheduling,
-                // and never wait on optional release notes to advance the update.
-                bool CanContinue(UpdateRelease release) =>
-                    !_updateOperation.Busy && ReferenceEquals(release, _availableUpdate)
-                    && Current(out var filter) && (filter is null || filter(release.Version));
-
-                if (discovered is not null && CanContinue(discovered))
-                {
-                    ResumeSilentUpdate();
-                    if (CanContinue(discovered))
-                        _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(discovered, _modules.Token));
-                }
-            }
         }
     }
 
