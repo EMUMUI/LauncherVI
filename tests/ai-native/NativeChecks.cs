@@ -124,6 +124,11 @@ public partial class App : Application
     internal static bool HandleUnhandledCrash(string source, Exception? error, bool triggerRollbackIfPending) => false;
     private Window? _host;
     internal static nint MainWindowHandle() => Current is App { _host: { } host } ? WinRT.Interop.WindowNative.GetWindowHandle(host) : 0;
+    internal App(bool widgetWorker) : this()
+    {
+        if (widgetWorker) throw new InvalidOperationException("No widget worker in the isolated UI host.");
+    }
+
     public App()
     {
         UnhandledException += (_, e) => Program.Fail(e.Exception);
@@ -137,7 +142,9 @@ public partial class App : Application
             LauncherSettingsStore.TryCommit, LauncherSettingsChanges.PersistSaveSelection,
             () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
         var game = new GameDirectoryAccess(runtime.GameExePath, path => LauncherSettingsChanges.SelectGameDirectory(runtime.Settings, path));
-        var repositories = new RepositoryAccess(runtime.Repositories, () => runtime.Catalog, runtime.AdapterFor,
+        var repositories = new RepositoryAccess(runtime.Repositories,
+            _ => throw new InvalidOperationException("No remote catalog in the isolated UI host."),
+            () => runtime.Catalog, runtime.AdapterFor,
             runtime.RegisterInstalledPort, port => LauncherSettingsStore.SaveInstallation(port),
             new(runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, settings.Read,
                 LauncherSettingsStore.InstalledVersionsForUpdate, settings.TryCommit,

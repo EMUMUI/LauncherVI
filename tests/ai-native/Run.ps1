@@ -20,7 +20,7 @@ $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $tmp 'webview'
 # Work from tracked app sources and compiled resources. No user data, plugins,
 # publishing hooks, single instance, tray, protocol registration or updater.
-$files = git -C $root -c core.quotePath=false ls-files -- src Resources/compiled Resources/mod-config-profiles.json Resources/legacy-workshop-files.tsv Resources/prologue.save Resources/LauncherWordmark.svg LauncherVI.PluginApi Updates LauncherVI.csproj app.manifest assets/launcher-vi.ico 'tools/*.targets'
+$files = git -C $root -c core.quotePath=false ls-files -- src Resources/compiled Resources/mod-config-profiles.json Resources/legacy-workshop-files.tsv Resources/prologue.save Resources/LauncherWordmark.svg LauncherVI.PluginApi Updates LauncherVI.csproj bootstrap/Runtime.props app.manifest assets/launcher-vi.ico 'tools/*.targets'
 if ($LASTEXITCODE) { throw 'Cannot read source manifest' }
 foreach ($name in $files) {
     if ($name -match '^(Updates/(test|UpdateHelper)/|src/App/(Program|App.xaml).cs$)') { continue }
@@ -63,7 +63,11 @@ if ($PluginsOnly -or $ModPackMenuOnly) {
     }
 }
 # XAML resolves resources relative to the apphost, not dotnet.exe.
-$child = Start-Process -FilePath $exe -WorkingDirectory $test -WindowStyle Hidden -PassThru
+$start = [Diagnostics.ProcessStartInfo]::new($exe)
+$start.WorkingDirectory = $test
+$start.UseShellExecute = $false
+$start.WindowStyle = 'Hidden'
+$child = [Diagnostics.Process]::Start($start)
 try {
     if (!$child.WaitForExit(55000)) {
         $child.Kill($true)
@@ -76,4 +80,10 @@ try {
 }
 if ($child.ExitCode -or !(Test-Path -LiteralPath $report) -or (Get-Content -LiteralPath $report -Tail 1) -ne 'PASS native UI') {
     throw "Isolated UI test failed ($($child.ExitCode))."
+}
+if ($PluginsOnly) {
+    $lines = Get-Content -LiteralPath $report
+    foreach ($language in 'zh-CN','zh-Hant','en','ja') {
+        if (!($lines -match "^$language plugin checks ([1-9][0-9]*)/\1$")) { throw "Missing plugin checks for $language" }
+    }
 }
