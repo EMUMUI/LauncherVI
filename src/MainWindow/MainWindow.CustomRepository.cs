@@ -24,6 +24,7 @@ public sealed partial class MainWindow
             return;
 
         var ui = _settingsSession.Current.Ui;
+        var baseline = new CustomRepositoryBaseline(ui);
         string path = ui.CustomRepositoryExecutable;
         string gameDir = _settingsSession.Current.GameDir;
         var environment = ui.CustomRepositoryEnvironment is { } storedEnvironment
@@ -313,7 +314,7 @@ public sealed partial class MainWindow
 
             bool local = !string.IsNullOrEmpty(executable);
             bool selectionChanged = repo != current.SelectedRepo || version != current.SelectedVersion;
-            if (!_launchWrites.SaveCustomRepository(repo, version, executable,
+            if (!_launchWrites.SaveCustomRepository(baseline, repo, version, executable,
                 local ? LauncherLocalRepository.ParseArguments(arguments.Text) : [],
                 local && passLaunchParams.IsChecked == true, local ? environment : []))
             {

@@ -343,14 +343,32 @@ try
 catch (IOException) { }
 Check(!LauncherRepositoryInstall.HoldingLease && Store.Current.FindInstalled(repo)?.IsAdopted == true,
     "failed switch retains previous registration and releases lease");
-Check(!Changes.SaveCustomRepository("local", "", "failed.exe", [], false, []) &&
+Check(!Changes.SaveCustomRepository(new(Store.Current.Ui), "local", "", "failed.exe", [], false, []) &&
     Store.Current.Ui.CustomRepositoryExecutable == "", "failed custom edit keeps previous executable");
 LauncherPaths.Denied = false;
-Check(Changes.SaveCustomRepository("local", "", "custom.exe", ["--arg"], true, new() { ["test"] = "value" })
+Check(Changes.SaveCustomRepository(new(Store.Current.Ui), "local", "", "custom.exe", ["--arg"], true, new() { ["test"] = "value" })
     && Store.Load(false).Ui.CustomRepositoryArguments.Single() == "--arg", "custom launch arguments and selection");
-Check(Changes.SaveCustomRepository(repo, "v2", null, [], false, []) &&
+var staleDialog = new CustomRepositoryBaseline(Store.Current.Ui);
+string[] editedArgs = ["--changed"];
+Check(Changes.SaveCustomRepository(staleDialog, "local", "", "custom.exe", editedArgs, true, new() { ["test"] = "value" }),
+    "save newer profile");
+editedArgs[0] = "--leaked";
+Check(Store.Current.Ui.CustomRepositoryArguments.Single() == "--changed", "editor cannot mutate published arguments");
+Check(!Changes.SaveCustomRepository(staleDialog, "", "", "", [], false, []) &&
+    Store.Current.Ui.CustomRepositoryExecutable == "custom.exe" &&
+    Store.Load(false).Ui.CustomRepositoryArguments.Single() == "--changed", "stale clear cannot erase newer local edit");
+var beforePending = new CustomRepositoryBaseline(Store.Current.Ui);
+Store.Current.Ui.CustomRepositoryEnvironment["test"] = "pending";
+Check(!Changes.SaveCustomRepository(beforePending, "", "", "", [], false, []) &&
+    Store.Current.Ui.CustomRepositoryEnvironment["test"] == "pending" &&
+    Store.Load(false).Ui.CustomRepositoryEnvironment["test"] == "value", "preserve unpublished edit");
+Store.Current.Ui.CustomRepositoryEnvironment["test"] = "value";
+Check(Changes.SaveCustomRepository(staleDialog, repo, "v2", null, [], false, []) &&
     Store.Current.Ui.CustomRepositoryExecutable == "custom.exe" && Store.Load(false).Ui.SelectedRepo == repo,
     "official repository selection keeps the local profile");
+Check(!Changes.SaveCustomRepository(staleDialog, "other", "", null, [], false, []) &&
+    Store.Current.Ui.SelectedRepo == repo && Store.Load(false).Ui.SelectedVersion == "v2",
+    "stale selection cannot replace current repository");
 const string manualRepo = "test/manual";
 using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualRepo, default))
 {
@@ -367,7 +385,7 @@ using (await LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync(manualR
     Check(Store.Current.Ui.SelectedRepo == manualRepo && Store.Load(false).Ui.SelectedVersion == "v4",
         "current manual install still selects its build");
 }
-Check(!LauncherRepositoryInstall.HoldingLease && Changes.SaveCustomRepository(repo, "v2", null, [], false, []),
+Check(!LauncherRepositoryInstall.HoldingLease && Changes.SaveCustomRepository(new(Store.Current.Ui), repo, "v2", null, [], false, []),
     "release manual install lease and restore selection");
 Check(Changes.EditExtras(repo, values => values["extra.done"] = "installed") &&
     Store.Load(false).LaunchProfileFor(repo)["fps"] == "100", "component status preserves launch arguments");

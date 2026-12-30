@@ -23,7 +23,7 @@ internal sealed record LaunchSettingsWrites(
     Func<LauncherSettings, string, bool, bool> PersistPrecompile,
     Func<bool> TryRecordLaunch,
     Action<string, string> RecordLaunchedDirectory,
-    Func<string, string, string?, string[], bool, Dictionary<string, string>, bool> SaveCustomRepository,
+    Func<CustomRepositoryBaseline, string, string, string?, string[], bool, Dictionary<string, string>, bool> SaveCustomRepository,
     Func<string, Action<Dictionary<string, string>>, bool> EditExtras);
 
 internal sealed record ScoutSettingsWrites(

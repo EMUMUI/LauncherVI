@@ -8,6 +8,26 @@ internal readonly record struct LaunchParameterTarget(string Repo, bool Independ
         new(settings.Ui.SelectedRepo, settings.HasRepoParamsOverride(settings.Ui.SelectedRepo));
 }
 
+// Only compare fields the dialog will overwrite. A catalog selection leaves the local profile intact.
+internal sealed class CustomRepositoryBaseline(UiSettings ui)
+{
+    private readonly string _repo = ui.SelectedRepo;
+    private readonly string _version = ui.SelectedVersion;
+    private readonly string _executable = ui.CustomRepositoryExecutable;
+    private readonly string[] _arguments = [.. ui.CustomRepositoryArguments];
+    private readonly bool _passThrough = ui.CustomRepositoryPassLaunchParams;
+    private readonly Dictionary<string, string> _environment = new(ui.CustomRepositoryEnvironment, StringComparer.OrdinalIgnoreCase);
+
+    internal bool Matches(UiSettings current, bool local) =>
+        current.SelectedRepo == _repo && current.SelectedVersion == _version &&
+        (!local || (current.CustomRepositoryExecutable == _executable &&
+            current.CustomRepositoryPassLaunchParams == _passThrough &&
+            current.CustomRepositoryArguments.SequenceEqual(_arguments) &&
+            current.CustomRepositoryEnvironment.Count == _environment.Count &&
+            current.CustomRepositoryEnvironment.All(pair =>
+                _environment.TryGetValue(pair.Key, out var value) && value == pair.Value)));
+}
+
 // Serialized by the window's scout-sync semaphore. A receipt is only valid for
 // the same account and the same consent object, never across a reload or refusal.
 internal sealed class ScoutSyncReceipt
@@ -132,16 +152,19 @@ internal static class LauncherSettingsChanges
             return true;
         }, (live, _) => live.Updates.SkippedModVersions[id] = version);
 
-    internal static bool SaveCustomRepository(string repo, string version, string? executable,
+    internal static bool SaveCustomRepository(CustomRepositoryBaseline baseline, string repo, string version, string? executable,
         string[] arguments, bool passThrough, Dictionary<string, string> environment) =>
         LauncherSettingsStore.TryCommit(draft =>
         {
+            bool local = executable != null;
+            if (!baseline.Matches(LauncherSettingsStore.Current.Ui, local) || !baseline.Matches(draft.Ui, local))
+                return false;
             draft.Ui.SelectedRepo = repo;
             draft.Ui.SelectedVersion = version;
             if (executable != null)
             {
                 draft.Ui.CustomRepositoryExecutable = executable;
-                draft.Ui.CustomRepositoryArguments = arguments;
+                draft.Ui.CustomRepositoryArguments = [.. arguments];
                 draft.Ui.CustomRepositoryPassLaunchParams = passThrough;
                 draft.Ui.CustomRepositoryEnvironment = new(environment, StringComparer.OrdinalIgnoreCase);
             }
