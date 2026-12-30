@@ -1258,6 +1258,16 @@ internal static class Program
         cache.Read("slow", id => { cache.Clear(); return Load(id); }, 2600);
         Check("读取期间失效的 Mod 状态不会重新缓存", cache.Read("slow", Load, 2601).GamePid == 6);
 
+        cache.Read("race", id =>
+        {
+            cache.Read("RACE", _ => new() { GamePid = 12 }, 2700);
+            return new() { GamePid = 11 };
+        }, 2700);
+        Check("同毫秒后发 Mod 查询优先", cache.Read("race", Load, 2701).GamePid == 12);
+        try { cache.Read("retry", _ => throw new IOException(), 2800); }
+        catch (IOException) { }
+        Check("Mod 查询异常后可重试", cache.Read("retry", _ => new() { GamePid = 13 }, 2801).GamePid == 13);
+
         static string[] Rows(int size)
         {
             var rows = Enumerable.Repeat(new string('0', size), size).ToArray();

@@ -6,40 +6,34 @@ namespace LauncherVI;
 internal sealed class PluginModStatusCache
 {
     private readonly object _gate = new();
-    private readonly Dictionary<string, (long Stamp, ModBridgeSnapshot Value)> _values =
-        new(StringComparer.OrdinalIgnoreCase);
-    private int _generation;
+    private sealed class Entry(long stamp)
+    {
+        internal readonly long Stamp = stamp;
+        internal ModBridgeSnapshot? Value;
+    }
+
+    private readonly Dictionary<string, Entry> _values = new(StringComparer.OrdinalIgnoreCase);
 
     internal ModBridgeSnapshot Read(string modId, Func<string, ModBridgeSnapshot> load, long now)
     {
-        int generation;
+        Entry pending;
         lock (_gate)
         {
-            if (_values.TryGetValue(modId, out var item) && now - item.Stamp is >= 0 and < 1500)
-                return item.Value;
-            generation = _generation;
+            if (_values.TryGetValue(modId, out var item) && item.Value is { } cached &&
+                now - item.Stamp is >= 0 and < 1500)
+                return cached;
+            if (_values.Count >= 128 && item is null) _values.Clear();
+            _values[modId] = pending = new Entry(now);
         }
 
-        // Do not hold the lock over filesystem I/O. A concurrent invalidation wins.
+        // A newer read or Clear detaches this entry, so a late result cannot replace it.
         var value = load(modId);
-        lock (_gate)
-        {
-            if (generation == _generation)
-            {
-                if (_values.Count >= 128)
-                    _values.Clear();
-                _values[modId] = (now, value);
-            }
-        }
+        lock (_gate) pending.Value = value;
         return value;
     }
 
     internal void Clear()
     {
-        lock (_gate)
-        {
-            _generation++;
-            _values.Clear();
-        }
+        lock (_gate) _values.Clear();
     }
 }
