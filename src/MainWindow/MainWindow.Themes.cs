@@ -199,47 +199,23 @@ public sealed partial class MainWindow
             _themeImportPending = false;
         }
     }
-    private bool _wallpaperImportPending;
+    private readonly WallpaperImport _wallpaperImport = new();
 
     private void WallpaperImportRequested(object? sender, EventArgs args) =>
         _ = _modules.Theme.RunAsync("WallpaperImportRequested", WallpaperImportRequestedAsync);
 
-    private async Task WallpaperImportRequestedAsync()
+    private Task WallpaperImportRequestedAsync()
     {
-        if (_closed || _wallpaperImportPending)
-            return;
-        _wallpaperImportPending = true;
         int generation = PreferencesPane.WallpaperImportGeneration;
-        try
-        {
-            string? selectedPath = LauncherWallpaperStore.PickMediaFile(
+        return _wallpaperImport.RunAsync(() => LauncherWallpaperStore.PickMediaFile(
                 Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id),
-                _text.Get("wallpaperImport"),
-                _text.Get("wallpaperFilterMediaFiles"),
-                _text.Get("wallpaperFilterVideoFiles"),
-                _text.Get("wallpaperFilterImageFiles"));
-            if (selectedPath is null || _closed)
-                return;
-
-            PreferencesPane.SetWallpaperStatus(_text.Get("wallpaperImporting"));
-            ImportedWallpaperResult imported = await Task.Run(() => LauncherWallpaperStore.ImportCustomFileAsync(selectedPath));
-            if (_closed || generation != PreferencesPane.WallpaperImportGeneration)
-            {
-                LauncherWallpaperStore.RemoveImportedCopy(imported.StoredFileName);
-                return;
-            }
-            PreferencesPane.ApplyImportedWallpaper(imported);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException
-            or System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
-        {
-            if (!_closed && generation == PreferencesPane.WallpaperImportGeneration)
-                PreferencesPane.SetWallpaperStatus(string.Format(_text.Get("wallpaperImportFailedFormat"), error.Message), error: true);
-        }
-        finally
-        {
-            _wallpaperImportPending = false;
-        }
+                _text.Get("wallpaperImport"), _text.Get("wallpaperFilterMediaFiles"),
+                _text.Get("wallpaperFilterVideoFiles"), _text.Get("wallpaperFilterImageFiles")),
+            () => !_closed && !_exitRequested && generation == PreferencesPane.WallpaperImportGeneration,
+            () => PreferencesPane.SetWallpaperStatus(_text.Get("wallpaperImporting")),
+            PreferencesPane.ApplyImportedWallpaper,
+            error => PreferencesPane.SetWallpaperStatus(
+                string.Format(_text.Get("wallpaperImportFailedFormat"), error.Message), error: true), _modules.Token);
     }
 
     private void ThemePreviewRequested(LauncherThemePreviewKind kind) =>
@@ -465,6 +441,8 @@ public sealed partial class MainWindow
             try
             {
                 if (!await Task.Run(() => store.Uninstall(id, confirmed))) continue;
+                if (_closed || _exitRequested) return;
+                if (!ReferenceEquals(inventory, _installedThemePacks) || !ReferenceEquals(incompatible, _incompatibleThemes)) break;
                 removed++;
                 PreferencesPane.ForgetThemeInstall(id);
             }
@@ -493,10 +471,13 @@ public sealed partial class MainWindow
         }
         try
         {
-            var confirmed = _incompatibleThemes.FirstOrDefault(pack => pack.Id == id);
+            var inventory = _installedThemePacks;
+            var incompatible = _incompatibleThemes;
+            var confirmed = incompatible.FirstOrDefault(pack => pack.Id == id);
             bool removed = await Task.Run(() => store.Uninstall(id, confirmed));
-            if (_closed) return;
-            if (removed) PreferencesPane.ForgetThemeInstall(id);
+            if (_closed || _exitRequested) return;
+            if (removed && ReferenceEquals(inventory, _installedThemePacks) && ReferenceEquals(incompatible, _incompatibleThemes))
+                PreferencesPane.ForgetThemeInstall(id);
             if (!await UpdateThemeInventoryAsync(BeginThemeScan()) || _themeStoreUnavailable) return;
             PreferencesPane.SetThemePackStatus(_text.Get(removed ? "themePackRemoved" : "themePackRemoveFailed"), error: !removed);
         }

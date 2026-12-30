@@ -34,6 +34,30 @@ try
     string outside = Path.Combine(root, "input.png");
     File.WriteAllBytes(outside, Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEElEQVR4nGNgGAWjYBTAAAADEAABPywr7AAAAABJRU5ErkJggg=="));
+    var importer = new WallpaperImport();
+    foreach (var mode in new[] { "dismiss", "stale", "cancel", "missing", "close", "reject", "preview" })
+    {
+        using var stop = new CancellationTokenSource();
+        int started = 0, applied = 0, errors = 0, checks = 0;
+        bool current = true;
+        await importer.RunAsync(() =>
+        {
+            var nested = importer.RunAsync(() => throw new Exception("nested picker"), () => true,
+                () => { }, _ => false, _ => { }, default);
+            Check(nested.IsCompletedSuccessfully, "nested import suppressed " + mode);
+            if (mode == "stale") current = false;
+            return mode switch { "dismiss" => null, "missing" => outside + ".missing", _ => outside };
+        }, () => current && (mode != "close" || ++checks < 4), () =>
+        {
+            started++;
+            if (mode == "cancel") stop.Cancel();
+        }, _ => { applied++; return mode == "preview"; }, _ => errors++, stop.Token);
+        int copies = Directory.Exists(Store.WallpapersDir) ? Directory.GetFiles(Store.WallpapersDir).Length : 0;
+        Check(started == (mode is "dismiss" or "stale" ? 0 : 1) &&
+            applied == (mode is "preview" or "reject" ? 1 : 0) && errors == (mode == "missing" ? 1 : 0) &&
+            copies == (mode == "preview" ? 1 : 0), "import ownership " + mode);
+    }
+    Store.RemoveImportedCopy(Path.GetFileName(Directory.GetFiles(Store.WallpapersDir).Single()));
     var first = await Store.ImportCustomFileAsync(outside);
     var prefs = new LauncherAppearanceSettings("custom", first.StoredFileName, 98, 50, "unknown");
     var active = await Store.ResolveActiveAsync(prefs, CancellationToken.None)
