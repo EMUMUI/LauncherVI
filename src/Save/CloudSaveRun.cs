@@ -8,6 +8,8 @@ namespace LauncherVI;
 internal sealed class CloudSaveRun
 {
     internal WorkshopSaveScope Scope { get; }
+    internal SaveSlot? Latest { get; private init; }
+    internal string? LatestHash { get; private set; }
     private readonly string? _player;
     private readonly HashSet<string> _before = new(StringComparer.Ordinal);
     private int _finished;
@@ -24,9 +26,17 @@ internal sealed class CloudSaveRun
             string runtime = LauncherSaves.ResolveRuntimeSavesDir(plan.Env, LauncherPaths.DataDir);
             if (!StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(scope.Root), runtime) ||
                 LauncherSaves.CloudRunSlots(runtime, ct) is not { } baseline) return null;
-            var run = new CloudSaveRun(scope, baseline.Player);
+            var run = new CloudSaveRun(scope, baseline.Player)
+            {
+                Latest = baseline.Slots.OrderByDescending(s => s.Modified).ThenBy(s => s.SlotNumber).FirstOrDefault(),
+            };
             foreach (var slot in baseline.Slots)
-                if (slot.Size <= LauncherSaves.CloudPackageLimit) run._before.Add(Progress(slot, ct));
+            {
+                if (slot.Size > LauncherSaves.CloudPackageLimit) continue;
+                string hash = Progress(slot, ct);
+                run._before.Add(hash);
+                if (slot == run.Latest) run.LatestHash = hash;
+            }
             return scope.Matches(settings) ? run : null;
         }
         catch (Exception error) when (ScanFailed(error)) { return null; }
@@ -52,7 +62,7 @@ internal sealed class CloudSaveRun
 
     // Compare progress itself, not filesystem times, slot numbers or version counters.
     // A touched file or a copy of pre-launch progress must not consume another backup.
-    private static string Progress(SaveSlot slot, CancellationToken ct)
+    internal static string Progress(SaveSlot slot, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var input = File.OpenRead(Path.Combine(slot.Dir, slot.Version, "0"));

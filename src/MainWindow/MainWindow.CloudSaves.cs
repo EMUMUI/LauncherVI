@@ -62,20 +62,63 @@ public sealed partial class MainWindow
             await SetCloudSavesAsync(true, token);
     }
 
-    private async Task<CloudBackupSession?> PrepareCloudSaveAsync(string repo, LaunchPlan plan, CancellationToken token)
+    private Action? _checkCloudDialog;
+
+    private async Task<bool> ConfirmCloudSaveAsync(CloudSaveConflict conflict, Func<bool> current, CancellationToken token)
+    {
+        if (!current() || Root.XamlRoot is not { } root) return false;
+        using var scope = EnterPreLaunchDialogScope();
+        var theme = LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+        var dialog = CloudSaveConsent.CreateConflict(root, theme, _text, conflict);
+        AttachDialogBackSound(dialog);
+        var dispatcher = DispatcherQueue;
+        void Check() { if (dialog.IsLoaded && !current()) dialog.Hide(); }
+        void Changed() => dispatcher.TryEnqueue(Check);
+        dialog.Opened += (_, _) => Check();
+        using var registration = token.Register(Changed);
+        _checkCloudDialog = Check;
+        LauncherOnlineStatus.Changed += Changed;
+        try
+        {
+            return await LauncherDialog.TryShowSerializedAsync(dialog, "saves", current) == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            LauncherOnlineStatus.Changed -= Changed;
+            _checkCloudDialog = null;
+        }
+    }
+
+    private async Task<(CloudBackupSession? Backup, bool Stop)> PrepareCloudSaveAsync(
+        string repo, LaunchPlan plan, IDisposable operation, CancellationToken token)
     {
         CloudBackupSession? backup = null;
+        bool stop = false;
         await _modules.Save.RunAsync("saves.prepare", async () =>
         {
             await AskCloudSavesAsync(token);
             if (token.IsCancellationRequested || !CloudSavesEnabled() ||
                 LauncherCloudSaveClient.Capture(_renewal.ForAiAsync) is not { } client) return;
-            var settings = _settingsSession.Current;
             int revision = _cloudPreferenceRevision;
-            var run = await Task.Run(() => CloudSaveRun.Capture(settings, repo, plan, token), token);
-            if (run is not null && client.IsCurrent) backup = new(run, client, revision);
+            bool Current() => !token.IsCancellationRequested && !Volatile.Read(ref _closed) &&
+                revision == Volatile.Read(ref _cloudPreferenceRevision) && client.IsCurrent;
+            async Task<bool> Confirm(CloudSaveConflict conflict)
+            {
+                bool CanShow() => Current() && LauncherOnlineStatus.Current.Mode != OnlineMode.Offline && CloudSavesEnabled();
+                // Module isolation can absorb unexpected exceptions. Once confirmed,
+                // require an explicit successful return before launching the game.
+                stop = await ConfirmCloudSaveAsync(conflict, CanShow, token);
+                return stop;
+            }
+            var result = await CloudSaveLaunch.PrepareAsync(new(_portOperation, _settingsSession.Read),
+                operation, repo, plan, client, Current, Confirm, token);
+            stop = result.Stop;
+            if (stop || !Current()) return;
+            if (result.Run is { } run) backup = new(run, client, revision);
+            if (result.Notice is { } key)
+                ShowLauncherNotice("saves.compare", _text.Get("savesCloudTitle"), _text.Get(key));
         });
-        return backup;
+        return (backup, stop);
     }
 
     private async Task BackupAfterGameAsync(CloudBackupSession backup)

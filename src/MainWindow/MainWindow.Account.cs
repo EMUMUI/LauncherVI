@@ -271,7 +271,11 @@ public sealed partial class MainWindow
 
     private void BindAccountConsumers()
     {
-        _accountChanged.Subscribe(_modules.Save, "account.saves", _ => PreferencesPane.RefreshCloudSaveAccess());
+        _accountChanged.Subscribe(_modules.Save, "account.saves", _ =>
+        {
+            _checkCloudDialog?.Invoke();
+            PreferencesPane.RefreshCloudSaveAccess();
+        });
         _accountChanged.Subscribe(_modules.Plugin, "account.plugins", _ => _pluginHost?.NotifyAccountChanged());
         _accountChanged.Subscribe(_modules.AI, "account.preferences", _ => PreferencesPane.NotifyAccountStateChanged());
         _accountChanged.Subscribe(_modules.AI, "account.ai", uid =>

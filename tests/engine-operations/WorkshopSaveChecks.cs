@@ -231,6 +231,45 @@ internal static class WorkshopSaveChecks
                 original == LauncherSaves.SaveFolderSlotFingerprint(starter, default),
                 "cloud restore creates a safety backup and preserves the game's autosave on another device");
         }
+        using (var preview = await RestoreCloud(selected.Id, digest))
+        using (var launch = download.Operations.TryEnter() ?? throw new Exception("launch lease unavailable"))
+        {
+            string prior = LauncherSaves.SaveFolderSlotFingerprint(preview.Choices[1].Existing!);
+            string ReadCurrent() => LauncherSaves.SaveFolderSlotFingerprint(
+                LauncherSaves.ListSlotsReadOnly(target).Single(s => s.SlotNumber == 1));
+            check((await preview.ImportAsync(1, confirmedReplace: true)).FailureOperation == "SaveBusy",
+                "ordinary imports remain blocked throughout launch");
+            check((await preview.ImportBeforeLaunchAsync(1, launch, () => false, default)).FailureOperation == "SaveChanged" &&
+                ReadCurrent() == prior, "an expired account cannot confirm a launch replacement");
+            try
+            {
+                await preview.ImportBeforeLaunchAsync(1, launch, () => true, new CancellationToken(true));
+                throw new Exception("cancelled prelaunch replacement accepted");
+            }
+            catch (OperationCanceledException) { check(ReadCurrent() == prior, "cancelled launch keeps local progress"); }
+            bool published = false;
+            bool StillCurrent()
+            {
+                published |= ReadCurrent() != prior;
+                return !published;
+            }
+            var expired = await preview.ImportBeforeLaunchAsync(1, launch, StillCurrent, default);
+            check(published && expired.FailureOperation == "SaveChanged" && ReadCurrent() == prior,
+                "an account switch during commit rolls back the new slot");
+            var result = await preview.ImportBeforeLaunchAsync(1, launch, () => true, default);
+            check(result.Ok && result.Replaced == 1 && File.Exists(result.File) && ReadCurrent() != prior &&
+                download.Operations.TryEnter() is null && LauncherSaves.SaveFolderSlotFingerprint(starter) == original,
+                "launch confirms one manual slot with safety backup and retains exclusive ownership");
+            check(LauncherSaves.ListSlotsReadOnly(target).MaxBy(s => s.Modified)?.SlotNumber == 1 &&
+                preview.Source.Slot.Modified == savedAt, "older cloud progress becomes first for this launch");
+            check((await preview.ImportBeforeLaunchAsync(1, launch, () => true, default)).FailureOperation == "SaveChanged",
+                "launch cannot reuse consent for changed bytes");
+            var added = await preview.ImportBeforeLaunchAsync(4, launch, () => true, default);
+            check(added.Ok && added.Replaced == 0 && added.Imported == 1 &&
+                LauncherSaves.ListSlotsReadOnly(target).MaxBy(s => s.Modified)?.SlotNumber == 4 &&
+                LauncherSaves.SaveFolderSlotFingerprint(starter) == original,
+                "launch can activate a cloud autosave in a free manual slot and preserve the local autosave");
+        }
         void ResizeData(int length)
         {
             using (var data = File.OpenWrite(Path.Combine(latest, "0"))) data.SetLength(length);

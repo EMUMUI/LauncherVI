@@ -548,7 +548,7 @@ public sealed partial class MainWindow
         int launchGeneration = ++_launchFlowGeneration;
         if (repo == CustomRepositoryId)
         {
-            await LaunchCustomRepositoryAsync(fromButton);
+            await LaunchCustomRepositoryAsync(fromButton, operation);
             return;
         }
 
@@ -785,8 +785,13 @@ public sealed partial class MainWindow
                 }
             }
 
-            var cloud = await PrepareCloudSaveAsync(repo, plan, token);
+            var (cloud, stopForSave) = await PrepareCloudSaveAsync(repo, plan, operation, token);
             token.ThrowIfCancellationRequested();
+            if (stopForSave)
+            {
+                await FailAsync(_text.Get("launchFailedTitle"), _text.Get("savesCloudReplaceFailed"));
+                return;
+            }
             await memory.PrepareAsync("launch", _text.Get("launchStarting"), token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             // Capture the port's output so a refusal ("invalid value for --res", a missing

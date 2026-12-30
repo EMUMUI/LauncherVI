@@ -166,13 +166,134 @@ public sealed partial class LauncherRepositoryPane
         if (notices != 2 || results is not [true, true] || server.Pending())
             throw new InvalidOperationException("Exit backup must upload one changed slot exactly once.");
         Program.Record("PASS persisted opt-in, stale decision and automatic exit upload");
+        await pane.CheckCloudLaunchAsync(server, plan, item, archive, progress, Path.Combine(copy.Dir, copy.Version, "0"), account);
     }
 
-    private static RadioButton? FindCloudChoice(DependencyObject root, string id)
+    private async Task CheckCloudLaunchAsync(TcpListener server, LaunchPlan plan, CloudSaveItem item, byte[] archive,
+        string first, string latest, LauncherAccount account)
     {
-        if (root is RadioButton radio && AutomationProperties.GetAutomationId(radio) == id) return radio;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var settings = _saveAccess.ReadSettings();
+        // The source is slot 0. A newer manual save in slot 1 is the progress the game would load.
+        File.WriteAllText(first, "ASAV earlier");
+        File.SetLastWriteTimeUtc(first, DateTime.UtcNow.AddHours(-2));
+        File.WriteAllText(latest, "ASAV fixture");
+        File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(latest)!, "1"),
+            [.. new byte[0x24], .. Encoding.Unicode.GetBytes("Local (51%)\0")]);
+        File.SetLastWriteTimeUtc(latest, DateTime.UtcNow.AddHours(-1));
+        var older = item with { Id = new string('b', 32), CreatedAt = item.CreatedAt.AddHours(-1) };
+        var list = JsonSerializer.SerializeToUtf8Bytes(new { ok = true, items = new[] { older, item } }, LauncherData.Json);
+        int prompts = 0;
+        async Task<CloudLaunchResult> Prepare(Func<CloudSaveConflict, Task<bool>>? choose = null, byte[]? payload = null)
+        {
+            using var operation = _saveAccess.Operations.TryEnter() ?? throw new InvalidOperationException("Launch lease unavailable.");
+            var client = CaptureCloudSaves!() ?? throw new InvalidOperationException("Expected synthetic login.");
+            var pending = CloudSaveLaunch.PrepareAsync(_saveAccess, operation, "fixture", plan, client, () => true,
+                conflict => { prompts++; return choose?.Invoke(conflict) ?? Task.FromResult(false); }, ct);
+            await SendCloudFixtureAsync(server, "", list, ct);
+            await SendCloudFixtureAsync(server, "/" + item.Id, payload ?? archive, ct);
+            return await pending;
+        }
+
+        using (var operation = _saveAccess.Operations.TryEnter() ?? throw new InvalidOperationException("Launch lease unavailable."))
+        {
+            var client = CaptureCloudSaves!() ?? throw new InvalidOperationException("Expected synthetic login.");
+            LauncherOnlineStatus.SetManualOffline(true);
+            try
+            {
+                var offline = await CloudSaveLaunch.PrepareAsync(_saveAccess, operation, "fixture", plan, client, () => true,
+                    _ => { prompts++; return Task.FromResult(false); }, ct);
+                if (offline.Stop || prompts != 0 || server.Pending()) throw new InvalidOperationException("Unexpected offline comparison.");
+            }
+            finally { LauncherOnlineStatus.SetManualOffline(false); }
+        }
+        Program.Record("PASS offline launch skips cloud requests and comparison");
+        var equal = await Prepare();
+        if (equal.Stop || equal.Notice is not null || equal.Run is null || prompts != 0)
+            throw new InvalidOperationException("Matching payloads in different slots must not trigger a prompt.");
+        File.WriteAllText(latest, "ASAV changed");
+        var damaged = (byte[])archive.Clone();
+        damaged[^1] ^= 1;
+        var rejected = await Prepare(payload: damaged);
+        if (rejected.Stop || rejected.Notice is null || prompts != 0 || File.ReadAllText(latest) != "ASAV changed")
+            throw new InvalidOperationException("An invalid cloud archive must leave local progress playable.");
+        Program.Record("PASS launch compares actual progress across slots and rejects a corrupt download");
+
+        foreach (var language in new[] { "zh-CN", "zh-Hant", "en", "ja" })
+        {
+            bool replace = language == "ja";
+            var result = await Prepare(async conflict =>
+            {
+                if (conflict.Local.SlotNumber != 1 || conflict.Cloud.SlotNumber != 0 || conflict.Target != 1 ||
+                    conflict.UploadedAt != item.CreatedAt || conflict.LocalHash == conflict.CloudHash)
+                    throw new Exception("Conflict preview chose the wrong slots or progress.");
+                var text = new LauncherText(CultureInfo.GetCultureInfo(language), language);
+                var dialog = CloudSaveConsent.CreateConflict(XamlRoot, DialogTheme(), text, conflict);
+                var shown = LauncherDialog.ShowSerializedAsync(dialog, "saves");
+                await Until(() => dialog.IsLoaded, $"{language} cloud comparison");
+                dialog.UpdateLayout();
+                if (dialog.DefaultButton != ContentDialogButton.Close || dialog.CloseButtonText != text.Get("savesCloudKeepLocal") ||
+                    dialog.PrimaryButtonText != text.Get("savesCloudUseRemote"))
+                    throw new Exception("Cloud replacement must require explicit approval.");
+                CheckSummary("SavesCloudLocal", "Local (51%)", conflict.Local, conflict.LocalHash);
+                CheckSummary("SavesCloudRemote", "Fixture (42%)", conflict.Cloud, conflict.CloudHash);
+                await ClickDialogAsync(dialog, replace);
+                return await shown == ContentDialogResult.Primary;
+
+                void CheckSummary(string id, string title, SaveSlot slot, string hash)
+                {
+                    var panel = FindCloudControl<StackPanel>(dialog, id) ?? throw new Exception(id);
+                    string labels = string.Join(" ", panel.Children.OfType<TextBlock>().Select(block => block.Text));
+                    if (panel.ActualWidth <= 0 || !labels.Contains(title) || !labels.Contains(slot.ModifiedLabel) ||
+                        !labels.Contains(slot.SizeLabel) || !labels.Contains(hash[..12]))
+                        throw new Exception($"Incomplete progress summary {id} in {language}.");
+                }
+            });
+            if (result.Stop || result.Run is null || result.Notice is not null || File.ReadAllText(first) != "ASAV earlier" ||
+                File.ReadAllText(latest) != (replace ? "ASAV fixture" : "ASAV changed") || result.Run.LatestChange(settings, ct) is not null)
+                throw new InvalidOperationException($"Unexpected local save or exit backup baseline in {language}.");
+        }
+        bool HasPreviousProgress(string file)
+        {
+            using var backup = ZipFile.OpenRead(file);
+            var path = Path.GetRelativePath(settings.Saves.Dir, latest).Replace('\\', '/');
+            if (backup.GetEntry(path) is not { } entry) return false;
+            using var reader = new StreamReader(entry.Open());
+            return reader.ReadToEnd() == "ASAV changed";
+        }
+        if (prompts != 4 || !Directory.EnumerateFiles(LauncherSaves.BackupDirOf(settings), "*.zip").Any(HasPreviousProgress))
+            throw new InvalidOperationException("Expected a fresh comparison on each launch and a safety backup before replacement.");
+        if ((await Prepare()).Stop || prompts != 4) throw new InvalidOperationException("A restored save must compare equal on the next launch.");
+        Program.Record("PASS four-language launch comparison, keep local, confirmed replacement and fresh exit baseline");
+
+        File.WriteAllText(latest, "ASAV changed");
+        var changed = await Prepare(_ =>
+        {
+            var modified = File.GetLastWriteTimeUtc(latest);
+            File.WriteAllText(latest, "ASAV revised");
+            File.SetLastWriteTimeUtc(latest, modified);
+            return Task.FromResult(true);
+        });
+        if (prompts != 5 || !changed.Stop || changed.Notice is null || File.ReadAllText(latest) != "ASAV revised")
+            throw new InvalidOperationException("A changed local payload must invalidate the confirmation even with identical size and time.");
+        var switched = await Prepare(_ =>
+        {
+            LauncherAccountClient.ResumeStoredToken(LauncherAccountClient.CurrentSession, new("other", account with { Uid = 2 }));
+            return Task.FromResult(true);
+        });
+        if (prompts != 6 || !switched.Stop || File.ReadAllText(latest) != "ASAV revised" || server.Pending())
+            throw new InvalidOperationException("An account change must invalidate the open confirmation.");
+        Program.Record("PASS changed progress and changed account invalidate a cloud confirmation");
+    }
+
+    private static RadioButton? FindCloudChoice(DependencyObject root, string id) => FindCloudControl<RadioButton>(root, id);
+
+    private static T? FindCloudControl<T>(DependencyObject root, string id) where T : FrameworkElement
+    {
+        if (root is T element && AutomationProperties.GetAutomationId(element) == id) return element;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            if (FindCloudChoice(VisualTreeHelper.GetChild(root, i), id) is { } result) return result;
+            if (FindCloudControl<T>(VisualTreeHelper.GetChild(root, i), id) is { } result) return result;
         return null;
     }
 

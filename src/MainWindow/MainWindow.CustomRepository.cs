@@ -358,7 +358,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task LaunchCustomRepositoryAsync(bool fromButton)
+    private async Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation)
     {
         var settings = _settingsSession.Current;
         string path = settings.Ui.CustomRepositoryExecutable;
@@ -418,8 +418,14 @@ public sealed partial class MainWindow
             if (menuSettings is not null)
                 LauncherLaunch.SyncRuntimeMenuSettings(localPlan, menuSettings, LauncherPaths.DataDir);
             var output = custom.IsLarp ? new LauncherLarpLaunch.Output() : null;
-            var cloud = await PrepareCloudSaveAsync(CustomRepositoryId, localPlan, token);
+            var (cloud, stopForSave) = await PrepareCloudSaveAsync(CustomRepositoryId, localPlan, operation, token);
             token.ThrowIfCancellationRequested();
+            if (stopForSave)
+            {
+                await ReturnFromLaunchLoadingAsync();
+                await ShowErrorDialogAsync(_text.Get("launchFailedTitle"), _text.Get("savesCloudReplaceFailed"));
+                return;
+            }
             failureStage = "launch-process";
             if (output is null)
             {

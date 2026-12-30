@@ -116,7 +116,19 @@ internal sealed class WorkshopSaveImport : IDisposable
     }
 
     internal Task<SaveOperationResult> ImportAsync(int slotNumber, CancellationToken ct = default,
-        bool confirmedReplace = false)
+        bool confirmedReplace = false) => ImportCoreAsync(slotNumber, ct, confirmedReplace, null);
+
+    // Called only after the player confirms the displayed local/cloud pair.
+    internal Task<SaveOperationResult> ImportBeforeLaunchAsync(int number, IDisposable operation,
+        Func<bool> current, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(current);
+        return ImportCoreAsync(number, ct, true, new(operation, () => current() && _scope.Matches(_access.ReadSettings())));
+    }
+
+    private Task<SaveOperationResult> ImportCoreAsync(int slotNumber, CancellationToken ct,
+        bool confirmedReplace, LaunchSaveWrite? launch)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_destinationHashes.TryGetValue(slotNumber, out string? hash) ||
@@ -132,7 +144,7 @@ internal sealed class WorkshopSaveImport : IDisposable
             ConfirmedSourceHash = _sourceHash,
             ConfirmedDestinationHash = hash,
         };
-        return LauncherSaves.ImportSaveFoldersAsync(_access, _settings, _scope.Root, [selection], ct);
+        return LauncherSaves.ImportSaveFoldersAsync(_access, _settings, _scope.Root, [selection], ct, launch: launch);
     }
 
     public void Dispose()
