@@ -98,6 +98,7 @@ internal sealed partial class PluginWorker
                 && _facade.Theme.OverrideBrush(call.A, color);
             case "clearBrush": return _facade.Theme.ClearBrushOverride(call.A);
             case "clearBrushes": _facade.Theme.ClearBrushOverrides(); break;
+            case "route": return PluginHttpAccess.CurrentRoute();
             case "load": return _facade.System.ReadLoad();
             case "definitions": return _facade.Mods;
             case "status": return _facade.ModBridge.GetModStatus(call.A);
@@ -133,7 +134,7 @@ internal sealed partial class PluginWorker
         return null;
     }
 
-    private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null);
+    private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null, bool? Offline = null);
     private sealed class Sender(Stream stream)
     {
         private readonly SemaphoreSlim _lock = new(1);
@@ -230,6 +231,7 @@ internal sealed partial class PluginWorker
         public void SetFlag(string key, bool value) => Set(key, value.ToString());
         public void Save() => Sync<object?>(new("save"));
         public T? TryGet<T>() where T : class =>
+            typeof(T) == typeof(IHttpAccess) ? Http as T :
             typeof(T) == typeof(IFilePickerService) ? Files as T :
             typeof(T) == typeof(IThemeService) ? (HasCapability(PluginCapabilities.ThemeRead) ? this as T : null) :
             typeof(T) == typeof(IStorageService) ? (HasCapability(PluginCapabilities.StorageWrite) ? Storage as T : null) :

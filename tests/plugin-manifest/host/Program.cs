@@ -202,6 +202,28 @@ StorageGrant(false, "revoked");
 Send("probe.process", "nested");
 Check(Ready("probe.process.reply") && Ready("probe.process.copied") && !File.Exists(Marker("probe.command.reply")),
     "isolated clipboard bridge returns and nested command stays with its own plugin");
+using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+{
+    listener.Start();
+    File.WriteAllText(Marker("probe.process.url"), $"http://{listener.LocalEndpoint}/");
+    var offline = app.GetType("LauncherVI.LauncherOnlineStatus")!.GetMethod("SetManualOffline", Members)!;
+    Send("probe.process", "http");
+    using var stalled = listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
+    try
+    {
+        offline.Invoke(null, [true]);
+        Check(Ready("probe.process.aborted"), "offline switch interrupts worker HTTP callback");
+    }
+    finally { offline.Invoke(null, [false]); }
+    Send("probe.process", "http");
+    using var resumed = listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
+    var stream = resumed.GetStream();
+    stream.ReadTimeout = 3000;
+    using var reader = new StreamReader(stream);
+    while (reader.ReadLine() is { Length: > 0 }) { }
+    stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8);
+    Check(Ready("probe.process.connected"), "worker HTTP resumes in new network session");
+}
 bool desktop = Environment.GetEnvironmentVariable("VI_PICKER_TEST") == "1";
 System.Diagnostics.Process OpenPicker()
 {
@@ -504,6 +526,17 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         yield return new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") };
         if (_bridge is { } bridge)
         {
+            yield return new() { Id = "http", Execute = () =>
+            {
+                using var client = bridge.Services.Get<IHttpAccess>().CreateClient();
+                try
+                {
+                    if (client.GetStringAsync(File.ReadAllText(_file + ".url")).GetAwaiter().GetResult() == "ok")
+                        File.WriteAllText(_file + ".connected", "ok");
+                }
+                catch (System.Net.Http.HttpRequestException error) when (error.InnerException is OperationCanceledException)
+                { File.WriteAllText(_file + ".aborted", "ok"); }
+            }};
             yield return new() { Id = "picker", Execute = () =>
             {
                 var first = bridge.Services.Get<IFilePickerService>().PickFileAsync("VI picker probe", [new("Text", "txt")]);

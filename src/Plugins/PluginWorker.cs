@@ -166,8 +166,28 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             };
             using var child = Process.Start(start) ?? throw new IOException();
             var writer = new Sender(child.StandardInput.BaseStream);
+            // Keep network cancellation out of the plugin callback queue, including during a blocked HTTP call.
+            var changes = Channel.CreateBounded<bool>(8);
+            void NetworkChanged()
+            {
+                if (!changes.Writer.TryWrite(LauncherOnlineStatus.ManualOffline))
+                    _queue.Writer.TryComplete(new IOException("Network control queue full"));
+            }
+            async Task ForwardNetworkAsync()
+            {
+                try
+                {
+                    await foreach (bool offline in changes.Reader.ReadAllAsync(_token))
+                        await writer.Send(new(Offline: offline)).WaitAsync(_token);
+                }
+                catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+                catch (Exception error) { _queue.Writer.TryComplete(error); }
+            }
+            LauncherOnlineStatus.Changed += NetworkChanged;
             try
             {
+                await writer.Send(new(Offline: LauncherOnlineStatus.ManualOffline)).WaitAsync(TimeSpan.FromSeconds(5), _token);
+                _ = ForwardNetworkAsync();
                 var input = child.StandardOutput.BaseStream;
                 var replies = Channel.CreateBounded<Reply>(1);
                 var exit = ReceiveAsync(input, writer, replies.Writer);
@@ -223,6 +243,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             }
             finally
             {
+                LauncherOnlineStatus.Changed -= NetworkChanged;
+                changes.Writer.TryComplete();
                 Revoke();
                 if (!child.HasExited)
                 {
@@ -301,7 +323,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     while (true)
                     {
                         var message = await Read<Message>(input);
-                        if (message.Result != null)
+                        if (message.Offline is bool offline) LauncherOnlineStatus.SetManualOffline(offline);
+                        else if (message.Result != null)
                         {
                             if (results.TryGetValue(message.Id, out var pending)) pending.TrySetResult(message.Result);
                         }
@@ -420,7 +443,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         public void ShowNotice(string title, string detail) => Sync<object?>(new("notice", title, detail));
         public void CopyToClipboard(string text) => Sync<object?>(new("copy", text));
         public IPluginServices Services => this;
-        public IHttpAccess Http => throw new NotSupportedException();
+        private IHttpAccess? _http;
+        public IHttpAccess Http => _http ??= new PluginHttpAccess(() => Sync<PluginHttpAccess.Route>(new("route")));
         public IHostWindowState Window => this;
         public IPluginAccount Account => throw new NotSupportedException();
         public IThemeService Theme => this;
