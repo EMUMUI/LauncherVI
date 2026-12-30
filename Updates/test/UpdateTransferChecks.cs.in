@@ -292,6 +292,55 @@ namespace LauncherVI
             Console.WriteLine("PASS: coalesced progress, mirror restart, cancellation, disposal and network change");
         }
 
+        private static async Task CheckRequiredAsync(UpdateRelease release)
+        {
+            foreach (var path in new[] { "ok", "close", "cancel", "expired", "replace", "busy", "fault", "begin", "retry", "offline" })
+            {
+                var operation = new UpdateOperation();
+                bool active = true;
+                UpdateRelease? candidate = release;
+                int attempts = 0, checks = 0, refreshes = 0, downloads = 0, errors = 0, retries = 0, closed = 0, progress = 0;
+                var session = new RequiredUpdateSession(operation, default, () => active, () => candidate);
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Action<int>? late = null;
+                Task Run() => session.RunAsync(() =>
+                {
+                    attempts++;
+                    if (path == "begin") throw new IOException();
+                }, () => { checks++; return gate.Task; }, () => path == "offline",
+                    _ => { refreshes++; return Task.CompletedTask; }, () => path == "busy",
+                    (_, token, report, starting) =>
+                    {
+                        downloads++;
+                        late = report;
+                        if (path == "expired") active = false;
+                        if (path == "replace") candidate = null;
+                        if (path == "fault") throw new IOException();
+                        if ((path is "retry" or "offline") && downloads == 1) return Task.FromResult(false);
+                        report(10);
+                        starting();
+                        token.ThrowIfCancellationRequested();
+                        return Task.FromResult(true);
+                    }, _ => progress++, _ => { }, () => retries++, () => closed++, _ => errors++);
+                var pending = Run();
+                if (path != "begin") await Run();
+                if (path == "close") session.Close();
+                if (path == "cancel") session.Cancel();
+                gate.SetResult();
+                await pending;
+                if (path is "retry" or "offline") await Run();
+                late?.Invoke(20);
+                bool success = path is "ok" or "retry" or "offline";
+                Check(!operation.Busy && !session.Busy && attempts == (path is "retry" or "offline" ? 2 : 1)
+                    && checks == (path == "begin" ? 0 : attempts) && refreshes == (path == "retry" ? 1 : 0)
+                    && closed == (success ? 1 : 0) && progress == closed
+                    && downloads == (path is "begin" or "close" or "cancel" or "busy" ? 0 : attempts)
+                    && errors == (path is "fault" or "begin" ? 1 : 0)
+                    && retries == (path is "ok" or "close" or "expired" ? 0 : 1), $"required update {path}");
+            }
+            Console.WriteLine("PASS required update reentry, withdrawal, retry, cancellation and stale progress");
+        }
+
         private static async Task CheckExplicitAsync(UpdateRelease release)
         {
             foreach (string path in new[] { "ok", "cancel", "revoke", "switch", "error", "dialog", "reject", "ready" })
@@ -339,6 +388,7 @@ namespace LauncherVI
         internal static async Task RunAsync(string root, UpdateRelease release, string key, Uri[] feeds, byte[] contents)
         {
             await CheckSilentPreparationAsync(new(release, Path.Combine(root, "prepare.zip")));
+            await CheckRequiredAsync(release);
             await CheckExplicitAsync(release);
             await CheckExitAsync(root, release, contents);
             using (var action = new CancellationTokenSource())

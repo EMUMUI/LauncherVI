@@ -253,3 +253,90 @@ internal static class SilentUpdateHandoff
             return true;
         }, prepared => prepared.Start().Dispose());
 }
+
+internal sealed class RequiredUpdateSession(UpdateOperation operation, CancellationToken lifetime,
+    Func<bool> active, Func<UpdateRelease?> available)
+{
+    private CancellationTokenSource? _attempt;
+    private bool _retry;
+    private bool _closed;
+    internal bool Busy => _attempt != null;
+    internal bool Active() => !_closed && !lifetime.IsCancellationRequested && active();
+    internal void Cancel()
+    {
+        if (_attempt is { } pending) _ = UpdateOperation.CancelAsync(pending);
+    }
+
+    internal void Close()
+    {
+        _closed = true;
+        Cancel();
+    }
+
+    internal async Task RunAsync(Action begin, Func<Task> notices, Func<bool> offline,
+        Func<CancellationToken, Task> refresh, Func<bool> busy,
+        Func<UpdateRelease, CancellationToken, Action<int>, Action, Task<bool>> install,
+        Action<int> progress, Action<string> status, Action retry, Action close, Action<Exception> report)
+    {
+        if (!Active() || Busy || operation.Busy) return;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _attempt = action;
+        UpdateRelease? selected = null;
+        bool Current() => ReferenceEquals(action, _attempt) && !action.IsCancellationRequested && Active()
+            && (selected == null || (operation.Owns(action) && ReferenceEquals(selected, available())));
+        try
+        {
+            begin();
+            if (!Current()) return;
+            await notices().WaitAsync(action.Token);
+            if (!Current()) return;
+            if (_retry && !offline()) await refresh(action.Token);
+            if (!Current() || available() is not { } release) return;
+            if (operation.Busy || busy()) { status("shaderCleanupBusy"); return; }
+            if (!operation.TryBegin(action)) return;
+            selected = release;
+            bool launched = await install(release, action.Token, percent =>
+            {
+                if (Current()) progress(percent);
+            }, () =>
+            {
+                if (!Current()) Cancel();
+                action.Token.ThrowIfCancellationRequested();
+                status("updateDialogStartingHelper");
+            });
+            if (!launched)
+            {
+                if (Current()) status("updateFailed");
+                return;
+            }
+            operation.End(action);
+            _closed = true;
+            close();
+        }
+        catch (OperationCanceledException) when (action.IsCancellationRequested)
+        {
+            if (Active()) status("");
+        }
+        catch (Exception error)
+        {
+            if (!Current()) return;
+            status(error switch
+            {
+                UpdateRuntimeChangedException => "updateRequiresReinstall",
+                UpdateHelperPathTooLongException => "updateHelperPathTooLong",
+                _ => "updateFailed"
+            });
+            report(error);
+        }
+        finally
+        {
+            operation.End(action);
+            _attempt = null;
+            if (Active())
+            {
+                _retry = true;
+                retry();
+            }
+        }
+    }
+}
