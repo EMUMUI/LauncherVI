@@ -66,11 +66,26 @@ internal sealed partial class PluginWorker
         private long _generation;
         private readonly Dictionary<string, Button> _buttons = [];
 
-        internal void BeginSnapshot() => Invoke(() =>
+        private readonly List<(DependencyObject Element, DependencyProperty Property, long Token)> _subscriptions = [];
+        internal bool Dirty { get; private set; }
+
+        private void Watch(DependencyObject element, DependencyProperty property)
         {
+            var token = element.RegisterPropertyChangedCallback(property, (_, _) => Dirty = true);
+            _subscriptions.Add((element, property, token));
+        }
+
+        internal void BeginSnapshot(bool repaint = false)
+        {
+            foreach (var (element, property, token) in _subscriptions)
+                element.UnregisterPropertyChangedCallback(property, token);
+            _subscriptions.Clear();
             _buttons.Clear();
-            return ++_generation;
-        });
+            Dirty = false;
+            if (!repaint) _generation++;
+        }
+
+        internal UiNode Repaint(WidgetDescriptor widget) => Capture(_views[widget].Root);
 
         private UiNode CaptureButton(Button button, string label)
         {
@@ -121,7 +136,21 @@ internal sealed partial class PluginWorker
             UiNode Snapshot(UIElement element, int depth)
             {
                 if (++count > 128 || depth > 12) throw new InvalidDataException();
+                Watch(element, UIElement.VisibilityProperty);
                 if (element.Visibility == Visibility.Collapsed) return new UiNode();
+                switch (element)
+                {
+                    case TextBlock: Watch(element, TextBlock.TextProperty); break;
+                    case Button:
+                        Watch(element, ContentControl.ContentProperty);
+                        Watch(element, Control.IsEnabledProperty);
+                        break;
+                    case ProgressBar:
+                        Watch(element, ProgressBar.ValueProperty);
+                        Watch(element, ProgressBar.MinimumProperty);
+                        Watch(element, ProgressBar.MaximumProperty);
+                        break;
+                }
                 return element switch
                 {
                     Button { Content: string label } button => CaptureButton(button, label),
@@ -145,8 +174,7 @@ internal sealed partial class PluginWorker
         {
             Invoke(() =>
             {
-                _generation++;
-                _buttons.Clear();
+                BeginSnapshot();
                 foreach (var view in _views.Values)
                     try { view.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }
                 return true;

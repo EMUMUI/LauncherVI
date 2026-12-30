@@ -110,6 +110,7 @@ Install("probe.idle", true);
 Install("probe.native", true);
 Install("probe.native.hang", true);
 Install("probe.native.timer", true);
+Install("probe.native.dynamic", true);
 Install("probe.native.crash", true);
 Install("probe.process", true);
 Install("probe.mod.quick", true);
@@ -176,6 +177,12 @@ Check(Ready("probe.native.timer.blocked"), "native dispatcher blocked after firs
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.native.timer", "Enabled") &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.native.timer.view")))), 10000),
     "idle dispatcher hang reclaimed without a command");
+var dynamicPlugin = Find("probe.native.dynamic");
+var dynamicCards = (List<WidgetDescriptor>)dynamicPlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(dynamicPlugin)!;
+Check(SpinWait.SpinUntil(() => dynamicCards.FirstOrDefault()?.Body?.Children is
+    [{ Text: "updated:1" }, { Value: 75 }, _, _], 5000), "async native changes arrive without re-entering Update");
+Check((bool)Call(host, "SetEnabled", "probe.native.dynamic", false) && Ready("probe.native.dynamic.disposed"),
+    "dynamic widget released normally");
 var nativePlugin = Find("probe.native");
 var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
@@ -880,7 +887,20 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
             if (path.EndsWith(".crash")) Environment.Exit(88);
             var panel = new Microsoft.UI.Xaml.Controls.StackPanel();
             panel.Children.Add(_text);
-            panel.Children.Add(new Microsoft.UI.Xaml.Controls.ProgressBar { Maximum = 4, Value = 1 });
+            var bar = new Microsoft.UI.Xaml.Controls.ProgressBar { Maximum = 4, Value = 1 };
+            panel.Children.Add(bar);
+            if (path.EndsWith(".dynamic"))
+            {
+                async Task ChangeAsync()
+                {
+                    await Task.Delay(350);
+                    _text.Text = "changing";
+                    bar.Value = 2;
+                    _text.Text = "updated:" + _count;
+                    bar.Value = 3;
+                }
+                _ = ChangeAsync();
+            }
             foreach (bool enabled in new[] { true, false })
             {
                 var button = new Microsoft.UI.Xaml.Controls.Button { Content = "click", IsEnabled = enabled };

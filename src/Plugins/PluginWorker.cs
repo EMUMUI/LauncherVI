@@ -230,7 +230,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         try { reply = await budget.WaitAsync(Exchange(request), _token); }
                         finally { _budget = null; }
                         native = reply.Native;
-                        if (request.Op != "probe")
+                        if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null)
                         {
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                             request.Ack?.TrySetResult(reply.Released);
@@ -420,7 +420,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     var request = Next();
                     while (request.Op == "probe" && native != null)
                     {
-                        var pong = native.Invoke(() => new Reply([], [], false, false, false, false, null, null, null, true));
+                        var pong = native.Invoke(() =>
+                        {
+                            if (!native.Dirty) return new Reply([], [], false, false, false, false, null, null, null, true);
+                            native.BeginSnapshot(repaint: true);
+                            reply = reply with
+                            {
+                                Mods = null, Contribution = null,
+                                Cards = reply.Cards.Select((card, i) => NeedsNative(widgets[i])
+                                    ? card with { Body = native.Repaint(widgets[i]) } : card).ToArray(),
+                                Overlay = overlay == null ? null : native.RenderOverlay(overlay, host, null)
+                            };
+                            return reply;
+                        });
                         writer.Send(new(Reply: pong)).GetAwaiter().GetResult();
                         request = Next();
                     }
