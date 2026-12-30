@@ -227,7 +227,7 @@ public sealed partial class MainWindow
             return;
         var size = GetAccountAvatarSampleSize();
         if (size != _accountAvatarSampleSize)
-            _ = ResampleAccountAvatarAsync(png, size);
+            _ = _modules.Account.RunAsync("ResampleAccountAvatar", () => ResampleAccountAvatarAsync(png, size));
     }
 
     private async Task ResampleAccountAvatarAsync(byte[] png, (int Greeting, int Details) size)

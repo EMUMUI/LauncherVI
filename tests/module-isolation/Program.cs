@@ -491,6 +491,7 @@ Directory.Delete(LauncherPaths.DataDir, true);
 
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow.*.cs"))
 {
+    Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*\w+Async\s*\(");
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");

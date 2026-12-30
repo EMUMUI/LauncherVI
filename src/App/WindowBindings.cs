@@ -8,6 +8,7 @@ internal sealed record GameDirectoryAccess(Func<string> GameExePath, Action<stri
 }
 
 internal sealed record RepositoryAccess(PublishedSnapshot<RepositoryCatalog> Catalog,
+    Func<CancellationToken, Task<RepositoryCatalog>> FetchCatalog,
     Func<LauncherCatalog> Local, Func<string?, LauncherAdapter?> AdapterFor,
     Func<LauncherSettings, string, InstalledBuild, LauncherAdapter?, InstalledPort> RegisterInstalledPort,
     Action<InstalledPort> SaveAdoption, LauncherRepositoryRegistration Registration)

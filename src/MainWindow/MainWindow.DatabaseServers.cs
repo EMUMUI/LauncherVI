@@ -19,7 +19,7 @@ public sealed partial class MainWindow
         _serversLoading = false;
         if (!show) return;
         _serverPoll = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        _ = PollServersAsync(_serverPoll, force);
+        _ = _modules.Connection.RunAsync("PollServers", () => PollServersAsync(_serverPoll, force));
     }
 
     private async Task PollServersAsync(CancellationTokenSource owner, bool force)

@@ -118,7 +118,7 @@ public sealed partial class MainWindow
 
         _frameSettings = LauncherWidgetSettingsStore.Load();
         RefreshSelectedFps();
-        _ = CacheFrameGpuAsync();
+        _ = _modules.Theme.RunAsync("CacheFrameGpu", () => CacheFrameGpuAsync());
         var widgetDispatcher = DispatcherQueue;
         _portWatchClient = new PortWatchClient(
             refreshInterval: () => TimeSpan.FromMinutes(Math.Clamp(LauncherWidgetSettingsStore.Load().RefreshMinutes, 2, 60)),

@@ -105,7 +105,7 @@ public sealed partial class MainWindow
             if (_preLaunchDialogDepth > 0 || HasOtherOpenContentDialog())
                 return;
             PlayThemeSound("back");
-            _ = ReturnFromLaunchLoadingAsync();
+            _ = _modules.Theme.RunAsync("ReturnFromLaunchLoading", () => ReturnFromLaunchLoadingAsync());
         };
         Root.PreviewKeyDown += InlineLaunch_PreviewKeyDown;
         InitializeThemeSounds();
@@ -561,7 +561,7 @@ public sealed partial class MainWindow
         }
         PlayThemeSound("back");
         if (_themePreviewCancellation is null && _portUpdates.Running) _portUpdates.CancelCurrent();
-        _ = ReturnFromLaunchLoadingAsync();
+        _ = _modules.Theme.RunAsync("ReturnFromLaunchLoading", () => ReturnFromLaunchLoadingAsync());
     }
 
     /// <summary>
@@ -1059,7 +1059,7 @@ public sealed partial class MainWindow
             _launcherRendererSyncPending = true;
             return;
         }
-        _ = SyncLauncherThemeRendererAsync(reason);
+        _ = _modules.Theme.RunAsync("SyncLauncherThemeRenderer", () => SyncLauncherThemeRendererAsync(reason));
     }
 
     private async Task SyncLauncherThemeRendererAsync(string reason)

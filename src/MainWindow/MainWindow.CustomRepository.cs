@@ -18,20 +18,6 @@ public sealed partial class MainWindow
 
     private static bool IsCustomExecutable(string path) => LauncherLocalRepository.IsExecutable(path);
 
-    private static string NormalizeOfficialRepository(string input)
-    {
-        input = input.Trim();
-        if (Uri.TryCreate(input, UriKind.Absolute, out var uri)
-            && uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-            && uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0)
-        {
-            input = uri.AbsolutePath.Trim('/');
-            if (input.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
-                input = input[..^4];
-        }
-        return GithubApi.IsValidRepo(input) ? input : string.Empty;
-    }
-
     private async Task ConfigureCustomRepositoryAsync()
     {
         if (_closed || _customRepositoryDialogOpen || _launchInFlight || Root.XamlRoot is not { } root)
@@ -184,44 +170,48 @@ public sealed partial class MainWindow
             status.IsOpen = false;
             Refresh();
         };
-        detectScript.Click += async (_, _) =>
+        detectScript.Click += (_, _) => _ = _modules.Repository.RunAsync("repository.script", async () =>
         {
-            if (busy)
-                return;
-            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-            picker.FileTypeFilter.Add(".cmd");
-            picker.FileTypeFilter.Add(".bat");
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-            var script = await picker.PickSingleFileAsync();
-            if (script is null)
-                return;
-            if (!LauncherLocalRepository.TryReadBatchScript(script.Path, _gamePaths.GameExePath(),
-                    out var scriptExecutable, out var scriptArguments, out var scriptEnvironment, out var scriptError))
+            if (busy) return;
+            try
             {
-                SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), scriptError), InfoBarSeverity.Warning);
-                return;
+                SetBusy(true);
+                var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                picker.FileTypeFilter.Add(".cmd");
+                picker.FileTypeFilter.Add(".bat");
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                var script = await picker.PickSingleFileAsync();
+                if (_closed || script is null)
+                    return;
+                if (!LauncherLocalRepository.TryReadBatchScript(script.Path, _gamePaths.GameExePath(),
+                        out var scriptExecutable, out var scriptArguments, out var scriptEnvironment, out var scriptError))
+                {
+                    SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), scriptError), InfoBarSeverity.Warning);
+                    return;
+                }
+                path = file.Text = scriptExecutable;
+                arguments.Text = string.Join("\r\n", scriptArguments);
+                environment = scriptEnvironment;
+                SetStatus(string.Format(_text.Get("customRepositoryDetectScriptDoneFormat"),
+                    Path.GetFileName(script.Path), environment.Count), InfoBarSeverity.Success);
+                Refresh();
             }
-            path = file.Text = scriptExecutable;
-            arguments.Text = string.Join("\r\n", scriptArguments);
-            environment = scriptEnvironment;
-            SetStatus(string.Format(_text.Get("customRepositoryDetectScriptDoneFormat"),
-                Path.GetFileName(script.Path), environment.Count), InfoBarSeverity.Success);
-            Refresh();
-        };
+            finally { SetBusy(false); }
+        });
 
         async Task PickLocalAsync()
         {
             if (busy)
                 return;
             status.IsOpen = false;
-            SetBusy(true);
             try
             {
+                SetBusy(true);
                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
                 var picker = new FileOpenPicker { FileTypeFilter = { ".exe" } };
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-                if (await picker.PickSingleFileAsync() is not { } selected)
+                if (await picker.PickSingleFileAsync() is not { } selected || _closed)
                     return;
                 if (LauncherExe.IsXboxTitle(selected.Path))
                 {
@@ -245,60 +235,52 @@ public sealed partial class MainWindow
                 SetBusy(false);
             }
         }
-        browse.Click += async (_, _) => await PickLocalAsync();
+        browse.Click += (_, _) => _ = _modules.Repository.RunAsync("repository.pick-local", PickLocalAsync);
         gameDirLink.Click += (_, _) =>
         {
             dialog.Hide();
             OpenSettingsCategory(PreferencesPane.SelectGameDirectoryCategory);
         };
         dialog.Closing += (_, args) => args.Cancel = busy;
-        dialog.PrimaryButtonClick += async (_, args) =>
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
-            if (IsLocal())
+            args.Cancel = true;
+            if (busy || _closed) return;
+            _ = _modules.Repository.RunAsync("repository.verify", async () =>
             {
-                if (!IsCustomExecutable(path))
+                if (IsLocal())
                 {
-                    ShowStatus("customRepositoryMissing");
-                    args.Cancel = true;
+                    args.Cancel = !IsCustomExecutable(path);
+                    if (args.Cancel) ShowStatus("customRepositoryMissing");
+                    return;
                 }
-                return;
-            }
-            string repo = NormalizeOfficialRepository(address.Text);
-            if (repo.Length == 0)
-            {
-                args.Cancel = true;
-                ShowStatus("customRepositoryAddressHelp");
-                return;
-            }
-            var deferral = args.GetDeferral();
-            SetBusy(true);
-            try
-            {
-                var catalog = _repositories.Current;
-                if (catalog?.Find(repo) is null)
+                string repo = CustomRepositoryLookup.Normalize(address.Text, GithubApi.IsValidRepo);
+                if (repo.Length == 0)
                 {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                    var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
-                    var fetched = await downloader.FetchCatalogAsync(timeout.Token);
-                    _repositories.Catalog.TryPublish(catalog, fetched);
-                    catalog = fetched;
+                    ShowStatus("customRepositoryAddressHelp");
+                    return;
                 }
-                verifiedRepo = catalog.Find(repo)?.Repo;
-                args.Cancel = verifiedRepo is null;
-                if (args.Cancel)
-                    ShowStatus("customRepositoryNotFound");
-            }
-            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
-                                                 or OperationCanceledException or UnauthorizedAccessException)
-            {
-                args.Cancel = true;
-                ShowStatus("customRepositoryCatalogUnavailable");
-            }
-            finally
-            {
-                SetBusy(false);
-                deferral.Complete();
-            }
+                var deferral = args.GetDeferral();
+                try
+                {
+                    SetBusy(true);
+                    verifiedRepo = await CustomRepositoryLookup.VerifyAsync(_repositories.Catalog, repo,
+                        _modules.Repository.Token, _repositories.FetchCatalog);
+                    if (_closed) return;
+                    if (verifiedRepo is null) ShowStatus("customRepositoryNotFound");
+                    else args.Cancel = false;
+                }
+                catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                                     or OperationCanceledException or UnauthorizedAccessException)
+                {
+                    if (!_closed) ShowStatus("customRepositoryCatalogUnavailable");
+                }
+                finally
+                {
+                    try { SetBusy(false); }
+                    finally { deferral.Complete(); }
+                }
+            });
         };
         Refresh();
 
@@ -307,6 +289,7 @@ public sealed partial class MainWindow
         try
         {
             var result = await LauncherDialog.ShowSerializedAsync(dialog, "repository");
+            if (_closed) return;
             var current = _settingsSession.Current.Ui;
             string repo = current.SelectedRepo, version = current.SelectedVersion;
             string? executable = null;
@@ -315,7 +298,8 @@ public sealed partial class MainWindow
                 executable = path;
                 (repo, version) = (CustomRepositoryId, string.Empty);
             }
-            else if (result == ContentDialogResult.Primary && verifiedRepo is not null)
+            else if (result == ContentDialogResult.Primary && verifiedRepo is not null &&
+                _repositories.Current?.Find(verifiedRepo) is not null)
             {
                 if (!string.Equals(repo, verifiedRepo, StringComparison.OrdinalIgnoreCase)) version = string.Empty;
                 repo = verifiedRepo;

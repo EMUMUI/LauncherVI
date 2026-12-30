@@ -232,7 +232,7 @@ Assert(Regex.IsMatch(trayCs, @"void ExitFromTray\(\)\s*=>\s*RequestExit\(warnedA
     "tray Exit must enter the shared exit path without skipping the active-task prompt");
 string trayExit = MethodBody(trayCs, "void RequestExit(");
 string taskPrompt = MethodBody(trayCs, "Task ConfirmTaskExitAsync(");
-Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShutdownStarted && !_settingsSession\.Game\.IsRunning && HasPendingTasks\)\s*\{\s*_ = ConfirmTaskExitAsync\(\);\s*return;") &&
+Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShutdownStarted && !_settingsSession\.Game\.IsRunning && HasPendingTasks\)\s*\{\s*_ = _modules\.Core\.RunAsync\(""ConfirmTaskExit"", \(\) => ConfirmTaskExitAsync\(\)\);\s*return;") &&
     trayExit.IndexOf("ConfirmTaskExitAsync()", StringComparison.Ordinal) < trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
     taskPrompt.Contains("defaultButton: ContentDialogButton.Close") &&
     Regex.IsMatch(taskPrompt, @"== ContentDialogResult\.Primary\)\s*RequestExit\(warnedAboutTasks:\s*true\);") &&

@@ -54,7 +54,7 @@ public sealed partial class MainWindow
             _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
             _settingsSession.Game.Changed += OnUpdateGameStateChanged;
-            _ = ScheduleStartupUpdateCheckAsync(TimeSpan.FromSeconds(8));
+            _ = _modules.Update.RunAsync("ScheduleStartupUpdateCheck", () => ScheduleStartupUpdateCheckAsync(TimeSpan.FromSeconds(8)));
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or CryptographicException)
         {

@@ -223,7 +223,7 @@ public sealed partial class MainWindow
                 PlayThemeSound("toggle"); UpdateSelection(); WelcomeThemeFade(card);
             };
             if (preview.Visibility == Visibility.Visible)
-                _ = WelcomeThemePreviewAsync(entry, image, placeholder, cancellation, Current);
+                _ = _modules.Theme.RunAsync("WelcomeThemePreview", () => WelcomeThemePreviewAsync(entry, image, placeholder, cancellation, Current));
         }
 
         all.Click += (_, _) =>

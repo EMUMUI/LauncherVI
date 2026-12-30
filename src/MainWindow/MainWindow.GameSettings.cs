@@ -99,7 +99,7 @@ public sealed partial class MainWindow
         bool sent = Sessions.RequestClose(process, TryRequestGameClose, Environment.TickCount64);
         if (!ReferenceEquals(process, _gameProcess) || !LauncherProcess.IsRunningNoPump(process)) return;
         UpdateForceStopButton();
-        if (sent) _ = RefreshStopAfterGraceAsync(process);
+        if (sent) _ = _modules.GameLaunch.RunAsync("RefreshStopAfterGrace", () => RefreshStopAfterGraceAsync(process));
         string title = sent
             ? GameText("已请求游戏退出", "已要求遊戲結束", "Asked the game to close", "ゲームに終了を要求しました")
             : GameText("游戏暂时无法正常关闭", "遊戲暫時無法正常關閉", "Unable to request a normal exit", "現在、通常終了できません");

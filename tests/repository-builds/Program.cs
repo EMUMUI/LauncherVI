@@ -32,6 +32,42 @@ void Check(bool condition, string name)
     Console.Error.WriteLine($"FAIL {name}");
 }
 
+{
+    const string name = "Test/Port";
+    Check(CustomRepositoryLookup.Normalize("https://github.com/Test/Port.git", value => value == name) == name &&
+        CustomRepositoryLookup.Normalize("https://github.com/Test/Port?bad=1", value => value == name) == "", "custom repository URL");
+    var populated = new RepositoryCatalog { Repositories = [new() { Repo = name }] };
+    var empty = new RepositoryCatalog();
+    var snapshots = new PublishedSnapshot<RepositoryCatalog> { Current = populated };
+    Check(await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => throw new Exception()) == name,
+        "custom repository cache hit");
+    foreach (bool added in new[] { true, false })
+    {
+        snapshots.Current = null;
+        var response = new TaskCompletionSource<RepositoryCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => response.Task);
+        snapshots.Current = added ? populated : empty;
+        response.SetResult(added ? empty : populated);
+        Check(await pending == (added ? name : null) && snapshots.Current == (added ? populated : empty),
+            $"concurrent catalog wins, added={added}");
+    }
+    using var closing = new CancellationTokenSource();
+    try
+    {
+        await CustomRepositoryLookup.VerifyAsync(snapshots, name, closing.Token, _ =>
+        {
+            closing.Cancel();
+            return Task.FromResult(populated);
+        });
+        Check(false, "cancelled lookup accepted");
+    }
+    catch (OperationCanceledException) { Check(snapshots.Current == empty, "cancelled result discarded"); }
+    try { await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => throw new IOException()); }
+    catch (IOException) { Check(snapshots.Current == empty, "failed lookup leaves snapshot intact"); }
+    Check(await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => Task.FromResult(populated)) == name,
+        "custom repository retry");
+}
+
 // Offline preflight. Never start a downloaded executable or write to a game directory.
 if (args is ["--check-launch-contracts", var catalogPath])
 {

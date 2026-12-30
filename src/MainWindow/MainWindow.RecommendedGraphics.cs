@@ -22,7 +22,7 @@ public sealed partial class MainWindow
         {
             content.Children.Add(DbText(Db("ChooseBuildFirst"), 13, muted: true, wrap: true));
             content.Children.Add(RecommendationButton("BrowseRepo", "ScoutEstimateBrowse", () =>
-                _ = ShowRecommendedRepositoryAsync(query.Repo)));
+                _ = _modules.Repository.RunAsync("ShowRecommendedRepository", () => ShowRecommendedRepositoryAsync(query.Repo))));
             return;
         }
         if (estimate.Recommendation is not { } advice || advice.TargetFps != query.TargetFps) return;
@@ -33,9 +33,9 @@ public sealed partial class MainWindow
         }
         var buttons = DbGrid(1, 1);
         DbPlace(buttons, RecommendationButton("ReviewGraphics", "ScoutGraphicsApply",
-            () => _ = ReviewAsync(false)), 0);
+            () => _ = _modules.GameLaunch.RunAsync("Review", () => ReviewAsync(false))), 0);
         DbPlace(buttons, RecommendationButton("TryGraphics", "ScoutGraphicsTrial",
-            () => _ = ReviewAsync(true)), 1);
+            () => _ = _modules.GameLaunch.RunAsync("Review", () => ReviewAsync(true))), 1);
         content.Children.Add(buttons);
         content.Children.Add(status);
 

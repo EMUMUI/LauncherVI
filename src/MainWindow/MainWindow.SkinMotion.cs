@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             _ = ThemePlayback.HideAsync();
         if (_launchLoadingScreenOpen && !UseSkinLoadingMedia)
         {
-            if (_themePreviewCancellation is not null) _ = ReturnFromLaunchLoadingAsync();
+            if (_themePreviewCancellation is not null) _ = _modules.Theme.RunAsync("ReturnFromLaunchLoading", () => ReturnFromLaunchLoadingAsync());
             else ThemePlayback.UseStaticLoading();
         }
     }

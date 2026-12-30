@@ -163,7 +163,7 @@ public sealed partial class MainWindow : IPluginHostBridge
         {
             if (_closed)
                 return;
-            OpenSettingsCategory(() => _ = OpenPickerAsync(), initialCategory: "workshopSection");
+            OpenSettingsCategory(() => _ = _modules.Workshop.RunAsync("OpenPicker", () => OpenPickerAsync()), initialCategory: "workshopSection");
         }
         async Task OpenPickerAsync()
         {

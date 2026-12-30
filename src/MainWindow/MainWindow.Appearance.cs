@@ -685,7 +685,7 @@ public sealed partial class MainWindow
         int version = ++_wallpaperSourceVersion;
         _wallpaperResolving = _wallpaperSourceKey.Length > 0;
         if (_wallpaperResolving)
-            _ = ResolveStageWallpaperAsync(_appearance, version, _modules.Token);
+            _ = _modules.Theme.RunAsync("ResolveStageWallpaper", () => ResolveStageWallpaperAsync(_appearance, version, _modules.Token));
     }
 
     private async Task ResolveStageWallpaperAsync(LauncherAppearanceSettings settings, int version, CancellationToken token)
@@ -800,7 +800,7 @@ public sealed partial class MainWindow
         _wallpaperAccentHex = null;
         int version = ++_wallpaperColorVersion;
         if (wallpaper is not null)
-            _ = ExtractWallpaperAccentAsync(wallpaper, version, _modules.Token);
+            _ = _modules.Theme.RunAsync("ExtractWallpaperAccent", () => ExtractWallpaperAccentAsync(wallpaper, version, _modules.Token));
     }
 
     private async Task ExtractWallpaperAccentAsync(ActiveWallpaper wallpaper, int version, CancellationToken token)

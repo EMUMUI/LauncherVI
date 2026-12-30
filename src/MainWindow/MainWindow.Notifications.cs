@@ -160,7 +160,7 @@ public sealed partial class MainWindow
                 BorderThickness = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Left,
             };
-            fixButton.Click += async (_, _) =>
+            fixButton.Click += (_, _) => _ = _modules.GameLaunch.RunAsync("graphics.fix", async () =>
             {
                 if (!Current()) return;
                 fixButton.IsEnabled = false;
@@ -181,7 +181,7 @@ public sealed partial class MainWindow
                         : string.Format(System.Globalization.CultureInfo.CurrentCulture,
                             _text.Get("nvidiaProfileFailedFormat"), outcome.Detail);
                 }
-            };
+            });
             var fixBox = new StackPanel { Spacing = 8 };
             fixBox.Children.Add(fixHint);
             fixBox.Children.Add(fixButton);
@@ -490,7 +490,7 @@ public sealed partial class MainWindow
                 else if (openRepoSettingsAfterClose)
                     OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, LaunchButton, "repositorySection");
                 else if (reviewRecovery)
-                    _ = ReviewRecoveryAsync(runRepo);
+                    _ = _modules.GameLaunch.RunAsync("ReviewRecovery", () => ReviewRecoveryAsync(runRepo));
                 else if (LaunchButton.XamlRoot is not null)
                     LaunchButton.Focus(FocusState.Keyboard);
             }

@@ -76,7 +76,7 @@ public sealed partial class MainWindow
         if (_closePromptOpen || _taskExitPromptOpen)
             return;
 
-        _ = PromptCloseAsync();
+        _ = _modules.Core.RunAsync("PromptClose", () => PromptCloseAsync());
     }
 
     private async Task PromptCloseAsync()
@@ -337,7 +337,7 @@ public sealed partial class MainWindow
         if (_exitRequested || _closed) return;
         if (!warnedAboutTasks && !Environment.HasShutdownStarted && !_settingsSession.Game.IsRunning && HasPendingTasks)
         {
-            _ = ConfirmTaskExitAsync();
+            _ = _modules.Core.RunAsync("ConfirmTaskExit", () => ConfirmTaskExitAsync());
             return;
         }
 
@@ -452,7 +452,7 @@ public sealed partial class MainWindow
         if (!TrayHomeReady || !LaunchButton.IsEnabled)
             return;
 
-        _ = RunLaunchFlowAsync();
+        _ = _modules.GameLaunch.RunAsync("RunLaunchFlow", () => RunLaunchFlowAsync());
     }
 
     /// <summary>托盘菜单「设置」：和主界面齿轮同一个入口。</summary>
@@ -582,7 +582,7 @@ public sealed partial class MainWindow
         BackdropLayer.Visibility = Visibility.Visible;
 
         // 背景图已经放掉了，走一遍正常的配置刷新把它取回来。
-        _ = RefreshConfigurationAsync(_modules.Token);
+        _ = _modules.Repository.RunAsync("RefreshConfiguration", () => RefreshConfigurationAsync(_modules.Token));
         Engine.LauncherLog.Write("tray", "从托盘恢复窗口，重新加载界面资源");
     }
 

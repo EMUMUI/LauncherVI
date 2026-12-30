@@ -106,7 +106,7 @@ public sealed partial class MainWindow
             string context = $"{workshop}  /  {item.DisplayAuthor}";
             string keywords = $"{kind} {id} {string.Join(' ', item.Tags)} {string.Join(' ', item.TargetRepos)}";
             index.Add(new(-1, workshop, item.LocalizedTitle(_text.Language), context, null, keywords),
-                () => NavigatePaletteAsync(ShellPage.Workshop, () => _ = FocusWorkshopItemSafeAsync(kind, id)));
+                () => NavigatePaletteAsync(ShellPage.Workshop, () => _ = _modules.Workshop.RunAsync("FocusWorkshopItemSafe", () => FocusWorkshopItemSafeAsync(kind, id))));
         }
     }
 

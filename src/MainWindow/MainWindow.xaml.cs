@@ -227,10 +227,12 @@ public sealed partial class MainWindow : Window
             };
             RepositoryPickerPanel.LauncherUpdateRequested += (_, _) =>
                 OpenSettingsCategory(PreferencesPane.SelectUpdatesCategory, initialCategory: "updates");
-            RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
-            RepositoryPickerPanel.RetiredVersionUninstallRequested += async (repo, version) =>
-                await PreferencesPane.RequestRetiredVersionUninstallAsync(repo, version,
-                    message => ShowLauncherNotice("repository.uninstall", _text.Get("repoManageConfirmVersionTitle"), message));
+            RepositoryPickerPanel.CustomRepositoryRequested += (_, _) =>
+                _ = _modules.Repository.RunAsync("repository.configure", ConfigureCustomRepositoryAsync);
+            RepositoryPickerPanel.RetiredVersionUninstallRequested += (repo, version) =>
+                _ = _modules.Repository.RunAsync("repository.uninstall", () =>
+                    PreferencesPane.RequestRetiredVersionUninstallAsync(repo, version,
+                        message => ShowLauncherNotice("repository.uninstall", _text.Get("repoManageConfirmVersionTitle"), message)));
             RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
             // 面板与按钮的过渡都尊重系统“减少动画”设置。
             RepositoryPicker.ReduceMotion = _reduceMotion;
@@ -275,8 +277,8 @@ public sealed partial class MainWindow : Window
                     RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
                 }
             });
-            PreferencesPane.RepositoryPickerRequested += (_, _) => _ = OpenRepositoryPickerForAsync(null);
-            PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = OpenRepositoryPickerForAsync(repo);
+            PreferencesPane.RepositoryPickerRequested += (_, _) => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(null));
+            PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(repo));
             _modules.Workshop.Start("workshop.progress", InitializeWorkshopProgress);
             Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
             Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
@@ -324,13 +326,13 @@ public sealed partial class MainWindow : Window
                 PreferencesPane.PrepareLaunchProfilePage(pageId);
                 OpenSettingsCategory(PreferencesPane.SelectLaunchParamsCategory, ParamsButton, "launchParams");
             };
-            PreferencesPane.QuickSettingsRequested += async pageId =>
+            PreferencesPane.QuickSettingsRequested += pageId => _ = _modules.GameLaunch.RunAsync("settings.quick", async () =>
             {
                 if (!PreferencesPane.IsOpenAndActive || !await PreferencesPane.DismissAsync()
                     || _closed || _launchLoadingScreenOpen || MainOverlayOpen) return;
                 PlayThemeSound("selected");
                 OpenQuickParams(pageId);
-            };
+            });
             _greetingTimer = DispatcherQueue.CreateTimer();
             _greetingTimer.Interval = TimeSpan.FromSeconds(30);
             _greetingTimer.Tick += (_, _) =>
@@ -338,7 +340,7 @@ public sealed partial class MainWindow : Window
                 // Limited and offline modes retry every 60 seconds, independent of the greeting.
                 if (_network.Current.Mode != OnlineMode.Normal) return;
                 _lastGreetingTickUtc = DateTimeOffset.UtcNow;
-                _ = RefreshGreetingPresenceAsync();
+                _ = _modules.Account.RunAsync("RefreshGreetingPresence", () => RefreshGreetingPresenceAsync());
                 // 同一拍顺便把账号弹幕偏好拉齐（默认 ≥120 秒才真发请求，设置页开着时是 10 秒）：
                 // 插件里改了颜色 / 标签，启动器这边的账号色块与昵称徽章不用等到下次登录才跟上。
                 RefreshAccountPreferences(force: false);
@@ -897,7 +899,7 @@ public sealed partial class MainWindow : Window
                 RefreshRepositoryList();
                 InitializeHomeCanvas();
                 if (companionProbe == "companion-mod")
-                    _ = RunModsProbeAsync();
+                    _ = _modules.Mod.RunAsync("RunModsProbe", () => RunModsProbeAsync());
                 return;
             }
             if (Environment.GetEnvironmentVariable("LAUNCHER_VI_STATUS_PROBE") == "graphics")
@@ -1015,11 +1017,11 @@ public sealed partial class MainWindow : Window
             else if (string.Equals(probe, "console", StringComparison.OrdinalIgnoreCase))
                 OpenConsolePane();
             else if (string.Equals(probe, "mods", StringComparison.OrdinalIgnoreCase))
-                _ = RunModsProbeAsync();
+                _ = _modules.Mod.RunAsync("RunModsProbe", () => RunModsProbeAsync());
             else if (string.Equals(probe, "crash", StringComparison.OrdinalIgnoreCase))
-                _ = RunCrashDialogProbeAsync(decoys: true);
+                _ = _modules.GameLaunch.RunAsync("RunCrashDialogProbe", () => RunCrashDialogProbeAsync(decoys: true));
             else if (string.Equals(probe, "crashraw", StringComparison.OrdinalIgnoreCase))
-                _ = RunCrashDialogProbeAsync(decoys: false);
+                _ = _modules.GameLaunch.RunAsync("RunCrashDialogProbe", () => RunCrashDialogProbeAsync(decoys: false));
         });
     }
 

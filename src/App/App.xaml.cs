@@ -260,6 +260,7 @@ public partial class App : Application
                 Engine.LauncherSettingsChanges.EditScoutSync),
             new(Program.Runtime.GameExePath, Program.Runtime.SelectGameDirectory),
             new(Program.Runtime.Repositories,
+                token => new Engine.RepositoryDownloader(Engine.LauncherHttpAccess.Client).FetchCatalogAsync(token),
                 () => Program.Runtime.Catalog, Program.Runtime.AdapterFor, Program.Runtime.RegisterInstalledPort,
                 port => Engine.LauncherSettingsStore.SaveInstallation(port),
                 new(Program.Runtime.UpdateCoordinator.AcquireRepoWriteLockAsync, () => Program.Runtime.Settings,

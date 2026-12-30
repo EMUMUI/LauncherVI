@@ -308,7 +308,7 @@ public sealed partial class MainWindow
         }
         nextButton.Click += (_, _) => Next();
         back.Click += (_, _) => Previous();
-        skip.Click += (_, _) => _ = SkipAsync();
+        skip.Click += (_, _) => _ = _modules.Core.RunAsync("Skip", () => SkipAsync());
         content.PreviewKeyDown += (_, args) =>
         {
             if (args.Handled || skipConfirming || args.Key is not (VirtualKey.Escape or VirtualKey.Back or VirtualKey.Enter))
@@ -337,7 +337,7 @@ public sealed partial class MainWindow
             else if (index > 0)
                 Previous();
             else
-                _ = SkipAsync();
+                _ = _modules.Core.RunAsync("Skip", () => SkipAsync());
         };
         AutomationProperties.SetName(content, _text.Get("welcomeTitle"));
         WelcomeHost.Children.Add(content);

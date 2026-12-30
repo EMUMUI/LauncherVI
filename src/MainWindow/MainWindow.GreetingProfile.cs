@@ -105,7 +105,7 @@ public sealed partial class MainWindow
     private async Task RefreshGreetingPresenceAsync(bool alreadyProbed = false)
     {
         if (_closed || _greetingPresenceInFlight || _network.Current.Mode == OnlineMode.Offline) return;
-        _ = RefreshRankStylesAsync();
+        _ = _modules.Account.RunAsync("RefreshRankStyles", () => RefreshRankStylesAsync());
         var network = _network.NetworkToken;
         _greetingPresenceInFlight = true;
         try

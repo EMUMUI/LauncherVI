@@ -153,7 +153,7 @@ public sealed partial class MainWindow
         _waitingForShellPaint = !suspended && WallpaperLayer.HasWebWallpaper;
         UpdateWallpaperPlaybackState();
         SyncBackgroundTimers();
-        if (_waitingForShellPaint) _ = ResumeWallpaperAfterPaintAsync(generation);
+        if (_waitingForShellPaint) _ = _modules.Theme.RunAsync("ResumeWallpaperAfterPaint", () => ResumeWallpaperAfterPaintAsync(generation));
         // 插件浮层要的「窗口有没有最小化」就取这一个判定：这里已经是全启动器唯一的权威
         // 来源（Presenter.State + IsIconic 兜底），插件再自己 P/Invoke 一遍只会得出不一样的答案。
         _hostWindowState.SetMinimized(suspended);
@@ -211,7 +211,7 @@ public sealed partial class MainWindow
                 DateTimeOffset.UtcNow - _lastGreetingTickUtc >= TimeSpan.FromSeconds(30))
             {
                 _lastGreetingTickUtc = DateTimeOffset.UtcNow;
-                _ = RefreshGreetingPresenceAsync();
+                _ = _modules.Account.RunAsync("RefreshGreetingPresence", () => RefreshGreetingPresenceAsync());
                 RefreshAccountPreferences(force: false);
             }
         }

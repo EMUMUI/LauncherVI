@@ -136,7 +136,7 @@ public sealed partial class MainWindow
         long now = Environment.TickCount64;
         if (now - _lastSkinNavigation < 1500) return;
         _lastSkinNavigation = now;
-        _ = NavigateToAsync(page.Value);
+        _ = _modules.Core.RunAsync("NavigateTo", () => NavigateToAsync(page.Value));
     }
 
     private void UpdateSkinPlaybackState() =>

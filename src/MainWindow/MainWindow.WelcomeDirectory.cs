@@ -61,7 +61,7 @@ public sealed partial class MainWindow
             clear.Visibility = Visibility.Collapsed;
             browse.Focus(FocusState.Programmatic);
         };
-        browse.Click += async (_, _) =>
+        browse.Click += (_, _) => _ = _modules.GameLaunch.RunAsync("welcome.directory", async () =>
         {
             if (_welcomeDirectoryBusy) return;
             PlayThemeSound("selected");
@@ -107,7 +107,7 @@ public sealed partial class MainWindow
                 _welcomeDirectoryBusy = false;
                 if (!_closed) browse.IsEnabled = clear.IsEnabled = true;
             }
-        };
+        });
         return body;
     }
 

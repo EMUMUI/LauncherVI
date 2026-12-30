@@ -199,7 +199,7 @@ public sealed partial class MainWindow
     {
         if (_closed)
             return;
-        OpenSettingsCategory(() => _ = FocusWorkshopItemSafeAsync(kind, targetId), initialCategory: "workshopSection");
+        OpenSettingsCategory(() => _ = _modules.Workshop.RunAsync("FocusWorkshopItemSafe", () => FocusWorkshopItemSafeAsync(kind, targetId)), initialCategory: "workshopSection");
     }
 
     private async Task FocusWorkshopItemSafeAsync(string kind, string id)
