@@ -93,6 +93,9 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         internal bool Forced { get; set; }
         internal bool CloseRequested => Process is { } process && owner.Stops.Requested(process);
         internal bool IsVisible => owner._visible == this;
+        internal bool OwnsVisible(Process target) =>
+            !_finished && IsVisible && owner.Active == this && Process == target;
+        internal bool Abandoned(Process target) => !OwnsVisible(target) || Forced || CloseRequested;
         private bool LatestGame => owner._lastGame == Observation.AttemptId;
         internal bool CanHandleExit => LatestGame && owner.Active == this && (owner._visible is null || IsVisible);
         // A failed retry may briefly own the plugin handoff without starting a new game.

@@ -9,7 +9,7 @@ internal sealed record GameRunRequest(LaunchSessions.Attempt Attempt, LauncherJo
     LauncherLarpLaunch.Output? LarpOutput, LaunchParamsSettings Parameters, bool ShowConsole);
 
 internal sealed record GameRunView(Action SafeMode, Action<string> Progress, Action RefreshStop,
-    Func<Process, bool> Abandoned, Func<Process, bool> Current, Func<Task> Dismiss, Action Minimize);
+    Func<Task> Dismiss, Action Minimize);
 
 internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptureFeedback> Feedback,
     Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout);
@@ -17,8 +17,14 @@ internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptur
 internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperationResult?, string> Describe,
     Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting);
 
+internal sealed record LaunchPlanView(Func<string, string> Text, Action<string, string?, string?> Report,
+    Func<string, Task> Fail, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> Choose,
+    Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> Preflight,
+    Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> PrepareHeap,
+    Func<PortLaunchProfile?, string, string> Conflict, Action Cancelled);
+
 internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes,
-    Func<LauncherSettings, bool, bool> persistSelection)
+    WindowSettings access, LaunchPreparation preparation)
 {
     private LaunchSessions.Attempt? _attempt;
     private GameRunSampling? _sampling;
@@ -27,15 +33,25 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         _ = lifetime.CompleteAsync("game.interrupted", () =>
             GameRunSampling.EnsureWatcherAsync(lifetime, _attempt, fallback, _sampling));
 
-    internal async Task LaunchAsync(LaunchPlanSelection selected, LaunchStages stages, LauncherJob job,
-        string repo, InstalledPort installed, LaunchTrial? trial, LaunchRecovery recovery,
-        LaunchSaveView save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
+    internal async Task LaunchAsync(GameLaunchFlow flow, LaunchStages stages, LauncherJob job,
+        LaunchRequest request, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contract,
+        RepositoryCatalog? catalog, Func<bool> current, LaunchPlanView viewPlan, LaunchRecovery recovery,
+        LaunchSaveView save, LaunchMemory memory, Func<LaunchPlan, string, Task<LaunchSessions.Attempt>> begin,
         Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
-        Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
+        Func<GameRunRequest, GpuAdapter?, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
+        string repo = request.Repo;
+        stages.EnsureCurrent(token);
+        var selected = await GameLaunchPlanner.SelectAsync(flow, job, repo, access.Current, installed, adapter,
+            contract, catalog?.Find(repo), request.Trial, catalog, access, current, viewPlan.Text, viewPlan.Report,
+            viewPlan.Fail, viewPlan.Choose, viewPlan.Preflight, viewPlan.PrepareHeap, viewPlan.Conflict,
+            viewPlan.Cancelled, token);
+        if (selected == null) return;
+        flow.CheckPlan(selected.Current, token);
+
         Task<bool> ApplySaveAsync(LauncherSettings live) => LaunchSavePreparation.PrepareAsync(
-            live, repo, selected.Plan.Env, selected.Plan.Exe, () => persistSelection(live, false), selected.Current,
+            live, repo, selected.Plan.Env, selected.Plan.Exe, () => access.PersistSaveSelection(live, false), selected.Current,
             line => job.Log(line), line => job.Log(line, "warn"), save.Report, save.Describe, save.Ask, save.Fail,
             async () =>
             {
@@ -43,13 +59,15 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
                 await save.Resume();
                 if (!token.IsCancellationRequested && selected.Current() && unchanged()) save.Starting();
             }, token);
-        var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
-            () => selected.Saves.ApplyAsync(ApplySaveAsync), memory, begin, owner => _attempt = owner, token);
+        var handoff = await selected.HandoffAsync(stages, job, repo, installed, request.Trial, recovery,
+            () => selected.Saves.ApplyAsync(ApplySaveAsync),
+            () => memory.PrepareAsync("launch", viewPlan.Text("launchStarting"), token),
+            version => begin(selected.Plan, version), owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
         var (view, reporting) = bind(run.Attempt);
         bool started = await StartAsync(run, selected.Current, view, reporting,
-            (owner, fps, observation) => watch(run, owner, fps,
+            (owner, fps, observation) => watch(run, selected.Prepared.Gpu, owner, fps,
                 observation == StartupWindowObservation.ExitedBeforeWindow,
                 observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
         if (!started) throw new System.IO.IOException(missingWindow());
@@ -86,7 +104,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         }
         var started = await GameProcessHandoff.StartAsync(attempt, StartProcess,
             nerrNative ? ObserveChildAsync : null,
-            view.Abandoned,
+            game => preparation.ForceStopped || attempt.Abandoned(game),
             token, TimeProvider.System, current);
         if (started is not { } game) return false;
         var (startedProcess, runStartedAt) = game;
@@ -120,9 +138,9 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         windowObservation = await GameWindowObserver.ObserveStartupWindowAsync(startedProcess, token);
         token.ThrowIfCancellationRequested();
         if (reporting.Consented()) benchmarkFpsObserver.StartupWindow = windowObservation;
-        if (!view.Current(startedProcess)) return true;
+        if (!attempt.OwnsVisible(startedProcess)) return true;
         await run.CompleteStartupAsync(windowObservation == StartupWindowObservation.ExitedBeforeWindow,
-            () => !view.Abandoned(startedProcess) && view.Current(startedProcess) && LauncherProcess.IsRunningNoPump(startedProcess),
+            () => !preparation.ForceStopped && !attempt.Abandoned(startedProcess) && LauncherProcess.IsRunningNoPump(startedProcess),
             () => writes.RecordLaunchedDirectory(repo, runPortDir), view.Dismiss, view.Minimize, token);
         return true;
     }

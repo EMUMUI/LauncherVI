@@ -14,6 +14,7 @@ internal static class GameProcessHandoff
         token.ThrowIfCancellationRequested();
         if (current?.Invoke() == false || !attempt.IsVisible) throw new OperationCanceledException(token);
         var startedAt = clock.GetUtcNow();
+        token.ThrowIfCancellationRequested();
         var process = start();
         if (observeChild is null)
         {

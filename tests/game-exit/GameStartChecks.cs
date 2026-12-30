@@ -26,7 +26,22 @@ internal static class GameStartChecks
             direct.HasStartedGame && started.SequenceEqual([Environment.ProcessId]) &&
             sessions.Game.IsRunning && sessions.Game.Overrides.Count == 0,
             "a game started during cancellation still has a session");
+        check(direct.OwnsVisible(ordinary!.Value.Process) && !direct.Abandoned(ordinary.Value.Process),
+            "active process belongs to its visible attempt");
+        sessions.Stops.Record(ordinary.Value.Process, true, 0);
+        check(direct.Abandoned(ordinary.Value.Process), "close requests stop startup UI");
         direct.Finish(0);
+        check(!direct.OwnsVisible(ordinary.Value.Process), "finished owner cannot update UI");
+        using var during = new CancellationTokenSource();
+        var late = sessions.Begin(new() { RepositoryId = "cancel-during-check" });
+        try
+        {
+            await GameProcessHandoff.StartAsync(late, () => throw new Exception("late start"), null,
+                _ => false, during.Token, clock, () => { during.Cancel(); return true; });
+            throw new Exception("late cancellation ignored");
+        }
+        catch (OperationCanceledException) { late.AbortPreparation(); }
+        check(sessions.Current == null && started.Count == 1, "cancellation during final check prevents start");
         var blocked = sessions.Begin(new() { RepositoryId = "cancelled" });
         try
         {

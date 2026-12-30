@@ -404,7 +404,7 @@ public sealed partial class MainWindow
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"), LaunchCurrent);
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
-        var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites, _settingsSession.PersistSaveSelection);
+        var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites, _settingsSession, _preparation);
         await flow.RunAttemptAsync(LaunchAsync,
             failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
             () => coordinator.EnsureWatcher(WatchInterruptedGameAsync), () => CanContinueGameExit(launchGeneration),
@@ -455,21 +455,16 @@ public sealed partial class MainWindow
 
             async Task LaunchPreparedAsync(InstalledPort installed, RepositoryVersion? contractVersion)
             {
-                var settings = _settingsSession.Current;
                 token.ThrowIfCancellationRequested();
                 StartStage(_text.Get("launchStarting"));
-                var selection = await GameLaunchPlanner.SelectAsync(flow, job, repo, settings, installed, adapter,
-                    contractVersion, ActiveRepositoryCatalog?.Find(repo), trial, _repositories.Current, _settingsSession,
-                    LaunchCurrent, key => _text.Get(key),
+                var review = new LaunchPlanView(key => _text.Get(key),
                     (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
                     (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, LaunchCurrent, ct),
                     (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
                     (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
                         profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
-                    () => SetLaunchHint(_text.Get("launchCancelled")), token);
-                if (selection is not { } selected) return;
-                var plan = selected.Plan;
+                    () => SetLaunchHint(_text.Get("launchCancelled")));
                 var saves = new LaunchSaveView(
                     operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
                     failure => failure == null ? _text.Get("savesProfileUnavailable")
@@ -478,12 +473,12 @@ public sealed partial class MainWindow
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail),
                     () => BeginGameLaunchLoadingAsync(), () => StartStage(_text.Get("launchStarting")));
 
-                await coordinator.LaunchAsync(selected, stages, job, repo, installed, trial, _recovery,
-                    saves, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
-                    version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
+                await coordinator.LaunchAsync(flow, stages, job, request, installed, adapter, contractVersion,
+                    _repositories.Current, LaunchCurrent, review, _recovery, saves, memory,
+                    (plan, version) => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
                     Bind,
-                    (run, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, plan, repo, run.LarpOutput,
-                        selected.Prepared.Gpu, sampling: owner, benchmarkFpsObserver: fps, exitedBeforeWindow: early,
+                    (run, gpu, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, run.Plan, run.Repo, run.LarpOutput,
+                        gpu, sampling: owner, benchmarkFpsObserver: fps, exitedBeforeWindow: early,
                         runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,
                         recoveryCapture: capture),
                     () => _text.Language switch
@@ -502,11 +497,9 @@ public sealed partial class MainWindow
                     var dispatcher = DispatcherQueue;
                     bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
                         && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
-                    bool Current(Process game) => ReferenceEquals(_gameProcess, game) && reportAttempt.IsVisible;
                     var view = new GameRunView(
                         () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
                         line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
-                        game => _preparation.ForceStopped || !Current(game) || _closeRequests.Requested(game), Current,
                         () => ReturnFromLaunchLoadingAsync(), () =>
                         {
                             SetLaunchHint(_text.Get("launchRunning"));
