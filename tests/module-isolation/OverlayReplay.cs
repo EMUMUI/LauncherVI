@@ -1,0 +1,500 @@
+#if MODULE_FAULT_TESTS
+using LauncherVI.Engine;
+using LauncherVI.Plugins;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OverlayMount = LauncherVI.MainWindow.OverlayMount;
+
+namespace LauncherVI;
+
+internal sealed class OverlayReplay(
+    CancellationToken token, IReadOnlyList<OverlayMount> mounts, Action<OverlayMount> remount,
+    Action<OverlayMount> syncStyle, Func<bool> panelsOpen, Action<bool> setPanelsOpen, Action syncGeometry,
+    Func<string, IPluginSettings> settingsFor, Func<bool> restartDanmaku, Func<bool> restartOverlay,
+    Func<object?> content, Func<FrameworkElement> surface, Func<FrameworkElement?> widgets,
+    FrameworkElement controls, FrameworkElement greeting, Action refreshSurface)
+{
+    internal async Task RunAsync()
+    {
+        OverlayMount? Current() => mounts.SingleOrDefault(m => m.Plugin.IsDanmakuWidget);
+        async Task<OverlayMount> LoadedAsync()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                if (Current() is { Element.IsLoaded: true } loaded) return loaded;
+                await Task.Delay(100, token);
+            }
+            throw new InvalidOperationException("Danmaku did not mount");
+        }
+
+        var old = await LoadedAsync();
+        remount(old);
+        var next = await LoadedAsync();
+        old.Context.SetHitTestVisible(!old.WantsHitTest);
+        old.Context.SetOverlayVisible(old.HiddenByPlugin);
+        bool hit = next.WantsHitTest;
+        next.Context.SetHitTestVisible(!hit);
+        if (old.Element.IsLoaded || ReferenceEquals(old.Element, next.Element) ||
+            old.Context.HitTestRequested != null || old.Context.VisibleRequested != null ||
+            old.Context.SoundRequested != null || next.WantsHitTest == hit)
+            throw new InvalidOperationException("Overlay remount failed");
+        next.Context.SetHitTestVisible(hit);
+        bool probeDanmaku = Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1";
+        async Task CheckDanmakuAsync()
+        {
+            var worker = next.Plugin.Worker ?? throw new InvalidOperationException("Missing danmaku worker");
+            var style = new PluginWorker.WidgetStyle(true, 9, "probe", new()
+            {
+                ["AccentBrush"] = Windows.UI.Color.FromArgb(255, 37, 83, 111)
+            });
+            worker.UpdateDanmaku(style);
+            worker.UpdateDanmaku(style with { Radius = null });
+            syncStyle(next);
+            worker.SettingsChanged();
+            var path = System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-worker");
+            bool Ready() => System.IO.File.Exists(path) &&
+                System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"));
+            for (int i = 0; i < 50 && !Ready(); i++)
+                await Task.Delay(100, token);
+            if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+            var panel = (Grid)((Border)next.Element).Child;
+            var image = (Image)panel.Children[0];
+            bool HasPixels()
+            {
+                if (image is not { IsLoaded: true, Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap })
+                    return false;
+                var bytes = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(bitmap.PixelBuffer);
+                int visible = 0, clear = 0;
+                for (int i = 3; i < bytes.Length; i += 4)
+                    if (bytes[i] > 0) visible++; else clear++;
+                return visible > 100 && clear > 100;
+            }
+            for (int i = 0; i < 40 && !HasPixels(); i++)
+                await Task.Delay(100, token);
+            if (!HasPixels()) throw new InvalidOperationException("Missing transparent danmaku frame");
+            bool wasOpen = panelsOpen();
+            try
+            {
+                setPanelsOpen(true);
+                await Task.Delay(300, token);
+                int baseline = worker.PresentedFrames;
+                await Task.Delay(600, token);
+                LauncherLog.Write("modules", $"Hidden danmaku frames {worker.PresentedFrames - baseline}");
+                if (worker.PresentedFrames != baseline) throw new InvalidOperationException("Hidden frames");
+            }
+            finally
+            {
+                setPanelsOpen(wasOpen);
+            }
+            int last = worker.PresentedFrames;
+            for (int i = 0; i < 40 && worker.PresentedFrames == last; i++)
+                await Task.Delay(100, token);
+            if (last == worker.PresentedFrames) throw new InvalidOperationException("No frame after restore");
+            var toggle = (Button)panel.Children[1];
+            const string sample = "VI 草稿 🎮";
+            bool edited = false;
+            foreach (bool expanded in new[] { true, false, true, false })
+            {
+                if (!toggle.IsLoaded || toggle.Visibility != Visibility.Visible || toggle.Width <= 0)
+                    throw new InvalidOperationException("Missing danmaku toggle");
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                    new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(toggle)).Invoke();
+                for (int i = 0; i < 30 && !Equals(panel.Tag, expanded); i++)
+                    await Task.Delay(100, token);
+                if (!Equals(panel.Tag, expanded)) throw new InvalidOperationException("Danmaku toggle failed");
+                if (!expanded) continue;
+                var editor = (TextBox)panel.Children[2];
+                for (int i = 0; i < 30 && editor.Visibility != Visibility.Visible; i++)
+                    await Task.Delay(100, token);
+                if (editor.Visibility != Visibility.Visible || !editor.IsEnabled || editor.IsReadOnly)
+                    throw new InvalidOperationException("Danmaku input unavailable");
+                if (edited && !PluginWorker.DraftMatches(editor, sample))
+                    throw new InvalidOperationException("Danmaku draft lost on collapse");
+                string expected = edited ? "" : sample;
+                if (!edited)
+                    for (int i = 0; i < 96; i++) editor.Text = "VI" + i;
+                editor.Text = expected;
+                for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                    await Task.Delay(100, token);
+                if (!PluginWorker.DraftMatches(editor, expected))
+                    throw new InvalidOperationException("Danmaku draft not confirmed");
+                if (!edited)
+                {
+                    object? previousClose = null;
+                    var choices = (ListBox)panel.Children[10];
+                    editor.Text = "前 @Te 后";
+                    editor.SelectionStart = 5;
+                    worker.ProbeEnter(panel);
+                    for (int i = 0; i < 40 && choices.Visibility != Visibility.Visible; i++)
+                        await Task.Delay(100, token);
+                    LauncherLog.Write("modules", $"Mention list {choices.Items.Count} caret {editor.SelectionStart}");
+                    if (choices.Tag == null) throw new InvalidOperationException("Mention list unavailable");
+                    worker.ProbeInvalidMention(choices.Tag);
+                    if (choices.Items.Count != 3 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Down) ||
+                        choices.SelectedIndex != 1 || !worker.ProbeMention(panel, Windows.System.VirtualKey.Enter))
+                        throw new InvalidOperationException("Mention navigation failed");
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "前 @TestTwo  后"); i++)
+                        await Task.Delay(100, token);
+                    LauncherLog.Write("modules", $"Mention applied {editor.Text.Length} caret {editor.SelectionStart}");
+                    if (!PluginWorker.DraftMatches(editor, "前 @TestTwo  后") || editor.SelectionStart != 11)
+                        throw new InvalidOperationException("Mention insertion failed");
+                    editor.Text = "@Te";
+                    editor.SelectionStart = 3;
+                    for (int i = 0; i < 30 && choices.Visibility != Visibility.Visible; i++)
+                        await Task.Delay(100, token);
+                    if (!worker.ProbeMention(panel, Windows.System.VirtualKey.Escape))
+                        throw new InvalidOperationException("Mention cancel failed");
+                    editor.Text = expected;
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                        await Task.Delay(100, token);
+                    int originalGroup = -1;
+                    object? previousGroup = null, oldBadge = null;
+                    foreach (int index in new[] { 4, 5, 4, 5, 5 })
+                    {
+                        void ClickPanel(int child)
+                        {
+                            var button = (Button)panel.Children[child];
+                            if (button.Visibility != Visibility.Visible || button.ActualWidth <= 0)
+                                throw new InvalidOperationException($"Missing danmaku panel button {child}");
+                            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
+                        }
+                        ClickPanel(index);
+                        var shield = (Border)panel.Children[7];
+                        for (int i = 0; i < 40 && shield.Visibility != Visibility.Visible; i++)
+                            await Task.Delay(100, token);
+                        var name = index == 4 ? "DanmakuPanelHistory" : "DanmakuPanelStyle";
+                        if (shield.Visibility != Visibility.Visible || shield.Width < 80 || shield.Height < 20 ||
+                            Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(shield) != name)
+                            throw new InvalidOperationException($"Missing {name}");
+                        if (previousClose != null) worker.ProbePanelAction(previousClose);
+                        previousClose = ((Button)panel.Children[6]).Tag;
+                        if (index == 4)
+                        {
+                            for (int i = 0; i < 30 && worker.ProbePanelOffset < 20; i++)
+                                await Task.Delay(100, token);
+                            var staleQuote = worker.ProbeQuote(panel);
+                            double bottom = worker.ProbePanelOffset;
+                            worker.ProbePanelAction(shield.Tag, 120);
+                            for (int i = 0; i < 30 && worker.ProbePanelOffset >= bottom; i++)
+                                await Task.Delay(100, token);
+                            LauncherLog.Write("modules", $"History scroll {bottom} -> {worker.ProbePanelOffset}");
+                            if (bottom < 20 || worker.ProbePanelOffset >= bottom)
+                                throw new InvalidOperationException($"History scroll failed {bottom} -> {worker.ProbePanelOffset}");
+                            if (staleQuote == null) throw new InvalidOperationException("Missing quote action");
+                            worker.ReplayPanel(staleQuote);
+                            if (originalGroup >= 0)
+                            {
+                                await worker.ProbeHistoryAsync(panel, quote: true);
+                                for (int i = 0; i < 30 && panel.Children[9].Visibility != Visibility.Visible; i++)
+                                    await Task.Delay(100, token);
+                                if (shield.Visibility == Visibility.Visible || panel.Children[9].Visibility != Visibility.Visible)
+                                    throw new InvalidOperationException("History quote missing");
+                                ClickPanel(9);
+                                for (int i = 0; i < 30 && panel.Children[9].Visibility == Visibility.Visible; i++)
+                                    await Task.Delay(100, token);
+                                if (panel.Children[9].Visibility == Visibility.Visible || !PluginWorker.DraftMatches(editor, expected))
+                                    throw new InvalidOperationException("Clear quote failed");
+                                continue;
+                            }
+                        }
+                        if (index == 4)
+                        {
+                            await worker.ProbeHistoryAsync(panel, quote: false);
+                            string marker = PluginWorker.StyleFile(System.IO.File.ReadAllText(path)) + ".like";
+                            for (int i = 0; i < 30 && !System.IO.File.Exists(marker); i++)
+                                await Task.Delay(100, token);
+                            if (!System.IO.File.Exists(marker) || !Guid.TryParse(System.IO.File.ReadAllText(marker), out _))
+                                throw new InvalidOperationException("Offline history like missing");
+                        }
+                        if (index == 5)
+                        {
+                            if (PluginWorker.ProbeSignedIn)
+                            {
+                                if (originalGroup < 0)
+                                {
+                                    string file = PluginWorker.StyleFile(System.IO.File.ReadAllText(path));
+                                    foreach (string id in new[] { "DanmakuColor_sky", "DanmakuBadge_sponsor" })
+                                    {
+                                        int Find() => panel.Children.ToList().FindIndex(element =>
+                                            element.Visibility == Visibility.Visible &&
+                                            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id);
+                                        for (int i = 0; i < 20 && Find() < 0; i++)
+                                            await Task.Delay(100, token);
+                                        LauncherLog.Write("modules", $"Style target {id} {Find()}");
+                                        if (Find() < 0) throw new InvalidOperationException("Style control missing");
+                                        if (id == "DanmakuBadge_sponsor") oldBadge = ((Button)panel.Children[Find()]).Tag;
+                                        ClickPanel(Find());
+                                        bool Saved() => System.IO.File.Exists(file) && System.IO.File.ReadAllText(file)
+                                            .Contains(id.Split('_')[1], StringComparison.Ordinal);
+                                        for (int i = 0; i < 30 && !Saved(); i++)
+                                            await Task.Delay(100, token);
+                                        if (!Saved()) throw new InvalidOperationException("Style preference missing");
+                                    }
+                                }
+                                if (previousGroup != null && oldBadge != null) worker.ReplayPanel(oldBadge);
+                                worker.ProbePanelAction(shield.Tag, -600);
+                            }
+                            var picker = (ComboBox)panel.Children[8];
+                            for (int i = 0; i < 30 && picker.Visibility != Visibility.Visible; i++)
+                                await Task.Delay(100, token);
+                            if (picker.Visibility != Visibility.Visible || picker.Items.Count != 9)
+                                throw new InvalidOperationException("Group picker unavailable");
+                            var settings = settingsFor(next.Plugin.Manifest.Id);
+                            if (PluginWorker.ProbeSignedIn && originalGroup < 0)
+                            {
+                                bool before = settings.GetFlag("useAccount", true);
+                                foreach (bool target in new[] { !before, before })
+                                {
+                                    int AccountSwitch() => panel.Children.ToList().FindIndex(element =>
+                                        element.Visibility == Visibility.Visible &&
+                                        Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == "DanmakuUseAccount");
+                                    for (int i = 0; i < 30 && AccountSwitch() < 0; i++)
+                                        await Task.Delay(100, token);
+                                    if (AccountSwitch() < 0) throw new InvalidOperationException("Missing account toggle");
+                                    ClickPanel(AccountSwitch());
+                                    for (int i = 0; i < 30 && settings.GetFlag("useAccount", true) != target; i++)
+                                        await Task.Delay(100, token);
+                                    if (settings.GetFlag("useAccount", true) != target)
+                                        throw new InvalidOperationException("Account toggle failed");
+                                }
+                            }
+                            if (originalGroup < 0)
+                            {
+                                originalGroup = picker.SelectedIndex;
+                                previousGroup = picker.Tag;
+                                picker.SelectedIndex = (originalGroup + 1) % 9;
+                            }
+                            else if (previousGroup != null)
+                            {
+                                if (picker.SelectedIndex != (originalGroup + 1) % 9)
+                                    throw new InvalidOperationException("Group selection lost on reopen");
+                                worker.ProbePanelAction(previousGroup, (originalGroup + 2) % 9);
+                                worker.ProbePanelAction(picker.Tag, 9);
+                                previousGroup = null;
+                            }
+                            else
+                            {
+                                if (picker.SelectedIndex != (originalGroup + 1) % 9)
+                                    throw new InvalidOperationException("Stale group selection accepted");
+                                if (PluginWorker.ProbeSignedIn)
+                                {
+                                    string file = PluginWorker.StyleFile(System.IO.File.ReadAllText(path));
+                                    using var prefs = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(file));
+                                    if (prefs.RootElement.GetProperty("color").GetString() != "sky" ||
+                                        prefs.RootElement.GetProperty("rankTags").EnumerateArray().Single().GetString() != "sponsor")
+                                        throw new InvalidOperationException("Stale style action accepted");
+                                }
+                                picker.SelectedIndex = originalGroup;
+                            }
+                            int wanted = picker.SelectedIndex;
+                            for (int i = 0; i < 30 && settings.GetNumber("groupTag", -1) != wanted; i++)
+                                await Task.Delay(100, token);
+                            if (settings.GetNumber("groupTag", -1) != wanted)
+                                throw new InvalidOperationException("Group setting did not reach host");
+                        }
+                        if (editor.Visibility == Visibility.Visible || shield.Visibility != Visibility.Visible)
+                            throw new InvalidOperationException("Stale panel action accepted");
+                        ClickPanel(6);
+                        for (int i = 0; i < 30 && shield.Visibility == Visibility.Visible; i++)
+                            await Task.Delay(100, token);
+                        if (shield.Visibility == Visibility.Visible || !PluginWorker.DraftMatches(editor, expected))
+                            throw new InvalidOperationException($"Closing {name} failed");
+                    }
+                    var send = (Button)panel.Children[3];
+                    for (int i = 0; i < 30 && !send.IsEnabled; i++)
+                        await Task.Delay(100, token);
+                    if (!send.IsEnabled || send.Visibility != Visibility.Visible)
+                        throw new InvalidOperationException("Missing projected send control");
+                    var markerPath = System.IO.Path.Combine(LauncherPaths.DataDir, "send-probe-" + System.IO.File.ReadAllText(path));
+                    worker.ProbeInvalidSubmissions(editor);
+                    var startFrames = worker.PresentedFrames;
+                    next.Context.UpdateGeometry(804, 480, 1);
+                    for (int i = 0; i < 30 && startFrames == worker.PresentedFrames; i++)
+                        await Task.Delay(100, token);
+                    if (startFrames == worker.PresentedFrames || System.IO.File.Exists(markerPath))
+                        throw new InvalidOperationException("Invalid draft submission");
+                    var invoke = (Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                        new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(send);
+                    long generation = PluginWorker.SendGeneration(editor);
+                    invoke.Invoke();
+                    invoke.Invoke();
+                    for (int i = 0; i < 30 && !System.IO.File.Exists(markerPath); i++)
+                        await Task.Delay(100, token);
+                    if (System.IO.File.ReadAllText(markerPath) != "1")
+                        throw new InvalidOperationException("Unexpected submit count");
+                    for (int i = 0; i < 30 && PluginWorker.SendGeneration(editor) == generation; i++)
+                        await Task.Delay(100, token);
+                    if (PluginWorker.SendGeneration(editor) == generation)
+                        throw new InvalidOperationException("Missing send completion");
+                    invoke.Invoke();
+                    for (int i = 0; i < 30 && System.IO.File.ReadAllText(markerPath) != "11"; i++)
+                        await Task.Delay(100, token);
+                    if (System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Same draft retry failed");
+                    editor.Text = "";
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, ""); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, "") || send.IsEnabled)
+                        throw new InvalidOperationException("Empty draft did not disable send");
+                    editor.Text = "superseded";
+                    worker.ProbeEnter(panel);
+                    editor.Text = expected;
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, expected); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, expected) || System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Superseded edit submitted");
+                    editor.Text = "hidden";
+                    worker.ProbeEnter(panel);
+                    worker.SetCaptureVisible(false);
+                    worker.SetCaptureVisible(true);
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "hidden"); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, "hidden"))
+                        throw new InvalidOperationException("Hidden draft lost");
+                    editor.Text = "";
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, ""); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, "") || System.IO.File.ReadAllText(markerPath) != "11")
+                        throw new InvalidOperationException("Hidden draft submitted");
+                    editor.Text = expected;
+                    worker.ProbeEnter(panel);
+                    worker.ProbeEnter(panel);
+                    for (int i = 0; i < 30 && System.IO.File.ReadAllText(markerPath) != "111"; i++)
+                        await Task.Delay(100, token);
+                    if (System.IO.File.ReadAllText(markerPath) != "111")
+                        throw new InvalidOperationException("Rapid Enter failed");
+                    editor.Text = new string('界', 4097);
+                    if (!PluginWorker.DraftMatches(editor, expected))
+                        throw new InvalidOperationException("Oversized draft replaced confirmed input");
+                }
+                edited = true;
+            }
+            next.ProbeGeometry = true;
+            try
+            {
+                foreach (double scale in new[] { 1.0, 1.25 })
+                {
+                    next.Context.UpdateGeometry(800, 480, scale);
+                    bool Resized() => image.Source is Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame &&
+                        frame.PixelWidth == 800 * scale && frame.PixelHeight == 480 * scale;
+                    for (int i = 0; i < 40 && !Resized(); i++)
+                        await Task.Delay(100, token);
+                    if (!Resized())
+                    {
+                        var observed = image.Source as Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap;
+                        LauncherLog.Write("modules", $"Danmaku scale {scale}, received {observed?.PixelWidth}x{observed?.PixelHeight}");
+                        throw new InvalidOperationException("Danmaku raster scale");
+                    }
+                }
+            }
+            finally
+            {
+                next.ProbeGeometry = false;
+                syncGeometry();
+            }
+            foreach (var marker in new[] { "style-set", "style-clear" })
+                if (System.IO.File.ReadAllText(System.IO.Path.Combine(LauncherPaths.DataDir, marker)) != System.IO.File.ReadAllText(path))
+                    throw new InvalidOperationException("Danmaku style not applied");
+        }
+        if (probeDanmaku) await CheckDanmakuAsync();
+        if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_REMOTE") == "1")
+        {
+            OverlayMount? Remote() => mounts.SingleOrDefault(m => m.Plugin.Manifest.Id == "probe.overlay");
+            async Task WaitAsync(Func<bool> ready, [System.Runtime.CompilerServices.CallerArgumentExpression("ready")] string stage = "")
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    if (ready()) return;
+                    await Task.Delay(100, token);
+                }
+                LauncherLog.Write("modules", "overlay timeout " + stage + " " +
+                    ((Remote()?.Element as Microsoft.UI.Xaml.Controls.Border)?.Child as Microsoft.UI.Xaml.Controls.Button)?.Content);
+                throw new InvalidOperationException("Worker overlay probe timed out");
+            }
+            await WaitAsync(() => Remote() is { Element.IsLoaded: true, WantsHitTest: true });
+            Microsoft.UI.Xaml.Controls.Button? StageButton() =>
+                (content() as Microsoft.UI.Xaml.Controls.Border)?.Child as Microsoft.UI.Xaml.Controls.Button;
+            await WaitAsync(() => StageButton()?.Content?.ToString() is "initial" or "refreshed");
+            if (controls.IsHitTestVisible || greeting.IsHitTestVisible ||
+                greeting.RenderTransform is not TranslateTransform { X: 17, Y: 13 })
+                throw new InvalidOperationException("Surface edit state");
+            var oldStage = surface();
+            var previousButton = StageButton();
+            refreshSurface();
+            await WaitAsync(() => StageButton() is { IsLoaded: true, Content: "refreshed" } current &&
+                !ReferenceEquals(previousButton, current));
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
+            await WaitAsync(() => System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, "shared-command")));
+            await Task.Delay(350, token);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StageButton()!)).Invoke();
+            await WaitAsync(() => !oldStage.IsLoaded && widgets() is { IsLoaded: true }
+                && ReferenceEquals(content(), widgets()));
+            if (!controls.IsHitTestVisible || !greeting.IsHitTestVisible ||
+                greeting.RenderTransform is TranslateTransform { X: 17, Y: 13 })
+                throw new InvalidOperationException("Surface state leaked");
+            var disabled = new Microsoft.UI.Xaml.Controls.Button { IsEnabled = false };
+            using (var shell = new SurfaceShellBinding(new Grid(), new Grid(), disabled))
+                shell.SetInteractive(false);
+            if (disabled.IsEnabled) throw new InvalidOperationException("Business state overwritten");
+            var remote = Remote()!;
+            var border = (Microsoft.UI.Xaml.Controls.Border)remote.Element;
+            var button = () => border.Child as Microsoft.UI.Xaml.Controls.Button;
+            await WaitAsync(() => button()?.Content?.ToString()?.StartsWith("worker:") == true);
+            remote.ProbeGeometry = true;
+            if (probeDanmaku)
+            {
+                string Marker(string name) => System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-" + name);
+                foreach (string fault in new[] { "exit", "hang" })
+                {
+                    var failed = next;
+                    failed.Plugin.Worker!.ProbeDanmakuFault(fault);
+                    await WaitAsync(() => System.IO.File.Exists(Marker(fault)));
+                    int width = fault == "exit" ? 401 : 402;
+                    remote.Context.UpdateGeometry(width, 200, 1, new Windows.Foundation.Rect(1, 2, 30, 40));
+                    await WaitAsync(() => button()?.Content?.ToString() == $"worker:{width}:30");
+                    if (fault == "hang" && !failed.Element.IsLoaded)
+                        throw new InvalidOperationException("Peer response missed hang interval");
+                    await WaitAsync(() => Current() == null && !failed.Element.IsLoaded);
+                    if (failed.Plugin.Enabled || failed.Plugin.Worker != null || failed.Plugin.OverlayProvider != null)
+                        throw new InvalidOperationException("Stale danmaku session");
+                    System.IO.File.Delete(Marker("worker"));
+                    System.IO.File.Delete(Marker("layout"));
+                    if (!restartDanmaku())
+                        throw new InvalidOperationException("Danmaku restart");
+                    next = await LoadedAsync();
+                    await CheckDanmakuAsync();
+                }
+            }
+            for (int i = 1; i <= 100; i++)
+                remote.Context.UpdateGeometry(i, 200, 1, new Windows.Foundation.Rect(1, 2, 30, 40));
+            await WaitAsync(() => button()?.Content?.ToString() == "worker:100:30");
+            remote.Context.UpdateGeometry(0, 200, 1);
+            await WaitAsync(() => remote.HiddenByPlugin);
+            remote.Context.UpdateGeometry(500, 200, 1);
+            await WaitAsync(() => !remote.HiddenByPlugin && button()?.Content?.ToString() == "worker:500:0");
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button()!)).Invoke();
+            await WaitAsync(() => !remote.WantsHitTest && button()?.Content?.ToString() == "clicked");
+            foreach (int width in new[] { 601, 602 })
+            {
+                if (width == 602)
+                {
+                    if (!restartOverlay()) throw new InvalidOperationException("Overlay restart");
+                    await WaitAsync(() => Remote() is { Element.IsLoaded: true, WantsHitTest: true });
+                    remote = Remote()!;
+                    remote.ProbeGeometry = true;
+                }
+                if (remote.Plugin.Worker == null) throw new InvalidOperationException("Missing worker");
+                remote.Context.UpdateGeometry(width, 201, 1, new Windows.Foundation.Rect(1, 2, 47, 40));
+                await WaitAsync(() => Remote() == null && !remote.Element.IsLoaded);
+                if (!next.Element.IsLoaded) throw new InvalidOperationException("Overlay peer lost");
+            }
+        }
+        LauncherLog.Write("modules", "overlay remount passed");
+    }
+}
+#endif
