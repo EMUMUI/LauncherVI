@@ -1480,6 +1480,70 @@ internal static partial class LauncherSaves
     private static string ActivationDigest(params string[] fields) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', fields))));
 
+    // Windows denies writes/deletes while the read handles are held. Small entries
+    // still use content snapshots so other tools can edit them during compression.
+    private sealed class ActivationCopy : IDisposable
+    {
+        private readonly Dictionary<string, FileStream> _files = new(StringComparer.Ordinal);
+        private string? _staged;
+        private string? _destination;
+        private Func<bool>? _unchanged;
+        internal bool Unchanged => _unchanged?.Invoke() ?? true;
+
+        internal string Fingerprint(FileInfo file)
+        {
+            if (!OperatingSystem.IsWindows() || file.Length < 256 * 1024)
+            {
+                using var input = file.OpenRead();
+                return Convert.ToHexString(SHA256.HashData(input));
+            }
+            if (!_files.ContainsKey(file.FullName))
+                _files.Add(file.FullName, file.OpenRead());
+            return $"pinned:{file.Length}";
+        }
+
+        internal void Stage(string source, string destination, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            _destination = destination;
+            _staged = destination + ".incoming-" + Guid.NewGuid().ToString("N");
+            LauncherPaths.CopyTree(source, _staged);
+            token.ThrowIfCancellationRequested();
+            TouchSlotFiles(_staged);
+            string staged = _staged;
+            var files = SnapshotSaveTree(staged, token, this);
+            _unchanged = () => files.SequenceEqual(SnapshotSaveTree(staged, token, this));
+            var expected = SnapshotSaveTree(source, token).Select(entry => (Path.GetRelativePath(source, entry.Path), entry.Hash));
+            var actual = SnapshotSaveTree(staged, token).Select(entry => (Path.GetRelativePath(staged, entry.Path), entry.Hash));
+            if (!expected.SequenceEqual(actual)) throw new InvalidDataException("暂存内容与来源不一致");
+        }
+
+        internal void Publish(string source, string destination, bool createOnly)
+        {
+            if (_staged is null)
+            {
+                ReplaceSaveContainer(source, destination, createOnly, activate: true);
+                return;
+            }
+            if (!SavePathComparer.Equals(destination, _destination)) throw new InvalidDataException("存档目标已更改");
+            Release();
+            LauncherPaths.ReplaceDirectory(_staged, destination);
+            _staged = null;
+        }
+
+        private void Release()
+        {
+            foreach (var stream in _files.Values) stream.Dispose();
+            _files.Clear();
+        }
+
+        public void Dispose()
+        {
+            Release();
+            if (_staged is not null) LauncherPaths.DeleteTree(_staged);
+        }
+    }
+
     // Persist a fresh intent before replacing anything. A matching completion digest
     // allows only the settings commit to be retried, even if the game has since written
     // new progress. A crash without proof of completion requires explicit reselection.
@@ -1539,6 +1603,8 @@ internal static partial class LauncherSaves
                     return Conflict("source-" + (sourceFailure ?? "invalid"));
                 if (sourceSlot is null)
                     return SaveOperationResult.Fail("在选中的来源目录找不到该存档槽。", "SaveSourceMissing", "source-missing");
+                using var copy = new ActivationCopy();
+                Func<bool>? unchanged = null;
                 if (!same && targetSlot != null)
                 {
                     if (!sourceSlot.Equals(targetSlot, StringComparison.OrdinalIgnoreCase))
@@ -1546,38 +1612,51 @@ internal static partial class LauncherSaves
                     operation = "SaveBackup";
                     var expected = PendingSelectionFor(settings, repo);
                     string prior = Path.Combine(to, targetSlot), incoming = Path.Combine(from, sourceSlot);
-                    var targetFiles = SnapshotSaveTree(prior, token);
-                    var sourceFiles = SnapshotSaveTree(incoming, token);
+                    var targetFiles = SnapshotSaveTree(prior, token, copy);
+                    var sourceFiles = SnapshotSaveTree(incoming, token, copy);
                     string archive = BackupDirOf(settings);
                     int keep = saves.KeepBackups;
-                    var backup = await Task.Run(() => BackupTo(to, archive, keep, "before-activate", true, null,
+                    var backup = await Task.Run(() =>
+                    {
+                        var result = BackupTo(to, archive, keep, "before-activate", true, null,
                         () =>
                         {
                             token.ThrowIfCancellationRequested();
                             return null;
-                        }), token);
+                        });
+                        if (result.Ok) copy.Stage(incoming, prior, token);
+                        return result;
+                    }, token);
                     token.ThrowIfCancellationRequested();
                     if (current?.Invoke() == false || expected != PendingSelectionFor(settings, repo) ||
                         !ReferenceEquals(settings.Saves, saves) || archive != BackupDirOf(settings) || keep != saves.KeepBackups)
                         throw new OperationCanceledException(token);
-                    if (!TryFindActivationSlot(to, slot, out var destination) || destination != targetSlot ||
-                        !TryFindActivationSlot(from, slot, out var origin) || origin != sourceSlot ||
-                        Directory.Exists(marker) || new FileInfo(marker).LinkTarget != null ||
-                        !targetFiles.SequenceEqual(SnapshotSaveTree(prior, token)) ||
-                        !sourceFiles.SequenceEqual(SnapshotSaveTree(incoming, token)))
+                    unchanged = () => TryFindActivationSlot(to, slot, out var destination) && destination == targetSlot &&
+                        TryFindActivationSlot(from, slot, out var origin) && origin == sourceSlot &&
+                        !Directory.Exists(marker) && new FileInfo(marker).LinkTarget is null &&
+                        targetFiles.SequenceEqual(SnapshotSaveTree(prior, token, copy)) &&
+                        sourceFiles.SequenceEqual(SnapshotSaveTree(incoming, token, copy)) && copy.Unchanged;
+                    if (!unchanged())
                         return Conflict("changed-during-backup");
                     if (!backup.Ok) return SaveOperationResult.Fail(backup.Error, operation);
                 }
 
                 string id = Guid.NewGuid().ToString("N");
                 saves.PendingSlotActivations[key] = id;
+                var intended = PendingSelectionFor(settings, repo);
                 if (!TryPersistActivation(persist))
                 {
-                    settings.Saves.PendingSlotActivations.Remove(key);
+                    if (settings.Saves.PendingSlotActivations.GetValueOrDefault(key) == id)
+                        settings.Saves.PendingSlotActivations.Remove(key);
                     return PersistFailed();
                 }
+                token.ThrowIfCancellationRequested();
+                if (current?.Invoke() == false || PendingSelectionFor(settings, repo) != intended)
+                    throw new OperationCanceledException(token);
                 operation = "SaveCopy";
-                var result = EnsureSlotInSavesDir(from, to, slot);
+                if (unchanged?.Invoke() == false)
+                    return SaveOperationResult.Fail("同步期间存档已改变，请重新选择存档。", operation);
+                var result = ApplySlot(from, to, slot, false, copy);
                 if (!result.Ok) return SaveOperationResult.Fail(result.Error, operation);
                 operation = "SavePersist";
                 LauncherPaths.WriteAllTextAtomic(marker, Proof(id, sourceSlot));
@@ -1587,12 +1666,18 @@ internal static partial class LauncherSaves
             string activation = settings.Saves.PendingSlotActivations[key];
             settings.Saves.PendingSlotSources.Remove(key);
             settings.Saves.PendingSlotActivations.Remove(key);
+            var cleared = PendingSelectionFor(settings, repo);
             if (!TryPersistActivation(persist))
             {
-                settings.Saves.PendingSlotSources[key] = source;
-                settings.Saves.PendingSlotActivations[key] = activation;
+                if (PendingSelectionFor(settings, repo) == cleared &&
+                    !settings.Saves.PendingSlotSources.ContainsKey(key) && !settings.Saves.PendingSlotActivations.ContainsKey(key))
+                {
+                    settings.Saves.PendingSlotSources[key] = source;
+                    settings.Saves.PendingSlotActivations[key] = activation;
+                }
                 return PersistFailed();
             }
+            if (PendingSelectionFor(settings, repo) != cleared) throw new OperationCanceledException(token);
             try { File.Delete(marker); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             return new SaveOperationResult { Ok = true, SavesDir = to };
@@ -1698,6 +1783,13 @@ internal static partial class LauncherSaves
     internal static SaveOperationResult EnsureSlotInSavesDir(string sourceSavesDir, string targetSavesDir, string slotId,
         bool createOnly = false)
     {
+        using var copy = new ActivationCopy();
+        return ApplySlot(sourceSavesDir, targetSavesDir, slotId, createOnly, copy);
+    }
+
+    private static SaveOperationResult ApplySlot(string sourceSavesDir, string targetSavesDir, string slotId,
+        bool createOnly, ActivationCopy copy)
+    {
         if (string.IsNullOrWhiteSpace(targetSavesDir) || !IsSafeSlotId(slotId))
             return SaveOperationResult.Fail("没有指定存档");
 
@@ -1720,7 +1812,7 @@ internal static partial class LauncherSaves
                     string targetSlot = Path.Combine(targetUser, slotId);
                     try
                     {
-                        ReplaceSaveContainer(sourceSlot, targetSlot, createOnly, activate: true);
+                        copy.Publish(sourceSlot, targetSlot, createOnly);
                     }
                     catch (Exception error) when (SaveIoError(error) || error is InvalidDataException)
                     {
@@ -1847,7 +1939,7 @@ internal static partial class LauncherSaves
         return SnapshotSaveTree(root, cancellation);
     }
 
-    private static List<(string Path, long Modified, string? Hash)> SnapshotSaveTree(string root, CancellationToken cancellation)
+    private static List<(string Path, long Modified, string? Hash)> SnapshotSaveTree(string root, CancellationToken cancellation, ActivationCopy? copy = null)
     {
         var entries = new List<(string, long, string?)>();
         var budget = new FolderBudget(cancellation, discovery: false);
@@ -1865,8 +1957,13 @@ internal static partial class LauncherSaves
                 {
                     var file = (FileInfo)item;
                     budget.CountBytes(file.Length);
-                    using var input = file.OpenRead();
-                    entries.Add((file.FullName, file.LastWriteTimeUtc.Ticks, Convert.ToHexString(SHA256.HashData(input))));
+                    if (copy is not null)
+                        entries.Add((file.FullName, file.LastWriteTimeUtc.Ticks, copy.Fingerprint(file)));
+                    else
+                    {
+                        using var input = file.OpenRead();
+                        entries.Add((file.FullName, file.LastWriteTimeUtc.Ticks, Convert.ToHexString(SHA256.HashData(input))));
+                    }
                 }
             }
         }

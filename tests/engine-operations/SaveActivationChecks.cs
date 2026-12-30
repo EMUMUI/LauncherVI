@@ -5,6 +5,50 @@ internal static class SaveActivationChecks
 {
     private const string Slot = "SARC0015~f3ad35e1a05a7da0";
 
+    private sealed class Pump : SynchronizationContext
+    {
+        internal readonly System.Collections.Concurrent.BlockingCollection<Action> Queue = new();
+        public override void Post(SendOrPostCallback callback, object? state) => Queue.Add(() => callback(state));
+    }
+
+    private static void LargeSlot(string root, Action<bool, string> check, Func<string, string, string, string> fixture)
+    {
+        const string repo = "test/large";
+        var settings = new LauncherSettings();
+        var game = Path.Combine(root, "runtime");
+        var source = Path.Combine(root, "source");
+        var current = fixture(game, Slot, "A");
+        foreach (string path in new[] { current, fixture(source, Slot, "B") })
+            using (var file = File.OpenWrite(path)) file.SetLength(32 * 1024 * 1024);
+        settings.Saves.ActiveSlots[repo] = Slot;
+        settings.Saves.PendingSlotSources[repo] = source;
+        settings.Saves.BackupDir = Path.Combine(root, "archive");
+        var previous = SynchronizationContext.Current;
+        var pump = new Pump();
+        using var queue = pump.Queue;
+        int owner = Environment.CurrentManagedThreadId, writes = 0;
+        bool Persist() { writes++; return Environment.CurrentManagedThreadId == owner; }
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(pump);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var task = LauncherSaves.ApplyPendingSlotAsync(settings, repo, game, Persist);
+            double first = timer.Elapsed.TotalMilliseconds, peak = 0;
+            while (!task.IsCompleted)
+            {
+                if (!queue.TryTake(out var run, TimeSpan.FromSeconds(60))) throw new TimeoutException();
+                timer.Restart();
+                run();
+                peak = Math.Max(peak, timer.Elapsed.TotalMilliseconds);
+            }
+            Console.WriteLine($"32MiB activation first={first:F1}ms longest callback={peak:F1}ms");
+            using var result = File.OpenRead(current);
+            check(task.GetAwaiter().GetResult() is { Ok: true } && writes == 2 && result.ReadByte() == 'B' &&
+                result.Length == 32 * 1024 * 1024, "large slot applied with both writes on the owner thread");
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
     internal static void Run(string root, Action<bool, string> check, Func<string, string, string, string> fixture)
     {
         string work = Path.Combine(root, "activation");
@@ -41,6 +85,8 @@ internal static class SaveActivationChecks
             selected.Saves.Profile = 1;
             check(!profileGuard(), "changed profile revokes handoff");
         }
+        if (Environment.GetEnvironmentVariable("VI_LARGE_SLOT") == "1")
+            LargeSlot(Path.Combine(work, "large"), check, fixture);
         var environment = new Dictionary<string, string>();
         var cancelled = new LauncherSettings();
         cancelled.Saves.Profile = 1;
@@ -110,6 +156,68 @@ internal static class SaveActivationChecks
             catch (OperationCanceledException) { rejected = path is not ("source" or "targetFile"); }
             check(rejected && writes == 0 && settings.Saves.PendingSlotActivations.Count == 0 &&
                 File.ReadAllText(targetFile) == (path == "targetFile" ? "C" : "A"), "late backup cannot replace slot " + path);
+        }
+        foreach (var change in new[] { "cancel", "replace", "first-failed", "last-failed", "last-replaced" })
+        {
+            string dir = Path.Combine(work, "reentry", change);
+            string origin = Path.Combine(dir, "origin"), game = Path.Combine(dir, "game");
+            string live = fixture(game, Slot, "A");
+            fixture(origin, Slot, "B");
+            var settings = new LauncherSettings();
+            settings.Saves.ActiveSlot = Slot;
+            settings.Saves.BackupDir = Path.Combine(dir, "archive");
+            LauncherSaves.QueueSlotSource(settings, "", origin);
+            using var cancellation = new CancellationTokenSource();
+            bool last = change.StartsWith("last-", StringComparison.Ordinal);
+            int writes = 0;
+            bool Persist()
+            {
+                if (++writes == 1 && last) return true;
+                if (change == "cancel") cancellation.Cancel();
+                else
+                {
+                    settings.Saves.PendingSlotSources[""] = dir;
+                    settings.Saves.PendingSlotActivations[""] = "next";
+                }
+                return !change.EndsWith("failed", StringComparison.Ordinal);
+            }
+            bool rejected;
+            try
+            {
+                rejected = LauncherSaves.ApplyPendingSlotAsync(settings, "test/port", game, Persist, token: cancellation.Token)
+                    .GetAwaiter().GetResult()?.FailureOperation == "SavePersist" && change.EndsWith("failed", StringComparison.Ordinal);
+            }
+            catch (OperationCanceledException) { rejected = change is "cancel" or "replace" or "last-replaced"; }
+            check(rejected && File.ReadAllText(live) == (last ? "B" : "A") && (change == "cancel" ||
+                settings.Saves.PendingSlotActivations.GetValueOrDefault("") == "next" &&
+                settings.Saves.PendingSlotSources.GetValueOrDefault("") == dir), $"activation reentry {change}");
+        }
+        foreach (var change in new[] { "source", "target", "stage" })
+        {
+            string dir = Path.Combine(work, "persist", change);
+            string origin = Path.Combine(dir, "origin"), game = Path.Combine(dir, "game");
+            string live = fixture(game, Slot, "A"), incoming = fixture(origin, Slot, "B");
+            var settings = new LauncherSettings();
+            settings.Saves.ActiveSlot = Slot;
+            settings.Saves.BackupDir = Path.Combine(dir, "archive");
+            LauncherSaves.QueueSlotSource(settings, "", origin);
+            string user = Directory.GetParent(live)!.Parent!.Parent!.FullName;
+            int writes = 0;
+            var outcome = LauncherSaves.ApplyPendingSlotAsync(settings, "test/port", game, () =>
+            {
+                writes++;
+                string stage = Directory.GetDirectories(user, "*.incoming-*").Single();
+                File.WriteAllText(change switch
+                {
+                    "source" => incoming,
+                    "target" => live,
+                    _ => Path.Combine(stage, "v1", "0")
+                }, "C");
+                return true;
+            }).GetAwaiter().GetResult();
+            check(outcome?.FailureOperation == "SaveCopy" && writes == 1 &&
+                File.ReadAllText(live) == (change == "target" ? "C" : "A") &&
+                Directory.GetDirectories(user, "*.incoming-*").Length == 0, $"reject {change} modified during persistence");
         }
         foreach (int keep in new[] { 1, 10 })
         foreach (bool throws in new[] { false, true })
