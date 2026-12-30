@@ -14,7 +14,11 @@ internal sealed record GameRunView(Action SafeMode, Action<string> Progress, Act
 internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptureFeedback> Feedback,
     Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout);
 
-internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes)
+internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperationResult?, string> Describe,
+    Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting);
+
+internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettingsWrites writes,
+    Func<LauncherSettings, bool, bool> persistSelection)
 {
     private LaunchSessions.Attempt? _attempt;
     private GameRunSampling? _sampling;
@@ -25,13 +29,22 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
 
     internal async Task LaunchAsync(LaunchPlanSelection selected, LaunchStages stages, LauncherJob job,
         string repo, InstalledPort installed, LaunchTrial? trial, LaunchRecovery recovery,
-        Func<LauncherSettings, Task<bool>> save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
+        LaunchSaveView save, Func<Task> memory, Func<string, Task<LaunchSessions.Attempt>> begin,
         Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
         Func<GameRunRequest, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
+        Task<bool> ApplySaveAsync(LauncherSettings live) => LaunchSavePreparation.PrepareAsync(
+            live, repo, selected.Plan.Env, selected.Plan.Exe, () => persistSelection(live, false), selected.Current,
+            line => job.Log(line), line => job.Log(line, "warn"), save.Report, save.Describe, save.Ask, save.Fail,
+            async () =>
+            {
+                var unchanged = LaunchSavePreparation.TrackSelection(live, repo);
+                await save.Resume();
+                if (!token.IsCancellationRequested && selected.Current() && unchanged()) save.Starting();
+            }, token);
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, trial, recovery,
-            () => selected.Saves.ApplyAsync(save), memory, begin, owner => _attempt = owner, token);
+            () => selected.Saves.ApplyAsync(ApplySaveAsync), memory, begin, owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
         var (view, reporting) = bind(run.Attempt);

@@ -404,7 +404,7 @@ public sealed partial class MainWindow
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"), LaunchCurrent);
         var flow = new GameLaunchFlow(_preparation, _modules.GameLaunch, job, stages);
-        var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites);
+        var coordinator = new GameRunCoordinator(_modules.GameLaunch, _launchWrites, _settingsSession.PersistSaveSelection);
         await flow.RunAttemptAsync(LaunchAsync,
             failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
             () => coordinator.EnsureWatcher(WatchInterruptedGameAsync), () => CanContinueGameExit(launchGeneration),
@@ -483,24 +483,16 @@ public sealed partial class MainWindow
                     () => SetLaunchHint(_text.Get("launchCancelled")), token);
                 if (selection is not { } selected) return;
                 var plan = selected.Plan;
-                Task<bool> ApplySaveAsync(LauncherSettings live) => LaunchSavePreparation.PrepareAsync(live, repo, plan.Env, plan.Exe,
-                    () => _settingsSession.PersistSaveSelection(live, false),
-                    selected.Current,
-                    line => job.Log(line), line => job.Log(line, "warn"),
+                var saves = new LaunchSaveView(
                     operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
                     failure => failure == null ? _text.Get("savesProfileUnavailable")
                         : SaveFailureGuidance(failure.FailureOperation, failure.Error),
                     (detail, current) => AskSkipSaveAsync(repo, detail, current, token),
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail),
-                    async () =>
-                    {
-                        await BeginGameLaunchLoadingAsync();
-                        if (selected.Current() && !token.IsCancellationRequested)
-                            StartStage(_text.Get("launchStarting"));
-                    }, token);
+                    () => BeginGameLaunchLoadingAsync(), () => StartStage(_text.Get("launchStarting")));
 
                 await coordinator.LaunchAsync(selected, stages, job, repo, installed, trial, _recovery,
-                    ApplySaveAsync, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
+                    saves, () => memory.PrepareAsync("launch", _text.Get("launchStarting"), token),
                     version => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
                     Bind,
                     (run, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, plan, repo, run.LarpOutput,

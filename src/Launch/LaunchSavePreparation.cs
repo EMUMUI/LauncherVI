@@ -5,12 +5,17 @@ namespace LauncherVI;
 // Recovery plans contain only graphics settings. Apply and pin saves on the live owner.
 internal sealed class LaunchSaveSession(LauncherSettings live, string repo, Func<bool> current)
 {
+    private int _claimed;
     private Func<bool>? _unchanged;
     internal bool Current() => current() && (_unchanged?.Invoke() ?? true);
 
     internal async Task<bool> ApplyAsync(Func<LauncherSettings, Task<bool>> apply)
     {
-        if (!Current() || !await apply(live) || !current()) return false;
+        if (Interlocked.Exchange(ref _claimed, 1) != 0 || !Current()) return false;
+        bool applied = false;
+        try { applied = await apply(live) && current(); }
+        finally { if (!applied) _unchanged = static () => false; }
+        if (!applied) return false;
         _unchanged = LaunchSavePreparation.TrackSelection(live, repo);
         return true;
     }
@@ -35,6 +40,8 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
         token.ThrowIfCancellationRequested();
         if (!current()) throw new OperationCanceledException(token);
         var save = await ApplyAsync(settings, repo, environment, executable, persist, log, current, token);
+        var unchanged = TrackSelection(settings, repo);
+        bool Active() => !token.IsCancellationRequested && current() && unchanged();
         return await save.ContinueAsync(settings, repo, persist, current, PresentAsync, resume, warn, token);
 
         async Task<bool> PresentAsync(SaveOperationResult? failure, bool canSkip)
@@ -47,9 +54,10 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
                     warn($"存档失败上报异常：{error.GetType().Name}");
                 }
             }
-            if (!current()) throw new OperationCanceledException(token);
+            if (!Active()) throw new OperationCanceledException(token);
             string detail = describe(failure);
-            if (canSkip) return await ask(detail, current);
+            if (!Active()) throw new OperationCanceledException(token);
+            if (canSkip) return await ask(detail, Active);
             await fail(detail);
             return false;
         }

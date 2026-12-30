@@ -69,6 +69,15 @@ internal static class SaveActivationChecks
             check(!handoff.Current(), "recovery handoff rejects new live profile");
             var rejected = new LauncherVI.LaunchSaveSession(selected, repoId, () => true);
             check(!rejected.ApplyAsync(_ => Task.FromResult(false)).GetAwaiter().GetResult(), "failed sync blocks launch");
+            check(!rejected.Current() && !rejected.ApplyAsync(_ => throw new Exception()).GetAwaiter().GetResult(),
+                "rejected save session is retired");
+            var once = new LauncherVI.LaunchSaveSession(selected, repoId, () => true);
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstApply = once.ApplyAsync(_ => gate.Task);
+            check(!once.ApplyAsync(_ => throw new Exception()).GetAwaiter().GetResult(), "save handoff rejects reentry");
+            gate.SetResult(true);
+            check(firstApply.GetAwaiter().GetResult() && !once.ApplyAsync(_ => throw new Exception()).GetAwaiter().GetResult(),
+                "save activation cannot be replayed");
             selected.Saves.Profile = 0;
             var original = Pin();
             selected.Saves.ActiveSlots["other/port"] = Slot;
@@ -332,6 +341,24 @@ internal static class SaveActivationChecks
             }, _ => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
             default).GetAwaiter().GetResult();
         check(!proceed && notified && warned, "failed diagnostics preserve conflict prompt and decline");
+        foreach (bool cancel in new[] { true, false })
+        {
+            using var stop = new CancellationTokenSource();
+            int profile = test.Saves.Profile;
+            try
+            {
+                LauncherVI.LaunchSavePreparation.PrepareAsync(test, "Other/Port", new(), "game.exe",
+                    () => true, () => true, _ => { }, _ => { }, _ => { if (cancel) stop.Cancel(); },
+                    _ => { test.Saves.Profile++; return "stale"; }, (_, _) => throw new Exception("stale prompt"),
+                    _ => throw new Exception("stale failure"), () => Task.CompletedTask, stop.Token).GetAwaiter().GetResult();
+                throw new Exception("stale save request accepted");
+            }
+            catch (OperationCanceledException)
+            {
+                check(cancel == (test.Saves.Profile == profile), "save prompt rechecks cancellation and profile");
+            }
+            finally { test.Saves.Profile = profile; }
+        }
         check(Apply(() => true)?.FailureOperation == "SaveInvalid", "reject relative save path");
         LauncherSaves.QueueSlotSource(test, key, from);
         check(Apply(() => true)?.FailureOperation == "SaveSourceMissing" &&
