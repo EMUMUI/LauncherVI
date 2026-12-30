@@ -10,7 +10,7 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record Area(double Width, double Height, double Scale, double X, double Y, double W, double H);
+    private sealed record Area(double Width, double Height, double Scale, double X, double Y, double W, double H, long Revision);
     private sealed record OverlayFrame(UiNode Body, bool Visible, bool Interactive, string? Sound,
         int Horizontal, int Vertical);
 
@@ -36,17 +36,18 @@ internal sealed partial class PluginWorker
         if (_plugin.NativeWidget) Notify(new("danmaku.style", Argument: JsonSerializer.Serialize(style, ServiceJson)));
     }
 
+    private long _revision;
     private Area? _pendingArea;
     private OverlayProxy? _overlay;
 
     private void Resize(object? sender, OverlayGeometryChangedEventArgs args)
     {
         var r = args.AnchorRect;
-        var area = new Area(args.Width, args.Height, args.RasterScale, r.X, r.Y, r.Width, r.Height);
+        var area = new Area(args.Width, args.Height, args.RasterScale, r.X, r.Y, r.Width, r.Height, ++_revision);
         if (Interlocked.Exchange(ref _pendingArea, area) == null) Notify(new("geometry"));
     }
 
-    private sealed class OverlayProxy(PluginWorker owner) : IOverlaySurfaceProvider
+    private sealed partial class OverlayProxy(PluginWorker owner) : IOverlaySurfaceProvider
     {
         private OverlayFrame? _frame;
         private IOverlayContext? _context;
@@ -75,7 +76,9 @@ internal sealed partial class PluginWorker
                         owner.TryExecuteCommand(id, arg);
                 }
             });
-            root.Child = renderer.Render(frame.Body);
+            if (owner._plugin.NativeWidget)
+                root.Child ??= new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
+            else root.Child = renderer.Render(frame.Body);
             if (Enum.IsDefined((HorizontalAlignment)frame.Horizontal))
                 root.HorizontalAlignment = (HorizontalAlignment)frame.Horizontal;
             if (Enum.IsDefined((VerticalAlignment)frame.Vertical))
@@ -88,6 +91,7 @@ internal sealed partial class PluginWorker
         internal void Detach()
         {
             if (_context != null) _context.GeometryChanged -= owner.Resize;
+            owner._revision++;
             _context = null;
             _root = null;
         }
@@ -140,8 +144,8 @@ internal sealed partial class PluginWorker
 
     private sealed partial class NativeViews
     {
+        private Window? _renderWindow;
 #if MODULE_FAULT_TESTS
-        private Window? _probeWindow;
 
         private static bool HasInput(DependencyObject element)
         {
@@ -179,29 +183,34 @@ internal sealed partial class PluginWorker
                 }
                 if (_root == null) return null;
                 if (area != null) _context.Resize(area);
-#if MODULE_FAULT_TESTS
-                if (host.Http is IObservable<CancellationToken> && Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE_DANMAKU") == "1")
+                if (host.IsDanmaku)
                 {
-                    if (_probeWindow == null)
+                    if (_renderWindow == null)
                     {
-                        _probeWindow = new Window { Content = new Grid { Children = { _root } } };
-                        _probeWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
-                        _probeWindow.AppWindow.Show(false);
+                        _renderWindow = new Window { Content = new Grid { Children = { _root } } };
+                        _renderWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
+                        _renderWindow.AppWindow.Show(false);
+#if MODULE_FAULT_TESTS
                         _root.SizeChanged += (_, e) =>
                         {
                             if (e.NewSize.Width > 0 && e.NewSize.Height > 0 && _root.XamlRoot != null && HasInput(_root))
                                 System.IO.File.WriteAllText(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"),
                                     Environment.ProcessId.ToString());
                         };
+#endif
+                        _ = StreamFramesAsync(host, _root);
                     }
                     if (area is { Width: > 0, Height: > 0 })
                     {
-                        _probeWindow.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)area.Width, (int)area.Height));
+                        _captureArea = area;
+                        _renderWindow.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)area.Width + 32, (int)area.Height + 80));
                         _root.UpdateLayout();
                     }
-                    return new(new UiNode { Kind = UiNodeKindName.Text, Text = "Danmaku probe" }, true, false, null, 0, 0);
+                    var action = _context.Sound;
+                    _context.Sound = null;
+                    return new(new UiNode(), _context.Visible, false, action, (int)HorizontalAlignment.Stretch,
+                        (int)VerticalAlignment.Stretch);
                 }
-#endif
                 var sound = _context.Sound;
                 _context.Sound = null;
                 return new(Capture(_root), _context.Visible && _root.Visibility == Visibility.Visible,

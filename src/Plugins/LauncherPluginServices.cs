@@ -248,6 +248,7 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     private readonly Func<string, string> _text;
     private double _width;
     private double _height;
+    private double _rasterScale = 1;
     private Windows.Foundation.Rect _anchorRect;
 
     internal PluginOverlayContext(Func<string, Brush> brush, Func<string, string> text, string language,
@@ -362,11 +363,12 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
             || Math.Abs(_anchorRect.Y - anchorRect.Y) >= 0.5
             || Math.Abs(_anchorRect.Width - anchorRect.Width) >= 0.5
             || Math.Abs(_anchorRect.Height - anchorRect.Height) >= 0.5;
-        if (!sizeChanged && !anchorChanged)
+        if (!sizeChanged && !anchorChanged && _rasterScale == rasterScale)
             return;
 
         _width = width;
         _height = height;
+        _rasterScale = rasterScale;
         _anchorRect = anchorRect;
         GeometryChanged?.Invoke(this, new OverlayGeometryChangedEventArgs
         {

@@ -174,6 +174,9 @@ internal sealed partial class PluginWorker
         {
             Invoke(() =>
             {
+                _captureArea = null;
+                _renderWindow?.AppWindow.Hide();
+                _renderWindow = null;
                 BeginSnapshot();
                 foreach (var view in _views.Values)
                     try { view.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }

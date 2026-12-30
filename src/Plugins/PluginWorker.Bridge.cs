@@ -75,6 +75,9 @@ internal sealed partial class PluginWorker
             budget != null && budget == _budget ? budget.DialogAsync(show) : show();
         switch (call.Op)
         {
+            case "danmaku.frame":
+                if (!_plugin.NativeWidget || _overlay == null) return false;
+                return await _overlay.PresentAsync(call);
             case "danmaku.network":
                 if (!_plugin.NativeWidget || _plugin.DanmakuHttp is not { } http)
                     throw new UnauthorizedAccessException();

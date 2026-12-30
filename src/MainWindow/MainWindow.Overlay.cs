@@ -70,7 +70,23 @@ public sealed partial class MainWindow
                 UpdateLayoutWidth(ScaledContent.Width);
             SyncOverlayGeometry();
         };
-        PluginOverlayHost.Loaded += (_, _) => SyncOverlayGeometry();
+        XamlRoot? observed = null;
+        void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => QueueSyncOverlayGeometry();
+        void DetachRoot()
+        {
+            if (observed != null) observed.Changed -= RootChanged;
+            observed = null;
+        }
+        _modules.Widgets.OnClose("overlay.scale", DetachRoot);
+        PluginOverlayHost.Unloaded += (_, _) => DetachRoot();
+        PluginOverlayHost.Loaded += (_, _) =>
+        {
+            if (_closed || _modules.Widgets.Token.IsCancellationRequested) return;
+            DetachRoot();
+            observed = PluginOverlayHost.XamlRoot;
+            if (observed != null) observed.Changed += RootChanged;
+            SyncOverlayGeometry();
+        };
         RepositoryPicker.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
         BottomDock.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
         GreetingPanel.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
@@ -340,6 +356,42 @@ public sealed partial class MainWindow
             for (int i = 0; i < 50 && !Ready(); i++)
                 await Task.Delay(100, _modules.Widgets.Token);
             if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+            bool HasPixels()
+            {
+                if (next.Element is not Border { Child: Image { IsLoaded: true, Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap } })
+                    return false;
+                var bytes = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(bitmap.PixelBuffer);
+                int visible = 0, clear = 0;
+                for (int i = 3; i < bytes.Length; i += 4)
+                    if (bytes[i] > 0) visible++; else clear++;
+                return visible > 100 && clear > 100;
+            }
+            for (int i = 0; i < 40 && !HasPixels(); i++)
+                await Task.Delay(100, _modules.Widgets.Token);
+            if (!HasPixels()) throw new InvalidOperationException("Missing transparent danmaku frame");
+            next.ProbeGeometry = true;
+            try
+            {
+                foreach (double scale in new[] { 1.0, 1.25 })
+                {
+                    next.Context.UpdateGeometry(800, 480, scale);
+                    bool Resized() => next.Element is Border { Child: Image { Source: Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame } } &&
+                        frame.PixelWidth == 800 * scale && frame.PixelHeight == 480 * scale;
+                    for (int i = 0; i < 40 && !Resized(); i++)
+                        await Task.Delay(100, _modules.Widgets.Token);
+                    if (!Resized())
+                    {
+                        var observed = ((next.Element as Border)?.Child as Image)?.Source as Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap;
+                        LauncherLog.Write("modules", $"Danmaku scale {scale}, received {observed?.PixelWidth}x{observed?.PixelHeight}");
+                        throw new InvalidOperationException("Danmaku raster scale");
+                    }
+                }
+            }
+            finally
+            {
+                next.ProbeGeometry = false;
+                SyncOverlayGeometry();
+            }
             foreach (var marker in new[] { "style-set", "style-clear" })
                 if (System.IO.File.ReadAllText(System.IO.Path.Combine(LauncherPaths.DataDir, marker)) != System.IO.File.ReadAllText(path))
                     throw new InvalidOperationException("Danmaku style not applied");
