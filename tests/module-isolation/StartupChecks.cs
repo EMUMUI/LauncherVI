@@ -71,6 +71,32 @@ internal static class StartupChecks
         catch (AggregateException) { }
         assert(!operation.Busy && second.IsCancellationRequested, "release before throwing cancellation callback");
 
+        foreach (var mode in new[] { "manual", "foreground", "silent", "prompt", "reject", "fault" })
+        {
+            using var modeCheckToken = new CancellationTokenSource();
+            using var downloadToken = new CancellationTokenSource();
+            var modeCheck = new UpdateOperation();
+            var modeDownload = new UpdateOperation();
+            modeCheck.TryBegin(modeCheckToken, automatic: mode != "foreground");
+            modeDownload.TryBegin(downloadToken);
+            int notes = 0, invalidated = 0, resumed = 0, errors = 0;
+            using var owner = new ModuleManager(_ => errors++);
+            var startup = new StartupUpdateCheck();
+            var result = startup.ChangeMode(mode is "manual" or "foreground" or "reject", mode == "silent",
+                () => mode != "reject", () => false, modeCheck, modeDownload, () => notes++,
+                () => owner.Update.TryRun("update.invalidate", () =>
+                {
+                    invalidated++;
+                    if (mode == "fault") throw new IOException();
+                }), () => resumed++);
+            bool stopped = mode is not ("silent" or "reject");
+            assert(result == (mode == "reject" ? StartupUpdateCheck.ModeChange.Rejected :
+                stopped ? StartupUpdateCheck.ModeChange.Stopped : StartupUpdateCheck.ModeChange.Resumed) &&
+                modeDownload.Busy != stopped && downloadToken.IsCancellationRequested == stopped &&
+                modeCheckToken.IsCancellationRequested == (mode == "manual") &&
+                notes == (mode is "manual" or "foreground" ? 1 : 0) && invalidated == (stopped ? 1 : 0) &&
+                resumed == (mode == "silent" ? 1 : 0) && errors == (mode == "fault" ? 1 : 0), $"update mode {mode}");
+        }
         var start = new StartupUpdateCheck();
         var state = new StartupUpdateCheck.State(new object(), false, false, false, false, false);
         List<bool> calls = [];

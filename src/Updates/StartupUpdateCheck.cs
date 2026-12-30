@@ -8,7 +8,35 @@ internal sealed class StartupUpdateCheck
     internal enum Next { None, Prepare, Download }
     internal bool ResumePending { get; private set; }
     internal void Defer() => ResumePending = true;
-    internal void ModeChanged(bool automatic, bool playing) => ResumePending = automatic && Waiting && playing;
+    internal enum ModeChange { Rejected, Resumed, Stopped }
+
+    internal ModeChange ChangeMode(bool manual, bool silent, Func<bool> persist, Func<bool> playing,
+        UpdateOperation check, UpdateOperation download, Action stopNotes, Action invalidate, Action resume)
+    {
+        if (!persist()) return ModeChange.Rejected;
+        if (silent)
+        {
+            resume();
+            return ModeChange.Resumed;
+        }
+
+        ResumePending = !manual && Waiting && playing();
+        download.Stop();
+        try
+        {
+            if (manual)
+            {
+                check.CancelAutomatic();
+                stopNotes();
+            }
+        }
+        finally
+        {
+            try { invalidate(); }
+            finally { Wake(); }
+        }
+        return ModeChange.Stopped;
+    }
 
     internal static bool Eligible(bool silent, bool required, bool rollback, string? skipped, string version) =>
         silent && !required && !rollback && !string.Equals(skipped, version, StringComparison.OrdinalIgnoreCase);

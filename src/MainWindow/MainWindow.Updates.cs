@@ -187,29 +187,18 @@ public sealed partial class MainWindow
     private void UpdateModeChanged(object? sender, string mode)
     {
         string normalized = UpdateSettings.NormalizeMode(mode);
-        if (!UpdatePreferenceSaved(_updateWrites.SetMode(normalized))) return;
+        var result = _startupUpdate.ChangeMode(normalized == UpdateSettings.ModeManual, normalized == UpdateSettings.ModeSilent,
+            () => _updateWrites.SetMode(normalized), () => GameOrLaunchActive, _updateOperation, _backgroundDownload,
+            _updateNotesRequest.Stop, () => _modules.Update.TryRun("update.invalidate", _preparingUpdate.Invalidate),
+            ResumeSilentUpdate);
+        if (!UpdatePreferenceSaved(result != StartupUpdateCheck.ModeChange.Rejected)) return;
         LauncherLog.Write("update", $"更新方式已切换为：{normalized}");
-
-        if (normalized == UpdateSettings.ModeManual)
+        if (result == StartupUpdateCheck.ModeChange.Stopped &&
+            _lastUpdateSnapshot.Activity == UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload && _availableUpdate is not null)
         {
-            _updateOperation.CancelAutomatic();
-            _updateNotesRequest.Stop();
-        }
-        if (normalized != UpdateSettings.ModeSilent)
-        {
-            _startupUpdate.ModeChanged(normalized != UpdateSettings.ModeManual, GameOrLaunchActive);
-            InvalidatePreparedUpdate();
-            CancelBackgroundDownload();
-            if (_lastUpdateSnapshot.Activity == UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload && _availableUpdate is not null)
-            {
-                PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
-                    CanInstall: true, SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
-                return;
-            }
-        }
-        else
-        {
-            ResumeSilentUpdate();
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
+                CanInstall: true, SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
+            return;
         }
 
         PublishUpdateState(_lastUpdateSnapshot);
