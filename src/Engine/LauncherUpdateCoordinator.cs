@@ -211,6 +211,12 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
         RaiseChanged();
     }
 
+    private static void Warn(string source, Exception error)
+    {
+        try { System.Diagnostics.Trace.TraceWarning("Task {0} failed: {1}", source, error.GetType().Name); }
+        catch (Exception failure) when (failure is not OutOfMemoryException) { }
+    }
+
     private void RaiseChanged()
     {
         foreach (var notify in _observers)
@@ -218,7 +224,7 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
             try { notify(); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                System.Diagnostics.Trace.TraceWarning("Task observer failed: {0}", error.GetType().Name);
+                Warn("observer", error);
             }
         }
     }
@@ -336,13 +342,15 @@ internal sealed class LauncherUpdateCoordinator(Func<int> concurrencyLimit)
                 _isCancelling = true;
                 _speedBps = 0;
             }
-            try { _cancel.Cancel(); }
-            catch (ObjectDisposedException) { }
-            catch (AggregateException error)
-            {
-                System.Diagnostics.Trace.TraceWarning("Task cancellation callback failed: {0}", error.GetType().Name);
-            }
+            _ = CancelAsync();
             return true;
+        }
+
+        private async Task CancelAsync()
+        {
+            try { await _cancel.CancelAsync().ConfigureAwait(false); }
+            catch (ObjectDisposedException) { }
+            catch (AggregateException error) { Warn("cancellation callback", error); }
         }
 
         internal void ReportBytes(long received, long total, bool restart)

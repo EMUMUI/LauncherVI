@@ -119,6 +119,34 @@ using (var installed = tasks.Track("repo", "Installed", parent: parent.Token))
     installed.Complete(true);
 Check(tasks.GetSnapshots().Single(t => t.Kind == "repo") is { IsCancelled: false, IsError: false },
     "completed install survives parent cancellation");
+var pool = new LauncherUpdateCoordinator(() => 1);
+using var slow = pool.Track("repo", "slow");
+using var peer = pool.Track("repo", "peer");
+using var resume = new ManualResetEventSlim();
+var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+using var callback = slow.Token.Register(() =>
+{
+    entered.TrySetResult();
+    resume.Wait(TimeSpan.FromSeconds(6));
+    throw new IOException();
+});
+var cancelling = Task.Run(() => pool.Cancel(slow.Id));
+try
+{
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(await cancelling.WaitAsync(TimeSpan.FromSeconds(2)) && slow.Token.IsCancellationRequested,
+        "cancel returns while subscriber is blocked");
+    Check(pool.Cancel(peer.Id) && peer.Token.IsCancellationRequested, "peer remains cancellable");
+}
+finally { resume.Set(); }
+bool notified = false;
+pool.Changed += () => throw new IOException();
+pool.Changed += () => notified = true;
+using var listener = new BrokenListener();
+System.Diagnostics.Trace.Listeners.Add(listener);
+try { slow.Cancelled("cancelled"); }
+finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+Check(notified, "observer and logger failures do not suppress a healthy observer");
 Console.WriteLine($"Task center checks passed: {checks}");
 
 // The production slot pool reads this value only when a download claims a slot.
@@ -128,4 +156,11 @@ namespace LauncherVI.Engine
     {
         public static int NormalizeMaxConcurrency(int value) => value;
     }
+}
+
+
+sealed class BrokenListener : System.Diagnostics.TraceListener
+{
+    public override void Write(string? message) => throw new IOException();
+    public override void WriteLine(string? message) => throw new IOException();
 }

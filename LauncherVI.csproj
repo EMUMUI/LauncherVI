@@ -57,6 +57,7 @@
     <!-- src/App/Program.cs 现在是自定义入口（缺运行时先弹窗引导），不再排除。 -->
     <Compile Remove="tests/**/*.cs" />
     <Compile Include="tests/module-isolation/OverlayReplay.cs" Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'" />
+    <Compile Include="tests/module-isolation/PortBatchReplay.cs" Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'" />
     <Compile Remove="InfoHost/**/*.cs" />
     <Compile Remove="Updates/**/*.cs" />
     <Compile Remove="tools/**/*.cs" />

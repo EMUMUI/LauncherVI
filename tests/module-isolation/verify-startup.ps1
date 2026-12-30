@@ -4,6 +4,7 @@ param(
     [Parameter(ParameterSetName='Overlay', Mandatory)][switch]$Overlay,
     [Parameter(ParameterSetName='Overlay')][switch]$RemoteOverlay,
     [Parameter(ParameterSetName='Overlay')][switch]$WorkerDanmaku,
+    [Parameter(ParameterSetName='PortBatch', Mandatory)][switch]$PortBatch,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
     [Parameter(ParameterSetName='Selected', Mandatory)][string[]]$ModuleName,
@@ -38,6 +39,7 @@ if ($ModuleName) {
     }
     $modules = $modules | Where-Object { $_ -cin $ModuleName }
 }
+if ($PortBatch) { $modules = @('port-batch') }
 if ($Overlay) { $modules = @('overlay') }
 foreach ($module in $modules) {
     $data = New-Item -ItemType Directory -Path (Join-Path $root.FullName $module)
@@ -76,7 +78,10 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_CONNECTION_DIR'] = $data.FullName
     $info.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data.FullName 'webview'
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
-    if ($Overlay) {
+    if ($PortBatch) {
+        $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'port-batch'
+        $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
+    } elseif ($Overlay) {
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'overlay'
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE_DANMAKU'] = if ($WorkerDanmaku) { '1' } else { '0' }
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE_REMOTE'] = if ($RemoteOverlay) { '1' } else { '0' }
@@ -91,7 +96,7 @@ foreach ($module in $modules) {
         $log = Join-Path $data.FullName 'logs/launcher.log'
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $ready = $false
-        $expected = if ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
+        $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
         $account = $module.StartsWith('account.')
         while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
             Start-Sleep -Milliseconds 250
@@ -103,6 +108,11 @@ foreach ($module in $modules) {
         }
         $closed = $ready -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
         $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
+        if ($PortBatch) {
+            if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Port batch failed. See $log" }
+            Write-Output 'PASS port batch queue, offline cancellation and lease recovery'
+            continue
+        }
         if ($Overlay) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Overlay remount failed. See $log" }
             if ($WorkerDanmaku) {

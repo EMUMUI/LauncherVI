@@ -995,6 +995,11 @@ public sealed partial class MainWindow : Window
             if (_closed)
                 return;
 #if MODULE_FAULT_TESTS
+            if (probe == "port-batch")
+            {
+                _ = _modules.Repository.RunAsync("ports.probe", () => PortBatchReplay.RunAsync(_modules.Token));
+                return;
+            }
             if (probe == "overlay")
             {
                 _ = _modules.Widgets.RunAsync("overlay.probe", ProbeOverlayAsync);
