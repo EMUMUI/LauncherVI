@@ -24,6 +24,32 @@ internal sealed class GameSettingsSession
         Current?.Overrides ?? ReadOnlyDictionary<string, string>.Empty;
     internal event Action? Changed;
 
+    internal sealed class Subscription
+    {
+        private GameSettingsSession? _source;
+        private Action? _handler;
+
+        internal void Bind(GameSettingsSession? source, Action refresh)
+        {
+            if (ReferenceEquals(_source, source)) return;
+            Clear();
+            if (source is null) return;
+            _source = source;
+            void Dispatch()
+            {
+                if (_handler == Dispatch) refresh();
+            }
+            source.Changed += _handler = Dispatch;
+        }
+
+        internal void Clear()
+        {
+            if (_source != null) _source.Changed -= _handler;
+            _source = null;
+            _handler = null;
+        }
+    }
+
     // UI-thread only. This is intentionally separate from the stop/force state:
     // neither a missing HWND nor an expired close deadline grants permission to kill.
     internal sealed class DeferredExit(GameSettingsSession owner)

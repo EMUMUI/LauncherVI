@@ -21,6 +21,7 @@ public sealed partial class LaunchParamsPane : UserControl
     private GameDirectoryAccess _directoryAccess = null!;
     private RepositoryAccess _repos = null!;
     private GameSettingControls _gameControls = null!;
+    private readonly GameSettingsSession.Subscription _gameSubscription = new();
     private WindowSettings _access = null!;
     internal void AttachServices(GameDirectoryAccess directoryAccess, RepositoryAccess repos, WindowSettings access)
     {
@@ -28,6 +29,7 @@ public sealed partial class LaunchParamsPane : UserControl
         _repos = repos;
         _access = access;
         _gameControls = new(access);
+        if (IsLoaded) _gameSubscription.Bind(access.Game, SessionChanged);
     }
 
     internal LauncherDialogTheme DialogTheme { get; set; }
@@ -86,11 +88,11 @@ public sealed partial class LaunchParamsPane : UserControl
             LauncherButtonMotion.AttachFade(ProfileShareText);
             LauncherButtonMotion.AttachFade(ProfileQuickText);
         }
-        Loaded += (_, _) => _access.Game.Changed += SessionChanged;
+        Loaded += (_, _) => _gameSubscription.Bind(_access?.Game, SessionChanged);
         Unloaded += (_, _) =>
         {
             FlushPendingTextEdits();
-            _access.Game.Changed -= SessionChanged;
+            _gameSubscription.Clear();
             CancelPendingProfileRows();
             CancelKeybindCapture(playSound: false);
         };

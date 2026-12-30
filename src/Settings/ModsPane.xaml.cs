@@ -22,6 +22,7 @@ namespace LauncherVI;
 public sealed partial class ModsPane : UserControl
 {
     private Engine.LauncherPortOperation _deployment = null!;
+    private readonly GameSettingsSession.Subscription _gameSubscription = new();
     private WindowSettings _access = null!;
     private Engine.LauncherUpdateCoordinator _updateTracker = null!;
     internal void AttachServices(Engine.LauncherUpdateCoordinator updates, Engine.LauncherPortOperation deployment, WindowSettings access)
@@ -30,6 +31,7 @@ public sealed partial class ModsPane : UserControl
         _deployment = deployment;
         _updateTracker = updates;
         _access = access;
+        if (IsLoaded) _gameSubscription.Bind(access.Game, ShowSessionMode);
     }
 
     private readonly List<Button> _dynamicButtons = [];
@@ -61,11 +63,11 @@ public sealed partial class ModsPane : UserControl
     public ModsPane()
     {
         InitializeComponent();
-        Loaded += (_, _) => { _access.Game.Changed += ShowSessionMode; ShowSessionMode(); };
+        Loaded += (_, _) => { _gameSubscription.Bind(_access?.Game, ShowSessionMode); if (_access != null) ShowSessionMode(); };
         Unloaded += (_, _) =>
         {
             _configLifetime++;
-            _access.Game.Changed -= ShowSessionMode;
+            _gameSubscription.Clear();
             _refreshGeneration++;
             InventoryProgress.Visibility = Visibility.Collapsed;
             _filesGeneration++;
