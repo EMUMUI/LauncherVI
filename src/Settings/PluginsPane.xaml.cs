@@ -517,6 +517,31 @@ public sealed partial class PluginsPane : UserControl
         panel.Children.Add(BuildMenuAction(_text("pluginsOpenFolder"),
             $"PluginMenu_{plugin.Manifest.Id}_openFolder", () => OpenPluginFolder(plugin)));
 
+        if (!plugin.NativeWidget && plugin.Identity.Length > 0 && plugin.Manifest.EntryAssembly.Length > 0 &&
+            _host is { } host)
+        {
+            bool allow = !host.LegacyRequested(plugin);
+            panel.Children.Add(BuildMenuAction(_text(allow ? "pluginsUseLegacy" : "pluginWorkerOne"),
+                $"PluginMenu_{plugin.Manifest.Id}_legacy", async () =>
+                {
+                    if (XamlRoot is not { } root) return;
+                    try
+                    {
+                        if (allow)
+                        {
+                            var dialog = LauncherDialog.Create(root, DialogTheme, displayName,
+                                LauncherDialog.Text(_text("pluginLegacyOneRisk"), DialogTheme),
+                                primaryButtonText: _text("pluginsConfirmLegacy"), closeButtonText: _text("cancel"),
+                                defaultButton: ContentDialogButton.Close);
+                            if (await LauncherDialog.ShowSerializedAsync(dialog, "plugins") != ContentDialogResult.Primary ||
+                                host != _host || root != XamlRoot) return;
+                        }
+                        StatusText.Text = host.RequestLegacy(plugin, allow)
+                            ? _text("pluginRestartOne") : _text("pluginsModeFailure");
+                    }
+                    catch (Exception) { StatusText.Text = _text("pluginsModeFailure"); }
+                }));
+        }
         bool enabled = plugin.Enabled;
         panel.Children.Add(BuildMenuAction(
             enabled ? _text("pluginsDisableAction") : _text("pluginsEnableAction"),

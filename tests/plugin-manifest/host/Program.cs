@@ -39,7 +39,7 @@ static object Call(object host, string method, params object[] args) =>
     host.GetType().GetMethod(method, Members)!.Invoke(host, args)!;
 static bool Flag(object value, string name) => (bool)value.GetType().GetProperty(name, Members)!.GetValue(value)!;
 static bool PluginFlag(object host, string id, string name) => Flag(Call(host, "FindPlugin", id), name);
-static bool SetMode(object host, bool allow) => (bool)Call(host, "TrySetCompatibility", allow);
+
 object Start()
 {
     var services = servicesType.GetConstructors(Members).Single(ctor => !ctor.IsStatic)
@@ -80,88 +80,95 @@ Install(Disabled, true);
 Install(Swap, false);
 Install(Widget, false);
 
+Install("probe.hang", true);
+Install("probe.crash", true);
+Install("probe.command", true);
+const string Radio = "com.betterradio.quick";
+var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
+if (radioDll != null)
+{
+    string radio = Directory.CreateDirectory(Path.Combine(plugins, Radio)).FullName;
+    File.Copy(radioDll, Path.Combine(radio, "BetterRadio.Quick.dll"));
+    File.Copy("plugins/com.betterradio.quick/plugin.json", Path.Combine(radio, "plugin.json"));
+}
 var host = Start();
-Check(!Flag(host, "StrictMode") && !PluginFlag(host, Main, "EntryBlocked") &&
-    PluginFlag(host, Main, "Enabled") && PluginFixture.Starts == 1,
-    "DLL plugin starts directly when strict mode is disabled");
+object Find(string id) => Call(host, "FindPlugin", id);
+string Marker(string id) => Path.Combine(data, id);
+bool Ready(string id) => SpinWait.SpinUntil(() => File.Exists(Marker(id)), 8000);
 Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
 Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
-Check((bool)Call(host, "Reload", Main) && PluginFixture.Starts == 2, "DLL plugin reload");
+if (radioDll != null)
+{
+    var radio = Find(Radio);
+    var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
+    Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
+    Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
+    var handoff = (ILaunchHandoffObserver)radio.GetType().GetProperty("Worker", Members)!.GetValue(radio)!;
+    handoff.OnGameLaunching(new());
+    Check(handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult(), "Better Radio launch handoff");
+    handoff.OnGameExited(new());
+}
+Check(Ready(Main) && PluginFixture.Starts == 0, "DLL starts in a separate process");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.crash", "Enabled"), 8000), "child crash contained");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.hang", "Enabled"), 8000), "startup timeout contained");
+void Send(string id, string command) =>
+    hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
+Check(Ready("probe.command"), "second healthy worker started");
+Send("probe.command", "hang");
+Send(Main, "ping");
+Check(Ready(Main + ".reply"), "healthy command survives both failures");
+Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.command", "Enabled"), 8000), "hung command times out");
+bool Gone(int pid)
+{
+    try { using var process = System.Diagnostics.Process.GetProcessById(pid); return process.HasExited; }
+    catch (ArgumentException) { return true; }
+}
+int previous = int.Parse(File.ReadAllText(Marker(Main)));
+Check((bool)Call(host, "Reload", Main), "DLL plugin reload");
+Check(SpinWait.SpinUntil(() => Gone(previous), 4000), "old process reclaimed after reload");
 Install("probe.new", true);
 Call(host, "ScanForNew", false);
-Check(PluginFlag(host, "probe.new", "Enabled") && PluginFixture.Starts == 3, "rescan loads new DLLs");
+Check(Ready("probe.new"), "rescan loads new DLLs");
 Check((bool)Call(host, "PreparePluginReplace", Swap), "prepare replacement of a declarative plugin");
 Install(Swap, true);
 Call(host, "CompletePluginReplace", Swap, true);
-Check(PluginFlag(host, Swap, "Enabled") && PluginFixture.Starts == 4, "hot replacement can load updated code");
+Check(Ready(Swap) && PluginFixture.Starts == 0, "hot replacement isolated");
 Check((bool)Call(host, "Reload", Widget), "declarative plugins can still reload");
-Check(SetMode(host, false) && !Flag(host, "DllEntryBlocked") && !Flag(host, "StrictMode"),
-    "strict mode toggle is disabled");
+int nextPid = int.Parse(File.ReadAllText(Marker("probe.new")));
+Send(Main, "hang");
+Send("probe.new", "ping");
+Check(Ready("probe.new.reply"), "reverse failure isolation");
+Call(host, "RequestLegacy", Find(Main), true);
+Check(PluginFixture.Starts == 0, "grant requires restart");
+Call(host, "StopWorkers");
 Call(host, "Shutdown");
-
-Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", "1");
-var forced = Start();
-Check(!Flag(forced, "StrictForced") && !Flag(forced, "StrictMode"), "strict env flag is ignored while disabled");
-Call(forced, "Shutdown");
-Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
+Check(SpinWait.SpinUntil(() => Gone(nextPid), 4000), "shutdown reclaims worker");
+host = Start();
+Check(PluginFixture.Starts == 1, "only selected DLL uses compatibility");
+Call(host, "RequestLegacy", Find(Main), false);
+Call(host, "Shutdown");
 File.WriteAllText(list, "null");
 var badList = Start();
 Check(File.ReadAllText(list) == "null", "invalid disabled list is preserved");
 Call(badList, "Shutdown");
-
-/* 严格模式宿主检查已暂时注释停用
-var strict = Start();
-Check(Flag(strict, "StrictMode") && PluginFlag(strict, Main, "EntryBlocked") && PluginFixture.Starts == 0, "strict startup");
-Check(PluginFlag(strict, Widget, "Enabled"), "declarative widget starts in strict mode");
-Check(PluginFlag(strict, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
-Check(SetMode(strict, true) && !(bool)Call(strict, "SetEnabled", Main, true) && PluginFixture.Starts == 0, "grant requires restart");
-Call(strict, "Shutdown");
-
-var compatible = Start();
-Check(PluginFlag(compatible, Main, "Enabled") && PluginFixture.Starts == 1, "approved DLL starts in a fresh host");
-Check((bool)Call(compatible, "Reload", Main) && PluginFixture.Starts == 2, "approved reload");
-Check(SetMode(compatible, false) && Flag(compatible, "DllEntryBlocked") && !Flag(compatible, "StrictMode"),
-    "revocation blocks new entries without claiming existing code is gone");
-Check(!(bool)Call(compatible, "Reload", Main) && PluginFixture.Starts == 2 && PluginFlag(compatible, Main, "Enabled"),
-    "revoked reload leaves the current instance alone");
-Check(!(bool)Call(compatible, "SetEnabled", Disabled, true) && PluginFlag(compatible, Disabled, "UserDisabled"),
-    "revoked enable preserves the disabled choice");
-Install("probe.new", true);
-Call(compatible, "ScanForNew", false);
-Check(PluginFlag(compatible, "probe.new", "EntryBlocked") && PluginFixture.Starts == 2, "rescan blocks new DLLs");
-Check((bool)Call(compatible, "PreparePluginReplace", Swap), "prepare replacement of a declarative plugin");
-Install(Swap, true);
-Call(compatible, "CompletePluginReplace", Swap, true);
-Check(PluginFlag(compatible, Swap, "EntryBlocked") && PluginFixture.Starts == 2, "hot replacement cannot introduce code");
-Check((bool)Call(compatible, "Reload", Widget), "declarative plugins can still reload");
-Check(SetMode(compatible, true) && !(bool)Call(compatible, "SetEnabled", Main, true) && PluginFixture.Starts == 2,
-    "granting again still requires restart");
-Call(compatible, "Shutdown");
-
-Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", "1");
-var forced = Start();
-Check(Flag(forced, "StrictForced") && PluginFixture.Starts == 2 && !SetMode(forced, false), "forced strict mode");
-Call(forced, "Shutdown");
-Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
-File.WriteAllText(list, "null");
-var badList = Start();
-Check(Flag(badList, "StrictMode") && PluginFixture.Starts == 2 && File.ReadAllText(list) == "null",
-    "invalid disabled list is preserved");
-Call(badList, "Shutdown");
-File.WriteAllText(list, "[]");
-File.WriteAllBytes(Path.Combine(data, "plugins-dll-consent.v1"), [1, 0]);
-var badGrant = Start();
-Check(Flag(badGrant, "StrictMode") && PluginFixture.Starts == 2 && PluginFlag(badGrant, Widget, "Enabled"),
-    "damaged grant blocks code and preserves data widgets");
-Call(badGrant, "Shutdown");
-*/
 Console.WriteLine($"{count} plugin host checks passed");
 
-public sealed class PluginFixture : ILauncherPlugin
+public sealed class PluginFixture : ILauncherPlugin, ICommandProvider
 {
     // Each load has its own AssemblyLoadContext. Use a counter shared by this test process.
     private const string Counter = "LauncherVI.PluginHostChecks.Starts";
     internal static int Starts => AppContext.GetData(Counter) as int? ?? 0;
-    public void Initialize(IPluginHost host) => AppContext.SetData(Counter, Starts + 1);
+    private string _file = "";
+    public void Initialize(IPluginHost host)
+    {
+        AppContext.SetData(Counter, Starts + 1);
+        string id = host.Manifest.Id;
+        if (id == "probe.hang") Thread.Sleep(12000);
+        if (id == "probe.crash" && Environment.ProcessPath!.EndsWith("LauncherVI.exe")) Environment.Exit(7);
+        _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
+        File.WriteAllText(_file, Environment.ProcessId.ToString());
+    }
+    public IEnumerable<PluginCommand> GetCommands() =>
+        [new() { Id = "hang", Execute = () => Thread.Sleep(12000) }, new() { Id = "ping", Execute = () => File.WriteAllText(_file + ".reply", "ok") }];
     public void Shutdown() { }
 }

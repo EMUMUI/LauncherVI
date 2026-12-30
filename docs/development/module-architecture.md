@@ -52,7 +52,7 @@ Core 不引用 WinUI、窗口、引擎或具体业务实现。应用装配层创
 | Mod | Mod 的启停、配置、目标归属、合并与冲突处理。多个设置入口共用同一配置会话和文件校验。 | [Mod](../../src/Mod/)、[菜单绑定](../../src/Workshop/ModMenu.Bindings.cs)、[文件合并](../../src/Engine/LauncherModMerge.cs) |
 | Repository | 端口目录、版本、契约、安装登记与部署。向启动流程返回已核对的构建。 | [Repository](../../src/Repository/)、[部署](../../src/Engine/RepositoryDeployment.cs) |
 | Theme | 外观、主题包、播放与预览。窗口按本次操作提交变更，MCP 提交前核对读取版本。先替换主文件，成功后才轮换备份。 | [外观会话](../../src/Theme/LauncherAppearanceSession.cs)、[共享写入](../../src/Settings/LauncherAppearance.Commit.cs)、[外观绑定](../../src/MainWindow/MainWindow.Themes.cs) |
-| Plugin | 插件发现、授权、加载、事件和卸载。维护公开扩展契约。 | [Plugins](../../src/Plugins/)、[PluginApi](../../LauncherVI.PluginApi/) |
+| Plugin | 插件发现、授权、加载、事件、独立进程通信和卸载。维护公开扩展契约。 | [Plugins](../../src/Plugins/)、[PluginApi](../../LauncherVI.PluginApi/) |
 | Update | 启动器更新发现、下载、验签、安装交接与回滚。手动与后台下载在交接前复核网络会话。端口和工坊仍各自决定版本及安装规则。 | [包传输](../../src/Updates/UpdatePackageTransfer.cs)、[更新库与助手](../../Updates/) |
 | AI | 对话、工具参数、权限与输出裁剪。工具操作复用目标模块的同一写入入口和确认规则。 | [Ai](../../src/Ai/)、[MCP](../../src/Mcp/) |
 | Connection | 网络状态、来源选择、离线切换和网络会话取消。工具写入核验通过后才切换本进程的代理。窗口重载只读配置，不推进备份。 | [连接设置](../../src/Connection/LauncherConnectionSettings.cs)、[网络会话](../../src/Connection/OnlineOperation.cs) |

@@ -282,6 +282,31 @@ internal sealed class LauncherPluginHost
             ? "能力授权策略已建立：不自动授予已有插件能力"
             : $"能力授权初始化写入失败（{_capabilityPolicy.LastWriteResult.Protection}）");
     }
+    private readonly Dictionary<string, PluginStartupPolicy.Consent?> _legacy = [];
+    private static string ConsentDirectory(LoadedPlugin plugin) =>
+        Path.Combine(LauncherPaths.DataDir, "plugin-compatibility", plugin.Identity);
+
+    internal bool LegacyRequested(LoadedPlugin plugin) =>
+        plugin.Identity.Length > 0 && PluginStartupPolicy.HasConsent(ConsentDirectory(plugin));
+
+    internal bool RequestLegacy(LoadedPlugin plugin, bool allow)
+    {
+        if (!_plugins.Contains(plugin) || plugin.Identity.Length == 0 || plugin.NativeWidget ||
+            (allow && _pluginSettingsReadFailed)) return false;
+        _legacy[plugin.Identity] = null;
+        return PluginStartupPolicy.TrySetConsent(ConsentDirectory(plugin), allow);
+    }
+
+    private bool UseLegacy(LoadedPlugin plugin)
+    {
+        if (plugin.Identity.Length == 0 || _pluginSettingsReadFailed) return false;
+        var current = PluginStartupPolicy.ReadConsent(ConsentDirectory(plugin));
+        if (_legacy.TryGetValue(plugin.Identity, out var initial) && initial != current)
+            current = null;
+        _legacy[plugin.Identity] = current;
+        return current.HasValue;
+    }
+
     internal bool GetPreference(string key, bool fallback) =>
         _prefs.TryGetValue(key, out bool value) ? value : fallback;
 
@@ -888,6 +913,20 @@ internal sealed class LauncherPluginHost
         if (EntryBlocked()) return;
         try
         {
+            if (!loaded.NativeWidget && !UseLegacy(loaded))
+            {
+                loaded.Enabled = true;
+                var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
+                _capabilitySessions.Activate(loaded, loaded.Identity);
+                loaded.Worker = new PluginWorker(loaded, bridge, _services.Language, () =>
+                {
+                    if (!loaded.Enabled) _capabilitySessions.Deactivate(loaded);
+                    RefreshWidget(manifest.Id);
+                });
+                loaded.CommandProviderV10 = loaded.Worker;
+                _plugins.Add(loaded);
+                return;
+            }
             var context = new PluginLoadContext(assemblyPath, hotReplace ? IsPluginFile : null);
             loaded.Context = context;
             var assembly = context.LoadManaged(assemblyPath);
@@ -1034,6 +1073,7 @@ internal sealed class LauncherPluginHost
     internal void NotifySettingsChanged(string pluginId)
     {
         var plugin = FindPlugin(pluginId);
+        plugin?.Worker?.SettingsChanged();
         if (plugin is null || !plugin.Enabled || plugin.Instance is not IPluginSettingsObserver observer)
             return;
 
@@ -1767,6 +1807,12 @@ internal sealed class LauncherPluginHost
         }
     }
 
+    internal void StopWorkers()
+    {
+        foreach (var plugin in _plugins.ToArray())
+            if (plugin.Worker != null) PluginCallbacks.Run(plugin.Stop, ReportCallbackFailure);
+    }
+
     internal void Shutdown()
     {
         foreach (var plugin in _plugins.ToArray())
@@ -1788,6 +1834,8 @@ internal sealed class LoadedPlugin
     internal string Folder { get; }
     internal string Identity { get; set; } = string.Empty;
     internal bool IsBuiltIn { get; }
+    internal PluginWorker? Worker { get; set; }
+    internal bool NativeWidget => IsDanmakuWidget;
     internal bool IsDanmakuWidget =>
         PluginStartupPolicy.IsBundledDanmaku(Manifest, Path.GetFileName(Folder), IsBuiltIn);
     internal bool Enabled { get; set; }
@@ -1830,6 +1878,8 @@ internal sealed class LoadedPlugin
     {
         if (_stopped) return;
         _stopped = true;
+        Worker?.Dispose();
+        Worker = null;
         Events?.Dispose();
         void Report(Exception error) => LauncherLog.Write("plugins", $"{Manifest.Id}：关闭失败 —— {error.Message}");
         if (DanmakuHttp is { } http) PluginCallbacks.Run(http.Dispose, Report);

@@ -1,7 +1,7 @@
+using System.IO;
 using LauncherVI.Plugins;
-// 严格模式已暂时注释停用
-// using Microsoft.Win32.SafeHandles;
-// using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace LauncherVI;
@@ -16,12 +16,11 @@ internal static class PluginStartupPolicy
         string.Equals(folderName, manifest.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(manifest.EntryAssembly, "LauncherV.Danmaku.dll", StringComparison.OrdinalIgnoreCase);
 
-    /* 严格模式已暂时注释停用：保留代码以便后续按需恢复。
     private const string ConsentFile = "plugins-dll-consent.v1";
 
     // Keep the v1 marker byte-compatible. Each grant atomically replaces it. On Windows
     // distinguish two grants even when the filesystem gives both the same timestamp.
-    private readonly record struct Consent(DateTime Written, uint Volume, uint IndexHigh, uint IndexLow);
+    internal readonly record struct Consent(DateTime Written, uint Volume, uint IndexHigh, uint IndexLow);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileInformation
@@ -37,7 +36,7 @@ internal static class PluginStartupPolicy
 
     internal static bool HasConsent(string directory) => ReadConsent(directory).HasValue;
 
-    private static Consent? ReadConsent(string directory)
+    internal static Consent? ReadConsent(string directory)
     {
         try
         {
@@ -77,9 +76,7 @@ internal static class PluginStartupPolicy
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
-    */
 
-    // 严格模式已暂时注释停用
     // internal static bool Strict(bool forced, bool optedIn, bool readFailed) =>
     //     forced || !optedIn || readFailed;
     internal static bool Strict(bool forced, bool optedIn, bool readFailed) => false;

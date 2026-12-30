@@ -1,0 +1,224 @@
+using System.IO;
+using System.Threading.Channels;
+using System.Text.Json;
+using LauncherVI.Plugins;
+
+namespace LauncherVI;
+
+internal sealed partial class PluginWorker
+{
+    private sealed record Call(string Op, string A = "", string? B = null, string? C = null,
+        string? D = null, bool Flag = false, string[]? Rows = null, byte[]? Image = null);
+    private sealed record Result(bool Ok, JsonElement Value);
+    private readonly PluginHostFacade _facade;
+    private IPluginQrDialog? _qr;
+
+    private void Subscribe()
+    {
+        _facade.Window.ActiveChanged += Active;
+        _facade.Window.MinimizedChanged += Minimized;
+        _facade.Events.LanguageChanged += Language;
+        _facade.Events.RepositoryChanged += Repository;
+        _facade.ModBridge.Changed += Mods;
+    }
+
+    private void Unsubscribe()
+    {
+        _facade.Window.ActiveChanged -= Active;
+        _facade.Window.MinimizedChanged -= Minimized;
+        _facade.Events.LanguageChanged -= Language;
+        _facade.Events.RepositoryChanged -= Repository;
+        _facade.ModBridge.Changed -= Mods;
+        _qr?.Close();
+        _qr = null;
+    }
+
+    private void Active(object? sender, bool value) => _queue.Writer.TryWrite(new("active", value.ToString()));
+    private void Minimized(object? sender, bool value) => _queue.Writer.TryWrite(new("minimized", value.ToString()));
+    private void Language(object? sender, LanguageChangedEventArgs args) => _queue.Writer.TryWrite(new("language", args.Language));
+    private void Repository(object? sender, RepositoryChangedEventArgs args) =>
+        _queue.Writer.TryWrite(new("repository", args.RepositoryId, args.RepositoryName));
+    private void Mods(object? sender, EventArgs args) => _queue.Writer.TryWrite(new("mods"));
+
+    // Requests use the original session facade. No reflection or plugin-selected host methods.
+    private async Task<object?> HandleAsync(Call call)
+    {
+        _token.ThrowIfCancellationRequested();
+        switch (call.Op)
+        {
+            case "refresh": _queue.Writer.TryWrite(new("render")); break;
+            case "status": return _facade.ModBridge.GetModStatus(call.A);
+            case "workshop": _facade.ModBridge.OpenWorkshopMod(call.A); break;
+            case "installed": _facade.ModBridge.OpenInstalledMods(call.A); break;
+            case "repair": return await _facade.ModBridge.RequestRepairModAsync(call.A, _token);
+            case "notice": _facade.ShowNotice(call.A, call.B ?? ""); break;
+            case "confirm": return await _facade.Dialogs.ConfirmAsync(call.A, call.B!, call.C!, call.D!, call.Flag);
+            case "key": return await _facade.Dialogs.PickHotkeyAsync(call.A, call.B!, call.C, call.D);
+            case "qr":
+                _qr?.Close();
+                var qr = await _facade.Dialogs.ShowQrDialogAsync(call.A, call.B!, call.C, _token);
+                if (_token.IsCancellationRequested) { qr?.Close(); return false; }
+                _qr = qr;
+                return qr != null;
+            case "rows": return _qr?.SetQrRows(call.Rows!) == true;
+            case "image": _qr?.SetQrImage(call.Image!); break;
+            case "payload": _qr?.SetQrText(call.A); break;
+            case "message": _qr?.SetStatus(call.A, call.Flag); break;
+            case "closed": return _qr?.Cancelled.IsCancellationRequested != false;
+            case "close": _qr?.Close(); _qr = null; break;
+            case "capability": return _facade.HasCapability(call.A);
+            case "info": return _facade.Launcher;
+            case "setting": return _facade.SettingsFor().Get(call.A, call.B ?? "");
+            case "set": _facade.SettingsFor().Set(call.A, call.B!); break;
+            case "save": _facade.SettingsFor().Save(); break;
+            default: throw new InvalidDataException();
+        }
+        return null;
+    }
+
+    private sealed record Message(int Id = 0, Request? Request = null, Reply? Reply = null, Call? Call = null, Result? Result = null);
+    private sealed class Sender(Stream stream)
+    {
+        private readonly SemaphoreSlim _lock = new(1);
+        internal async Task Send(Message message)
+        {
+            await _lock.WaitAsync();
+            try { await Write(stream, message); }
+            finally { _lock.Release(); }
+        }
+    }
+
+    private async Task ReceiveAsync(Stream input, Sender writer, ChannelWriter<Reply> replies)
+    {
+        try
+        {
+            while (!_token.IsCancellationRequested)
+            {
+                var message = await Read<Message>(input);
+                if (message.Reply is { } reply)
+                {
+                    if (!replies.TryWrite(reply)) throw new InvalidDataException();
+                    continue;
+                }
+                var call = message.Call ?? throw new InvalidDataException();
+                if (message.Id <= 0 || Interlocked.Increment(ref _inFlight) > 16)
+                    throw new InvalidDataException();
+                async void Dispatch(object? state)
+                {
+                    try
+                    {
+                        Result result;
+                        try { result = new(true, JsonSerializer.SerializeToElement(await HandleAsync(call))); }
+                        catch (Exception) { result = new(false, JsonSerializer.SerializeToElement<object?>(null)); }
+                        if (!_token.IsCancellationRequested)
+                            await Task.Run(() => writer.Send(new(message.Id, Result: result))).WaitAsync(_token);
+                    }
+                    catch (Exception) { replies.TryComplete(); }
+                    finally { Interlocked.Decrement(ref _inFlight); }
+                }
+                if (_ui == null) Dispatch(null); else _ui.Post(Dispatch, null);
+            }
+        }
+        catch (Exception e) { replies.TryComplete(e); }
+        finally { replies.TryComplete(); }
+    }
+    private int _inFlight;
+
+    private sealed partial class WorkerHost : IPluginServices, IModBridgeService, IPluginDialogService,
+        IHostWindowState, ILauncherEvents, IPluginSettings
+    {
+        private int _next;
+        private async Task<T> Send<T>(Call call)
+        {
+            int id = Interlocked.Increment(ref _next);
+            var pending = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!results.TryAdd(id, pending)) throw new InvalidDataException();
+            try
+            {
+                await writer.Send(new(id, Call: call));
+                var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3));
+                if (!response.Ok) throw new IOException(call.Op);
+                return response.Value.Deserialize<T>()!;
+            }
+            finally { results.TryRemove(id, out _); }
+        }
+        private T Sync<T>(Call call) => Send<T>(call).GetAwaiter().GetResult();
+        public string Get(string key, string defaultValue = "") => Sync<string>(new("setting", key, defaultValue));
+        public double GetNumber(string key, double defaultValue = 0) =>
+            double.TryParse(Get(key), global::System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : defaultValue;
+        public bool GetFlag(string key, bool defaultValue = false) =>
+            bool.TryParse(Get(key), out var value) ? value : defaultValue;
+        public void Set(string key, string value) => Sync<object?>(new("set", key, value));
+        public void SetNumber(string key, double value) => Set(key, value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));
+        public void SetFlag(string key, bool value) => Set(key, value.ToString());
+        public void Save() => Sync<object?>(new("save"));
+        public T? TryGet<T>() where T : class => typeof(T) == typeof(IModBridgeService) ||
+            typeof(T) == typeof(IPluginDialogService) || typeof(T) == typeof(IHostWindowState) ||
+            typeof(T) == typeof(ILauncherEvents) ? this as T : null;
+        public T Get<T>() where T : class => TryGet<T>() ?? throw new NotSupportedException();
+        public bool Has<T>() where T : class => TryGet<T>() != null;
+        public ModBridgeSnapshot GetModStatus(string modId) => Sync<ModBridgeSnapshot>(new("status", modId));
+        public void OpenWorkshopMod(string modId) => Sync<object?>(new("workshop", modId));
+        public void OpenInstalledMods(string? modId = null) => Sync<object?>(new("installed", modId ?? ""));
+        public Task<ModBridgeActionResult> RequestRepairModAsync(string modId, CancellationToken cancellation = default) =>
+            Send<ModBridgeActionResult>(new("repair", modId)).WaitAsync(cancellation);
+        public Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText, bool destructive = false) =>
+            Send<bool>(new("confirm", title, message, confirmText, cancelText, destructive));
+        public Task<string?> PickHotkeyAsync(string title, string currentKey, string? defaultKey = "F3", string? hint = null) =>
+            Send<string?>(new("key", title, currentKey, defaultKey, hint));
+        public async Task<IPluginQrDialog?> ShowQrDialogAsync(string title, string subtitle, string? initialStatus = null,
+            CancellationToken cancellation = default) =>
+            await Send<bool>(new("qr", title, subtitle, initialStatus)) ? new Qr(this, cancellation) : null;
+
+        public bool IsActive { get; private set; } = first.Active;
+        public bool IsMinimized { get; private set; } = first.Minimized;
+        public event EventHandler<bool>? ActiveChanged;
+        public event EventHandler<bool>? MinimizedChanged;
+        public event EventHandler<LanguageChangedEventArgs>? LanguageChanged;
+        public event EventHandler<RepositoryChangedEventArgs>? RepositoryChanged;
+        public event EventHandler? Changed;
+        internal void Notify(Request request)
+        {
+            switch (request.Op)
+            {
+                case "active": ActiveChanged?.Invoke(this, IsActive = bool.Parse(request.Id)); break;
+                case "minimized": MinimizedChanged?.Invoke(this, IsMinimized = bool.Parse(request.Id)); break;
+                case "language": LanguageChanged?.Invoke(this, new(Language = request.Id)); break;
+                case "repository": RepositoryChanged?.Invoke(this, new(request.Id, request.Argument!)); break;
+                case "mods": Changed?.Invoke(this, EventArgs.Empty); break;
+            }
+        }
+
+        private sealed class Qr : IPluginQrDialog
+        {
+            private readonly WorkerHost _host;
+            private readonly CancellationTokenSource _stop;
+            public Qr(WorkerHost host, CancellationToken token)
+            {
+                _host = host;
+                _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+                _ = ObserveAsync();
+            }
+            public CancellationToken Cancelled => _stop.Token;
+            private async Task ObserveAsync()
+            {
+                try
+                {
+                    while (!Cancelled.IsCancellationRequested)
+                    {
+                        await Task.Delay(400, Cancelled);
+                        if (await _host.Send<bool>(new("closed"))) break;
+                    }
+                }
+                catch (Exception) { }
+                finally { _stop.Cancel(); }
+            }
+            public void SetQrImage(byte[] pngBytes) => _host.Sync<object?>(new("image", Image: pngBytes));
+            public void SetQrText(string payload) => _host.Sync<object?>(new("payload", payload));
+            public bool SetQrRows(IReadOnlyList<string> rows) => _host.Sync<bool>(new("rows", Rows: rows.ToArray()));
+            public void SetStatus(string status, bool isError = false) => _host.Sync<object?>(new("message", status, Flag: isError));
+            public void Close() { _stop.Cancel(); _host.Sync<object?>(new("close")); }
+            public ValueTask DisposeAsync() { Close(); return ValueTask.CompletedTask; }
+        }
+    }
+}
