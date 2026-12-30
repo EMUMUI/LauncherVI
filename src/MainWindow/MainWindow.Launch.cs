@@ -515,7 +515,7 @@ public sealed partial class MainWindow
                     LaunchCurrent, key => _text.Get(key),
                     (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
-                    (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, ct),
+                    (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, LaunchCurrent, ct),
                     (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
                     (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
                         profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
