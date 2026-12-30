@@ -411,7 +411,7 @@ public sealed partial class MainWindow
             failure => ReportLaunchJobFailure(job, failure.Stage, error: failure.Error, operation: failure.Operation),
             () => EnsureStartupWatcher(attempt, sampling), () => CanContinueGameExit(launchGeneration),
             message => FailAsync(_text.Get("launchFailedTitle"), message), ReturnFromLaunchLoadingAsync,
-            key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, destination));
+            key => SetLaunchHint(_text.Get(key)), () => FinishLaunchUiAsync(launchGeneration, repo, job, destination, guard));
 
         async Task LaunchAsync(CancellationToken token)
         {
@@ -568,8 +568,14 @@ public sealed partial class MainWindow
     }
 
     private async Task FinishLaunchUiAsync(int generation, string repo, LauncherJob? job = null,
-        LaunchStep destination = LaunchStep.Ready)
+        LaunchStep destination = LaunchStep.Ready, LaunchSelectionGuard? guard = null)
     {
+        LaunchSelection ReadSelection()
+        {
+            var ui = _settingsSession.Current.Ui;
+            return new(ui.SelectedRepo, ui.SelectedVersion);
+        }
+        var navigation = new LaunchNavigation(destination, repo, ReadSelection());
         if (!await _preparation.RestoreAsync(generation, _modules.GameLaunch, _modules.Repository, _modules.Update,
             ResumeDeferredContentCheck, () => { if (_startupUpdate.ResumePending) ResumeSilentUpdate(); },
             () => !_closed && !_exitRequested, StopStage, () =>
@@ -582,30 +588,25 @@ public sealed partial class MainWindow
         if (job == null || !CanContinueGameExit(generation)) return;
         _modules.GameLaunch.TryRun("launch.destination", () => OpenPreflightDestination(job));
         if (!CanContinueGameExit(generation)) return;
-        if (destination == LaunchStep.OpenFullSettings)
-            OpenLaunchParamsSettingsForRepo(repo);
-        else if (destination == LaunchStep.AskAi && _identity.SignedIn)
+        var page = navigation.Resolve(() => CanContinueGameExit(generation) && guard?.Current() == true,
+            ReadSelection, id => _settingsSession.Edit(target => target.Ui.SelectedRepo = id), () => _identity.SignedIn);
+        switch (page)
         {
-            FlushToolPalette();
-            AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
+            case LaunchPage.Settings:
+                OpenLaunchParamsSettings();
+                break;
+            case LaunchPage.Ai:
+                FlushToolPalette();
+                AiChatDrawer.OpenGraphicsQuestion(repo, _text.Language, LaunchButton, _reduceMotion);
+                break;
+            case LaunchPage.SaveFailed:
+                ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
+                break;
         }
     }
 
-    /// <summary>收起主页浮层并直接打开「设置 → 启动参数」到指定仓库的专项配置页。</summary>
-    private void OpenLaunchParamsSettingsForRepo(string repo)
+    private void OpenLaunchParamsSettings()
     {
-        if (_closed)
-            return;
-
-        var settings = _settingsSession.Current;
-        if (!string.Equals(settings.Ui.SelectedRepo, repo, StringComparison.OrdinalIgnoreCase))
-        {
-            if (!_settingsSession.Edit(target => target.Ui.SelectedRepo = repo))
-            {
-                ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
-                return;
-            }
-        }
         RepositoryPickerPanel.Dismiss();
         SetMainInteractive(false);
         try

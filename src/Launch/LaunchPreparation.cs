@@ -79,3 +79,19 @@ internal sealed class LaunchPreparation
         StartedAt = null;
     }
 }
+
+internal enum LaunchPage { None, Settings, Ai, SaveFailed }
+
+internal sealed class LaunchNavigation(LaunchStep step, string repo, LaunchSelection saved)
+{
+    internal LaunchPage Resolve(Func<bool> current, Func<LaunchSelection> read, Func<string, bool> select,
+        Func<bool> signedIn)
+    {
+        if (step is not (LaunchStep.OpenFullSettings or LaunchStep.AskAi) || !current() || read() != saved)
+            return LaunchPage.None;
+        if (step == LaunchStep.AskAi) return signedIn() && current() ? LaunchPage.Ai : LaunchPage.None;
+        if (string.Equals(saved.Repo, repo, StringComparison.OrdinalIgnoreCase)) return LaunchPage.Settings;
+        if (!select(repo)) return current() && read() == saved ? LaunchPage.SaveFailed : LaunchPage.None;
+        return current() && read() == (saved with { Repo = repo }) ? LaunchPage.Settings : LaunchPage.None;
+    }
+}

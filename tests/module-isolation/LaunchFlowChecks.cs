@@ -210,6 +210,31 @@ internal static class LaunchFlowChecks
             check(ready == (kind == "ok") && calls.SequenceEqual(expected), $"preflight routing {kind}");
         }
         await CheckStagesAsync(check);
+        foreach (string path in new[] { "settings", "current", "repo", "version", "closed", "fail", "reenter", "ai", "guest" })
+        {
+            var saved = new LaunchSelection(path == "current" ? "port" : "old", "1");
+            var navigation = new LaunchNavigation(path is "ai" or "guest" ? LaunchStep.AskAi : LaunchStep.OpenFullSettings,
+                "port", saved);
+            if (path == "repo") saved = new("other", "1");
+            if (path == "version") saved = new("old", "2");
+            bool active = path != "closed";
+            int writes = 0;
+            var page = navigation.Resolve(() => active, () => saved, id =>
+            {
+                writes++;
+                if (path == "fail") return false;
+                saved = saved with { Repo = id };
+                if (path == "reenter") active = false;
+                return true;
+            }, () => path != "guest");
+            check(writes == (path is "settings" or "fail" or "reenter" ? 1 : 0) && page == (path switch
+            {
+                "settings" or "current" => LaunchPage.Settings,
+                "ai" => LaunchPage.Ai,
+                "fail" => LaunchPage.SaveFailed,
+                _ => LaunchPage.None
+            }), $"launch navigation {path}");
+        }
         await CheckAttemptAsync(check);
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);
