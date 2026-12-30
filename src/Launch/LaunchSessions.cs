@@ -23,15 +23,39 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal bool AnyRunning(Func<Process, bool> running) => _live.Any(run => running(run.Process!));
     internal GameSettingsSession.StopRequests Stops { get; } = new();
 
-    internal bool RequestClose(Process target, Func<Process, bool> send, long now)
+    internal async Task<bool> RequestCloseAsync(Process target, CancellationToken token,
+        Func<Process, bool>? send = null)
     {
-        if (!ReferenceEquals(Current, target)) return false;
-        // A fast exit can be observed as soon as WM_CLOSE is posted. Reserve the grace
-        // period before dispatch, without resurrecting a request cleared during dispatch.
-        Stops.Record(target, sent: true, now);
-        bool sent = send(target);
-        if (!sent && Stops.Requested(target)) Stops.Record(target, sent: false, now);
-        return sent;
+        token.ThrowIfCancellationRequested();
+        if (Current != target || Stops.Requested(target)) return false;
+        Stops.Begin(target);
+        bool sent = false;
+        try
+        {
+            sent = await Task.Run(() =>
+            {
+                if (send != null) return send(target);
+                target.Refresh();
+                return Engine.LauncherProcess.IsRunningNoPump(target) && target.CloseMainWindow();
+            }, token);
+            return sent;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
+        finally
+        {
+            // Exit or wrapper handoff may already have removed this request.
+            if (Stops.Requested(target)) Stops.Record(target, sent, Environment.TickCount64);
+        }
+    }
+
+    internal async Task<bool> WaitForGraceAsync(Process target, CancellationToken token)
+    {
+        while (Current == target && Stops.RemainingGraceMs(target, Environment.TickCount64) is > 0 and var ms)
+            await Task.Delay(ms, token);
+        return !token.IsCancellationRequested && Current == target && Stops.Requested(target);
     }
 
     internal Attempt Begin(LaunchSessionInfo info, bool recovery = false)

@@ -1095,7 +1095,7 @@ public sealed partial class MainWindow
             switch (_closeRequests.ActionFor(target, Environment.TickCount64))
             {
                 case GameSettingsSession.StopAction.Close:
-                    RequestGameClose(target);
+                    _ = _modules.GameLaunch.RunAsync("game.close", () => RequestGameCloseAsync(target));
                     return;
                 case GameSettingsSession.StopAction.Wait:
                     SetLaunchHint(WaitingForGameExit);

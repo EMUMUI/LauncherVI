@@ -73,18 +73,19 @@ internal sealed class GameSettingsSession
     // WM_CLOSE gets a grace interval so a double click cannot terminate the save operation.
     internal sealed class StopRequests
     {
-        private readonly Dictionary<Process, long?> _requests = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<Process, (bool Sending, long? Sent)> _requests = new(ReferenceEqualityComparer.Instance);
 
         internal StopAction ActionFor(Process process, long now) =>
             !Requested(process) ? StopAction.Close :
-            RemainingGraceMs(process, now) > 0 ? StopAction.Wait : StopAction.Force;
+            _requests[process].Sending || RemainingGraceMs(process, now) > 0 ? StopAction.Wait : StopAction.Force;
 
         internal int RemainingGraceMs(Process process, long now) =>
-            _requests.TryGetValue(process, out var sent) && sent is long start
+            _requests.TryGetValue(process, out var request) && request.Sent is long start
                 ? (int)Math.Clamp(CloseGraceMs - (now - start), 0, CloseGraceMs) : 0;
 
         internal bool Requested(Process process) => _requests.ContainsKey(process);
-        internal void Record(Process process, bool sent, long now) => _requests[process] = sent ? now : null;
+        internal void Begin(Process process) => _requests.Add(process, (true, null));
+        internal void Record(Process process, bool sent, long now) => _requests[process] = (false, sent ? now : null);
         internal void Clear(Process process) => _requests.Remove(process);
     }
 

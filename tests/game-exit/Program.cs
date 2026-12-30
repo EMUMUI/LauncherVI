@@ -135,14 +135,19 @@ foreach (bool sent in new[] { true, false })
     using var run = new Replay(1);
     var process = run.Attempt.Process!;
     using var other = new Process();
-    Check(!run.Sessions.RequestClose(other, _ => throw new Exception("wrong process"), 1)
+    Check(!await run.Sessions.RequestCloseAsync(other, default, _ => throw new Exception("wrong process"))
         && !run.Attempt.CloseRequested, "a stale stop button cannot suppress a different game's recovery");
-    bool posted = run.Sessions.RequestClose(process, target =>
-    {
-        Check(target == process && run.Attempt.CloseRequested, "intent is visible even if the game exits during WM_CLOSE");
-        return sent;
-    }, 100);
-    Check(posted == sent && run.Sessions.Stops.ActionFor(process, 101) ==
+    using var gate = new ManualResetEventSlim();
+    var pending = run.Sessions.RequestCloseAsync(process, default, target =>
+        target == process && gate.Wait(TimeSpan.FromSeconds(5)) && sent);
+    Check(!pending.IsCompleted && run.Attempt.CloseRequested &&
+        run.Sessions.Stops.ActionFor(process, long.MaxValue) == GameSettingsSession.StopAction.Wait,
+        "even a slow close cannot escalate during dispatch");
+    Check(!await run.Sessions.RequestCloseAsync(process, default, _ => throw new Exception("duplicate")),
+        "stop reentry ignored");
+    gate.Set();
+    bool posted = await pending;
+    Check(posted == sent && run.Sessions.Stops.ActionFor(process, Environment.TickCount64) ==
         (sent ? GameSettingsSession.StopAction.Wait : GameSettingsSession.StopAction.Force),
         "only a delivered close request needs the double-click grace period");
     var result = await run.ObserveAsync();
@@ -160,13 +165,27 @@ foreach (bool sent in new[] { true, false })
     var attempt = sessions.Begin(new() { RepositoryId = "fast-close" });
     var process = new Process();
     attempt.AttachGame(process, 42);
-    bool sent = sessions.RequestClose(process, _ =>
-    {
-        attempt.Finish(1);
-        return false;
-    }, 100);
+    using var release = new ManualResetEventSlim();
+    var closing = sessions.RequestCloseAsync(process, default, _ => !release.Wait(TimeSpan.FromSeconds(5)));
+    attempt.Finish(1);
+    release.Set();
+    bool sent = await closing;
     Check(!sent && !sessions.Stops.Requested(process) && sessions.Active is null,
         "finishing during close dispatch cannot resurrect a stop request for a disposed process");
+}
+
+{
+    using var run = new Replay(1);
+    var target = run.Attempt.Process!;
+    Check(!await run.Sessions.RequestCloseAsync(target, default, _ => throw new InvalidOperationException())
+        && run.Sessions.Stops.ActionFor(target, Environment.TickCount64) == GameSettingsSession.StopAction.Force,
+        "a failed dispatch releases the wait without killing the game");
+    run.Sessions.Stops.Record(target, true, Environment.TickCount64);
+    using var stop = new CancellationTokenSource();
+    var grace = run.Sessions.WaitForGraceAsync(target, stop.Token);
+    stop.Cancel();
+    try { await grace; throw new Exception("grace ignored cancellation"); }
+    catch (OperationCanceledException) { Check(grace.IsCanceled, "window closure cancels grace"); }
 }
 
 foreach (bool custom in new[] { false, true })

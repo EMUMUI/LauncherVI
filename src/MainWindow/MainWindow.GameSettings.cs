@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml.Automation;
@@ -81,25 +80,12 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(ForceStopButton, label);
     }
 
-    private static bool TryRequestGameClose(Process process)
+    private async Task RequestGameCloseAsync(Process process)
     {
-        try
-        {
-            process.Refresh();
-            return LauncherProcess.IsRunningNoPump(process) && process.CloseMainWindow();
-        }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
-    private void RequestGameClose(Process process)
-    {
-        bool sent = Sessions.RequestClose(process, TryRequestGameClose, Environment.TickCount64);
-        if (!ReferenceEquals(process, _gameProcess) || !LauncherProcess.IsRunningNoPump(process)) return;
+        var token = _modules.GameLaunch.Token;
+        bool sent = await Sessions.RequestCloseAsync(process, token);
+        if (_closed || token.IsCancellationRequested || process != _gameProcess || !LauncherProcess.IsRunningNoPump(process)) return;
         UpdateForceStopButton();
-        if (sent) _ = _modules.GameLaunch.RunAsync("RefreshStopAfterGrace", () => RefreshStopAfterGraceAsync(process));
         string title = sent
             ? GameText("已请求游戏退出", "已要求遊戲結束", "Asked the game to close", "ゲームに終了を要求しました")
             : GameText("游戏暂时无法正常关闭", "遊戲暫時無法正常關閉", "Unable to request a normal exit", "現在、通常終了できません");
@@ -109,12 +95,7 @@ public sealed partial class MainWindow
             "ゲームが終了しない場合は、もう一度押すと強制終了します。未保存の進行状況は失われることがあります。");
         SetLaunchHint(title);
         ShowLauncherNotice("game.closeRequested", title, detail);
-    }
-
-    private async Task RefreshStopAfterGraceAsync(Process process)
-    {
-        await Task.Delay(GameSettingsSession.CloseGraceMs);
-        if (!_closed && ReferenceEquals(_gameProcess, process) && LauncherProcess.IsRunningNoPump(process))
+        if (sent && await Sessions.WaitForGraceAsync(process, token) && !_closed)
             UpdateForceStopButton();
     }
 
