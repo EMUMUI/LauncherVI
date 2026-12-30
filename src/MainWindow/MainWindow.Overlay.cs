@@ -468,6 +468,7 @@ public sealed partial class MainWindow
                             worker.ProbePanelAction(shield.Tag, 120);
                             for (int i = 0; i < 30 && worker.ProbePanelOffset >= bottom; i++)
                                 await Task.Delay(100, _modules.Widgets.Token);
+                            LauncherLog.Write("modules", $"History scroll {bottom} -> {worker.ProbePanelOffset}");
                             if (bottom < 20 || worker.ProbePanelOffset >= bottom)
                                 throw new InvalidOperationException($"History scroll failed {bottom} -> {worker.ProbePanelOffset}");
                         }

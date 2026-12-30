@@ -3697,6 +3697,8 @@ internal sealed class DanmakuOverlay : IDisposable
     {
         ApplyHistoryTheme();
         SetHistoryVisible(true);
+        if (_historyStartAtBottom && _inlinePanel != null && _historyScroll?.IsLoaded != true)
+            return;
         if (_historyStartAtBottom) RestoreHistoryPosition(null);
         _historyStartAtBottom = false;
     }
@@ -3932,6 +3934,14 @@ internal sealed class DanmakuOverlay : IDisposable
             VerticalScrollMode = ScrollMode.Enabled,
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        scroll.Loaded += (_, _) =>
+        {
+            if (_inlinePanel != null && _historyOpen && _historyStartAtBottom)
+            {
+                _historyStartAtBottom = false;
+                RestoreHistoryPosition(null);
+            }
         };
         AutomationProperties.SetAutomationId(scroll, "DanmakuHistoryList");
         AutomationProperties.SetName(scroll, DanmakuLocale.HistoryTitle(_context.Language));

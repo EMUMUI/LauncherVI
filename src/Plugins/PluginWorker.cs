@@ -576,7 +576,16 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
         private sealed class WidgetHttp(WorkerHost host, WorkerNetworkSession session) : PluginHttpAccess(host.ReadRoute),
             IObservable<CancellationToken>, IProgress<(CancellationToken Session, bool Connected)>
+#if MODULE_FAULT_TESTS
+            , IHttpAccess
+#endif
         {
+#if MODULE_FAULT_TESTS
+            System.Net.Http.HttpClient IHttpAccess.CreateClient() => new(new OfflineDanmaku())
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+#endif
             public IDisposable Subscribe(IObserver<CancellationToken> observer) => LauncherOnlineStatus.Subscribe(observer);
             public void Report((CancellationToken Session, bool Connected) result)
             {

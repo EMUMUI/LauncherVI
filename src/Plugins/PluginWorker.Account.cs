@@ -164,6 +164,9 @@ internal sealed partial class PluginWorker
 
         public HttpClient? CreateAuthorizedClient()
         {
+#if MODULE_FAULT_TESTS
+            if (IsDanmaku) return null;
+#endif
             int version = ProfileInfo.Version;
             return version == 0 ? null : new HttpClient(new AccountHandler(this, version)) { Timeout = Timeout.InfiniteTimeSpan };
         }
