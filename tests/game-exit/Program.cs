@@ -356,6 +356,7 @@ using (var run = new Replay(1))
         "a cancelled wait always unblocks the sampler");
 }
 
+await PluginSessionChecks.RunAsync(Check);
 await GameStartChecks.RunAsync(Check);
 await GameRunSamplingChecks.RunAsync(Check);
 Check(Replay.AllGames.Count > 0 && Replay.AllGames.All(game => !game.IsRunning), "all settings sessions released");

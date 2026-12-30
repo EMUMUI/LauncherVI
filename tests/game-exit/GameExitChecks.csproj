@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Plugins/PluginLaunchCoordinator.cs" />
+    <Compile Include="../../src/Plugins/PluginLaunchNotifications.cs" />
+    <Compile Include="../../src/Plugins/PluginLaunchHandoff.cs" />
     <Compile Include="../../src/Core/*.cs" />
     <Compile Include="../../src/Engine/LauncherProcess.cs" />
     <Compile Include="../../src/Engine/LauncherContractPlans.cs" />
