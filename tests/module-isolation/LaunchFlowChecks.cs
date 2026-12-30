@@ -7,6 +7,31 @@ internal static class LaunchFlowChecks
     {
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);
+        foreach (var broken in new[] { "content", "update", "restart", "close" })
+        {
+            List<string> errors = [];
+            using var modules = new ModuleManager(f => errors.Add(f.Operation));
+            var session = new LaunchPreparation();
+            int generation = session.NewAttempt();
+            bool visible = true;
+            List<string> steps = [];
+            void Run(string name)
+            {
+                steps.Add(name);
+                if (name == broken) throw new IOException();
+            }
+            bool publish = await session.RestoreAsync(generation, modules.GameLaunch, modules.Repository, modules.Update,
+                () => Run("content"), () => Run("update"), () => visible, () => Run("stop"), async () =>
+                {
+                    await Task.Yield();
+                    Run("restore");
+                    if (broken == "restart") session.NewAttempt();
+                    if (broken == "close") visible = false;
+                });
+            check(steps.SequenceEqual(["content", "update", "stop", "restore"]) &&
+                (broken is "restart" or "close" ? !publish && errors.Count == 0 :
+                    publish && errors.SequenceEqual(["launch.resume-" + broken])), $"launch restoration {broken}");
+        }
 
         List<string> faults = [];
         using var host = new ModuleManager(fault => faults.Add(fault.Operation));

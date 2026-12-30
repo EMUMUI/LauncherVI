@@ -49,6 +49,22 @@ internal sealed class LaunchPreparation
         job?.Cancel();
     }
 
+    internal async Task<bool> RestoreAsync(int generation, ModuleLifetime launch, ModuleLifetime repository,
+        ModuleLifetime update, Action resumeContent, Action resumeUpdate, Func<bool> visible,
+        Action stopStage, Func<Task> restore)
+    {
+        bool Current() => Generation == generation && !launch.Token.IsCancellationRequested && visible();
+        if (Generation != generation) return false;
+        repository.TryRun("launch.resume-content", resumeContent);
+        if (Generation != generation) return false;
+        update.TryRun("launch.resume-update", resumeUpdate);
+        if (!Current()) return false;
+        launch.TryRun("launch.stop-stage", stopStage);
+        if (!Current()) return false;
+        await launch.RunAsync("launch.restore", restore);
+        return Current();
+    }
+
     internal void Finish(Action watch)
     {
         try { watch(); }

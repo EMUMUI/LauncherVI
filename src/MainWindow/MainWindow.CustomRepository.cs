@@ -471,20 +471,8 @@ public sealed partial class MainWindow
         }
         finally
         {
-            _preparation.Finish(() => EnsureStartupWatcher(attempt));
-            ResumeDeferredContentCheck();
-            if (_startupUpdate.ResumePending) ResumeSilentUpdate();
-            if (!_closed)
-            {
-                StopStage();
-                StopLaunchExpansion();
-                await ReturnFromLaunchLoadingAsync();
-                if (!_closed)
-                {
-                    UpdateLaunchAvailability();
-                    UpdateForceStopButton();
-                }
-            }
+            _preparation.Finish(() => _modules.GameLaunch.Cleanup("launch.watch", () => EnsureStartupWatcher(attempt)));
+            await FinishLaunchUiAsync(launchGeneration, CustomRepositoryId);
         }
     }
 }

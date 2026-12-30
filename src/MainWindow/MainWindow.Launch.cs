@@ -553,12 +553,12 @@ public sealed partial class MainWindow
             else
             {
                 await ReturnFromLaunchLoadingAsync();
-                if (!_closed) SetLaunchHint(_text.Get(_preparation.ForceStopped ? "launchForceStopped" : "launchCancelled"));
+                if (CanContinueGameExit(launchGeneration)) SetLaunchHint(_text.Get(_preparation.ForceStopped ? "launchForceStopped" : "launchCancelled"));
             }
         }
         finally
         {
-            await FinishLaunchUiAsync(job, repo, destination);
+            await FinishLaunchUiAsync(launchGeneration, repo, job, destination);
         }
 
         async Task LaunchAsync(CancellationToken token)
@@ -757,17 +757,21 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task FinishLaunchUiAsync(LauncherJob job, string repo, LaunchStep destination)
+    private async Task FinishLaunchUiAsync(int generation, string repo, LauncherJob? job = null,
+        LaunchStep destination = LaunchStep.Ready)
     {
-        _modules.Repository.TryRun("launch.resume-content", ResumeDeferredContentCheck);
-        if (_startupUpdate.ResumePending) _modules.Update.TryRun("launch.resume-update", ResumeSilentUpdate);
-        if (_closed || _exitRequested) return;
-        _modules.GameLaunch.TryRun("launch.stop-stage", StopStage);
-        await _modules.GameLaunch.RunAsync("launch.restore", () => ReturnFromLaunchLoadingAsync());
-        if (_closed || _exitRequested) return;
+        if (!await _preparation.RestoreAsync(generation, _modules.GameLaunch, _modules.Repository, _modules.Update,
+            ResumeDeferredContentCheck, () => { if (_startupUpdate.ResumePending) ResumeSilentUpdate(); },
+            () => !_closed && !_exitRequested, StopStage, () =>
+            {
+                if (job == null) _modules.GameLaunch.TryRun("launch.stop-expansion", StopLaunchExpansion);
+                return ReturnFromLaunchLoadingAsync();
+            })) return;
         _modules.GameLaunch.TryRun("launch.availability", UpdateLaunchAvailability);
         _modules.GameLaunch.TryRun("launch.stop-button", UpdateForceStopButton);
-        OpenPreflightDestination(job);
+        if (job == null || !CanContinueGameExit(generation)) return;
+        _modules.GameLaunch.TryRun("launch.destination", () => OpenPreflightDestination(job));
+        if (!CanContinueGameExit(generation)) return;
         if (destination == LaunchStep.OpenFullSettings)
             OpenLaunchParamsSettingsForRepo(repo);
         else if (destination == LaunchStep.AskAi && LauncherAuth.IsSignedIn)
