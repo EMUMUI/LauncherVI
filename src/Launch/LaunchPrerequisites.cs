@@ -5,6 +5,14 @@ namespace LauncherVI;
 internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings access, ShaderPreflight shaders,
     LaunchSettingsWrites writes, Func<string, string, RepositoryVersion?> versionFor)
 {
+    internal bool NeedsCompile(string repo, InstalledPort port, LauncherAdapter? adapter)
+    {
+        var settings = access.Current;
+        return settings.Precompile.OnLaunch &&
+            ShaderPreflight.SupportsLaunchPrecompile(versionFor(repo, port.Version), adapter, settings, repo, port.Version)
+            && !shaders.ShadersReady(settings, repo, port.Version);
+    }
+
     internal async Task<(LaunchStep Step, InstalledPort? Port, RepositoryVersion? Contract)> PrepareAsync(
         LauncherJob job, string repo, string requestedVersion, LauncherAdapter? adapter,
         Func<bool, string, Task<bool>> pathReady, Func<Action, Task<InstalledPort?>> install,

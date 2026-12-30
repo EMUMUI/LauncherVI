@@ -16,6 +16,37 @@ internal readonly record struct LaunchInterruption(string Stage, Exception? Erro
 internal sealed class GameLaunchFlow(LaunchPreparation preparation, ModuleLifetime lifetime,
     LauncherJob job, LaunchStages stages)
 {
+    internal async Task<bool> CompletePreparationAsync(LaunchStep step, object? installed, string? pathError,
+        Func<Task> restore, Func<bool> current, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !current())
+        {
+            job.Finish(LauncherJobState.Cancelled);
+            return false;
+        }
+        switch (step)
+        {
+            case LaunchStep.Ready: return true;
+            case LaunchStep.Aborted: return false;
+            case LaunchStep.PathFailed:
+                job.Finish(LauncherJobState.Failed, null, pathError);
+                return false;
+            case LaunchStep.OpenFullSettings:
+            case LaunchStep.AskAi:
+            case LaunchStep.ExtrasCancelled:
+                job.Finish(LauncherJobState.Cancelled);
+                break;
+            case LaunchStep.Deployed:
+            case LaunchStep.Compiled:
+                job.Finish(LauncherJobState.Done, step == LaunchStep.Deployed ? installed : null);
+                if (job.State != LauncherJobState.Done || token.IsCancellationRequested || !current()) return false;
+                await restore();
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(step));
+        }
+        return !token.IsCancellationRequested && current();
+    }
+
     internal async Task<LaunchInterruption?> RunAsync(Func<CancellationToken, Task> launch,
         Action<LaunchInterruption> report, Action ensureWatcher)
     {

@@ -20,6 +20,47 @@ internal static class LaunchFlowChecks
         preparation.End();
         check(reentryRejected && preparation.Generation == old && preparation.ForceStopped, "running game retains stop after preparation");
         check(preparation.NewAttempt() != old && !preparation.ForceStopped, "next launch invalidates old feedback and resets stop");
+        foreach (var step in Enum.GetValues<LaunchStep>())
+        {
+            var task = new LauncherJob("launch", step.ToString());
+            var run = new GameLaunchFlow(preparation, host.GameLaunch, task, new LaunchStages(false, false, false, ""));
+            object port = new();
+            int restores = 0;
+            bool present = await run.CompletePreparationAsync(step, port, "path", () =>
+            {
+                restores++;
+                return Task.CompletedTask;
+            }, () => true, default);
+            var expected = step switch
+            {
+                LaunchStep.Ready or LaunchStep.Aborted => LauncherJobState.Running,
+                LaunchStep.Deployed or LaunchStep.Compiled => LauncherJobState.Done,
+                LaunchStep.PathFailed => LauncherJobState.Failed,
+                _ => LauncherJobState.Cancelled
+            };
+            check(task.State == expected && restores == (expected == LauncherJobState.Done ? 1 : 0)
+                && present == (step is not (LaunchStep.Aborted or LaunchStep.PathFailed))
+                && task.Result == (step == LaunchStep.Deployed ? port : null)
+                && task.Error == (step == LaunchStep.PathFailed ? "path" : null), $"preparation result {step}");
+        }
+        foreach (bool cancel in new[] { true, false })
+        {
+            using var stop = new CancellationTokenSource();
+            bool current = true;
+            var task = new LauncherJob("launch", "late");
+            var run = new GameLaunchFlow(preparation, host.GameLaunch, task, new LaunchStages(false, false, false, ""));
+            bool present = await run.CompletePreparationAsync(LaunchStep.Compiled, null, null, async () =>
+            {
+                await Task.Yield();
+                if (cancel) stop.Cancel(); else current = false;
+            }, () => current, stop.Token);
+            var expired = new LauncherJob("launch", "expired");
+            var oldRun = new GameLaunchFlow(preparation, host.GameLaunch, expired, new LaunchStages(false, false, false, ""));
+            check(!await oldRun.CompletePreparationAsync(LaunchStep.Ready, null, null,
+                () => throw new Exception("stale restore"), () => current, stop.Token)
+                && expired.State == LauncherJobState.Cancelled, $"expired launch is cancelled cancel={cancel}");
+            check(!present && task.State == LauncherJobState.Done, $"skip stale completion notice cancel={cancel}");
+        }
         int watches = 0;
         var stages = new LaunchStages(true, false, false, "trial");
         var job = new LauncherJob("launch", "first");

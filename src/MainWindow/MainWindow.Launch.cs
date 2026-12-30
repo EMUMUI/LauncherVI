@@ -599,33 +599,23 @@ public sealed partial class MainWindow
                 extrasReady: item => EnsureExtrasAsync(job, item, repo, requiredExtras, token),
                 prepareMemory: () => memory.PrepareAsync("precompile", _text.Get("launchPrecompiling"), token),
                 compile: (current, item) => CompileShadersAsync(job, adapter, current, item, token), token);
-            var settings = _settingsSession.Current;
-            if (step is LaunchStep.OpenFullSettings or LaunchStep.AskAi)
-            {
-                destination = step;
-                job.Finish(LauncherJobState.Cancelled);
-                SetLaunchHint(null);
-                return;
-            }
+            if (!await flow.CompletePreparationAsync(step, port, _launchHintOverride, () => ReturnFromLaunchLoadingAsync(),
+                () => CanContinueGameExit(launchGeneration) && ReferenceEquals(_preparation.Job, job), token)) return;
             var installed = port!;
             switch (step)
             {
-                case LaunchStep.Aborted:
-                    return;
-                case LaunchStep.PathFailed:
-                    job.Finish(LauncherJobState.Failed, null, _launchHintOverride);
+                case LaunchStep.OpenFullSettings:
+                case LaunchStep.AskAi:
+                    destination = step;
+                    SetLaunchHint(null);
                     return;
                 case LaunchStep.ExtrasCancelled:
-                    job.Finish(LauncherJobState.Cancelled);
                     SetLaunchHint(null);
                     UpdateLaunchAvailability();
                     return;
                 case LaunchStep.Deployed:
-                    job.Finish(LauncherJobState.Done, installed);
-                    await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
                     UpdateLaunchAvailability();
-                    bool needsCompileAfterDeploy = ShaderPreflight.SupportsLaunchPrecompile(VersionFor(repo, installed.Version), adapter,
-                        settings, repo, installed.Version) && settings.Precompile.OnLaunch && !_shaderPreflight.ShadersReady(_settingsSession.Current, repo, installed.Version);
+                    bool needsCompileAfterDeploy = prerequisites.NeedsCompile(repo, installed, adapter);
                     string deployNextText = needsCompileAfterDeploy
                         ? TextOrFallback("launchDeployCompleteCompileHint", "部署完成，请再次点击「编译着色器」")
                         : TextOrFallback("launchDeployCompleteLaunchHint", "部署完成，请再次点击「启动游戏」");
@@ -633,8 +623,6 @@ public sealed partial class MainWindow
                     ShowLauncherNotice("launch.nextStep", _text.Get("launchDeployNow"), deployNextText);
                     return;
                 case LaunchStep.Compiled:
-                    job.Finish(LauncherJobState.Done);
-                    await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
                     // 编译完不写死一句「着色器已就绪」：构建 / 游戏路径 / 预热三段一起给，
                     // 缺游戏路径导致预热被跳过时，这里就不会再冒出「已就绪」（issue #43 第 4 条）。
                     UpdateLaunchHint();
@@ -645,6 +633,7 @@ public sealed partial class MainWindow
                     return;
             }
 
+            var settings = _settingsSession.Current;
             stages.FailureStage = "launch-plan";
             var portProfile = LauncherPortProfiles.ResolveForRepo(repo, contractVersion,
                 ActiveRepositoryCatalog?.Find(repo), installed.PortDir);

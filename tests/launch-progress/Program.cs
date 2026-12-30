@@ -287,7 +287,8 @@ Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, rep
     MethodBody(launchCs, "private RepositoryProgress BeginInstallProgress(").Contains("StartStage(action);") &&
     Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*token\.ThrowIfCancellationRequested\(\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
     launchCs.Contains("deployed: RenderRepositorySelection") &&
-    Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:\s*job\.Finish\(LauncherJobState\.Done, installed\);[\s\S]*?return;"),
+    launchCs.Contains("await flow.CompletePreparationAsync(step, port,") &&
+    Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:[\s\S]*?prerequisites.NeedsCompile[\s\S]*?return;"),
     "Repairing a damaged import must pin the chosen version and stop after deployment by default");
 string registration = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherRepositoryRegistration.cs"));
 string verifyCurrent = MethodBody(registration, "VerifyCurrentAsync(");
