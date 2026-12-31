@@ -87,8 +87,35 @@ internal sealed class UpdateSelection
         else if (next == StartupUpdateCheck.Next.Download && release is not null) download(release);
     }
 
+    private int _revision;
+
+    internal async Task<UpdateRelease?> RestoreAsync(
+        Func<CancellationToken, Func<(UpdateRelease?, VerifiedUpdatePackage?)>, Func<bool>, Task<VerifiedUpdatePackage?>> load,
+        Func<bool> open, CancellationToken token)
+    {
+        int revision = _revision;
+        bool Current() => !token.IsCancellationRequested && open() && revision == _revision;
+        if (!Current()) return null;
+        var verified = await load(token, () => (Release, Package), Current);
+        if (verified is null || !Current()) return null;
+        Restore(verified);
+        return verified.Release;
+    }
+
+    internal void Clear(Action invalidate, Action<VerifiedUpdatePackage> clear)
+    {
+        var package = Detach();
+        int revision = _revision;
+        try { invalidate(); }
+        finally
+        {
+            if (package != null && revision == _revision) clear(package);
+        }
+    }
+
     internal void Restore(VerifiedUpdatePackage package)
     {
+        _revision++;
         Release = package.Release;
         _package = package;
         Blocked = false;
@@ -108,6 +135,7 @@ internal sealed class UpdateSelection
     {
         if (_package is { } package && (release == null || !package.Matches(release)))
             throw new InvalidOperationException("Clear the stale update before selecting a different release.");
+        _revision++;
         Release = release;
         Blocked = blocked;
         ConfirmedVersion = release?.Version;
@@ -116,12 +144,14 @@ internal sealed class UpdateSelection
     internal bool Accept(UpdateRelease owner, VerifiedUpdatePackage package)
     {
         if (!ReferenceEquals(owner, Release) || !package.Matches(owner)) return false;
+        _revision++;
         _package = package;
         return true;
     }
 
     internal VerifiedUpdatePackage? Detach()
     {
+        _revision++;
         var previous = _package;
         _package = null;
         return previous;

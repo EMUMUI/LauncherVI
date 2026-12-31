@@ -62,23 +62,19 @@ public sealed partial class MainWindow
     private async Task<bool> LoadStagedUpdateOnStartupAsync()
     {
         bool Current() => !_closed && !_exitRequested && !_updateHandoffInProgress;
-        var verified = await _staging.LoadAsync(_modules.Update.Token, () => (_availableUpdate, _verifiedUpdatePackage), Current);
-        if (verified is null || !Current() || _modules.Update.Token.IsCancellationRequested) return false;
-        var release = verified.Release;
-        _updateSelection.Restore(verified);
-        _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(release.FeedUri);
-
-        PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.ReadyToInstall, release.Version,
-            CanInstall: true, SourceConfigured: true));
+        var release = await _updateSelection.RestoreAsync(_staging.LoadAsync, Current, _modules.Update.Token);
+        if (release is null) return false;
+        _modules.Update.TryRun("update.restored", () =>
+        {
+            _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(release.FeedUri);
+            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.ReadyToInstall, release.Version,
+                CanInstall: true, SourceConfigured: true));
+        });
         return true;
     }
 
-    private void ClearStagedUpdate()
-    {
-        var package = _updateSelection.Detach();
-        InvalidatePreparedUpdate();
-        if (package != null) _staging.Clear(package);
-    }
+    private void ClearStagedUpdate() => _updateSelection.Clear(
+        () => _modules.Update.Cleanup("update.invalidate", InvalidatePreparedUpdate), _staging.Clear);
 
     private void CancelBackgroundDownload() => _backgroundDownload.Stop();
 

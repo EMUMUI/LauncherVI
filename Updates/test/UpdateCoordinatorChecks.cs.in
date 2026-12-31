@@ -271,6 +271,25 @@ namespace LauncherVI
             Check(calls == 1 && deferred._availableUpdate?.Version == "1.2.0.0"
                 && deferred._downloads == 0 && !deferred._startupUpdate.Restoring && !deferred._updateOperation.Busy,
                 "manual check during startup was lost or duplicated");
+            var restored = new UpdateSelection();
+            var pendingRestore = new TaskCompletionSource<VerifiedUpdatePackage?>();
+            var late = restored.RestoreAsync((_, _, _) => pendingRestore.Task, () => true, default);
+            restored.Bind(staged.Release, false);
+            restored.Bind(null, false);
+            pendingRestore.SetResult(staged);
+            Check(await late == null && restored.Package == null, "late restore after selection round trip");
+            Task<VerifiedUpdatePackage?> Load() => Task.FromResult<VerifiedUpdatePackage?>(staged);
+            Check(await restored.RestoreAsync((_, _, _) => Load(), () => false, default) == null &&
+                await restored.RestoreAsync((_, _, _) => Load(), () => true, new CancellationToken(true)) == null,
+                "cancelled restore must not publish");
+            Check(await restored.RestoreAsync((_, _, _) => Load(), () => true, default) == staged.Release,
+                "restore committed");
+            int clears = 0;
+            restored.Clear(() => restored.Restore(staged), _ => clears++);
+            Check(clears == 0 && restored.Package == staged, "replacement during invalidation retained");
+            try { restored.Clear(() => throw new IOException(), _ => clears++); }
+            catch (IOException) { }
+            Check(clears == 1 && restored.Package == null, "failed invalidation still clears detached package");
             var selection = new UpdateSelection();
             selection.Restore(staged);
             int staleActions = 0;
