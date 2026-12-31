@@ -193,7 +193,26 @@ var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
     prefs.AutoApply(false);
     Check(changes == 6 && owner.Updates.AutoApply, "closed port preferences reject new work");
 }
-live.WelcomeSeen.Add("directory");
+{
+    var welcome = new LauncherSettings { WelcomePending = true };
+    var stored = new LauncherSettings { WelcomePending = true };
+    stored.WelcomeSeen.Add("other");
+    var access = windowSettings with { Read = () => welcome, TryCommit = (change, publish) =>
+    {
+        if (!change(stored)) return false;
+        publish(welcome, stored);
+        return true;
+    }};
+    var denied = access with { TryCommit = (_, _) => false };
+    Check(!denied.SaveWelcome(welcome, ["theme"], true) && welcome.WelcomePending && welcome.WelcomeSeen.Count == 0,
+        "welcome rejection cannot publish completion");
+    Check(!access.SaveWelcome(new(), ["stale"]) && !stored.WelcomeSeen.Contains("stale"), "stale welcome owner ignored");
+    Check(access.SaveWelcome(welcome, ["theme"], true) && !welcome.WelcomePending &&
+        welcome.WelcomeSeen.SetEquals(["other", "theme"]), "welcome completion merges concurrent pages");
+    welcome.WelcomePending = true;
+    Check(access.SaveWelcome(welcome, ["scout"]) && !stored.WelcomePending && !welcome.WelcomePending,
+        "late page visit cannot undo completed welcome");
+}
 bool SetVolume(LauncherVI.WindowSettings access, NotificationSettings owner, int previous, int value) =>
     access.EditNotice(owner, n => n.Volume, (n, v) => n.Volume = v, previous, value);
 Check(!SetVolume(windowSettings, live.Notifications, 77, 32) && live.Notifications.Volume == 77,
@@ -205,7 +224,7 @@ Check(!SetVolume(windowSettings, new NotificationSettings(), 80, 32) &&
 Check(SetVolume(windowSettings, live.Notifications, 80, 32) && Store.Load(false).Notifications.Volume == 32
     && live.Notifications.Volume == 32 && SetVolume(windowSettings, live.Notifications, 32, 80), "volume round trip");
 live.Notifications.Volume = 77;
-Check(windowSettings.SaveWelcome() && Store.Load(false).WelcomeSeen.Contains("directory") &&
+Check(windowSettings.SaveWelcome(live, ["directory"]) && live.WelcomeSeen.Contains("directory") && Store.Load(false).WelcomeSeen.Contains("directory") &&
     Store.Load(false).Notifications.Volume == 80, "welcome persists independently");
 Check(windowSettings.Edit(value => value.Updates.IntervalMinutes = 37) &&
     Store.Load(false).Updates.IntervalMinutes == 37 && live.Updates.IntervalMinutes == 37 &&

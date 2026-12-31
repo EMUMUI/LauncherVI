@@ -80,15 +80,21 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<Launcher
             return true;
         }, (live, _) => write(live.Notifications, value));
 
-    internal bool SaveWelcome()
+    internal bool SaveWelcome(LauncherSettings expected, IEnumerable<string> seen, bool complete = false)
     {
-        var expected = Current;
+        if (!ReferenceEquals(expected, Current)) return false;
+        var additions = seen.Except(expected.WelcomeSeen).ToArray();
+        if (additions.Length == 0 && (!complete || !expected.WelcomePending)) return true;
         return TryCommit(draft =>
         {
             if (!ReferenceEquals(expected, Current)) return false;
-            draft.WelcomeSeen.UnionWith(expected.WelcomeSeen);
-            draft.WelcomePending = expected.WelcomePending;
+            draft.WelcomeSeen.UnionWith(additions);
+            if (complete) draft.WelcomePending = false;
             return true;
-        }, static (_, _) => { });
+        }, (live, saved) =>
+        {
+            live.WelcomeSeen.UnionWith(saved.WelcomeSeen);
+            live.WelcomePending = saved.WelcomePending;
+        });
     }
 }
