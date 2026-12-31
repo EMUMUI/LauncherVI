@@ -529,6 +529,32 @@ Check(ArgsFor(revokedPlan).Count == 0, "revoked contribution discarded");
 queuedMod.GetAwaiter().GetResult();
 Check(ArgsFor(queuedPlan).Count == 0 && File.ReadAllLines(Marker(quick + ".mod")).Length == 2,
     "regrant cannot revive queued requests");
+{
+    File.Delete(Marker(quick + ".resume"));
+    File.Delete(Marker(quick + ".waiting"));
+    var head = Apply(Plan());
+    Check(Ready(quick + ".waiting"), "blocked mod holds queue for cancellation");
+    var pause = new HeldUi();
+    var priorModContext = SynchronizationContext.Current;
+    using var cancelled = new CancellationTokenSource();
+    Task queued;
+    try
+    {
+        SynchronizationContext.SetSynchronizationContext(pause);
+        queued = (Task)Call(Worker(quick), "ContributeAsync",
+            new ModLaunchContext { RepositoryId = "cancel" }, cancelled.Token);
+    }
+    finally { SynchronizationContext.SetSynchronizationContext(priorModContext); }
+    cancelled.Cancel();
+    bool finished = SpinWait.SpinUntil(() => queued.IsCanceled, 750);
+    File.WriteAllText(Marker(quick + ".resume"), "resume");
+    head.GetAwaiter().GetResult();
+    var afterCancel = Plan();
+    Apply(afterCancel).GetAwaiter().GetResult();
+    pause.Drain();
+    Check(!File.Exists(Marker(quick + ".cancel")), "queued cancellation never reaches plugin with paused UI");
+    Check(finished && ArgsFor(afterCancel).Contains("--worker"), "cancellation and retry independent of UI");
+}
 using var cancelMod = new CancellationTokenSource();
 var cancelledPlan = Plan();
 var cancelledMod = (Task<List<string>>)Call(host, "ApplyModsAsync", cancelledPlan, "cancel", "Repo", "1", cancelMod.Token);

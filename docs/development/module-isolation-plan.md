@@ -4018,3 +4018,19 @@ engine-operations 已有直接选择并写入测试。补充嵌套目录只暂�
 早期审计描述当时禁用内置弹幕的行为。历史记录应保留版本背景，当前规则与回放命令指向最新代码候选，明确不可信代码和实机验收的边界。
 
 **20C 验证**　5391a73 本地分组回归 29/29，插件四语 WinUI 各 12/12。核对 PluginStartupPolicy.Session、Compatibility 和 LauncherPluginHost 实际分派后更新 AGENTS.md、模块架构与交接步骤。历史审计保持原样。
+
+### 21A 第一轮 · P4 交接队列
+
+172cca4 的 PrepareForGameLaunchAsync 在取消或超时时结束 Ack，但工作进程循环只检查 Mod 版本，仍可发送失效的 release 请求。要求尚未发送的失效请求不执行，后续有效交接继续成功。
+
+### 21A 第二轮 · P4 修正初判
+
+复查 PluginWorker.cs 第 285 行发现出队循环已跳过完成的 Ack 与 Contribution，第一轮关于未检查的判断有误。保留取消后重试回放。另需核对交接等待是否捕获调用方 UI 上下文，避免 UI 队列停顿令取消或超时结果延后。
+
+### 21A 第三轮 · P4 取消时序
+
+交接 Ack 已用 ConfigureAwait(false)。Mod 的 ContributeAsync 则等待 UI 恢复后才在 finally 标记请求完成，暂停 UI 时，取消过的任务可能仍在出队时被当作有效请求。验收要求用暂停的上下文、受阻的前序任务和重试验证旧请求不进入子进程。
+
+**21A 修复前重放**　宿主测试在 172cca4 非故障构建上失败，已取消请求仍产生 probe.mod.quick.cancel 文件。日志 obj/p4-21a-before.log。
+
+**21A 验证**　同一暂停 UI 用例修复后通过，已取消请求未执行，重试正常。插件宿主 250、清单 312、模块隔离 389 项通过。Debug win-x64 跳过原生引导零警告零错误。已发送到插件的执行不能靠取消令牌撤回，仍由回调超时及结果丢弃保护。

@@ -78,10 +78,12 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         token.ThrowIfCancellationRequested();
         var completion = new TaskCompletionSource<ModContribution?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The reader skips completed requests even if the UI dispatcher is stalled.
+        using var cancelled = token.Register(() => completion.TrySetCanceled(token));
         if (!_queue.Writer.TryWrite(new("mods.launch", Mod: context, ModVersion: _plugin.ModVersion, Contribution: completion)))
             throw new IOException("Plugin worker unavailable");
         using var stopped = _token.Register(() => completion.TrySetCanceled(_token));
-        try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(3), token); }
+        try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
         finally { completion.TrySetCanceled(); }
     }
 
