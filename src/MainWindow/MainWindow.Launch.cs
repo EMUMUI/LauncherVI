@@ -487,14 +487,14 @@ public sealed partial class MainWindow
                         _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
                     }, token);
 
-                (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt, CloudBackupSession? cloud)
+                (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt)
                 {
-                    int scoutEpoch = Volatile.Read(ref _scoutEpoch);
+                    var consent = new RunConsent(() => _identity.LoginIdentity, () => Volatile.Read(ref _scoutEpoch),
+                        () => string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase),
+                        _modules.GameLaunch.Token);
                     int gameGeneration = _stageGeneration;
                     var startupProgress = new GameStartupProgress(ShaderBandEnd, TimeProvider.System);
                     var dispatcher = DispatcherQueue;
-                    bool CanSampleRun() => scoutEpoch == Volatile.Read(ref _scoutEpoch)
-                        && string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase);
                     var view = new GameRunView(
                         () => dispatcher.TryEnqueue(() => ConfirmGameSafeMode(reportAttempt.Settings)),
                         line => ApplyGameStartupLine(line, gameGeneration, startupProgress), UpdateForceStopButton,
@@ -503,11 +503,11 @@ public sealed partial class MainWindow
                             SetLaunchHint(_text.Get("launchRunning"));
                             MinimizeToTaskbarForGame();
                         });
-                    var pairedScout = cloud != null && CanSampleRun() ? new StarScoutReportHost(_infoWindowClient) { WaitForBackup = true } : null;
-                    var reporting = new GameRunReporting(CanSampleRun,
-                        feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
+                    var reporting = new GameRunReporting(consent.Current,
+                        feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, consent)),
                         action => dispatcher.TryEnqueue(action.Invoke),
-                        payload => RecordPersonalMetricsAsync(reportAttempt, payload, CanSampleRun), () => new(_infoWindowClient), pairedScout);
+                        metrics => _closed ? Task.CompletedTask : Reports.SampleAsync(reportAttempt, metrics, consent.Current),
+                        () => new(_infoWindowClient));
                     return (view, reporting);
                 }
             }

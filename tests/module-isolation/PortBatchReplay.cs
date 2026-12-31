@@ -333,6 +333,19 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Installed launch policy");
         try
         {
+            foreach (bool generated in new[] { true, false })
+            {
+                var metrics = GameRunReporting.ConvertSample(new BenchmarkTelemetryPayload
+                {
+                    RunId = Guid.NewGuid(), LauncherVersion = "fixture", CaptureStatus = "ok",
+                    PresentedAvgFps = generated ? 120 : null, AvgFps = 60, Low1Fps = 48, EarlyAvgFps = 58,
+                    LateAvgFps = 62, Resolution = "1920x1080", FrameGenType = "unknown", Upscaler = "a/b"
+                });
+                if (metrics.Resolution != "1920x1080" || metrics.FrameGeneration != null || metrics.Upscaler != null ||
+                    (generated ? metrics is not { Presented: 120, Fps: null, Low: null, Early: null, Late: null }
+                               : metrics is not { Presented: null, Fps: 60, Low: 48, Early: 58, Late: 62 }))
+                    throw new InvalidOperationException("Invalid report conversion");
+            }
             await ReplayMemoryAsync(token);
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);

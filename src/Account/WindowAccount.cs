@@ -9,6 +9,7 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     TimeSpan renewalLead)
 {
     private volatile object? _login;
+    internal object LoginIdentity => current().Login;
     internal Snapshot? Active
     {
         get

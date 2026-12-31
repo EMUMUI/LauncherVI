@@ -12,7 +12,29 @@ internal sealed record GameRunView(Action SafeMode, Action<string> Progress, Act
     Func<Task> Dismiss, Action Minimize);
 
 internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptureFeedback> Feedback,
-    Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout, StarScoutReportHost? Paired);
+    Func<Action, bool> Dispatch, Func<PersonalMetrics, Task> Metrics, Func<StarScoutReportHost> StartScout)
+{
+    internal StarScoutReportHost? Pair(bool backup)
+    {
+        if (!backup || !Consented()) return null;
+        var scout = StartScout();
+        scout.WaitForBackup = true;
+        return scout;
+    }
+
+    internal static PersonalMetrics ConvertSample(BenchmarkTelemetryPayload sample)
+    {
+        // ETW presentation with frame generation can back-calculate an underlying frame rate.
+        // Only show the observed output in that case, never the inferred native value.
+        bool native = sample.CaptureStatus == "ok" && !sample.PresentedAvgFps.HasValue;
+        static string? Known(string? value) => PersonalRunHistory.ValidLabel(value)
+            && value is not ("unknown" or "none") && !value!.Contains('/') ? value : null;
+        return new PersonalMetrics(native ? sample.AvgFps : null, sample.PresentedAvgFps,
+            native ? sample.Low1Fps : null, sample.PeakVramGb, sample.PeakRamGb, sample.StutterPct,
+            native ? sample.EarlyAvgFps : null, native ? sample.LateAvgFps : null,
+            Known(sample.Resolution), Known(sample.Upscaler), Known(sample.FrameGenType), sample.SamplingDurationSec);
+    }
+}
 
 internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperationResult?, string> Describe,
     Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting, PrepareCloudSave PrepareCloud);
@@ -37,7 +59,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         LaunchRequest request, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contract,
         RepositoryCatalog? catalog, Func<bool> current, LaunchPlanView viewPlan, LaunchRecovery recovery,
         LaunchSaveView save, LaunchMemory memory, Func<LaunchPlan, string, Task<LaunchSessions.Attempt>> begin,
-        Func<LaunchSessions.Attempt, CloudBackupSession?, (GameRunView View, GameRunReporting Reporting)> bind,
+        Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
         Func<GameRunRequest, GpuAdapter?, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, CloudBackupSession?, StarScoutReportHost?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
@@ -81,15 +103,17 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
             version => begin(selected.Plan, version), owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
-        var (view, reporting) = bind(run.Attempt, backup);
-        bool started = await StartAsync(run, selected.Current, view, reporting,
+        var (view, reporting) = bind(run.Attempt);
+        StarScoutReportHost? paired = null;
+        lifetime.TryRun("launch.pair-scout", () => paired = reporting.Pair(backup != null));
+        bool started = await StartAsync(run, selected.Current, view, reporting, paired,
             (owner, fps, observation) => watch(run, selected.Prepared.Gpu, owner, fps,
                 observation == StartupWindowObservation.ExitedBeforeWindow,
-                observation == StartupWindowObservation.Seen ? ready.Capture : null, backup, reporting.Paired), token);
+                observation == StartupWindowObservation.Seen ? ready.Capture : null, backup, paired), token);
         if (!started) throw new System.IO.IOException(missingWindow());
     }
 
-    private async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting,
+    private async Task<bool> StartAsync(GameRunRequest request, Func<bool> current, GameRunView view, GameRunReporting reporting, StarScoutReportHost? paired,
         Func<GameRunSampling, FallbackFpsCollector, StartupWindowObservation, Task> watch,
         CancellationToken token)
     {
@@ -138,8 +162,8 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
             activeParams,
             runStartedAt,
             run.Outcome,
-            reporting.Feedback, payload => run.QueueMetricsAsync(reporting.Dispatch, () => reporting.Metrics(payload)),
-            reporting.StartScout, reporting.Paired);
+            reporting.Feedback, payload => run.QueueMetricsAsync(reporting.Dispatch, () => reporting.Metrics(GameRunReporting.ConvertSample(payload))),
+            reporting.StartScout, paired);
         _ = run.ObserveSamplerAsync(sampler);
         lifetime.TryRun("launch.stop-button", view.RefreshStop);
         lifetime.TryRun("launch.statistics", () =>

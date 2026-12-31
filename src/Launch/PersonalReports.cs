@@ -3,6 +3,17 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
+// Bind the run to a login identity, never to a token that can rotate during play.
+internal sealed class RunConsent(Func<object> login, Func<int> epoch, Func<bool> accepted, CancellationToken lifetime)
+{
+    private readonly object _owner = login();
+    private readonly int _epoch = epoch();
+    private readonly bool _enabled = accepted();
+
+    internal bool Current() => _enabled && !lifetime.IsCancellationRequested && accepted() &&
+        epoch() == _epoch && ReferenceEquals(_owner, login());
+}
+
 // One session per window. Exit and sampling can arrive in either order.
 internal sealed class PersonalReports<T>(Func<string> file, Action<bool, bool> display, Action<Exception> report)
     where T : class

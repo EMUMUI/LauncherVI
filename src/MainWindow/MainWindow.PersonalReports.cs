@@ -21,22 +21,6 @@ public sealed partial class MainWindow
     private ReportBookmark? _bookmarkSelection;
     private ReportBookmark? _compareSelection;
 
-    private Task RecordPersonalMetricsAsync(LaunchSessions.Attempt attempt, BenchmarkTelemetryPayload sample,
-        Func<bool> consent)
-    {
-        if (_closed) return Task.CompletedTask;
-        // ETW presentation with frame generation can back-calculate an underlying frame rate.
-        // Only show the observed output in that case, never the inferred native value.
-        bool native = sample.CaptureStatus == "ok" && !sample.PresentedAvgFps.HasValue;
-        static string? Known(string? value) => PersonalRunHistory.ValidLabel(value)
-            && value is not ("unknown" or "none") && !value!.Contains('/') ? value : null;
-        var metrics = new PersonalMetrics(native ? sample.AvgFps : null, sample.PresentedAvgFps,
-            native ? sample.Low1Fps : null, sample.PeakVramGb, sample.PeakRamGb, sample.StutterPct,
-            native ? sample.EarlyAvgFps : null, native ? sample.LateAvgFps : null,
-            Known(sample.Resolution), Known(sample.Upscaler), Known(sample.FrameGenType), sample.SamplingDurationSec);
-        return Reports.SampleAsync(attempt, metrics, consent);
-    }
-
     private Task RecordPersonalRun(LaunchSessions.Attempt attempt, string repo, string? version, int code,
         double? seconds, DateTimeOffset? ended, bool forced, bool beforeWindow)
     {
