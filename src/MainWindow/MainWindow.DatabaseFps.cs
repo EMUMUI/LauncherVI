@@ -26,7 +26,7 @@ public sealed partial class MainWindow
             .Select(r => r.Repo).ToArray();
         string? Find(string? name) => repos.FirstOrDefault(r => string.Equals(r, name, StringComparison.OrdinalIgnoreCase));
         string selected = Find(_estimateQuery?.Repo) ?? Find(SelectedRepository) ?? repos.FirstOrDefault() ?? "";
-        var gpuDefault = string.IsNullOrWhiteSpace(_frameSettings.GpuOverride) ? _localGpu : _frameSettings.GpuOverride.Trim();
+        var gpuDefault = _previewGpu;
         var query = _estimateQuery ?? new ScoutFpsQuery(selected, gpuDefault);
         if (query.Repo != selected)
         {
