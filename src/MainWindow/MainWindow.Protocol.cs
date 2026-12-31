@@ -241,14 +241,16 @@ public sealed partial class MainWindow
 
     private async Task<ContentDialogResult> ShowProtocolDialogAsync(ContentDialog? dialog, int generation)
     {
-        if (dialog is null || _closed || generation != _protocol.Generation || Root.XamlRoot is null)
+        var token = _protocol.TokenFor(generation);
+        bool Current() => !_closed && !token.IsCancellationRequested && generation == _protocol.Generation;
+        if (dialog is null || !Current() || Root.XamlRoot is null)
             return ContentDialogResult.None;
 
         TryHideActiveProtocolDialog();
 
         if (HasOtherOpenContentDialog())
         {
-            await Task.Delay(50);
+            await Task.Delay(50, token);
             if (_closed || generation != _protocol.Generation || HasOtherOpenContentDialog())
             {
                 LauncherLog.Write("protocol", "已有其他应用内弹窗打开，本次协议弹窗暂不叠加显示。");
@@ -267,9 +269,10 @@ public sealed partial class MainWindow
         _activeProtocolDialog = dialog;
         try
         {
-            var result = await LauncherDialog.ShowSerializedAsync(dialog, "protocol");
-            await Task.WhenAny(closedTcs.Task, Task.Delay(150));
-            return result;
+            var result = await LauncherDialog.TryShowSerializedAsync(dialog, "protocol", Current, token);
+            if (result == null || !Current()) return ContentDialogResult.None;
+            await Task.WhenAny(closedTcs.Task, Task.Delay(150, token));
+            return Current() ? result.Value : ContentDialogResult.None;
         }
         catch (COMException ex) when (ex.HResult == unchecked((int)0x80000019))
         {

@@ -20,7 +20,17 @@ if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is null)
     gate.SetResult();
     await Task.WhenAll(batch).WaitAsync(TimeSpan.FromSeconds(3));
     if (!seen.SequenceEqual([1, 3])) throw new Exception("obsolete navigation ran");
-    Console.WriteLine("PASS protocol deduplication, reload and replacement");
+    using var closing = new CancellationTokenSource();
+    var active = queue.RunAsync(closing.Token, _ => { }, n => Task.Delay(Timeout.Infinite, queue.TokenFor(n)));
+    int previous = queue.Generation;
+    var newer = queue.RunAsync(closing.Token, _ => { }, n => Task.Delay(Timeout.Infinite, queue.TokenFor(n)));
+    await active.WaitAsync(TimeSpan.FromSeconds(3));
+    if (!queue.TokenFor(previous).IsCancellationRequested || queue.TokenFor(queue.Generation).IsCancellationRequested ||
+        newer.IsCompleted) throw new Exception("invalid protocol ownership");
+    closing.Cancel();
+    await newer.WaitAsync(TimeSpan.FromSeconds(3));
+    if (!queue.TokenFor(queue.Generation).IsCancellationRequested) throw new Exception("retired request still active");
+    Console.WriteLine("PASS protocol deduplication, reload, replacement and in-flight cancellation");
 }
 
 const string health = "--launchervi-health-v1";

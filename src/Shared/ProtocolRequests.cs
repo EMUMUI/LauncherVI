@@ -9,6 +9,9 @@ internal sealed class ProtocolRequests
     private long _tick;
     internal int Generation { get; private set; }
 
+    internal CancellationToken TokenFor(int generation) =>
+        generation == Generation && _current != null ? _current.Token : new CancellationToken(true);
+
     internal bool Accept(LauncherProtocolRequest request, long now)
     {
         if (request.Activation != LauncherProtocolActivation.ReloadSettings &&
