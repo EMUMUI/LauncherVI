@@ -82,11 +82,12 @@ internal readonly record struct LaunchSavePreparation(bool ProfileUnavailable, S
         if (!await present(Failure, canSkip) || !canSkip) return false;
         Check();
         bool cleared = LauncherSaves.SkipPendingSlot(settings, repo, pending, persist, token);
+        var unchanged = TrackSelection(settings, repo);
         warn(cleared
             ? "用户已跳过冲突的待同步存档并直接启动游戏（未覆盖任何存档文件）"
             : "用户选择跳过本次待同步存档直接启动（设置保存未完成，已按当前存档继续）");
         Check();
-        var unchanged = TrackSelection(settings, repo);
+        if (!unchanged()) throw new OperationCanceledException(token);
         await resume();
         Check();
         if (!unchanged()) throw new OperationCanceledException(token);

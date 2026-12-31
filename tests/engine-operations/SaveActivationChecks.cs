@@ -96,6 +96,33 @@ internal static class SaveActivationChecks
         }
         if (Environment.GetEnvironmentVariable("VI_LARGE_SLOT") == "1")
             LargeSlot(Path.Combine(work, "large"), check, fixture);
+        {
+            var portable = new LauncherSettings();
+            portable.Saves.Profile = Random.Shared.Next(100000000, int.MaxValue);
+            portable.Saves.ActiveSlot = Slot;
+            portable.Saves.Dir = Path.Combine(work, "original-profile");
+            string sourceFile = fixture(portable.Saves.Dir, Slot, "legacy");
+            var home = LauncherSaves.ProfileHome(LauncherSaves.ProfilesDir, portable.Saves.Profile);
+            if (Path.Exists(home)) throw new IOException("Profile test requires a fresh directory");
+            var destination = LauncherSaves.ProfileSaves(home);
+            Directory.CreateDirectory(destination);
+            try
+            {
+                var env = new Dictionary<string, string> { ["LARP_DATA_DIR"] = work, ["DARNER_HOME"] = work };
+                var routed = LauncherVI.LaunchSavePreparation.ApplyAsync(portable, "Other/Port", env, "game.exe",
+                    () => throw new Exception(), _ => throw new Exception(), () => true, default).GetAwaiter().GetResult();
+                check(routed == default && env["DARNER_HOME"] == home && env["LARP_DATA_DIR"] == Path.Combine(home, "data")
+                    && !Directory.EnumerateFileSystemEntries(destination).Any() && File.ReadAllText(sourceFile) == "legacy",
+                    "custom launch routes both port layouts without migrating legacy slots");
+            }
+            finally
+            {
+                Directory.Delete(destination);
+                Directory.Delete(Path.GetDirectoryName(destination)!);
+                Directory.Delete(Path.Combine(home, "data"));
+                Directory.Delete(home);
+            }
+        }
         var environment = new Dictionary<string, string>();
         var cancelled = new LauncherSettings();
         cancelled.Saves.Profile = 1;
@@ -330,6 +357,35 @@ internal static class SaveActivationChecks
         test.Saves.BackupDir = Path.Combine(work, "backup");
         SaveOperationResult? Apply(Func<bool> persist) => LauncherSaves.ApplyPendingSlotAsync(test, "Other/Port", target, persist).GetAwaiter().GetResult();
         LauncherSaves.QueueSlotSource(test, key, "../relative");
+        foreach (string phase in new[] { "confirm", "cancel", "notice" })
+        {
+            var choice = new LauncherSettings();
+            choice.Saves.ActiveSlot = Slot;
+            LauncherSaves.QueueSlotSource(choice, key, "../relative");
+            using var lifetime = new CancellationTokenSource();
+            int prompts = 0, writes = 0, resumes = 0;
+            try
+            {
+                LauncherVI.LaunchSavePreparation.PrepareAsync(choice, "Other/Port", new(), "game.exe",
+                    () => { writes++; return true; }, () => true, _ => { },
+                    _ => { if (phase == "notice" && writes == 1) LauncherSaves.QueueSlotSource(choice, key, from); },
+                    _ => { }, _ => "conflict", (_, active) =>
+                    {
+                        prompts++;
+                        if (phase == "confirm") LauncherSaves.QueueSlotSource(choice, key, from);
+                        if (phase == "cancel") lifetime.Cancel();
+                        return Task.FromResult(true);
+                    }, _ => throw new Exception(), () => { resumes++; return Task.CompletedTask; },
+                    lifetime.Token).GetAwaiter().GetResult();
+                throw new Exception("stale handoff continued at " + phase);
+            }
+            catch (OperationCanceledException)
+            {
+                check(prompts == 1 && writes == (phase == "notice" ? 1 : 0) && resumes == 0 &&
+                    choice.Saves.PendingSlotSources[key] == (phase == "cancel" ? "../relative" : from) &&
+                    File.ReadAllText(runtimeFile) == "original", "launch stops on replacement at " + phase);
+            }
+        }
         bool notified = false, warned = false;
         bool proceed = LauncherVI.LaunchSavePreparation.PrepareAsync(test, "Other/Port", new(), "game.exe",
             () => throw new InvalidOperationException(), () => true, _ => { },
