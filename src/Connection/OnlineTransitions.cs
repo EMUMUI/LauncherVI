@@ -52,7 +52,7 @@ internal sealed class OnlineRecheck(Func<OnlineStatusSnapshot> read, Func<Cancel
             bool Active() => !modules.Stopping && !network.IsCancellationRequested && network == session()
                 && !read().ManualOffline;
             if (!Active()) return;
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(network, modules.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(network, modules.Connection.Token);
             await probe(linked.Token);
             if (!Active() || read().Mode == OnlineMode.Offline) return;
             modules.Account.TryRun("account.reconnect.preferences", preferences);

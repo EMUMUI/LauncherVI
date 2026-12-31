@@ -42,6 +42,30 @@ foreach (string broken in new[] { "account", "refresh", "presence", "warning" })
         "online transition isolates " + broken + " and ignores queued work after close");
 }
 
+using (var modules = new ModuleManager(_ => { }))
+using (var release = new ManualResetEventSlim())
+{
+    var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    int updates = 0;
+    var recheck = new OnlineRecheck(() => new(OnlineMode.Normal, false, false, []),
+        () => default, _ => { }, _ => true, async token =>
+        {
+            using var signal = token.Register(() => cancelled.TrySetResult());
+            await cancelled.Task;
+        });
+    var pending = recheck.RunAsync(modules, true, () => { }, () => updates++, () => Task.CompletedTask);
+    using var block = modules.Core.Token.Register(() => release.Wait(TimeSpan.FromSeconds(8)));
+    modules.RequestStop();
+    try
+    {
+        Check(await Task.WhenAny(pending, Task.Delay(2500)) == pending && !recheck.Busy && updates == 0,
+            "connection recheck stops while Core callback is blocked");
+    }
+    finally { release.Set(); }
+    await modules.Cancellation.WaitAsync(TimeSpan.FromSeconds(3));
+    await pending;
+}
+
 foreach (string outcome in new[] { "ok", "network", "close", "preferences", "probe" })
 {
     int faults = 0, calls = 0, updates = 0;
