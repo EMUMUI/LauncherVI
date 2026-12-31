@@ -88,6 +88,52 @@ if (args is ["--observe-game-event"])
     Check(pendingPromotion.IsCanceled && attempts == 1, "shutdown cancels promotion retry");
 }
 
+foreach (string scenario in new[] { "normal", "timeout", "close", "cleanup", "reenter", "reject", "health" })
+{
+    var events = new List<string>();
+    using var manager = new ModuleManager(f => events.Add(f.Operation));
+    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    int handshakes = 0, preloads = 0, cleanups = 0, resumes = 0;
+    var startup = new UpdateStartup(manager.Update, scenario != "normal", _ =>
+    {
+        handshakes++;
+        if (scenario == "health") throw new IOException();
+        return gate.Task;
+    }, (_, _) => Task.FromResult(scenario != "reject"));
+    startup.Begin();
+    startup.Begin();
+    if (scenario != "timeout" && scenario != "close") gate.TrySetResult();
+    var ready = startup.ReadyAsync(() => preloads++, scenario == "timeout" ? 1 : 3000);
+    if (scenario == "close") manager.RequestStop();
+    Check(await ready == (scenario != "close") && handshakes == (scenario == "normal" ? 0 : 1) &&
+        preloads == (scenario is "normal" or "close" ? 0 : 1), "startup handshake " + scenario);
+    gate.TrySetResult();
+    await startup.PromoteAsync(manager.Plugin, () =>
+    {
+        cleanups++;
+        if (scenario == "cleanup") throw new IOException();
+        if (scenario == "reenter") manager.RequestStop();
+    }, () => resumes++);
+    Check(cleanups == (scenario is "close" or "reject" ? 0 : 1) &&
+        resumes == (scenario is "close" or "reject" or "reenter" ? 0 : 1) &&
+        events.Count == (scenario is "health" or "cleanup" ? 1 : 0), "promotion peers " + scenario);
+}
+
+foreach (string failed in new[] { "crash-report", "operation-report" })
+{
+    var errors = new List<string>();
+    using var manager = new ModuleManager(f => errors.Add(f.Operation));
+    string? completed = null;
+    Task Flush(string name) => manager.Core.RunBackgroundAsync(name, _ =>
+    {
+        if (name == failed) throw new IOException();
+        completed = name;
+        return Task.CompletedTask;
+    });
+    await Task.WhenAll(Flush("crash-report"), Flush("operation-report"));
+    Check(errors.SequenceEqual([failed]) && completed != null && completed != failed, "report isolation " + failed);
+}
+
 foreach (string broken in new[] { "plugins", "appearance", "greeting", "widgets", "denied", "stop" })
 {
     var seen = new List<string>();

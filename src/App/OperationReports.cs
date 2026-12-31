@@ -44,6 +44,12 @@ internal sealed class OperationReports(ModuleLifetime lifetime, Func<LauncherSet
         catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Operation context: " + ex.GetType().Name); }
     }
 
+    internal void FlushPending()
+    {
+        _ = lifetime.RunBackgroundAsync("crash-report", token => UpdateMaintenance.FlushPendingCrashReportsAsync(createClient, token));
+        _ = lifetime.RunBackgroundAsync("operation-report", FlushOperationReportsAsync);
+    }
+
     internal async Task FlushOperationReportsAsync(CancellationToken cancellation)
     {
         if (!Directory.Exists(FailureQueue) || !await FailureFlush.WaitAsync(0, cancellation).ConfigureAwait(false)) return;

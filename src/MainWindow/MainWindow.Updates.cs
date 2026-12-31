@@ -170,14 +170,10 @@ public sealed partial class MainWindow
         }
     }
 
-    private void StartPendingUpdatePromotionWatchdog(bool healthProbeActive) =>
-        _ = _modules.Update.RunAsync("update.promotion", async () =>
-        {
-            if (!await Task.Run(() => UpdateMaintenance.PromoteAsync(healthProbeActive,
-                () => App.HasUnhandledCrashOccurred, _modules.Token), _modules.Token)) return;
-            _modules.Plugin.TryRun("plugins.cleanup", () => _pluginHost?.CleanupLegacyDanmaku());
-            if (_verifiedUpdatePackage is not null) _modules.Update.TryRun("update.resume", ResumeSilentUpdate);
-        });
+    private void StartPendingUpdatePromotionWatchdog() =>
+        _ = _modules.Update.RunAsync("update.promotion", () =>
+            _updateStartup.PromoteAsync(_modules.Plugin, () => _pluginHost?.CleanupLegacyDanmaku(),
+                () => { if (_verifiedUpdatePackage is not null) ResumeSilentUpdate(); }));
 
     private void UpdateCheckRequested(object? sender, EventArgs args) =>
         _ = _modules.Update.RunAsync("update.check", () => CheckForUpdatesAsync(interactive: true));

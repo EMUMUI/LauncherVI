@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window
 
     private readonly ModStatusQuery _modStatus;
     private readonly OperationReports _operationReports;
-    private readonly Func<System.Net.Http.HttpClient> _reportClient;
+    private readonly UpdateStartup _updateStartup;
     private readonly CrashDumpMaintenance _dumpMaintenance;
 
     internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
@@ -86,7 +86,9 @@ public sealed partial class MainWindow : Window
         PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network,
         Func<System.Net.Http.HttpClient> reportClient, WindowAccount identity)
     {
-        _reportClient = reportClient;
+        _updateStartup = new(_modules.Update, UpdateHealth.IsUpdateHealthProbeActive(),
+            token => UpdateHealth.ReportUpdateHealthIfRequestedAsync(token, App.RecoverWorkshop),
+            (probe, token) => UpdateMaintenance.PromoteAsync(probe, () => App.HasUnhandledCrashOccurred, token));
         _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
         _settingsSession = settings;
         _summary = new(_modules.Account, ScoutDatabase.LoadAsync, () => _closed, UpdateDatabaseStatus, ShowSummary);
@@ -161,7 +163,7 @@ public sealed partial class MainWindow : Window
             _modules.Update.Start("InitializeTitleUpdates", () => InitializeTitleUpdates());
             // Load this optional XBF outside MainWindow's XAML factory. A failed child
             // must not invalidate the entire shell or hide the underlying exception.
-            RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(UpdateHealth.IsUpdateHealthProbeActive(),
+            RepositoryPickerPanel = LauncherRepositoryPickerPanel.CreateForShell(_updateStartup.Probing,
                 repositories.Publish, _icons, _modules.Repository.Token);
             _modules.Repository.OnClose("repository.picker", RepositoryPickerPanel.Shutdown);
             RepositoryPickerPanel.Name = nameof(RepositoryPickerPanel);
@@ -952,30 +954,10 @@ public sealed partial class MainWindow : Window
         }
 
         // 非首屏所需的网络/更新检查与图标预热放到首帧绘制之后，避免抢占启动首屏渲染。
-        bool healthProbeActive = UpdateHealth.IsUpdateHealthProbeActive();
-        Task? healthProbeTask = healthProbeActive
-            ? _modules.Update.RunAsync("health", () => UpdateHealth.ReportUpdateHealthIfRequestedAsync(_modules.Token, App.RecoverWorkshop))
-            : null;
+        _updateStartup.Begin();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
-            if (_closed)
-                return;
-            // 若本次由 UpdateHelper 拉起，先等待健康握手完成（通常 <20ms，上限 3s），
-            // 让旧版 0.3.2 UpdateHelper 在进程 PEB 模块链静止时完成校验，再启动插件/音效/WebView2 加载。
-            if (healthProbeTask is not null)
-            {
-                try
-                {
-                    await Task.WhenAny(healthProbeTask, Task.Delay(TimeSpan.FromSeconds(3), _modules.Token)).ConfigureAwait(true);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                if (_closed)
-                    return;
-                StartThemeSoundPreload();
-            }
+            if (_closed || !await _updateStartup.ReadyAsync(StartThemeSoundPreload) || _closed) return;
             // Start decoding the intro before any nonessential catalog/plugin work.
             // First-run onboarding still needs the services initialized below.
             bool startIntro = _startupHomePending && !_preparingHome && WelcomeHost.Visibility != Visibility.Visible;
@@ -983,13 +965,12 @@ public sealed partial class MainWindow : Window
             _modules.Repository.Start("RefreshRepositoryList", () => RefreshRepositoryList());
             _modules.Update.Start("InitializeUpdateSupport", () => InitializeUpdateSupport());
             _modules.Update.Start("InitializeLauncherNotices", InitializeLauncherNotices);
-            _modules.Update.Start("StartPendingUpdatePromotionWatchdog", () => StartPendingUpdatePromotionWatchdog(healthProbeActive));
+            _modules.Update.Start("StartPendingUpdatePromotionWatchdog", StartPendingUpdatePromotionWatchdog);
             _modules.Update.Start("LauncherUninstallRegistry.SyncDisplayVersion", () => LauncherUninstallRegistry.SyncDisplayVersion());
             _modules.Repository.Start("InitializePortUpdates", () => InitializePortUpdates());
             _modules.Core.Start("InitializeHomeCanvas", () => InitializeHomeCanvas());
             _modules.Repository.Start("StartIconPrefetch", () => StartIconPrefetch());
-            _ = _modules.Core.RunAsync("crash-report", () => Task.Run(() => UpdateMaintenance.FlushPendingCrashReportsAsync(_reportClient, _modules.Token), _modules.Token));
-            _ = _modules.Core.RunAsync("operation-report", () => Task.Run(() => _operationReports.FlushOperationReportsAsync(_modules.Token), _modules.Token));
+            _operationReports.FlushPending();
             _ = _modules.Account.RunAsync("greeting", () => RefreshGreetingPresenceAsync());
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));

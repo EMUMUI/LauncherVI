@@ -27,6 +27,9 @@ internal sealed class ModuleLifetime(ModuleManager manager, ModuleId? id) : IMod
     internal void OnClose(string name, Action stop) => manager.Register(this, name, stop);
     internal void Cleanup(string name, Action stop) => Run(name, stop);
 
+    internal Task RunBackgroundAsync(string name, Func<CancellationToken, Task> work) =>
+        RunAsync(name, () => Task.Run(() => work(Token), Token));
+
     internal Task RunAsync(string name, Func<Task> work) =>
         manager.Stopping ? Task.CompletedTask : CompleteAsync(name, work);
 
