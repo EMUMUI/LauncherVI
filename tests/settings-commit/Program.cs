@@ -133,8 +133,9 @@ Check(Store.Save(live), "initial save");
     Check(Changes.SelectGameDirectory(live, "") && live.GameDir == "" && live.GameExe == "", "clear directory transaction");
 }
 var oldCheck = RepositoryDownloader.Fetch;
-var registration = new LauncherRepositoryRegistration(LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync,
+LauncherRepositoryRegistration NewRegistration() => new(LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync,
     () => Store.Current, Store.InstalledVersionsForUpdate, Store.TryCommit, LauncherRuntime.AdapterFor, LauncherRuntime.RegisterInstalledPort);
+var registration = NewRegistration();
 var first = LauncherUpdates.CheckAsync(registration, default);
 live = Store.ReloadLive();
 {
@@ -363,7 +364,7 @@ var blocked = RepositoryDownloader.Fetch;
 await Task.Delay(15);
 RepositoryDownloader.Fetch = new();
 RepositoryDownloader.Fetch.SetResult(catalog);
-var fast = await LauncherUpdates.CheckAsync(registration, default);
+var fast = await LauncherUpdates.CheckAsync(NewRegistration(), default);
 blocked.SetResult(catalog);
 Check((await slow).CheckedAt == fast.CheckedAt && Store.Load(false).Updates.LastCheckAt == fast.CheckedAt,
     "late response cannot replace newer result");
@@ -371,9 +372,22 @@ var timestampOnly = DateTime.UtcNow.AddMinutes(1).ToString("o");
 live.Updates.LastCheckAt = timestampOnly;
 live.Updates.LastResult = null;
 Check(Store.Save(live), "seed timestamp-only legacy settings");
-await LauncherUpdates.CheckAsync(registration, default);
+async Task RejectStaleResult()
+{
+    try
+    {
+        await LauncherUpdates.CheckAsync(registration, default);
+        throw new InvalidOperationException("unpaired late check reached the auto-install caller");
+    }
+    catch (IOException) { }
+}
+await RejectStaleResult();
 Check(Store.Load(false).Updates.LastCheckAt == timestampOnly && live.Updates.LastResult is null,
     "late response preserves newer timestamp even without a cached result");
+live.Updates.LastResult = new UpdateCheckResult { CheckedAt = DateTime.UtcNow.AddSeconds(30).ToString("o") };
+Check(Store.Save(live), "seed cached result older than the last check");
+await RejectStaleResult();
+Check(Store.Load(false).Updates.LastCheckAt == timestampOnly, "reject stale cache without overwriting newer timestamp");
 live.Updates.LastCheckAt = fast.CheckedAt;
 live.Updates.LastResult = fast;
 Check(Store.Save(live), "restore cached result");

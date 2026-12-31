@@ -295,18 +295,23 @@ internal static class LauncherUpdates
 
         cancellation.ThrowIfCancellationRequested();
         UpdateCheckResult? newer = null;
+        bool superseded = false;
         bool saved = registration.CommitUpdateCheck(draft =>
         {
             cancellation.ThrowIfCancellationRequested();
-            if (draft.Updates.LastResult is { } previous && ParseDate(previous.CheckedAt) > ParseDate(result.CheckedAt))
+            var checkedAt = ParseDate(result.CheckedAt);
+            var lastCheck = ParseDate(draft.Updates.LastCheckAt);
+            var previous = draft.Updates.LastResult;
+            var cached = previous is null ? DateTime.MinValue : ParseDate(previous.CheckedAt);
+            if (cached > checkedAt && cached >= lastCheck)
             {
                 newer = previous;
                 return false;
             }
-            // Older settings may have the timestamp without a cached result.
-            if (ParseDate(draft.Updates.LastCheckAt) > ParseDate(result.CheckedAt))
+            // A newer timestamp alone cannot authorize installing packages from this late response.
+            if (lastCheck > checkedAt)
             {
-                newer = result;
+                superseded = true;
                 return false;
             }
             draft.Updates.LastCheckAt = result.CheckedAt;
@@ -318,6 +323,7 @@ internal static class LauncherUpdates
             live.Updates.LastResult = draft.Updates.LastResult;
         });
         if (newer is not null) return newer;
+        if (superseded) throw new IOException("本次仓库检查已过期，未找到对应的新结果，请重新检查。");
         if (!saved) throw new IOException("已检查仓库更新，但未能保存检查结果，请重新加载设置后重试");
         log?.Invoke($"仓库更新检查完成：已比对 {result.CheckedCount} 个，可更新 {result.Updates.Count} 个，跳过 {result.SkippedCount} 个");
         return result;
