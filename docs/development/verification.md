@@ -118,3 +118,16 @@ PR 里写明测试基线、执行命令、观察结果、跳过原因和剩余�
 | 讲述人读出展开状态 | 只做了静态检查 | 未测，不能声称实机通过 |
 
 基线也失败时记录同一最小复现方式及差异。失败影响数据安全或关键授权时，先处理风险再合并。回退说明应区分撤销代码、恢复配置和恢复磁盘文件，避免把撤回提交当作数据恢复。
+
+### 真实托盘与延迟退出
+
+在有 Explorer 通知区的 Windows 桌面会话中，使用独立的临时目录发布 Debug 测试版本。保持目录权限不变。以下命令需匹配的 .NET 运行时。
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) ("LauncherVI-Tray-" + [guid]::NewGuid())
+dotnet publish LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstrap=true -p:LauncherModuleFaultTests=true -o $out
+if ($LASTEXITCODE) { throw "Publish failed" }
+& ./tests/module-isolation/verify-startup.ps1 -Bin $out -TrayExit -RequireTray
+```
+
+严格检查要求三次延迟退出均有托盘图标且窗口隐藏，恢复取消待退出状态，最后一个受控子进程退出后关闭窗口。若日志显示 Low 且注册错误为 5，单独运行不带 `-RequireTray` 的命令可验证任务栏回退。回退不计入真实托盘验收。完成后恢复普通 Debug 构建。

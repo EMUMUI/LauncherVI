@@ -121,11 +121,15 @@ foreach ($module in $modules) {
             $attached = $Matches[1] -eq 'True'
             $checks = [regex]::Matches($events, 'defer attached=(True|False) pending=True')
             if ($checks.Count -ne 3) { throw "Missing deferred exit observations. See $log" }
-            $attached = $attached -and $events -notmatch 'defer attached=False'
+            $hidden = [regex]::Matches($events, 'defer attached=True pending=True visible=False')
+            $attached = $attached -and $hidden.Count -eq 3
+            $level = [regex]::Match($events, '完整性级别 [A-Za-z]+').Value
+            $registration = [regex]::Match($events, 'attached=(True|False) error=[0-9]+').Value
+            Write-Output "Tray probe ($level, $registration, hidden=$($hidden.Count)/3)"
             if ($checks[0].Groups[1].Value -eq 'False' -and $events -notmatch 'tray loss fallback verified') {
                 throw "Missing tray loss fallback. See $log"
             }
-            if ($RequireTray -and !$attached) { throw "Tray attachment required for 4X. See $log" }
+            if ($RequireTray -and !$attached) { throw "Tray attachment required for 4X ($level, $registration). See $log" }
             Write-Output "PASS deferred exit, restore and final child shutdown (tray attached=$attached)"
             continue
         }
