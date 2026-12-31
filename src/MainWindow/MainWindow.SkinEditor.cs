@@ -12,7 +12,7 @@ namespace LauncherVI;
 public sealed partial class MainWindow
 {
     private readonly SkinEditorSession _skinLayoutStore;
-    private SkinEditorModel? _skinEditorDraft;
+    private SkinEditorModel? _skinEditorDraft => _skinLayoutStore.Draft;
     private SkinEditorPage? _skinEditorPage;
     private string? _skinEditorSelection;
     private bool _skinEditorMeasureQueued;
@@ -366,12 +366,11 @@ public sealed partial class MainWindow
             ShowLauncherNotice("skin-layout", _text.Get("skinEditTitle"), _text.Get("skinEditUnavailable"));
             return;
         }
-        if (_skinLayoutStore.Begin() is not { } draft)
+        if (_skinLayoutStore.Begin() is null)
         {
             ShowLauncherNotice("skin-layout", _text.Get("skinEditTitle"), _text.Get("skinEditReadFailed"));
             return;
         }
-        _skinEditorDraft = draft;
         _skinEditorOverlay = CreateSkinEditorOverlay(page.Scope);
         Root.Children.Add(_skinEditorOverlay.Layer);
         QueueSkinEditorMeasure();
@@ -397,7 +396,7 @@ public sealed partial class MainWindow
         if (_skinEditorOverlay is not { } overlay) return;
         CancelSkinGesture(remeasure: false);
         _skinEditorOverlay = null;
-        _skinEditorDraft = null;
+        _skinLayoutStore.End();
         _skinEditorSelection = null;
         overlay.ResetMenu.Hide();
         overlay.Layer.IsHitTestVisible = false;

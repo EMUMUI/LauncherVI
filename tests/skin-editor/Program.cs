@@ -126,11 +126,21 @@ if (Environment.GetEnvironmentVariable("GTAVI_TMP") is { Length: > 0 } scratch)
         session.Load();
         var empty = session.Begin()!;
         Check(session.Commit(empty) && writes == 0, "Unchanged layout needs no write");
+        File.WriteAllText(file, "{}");
+        Check(!session.Commit(empty), "Reject stale unchanged draft");
+        File.Delete(file);
+        var editing = session.Begin()!;
+        Check(editing.Set(key, left.Offset), "Edit the active draft");
+        Check(!session.Commit(empty), "Reject superseded draft");
         current = file + ".moved";
-        Check(!session.Commit(model) && writes == 0, "Moved root rejects pending edits");
+        session.Load();
+        Check(!session.Commit(editing) && writes == 0, "Moved root rejects pending edits");
         current = file;
-        Check(!session.Commit(model) && writes == 1 && session.Saved.Count == 0,
+        Check(!session.Commit(editing) && writes == 1 && session.Saved.Count == 0,
             "Failed layout write preserves snapshot");
+        Check(session.Draft == editing && editing.CanUndo, "Failed write retains draft and undo");
+        session.End();
+        Check(session.Draft == null && !session.Commit(editing) && writes == 1, "Closing invalidates late save");
         Check(!store.Save(file, model, (_, _) => throw new IOException()) && store.Saved.Count == 0,
             "Write failure leaves saved state unchanged");
         Check(store.Save(file, model, File.WriteAllText) && store.Saved.Count == model.Count, "Save");
