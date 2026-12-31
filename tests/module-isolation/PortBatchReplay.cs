@@ -287,13 +287,13 @@ public sealed partial class MainWindow
                 if (Find(VisualTreeHelper.GetChild(node, i), name) is { } child) return child;
             return null;
         }
-        async Task<ContentDialog> VisibleAsync()
+        async Task<ContentDialog> VisibleAsync(string control = "PrimaryButton")
         {
             for (int i = 0; i < 150; ++i)
             {
                 var dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
                     .Where(p => p.IsOpen).Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault();
-                if (dialog is { IsLoaded: true } && Find(dialog, "PrimaryButton") is { IsEnabled: true })
+                if (dialog is { IsLoaded: true } && Find(dialog, control) is { IsEnabled: true })
                     return dialog;
                 await Task.Delay(30, token);
             }
@@ -305,6 +305,34 @@ public sealed partial class MainWindow
             ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
                 new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
         }
+
+        if (!File.Exists(LauncherPaths.SettingsFile) && !_settingsSession.TryCommit(_ => true, (_, _) => { }))
+            throw new InvalidOperationException("Missing initial settings");
+        const string repo = "fixture/rdna4";
+        const string control = "ApplyUpscalerFix";
+        var crash = ShowGameCrashDialogAsync("fixture", 1, "fixture", decoys: false,
+            rdna4UpscalerFix: new Rdna4UpscalerCrashFix(repo, null));
+        var popup = await VisibleAsync(control);
+        var apply = Find(popup, control)!;
+        var status = ((StackPanel)apply.Parent).Children.OfType<TextBlock>().Last();
+        async Task ClickAsync(string key)
+        {
+            Press(popup, control);
+            for (int i = 0; i < 100 && status.Text != _text.Get(key); ++i) await Task.Delay(30, token);
+            if (status.Visibility != Visibility.Visible || status.Text != _text.Get(key))
+                throw new InvalidOperationException("Wrong upscaler feedback " + key);
+        }
+        using (File.Open(LauncherPaths.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            await ClickAsync("updatePreferenceSaveFailed");
+        if (!apply.IsEnabled || _settingsSession.Current.Launch.Rdna4DisableUpscalerRepos.Contains(repo))
+            throw new InvalidOperationException("Failed fix was published");
+        await ClickAsync("rdna4UpscalerCrashAppliedNotice");
+        if (apply.IsEnabled || !_settingsSession.Current.Launch.Rdna4DisableUpscalerRepos.Contains(repo) ||
+            !LauncherSettingsStore.Load(false).Launch.Rdna4DisableUpscalerRepos.Contains(repo))
+            throw new InvalidOperationException("Missing saved fix");
+        popup.Hide();
+        await crash.WaitAsync(token);
+        LauncherLog.Write("modules", "upscaler lock and retry verified");
 
         var install = AskRequiredExtraAsync("runtime", RequiredExtraPrompt.Install, token, false);
         var first = await VisibleAsync();

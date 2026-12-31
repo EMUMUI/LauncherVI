@@ -227,12 +227,12 @@ public sealed partial class MainWindow
                 BorderThickness = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Left,
             };
+            fixButton.Name = "ApplyUpscalerFix";
+            var save = UpscalerPreference.Capture(_settingsSession, rdnaFix);
             fixButton.Click += (_, _) =>
             {
-                if (!Current()) return;
-                bool Apply(LauncherSettings target) => LauncherLarpLaunch.EnableUpscalerOffWorkaround(
-                    target.Ui.LaunchProfiles, target.Launch.Rdna4DisableUpscalerRepos, rdnaFix.Repo, rdnaFix.Profile);
-                if (!_settingsSession.TryCommit(Apply, (live, saved) => Apply(live)))
+                if (!Current() || !fixButton.IsLoaded || !fixButton.IsEnabled) return;
+                if (!save())
                 {
                     fixStatus.Text = _text.Get("updatePreferenceSaveFailed");
                     fixStatus.Visibility = Visibility.Visible;
