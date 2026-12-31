@@ -271,6 +271,16 @@ namespace LauncherVI
             Check(calls == 1 && deferred._availableUpdate?.Version == "1.2.0.0"
                 && deferred._downloads == 0 && !deferred._startupUpdate.Restoring && !deferred._updateOperation.Busy,
                 "manual check during startup was lost or duplicated");
+            var selection = new UpdateSelection();
+            selection.Restore(staged);
+            int staleActions = 0;
+            selection.ResumeSilent(new(), false, false, false, false, false,
+                _ => { selection.Detach(); return true; }, _ => staleActions++, _ => staleActions++);
+            Check(staleActions == 0, "detached package cannot start preparation");
+            selection.ResumeSilent(new(), false, false, false, false, false,
+                _ => { selection.Bind(null, false); return true; }, _ => staleActions++, _ => staleActions++);
+            Check(staleActions == 0 && !selection.AllowsSilent(staged.Release, true, false, null),
+                "withdrawn release cannot download or hand off");
             var switched = Start("silent");
             switched._restoreGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var switching = switched.ScheduleStartupUpdateCheckAsync(TimeSpan.Zero);

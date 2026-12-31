@@ -129,21 +129,13 @@ public sealed partial class MainWindow
         && EligibleForSilentUpdate(release) && _verifiedUpdatePackage?.Matches(release) == true;
 
     private bool EligibleForSilentUpdate(UpdateRelease release) =>
-        StartupUpdateCheck.Eligible(EffectiveUpdateMode() == UpdateSettings.ModeSilent,
-            RequiredReleaseFilter is not null || RequiredUpdateBlocking, _updateBlockedByRollback,
-            _settingsSession.Current.Updates.SkippedTag, release.Version);
+        _updateSelection.AllowsSilent(release, EffectiveUpdateMode() == UpdateSettings.ModeSilent,
+            RequiredReleaseFilter is not null || RequiredUpdateBlocking, _settingsSession.Current.Updates.SkippedTag);
 
-    private void ResumeSilentUpdate()
-    {
-        bool busy = _closed || _exitRequested || _updateHandoffInProgress || _updateOperation.Busy || _backgroundDownload.Busy;
-        var release = _availableUpdate;
-        var package = _verifiedUpdatePackage;
-        bool eligible = !busy && !_startupUpdate.Restoring && release is not null && EligibleForSilentUpdate(release);
-        var next = _startupUpdate.Resume(GameOrLaunchActive, busy, eligible, _preparingUpdate.Busy,
-            eligible && package?.Matches(release!) == true, PreparationReady, _network.ManualOffline);
-        if (next == StartupUpdateCheck.Next.Prepare && package is not null)
-            _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package));
-        else if (next == StartupUpdateCheck.Next.Download && release is not null)
-            _ = _modules.Update.RunAsync("update.download", () => StartBackgroundDownloadAsync(release));
-    }
+    private void ResumeSilentUpdate() =>
+        _updateSelection.ResumeSilent(_startupUpdate,
+            _closed || _exitRequested || _updateHandoffInProgress || _updateOperation.Busy || _backgroundDownload.Busy,
+            GameOrLaunchActive, _preparingUpdate.Busy, PreparationReady, _network.ManualOffline, EligibleForSilentUpdate,
+            package => _ = _modules.Update.RunAsync("update.prepare", () => PrepareSilentUpdateAsync(package)),
+            release => _ = _modules.Update.RunAsync("update.download", () => StartBackgroundDownloadAsync(release)));
 }

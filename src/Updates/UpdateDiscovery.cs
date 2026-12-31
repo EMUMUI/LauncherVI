@@ -69,6 +69,24 @@ internal sealed class UpdateSelection
     internal bool Blocked { get; private set; }
     internal string? ConfirmedVersion { get; private set; }
 
+    internal bool AllowsSilent(UpdateRelease release, bool silent, bool required, string? skipped) =>
+        ReferenceEquals(Release, release) &&
+        StartupUpdateCheck.Eligible(silent, required, Blocked, skipped, release.Version);
+
+    internal void ResumeSilent(StartupUpdateCheck startup, bool busy, bool playing, bool preparing,
+        bool prepared, bool offline, Func<UpdateRelease, bool> allows,
+        Action<VerifiedUpdatePackage> prepare, Action<UpdateRelease> download)
+    {
+        var release = Release;
+        var package = Package;
+        bool eligible = !busy && !startup.Restoring && release is not null && allows(release);
+        if (!ReferenceEquals(release, Release) || !ReferenceEquals(package, Package)) return;
+        var next = startup.Resume(playing, busy, eligible, preparing,
+            eligible && package?.Matches(release!) == true, prepared, offline);
+        if (next == StartupUpdateCheck.Next.Prepare && package is not null) prepare(package);
+        else if (next == StartupUpdateCheck.Next.Download && release is not null) download(release);
+    }
+
     internal void Restore(VerifiedUpdatePackage package)
     {
         Release = package.Release;
