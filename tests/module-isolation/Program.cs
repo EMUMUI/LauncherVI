@@ -529,6 +529,47 @@ await CoreChecks.RunAsync(Check);
         update.Resume(false, false, true, false, false, false, false) == StartupUpdateCheck.Next.Download,
         "prepared package and offline mode prevent a new download");
 }
+{
+    var startup = new StartupUpdateCheck();
+    var download = new UpdateOperation();
+    using var manual = new CancellationTokenSource();
+    using var automatic = new CancellationTokenSource();
+    bool playing = true, closing = false, allow = false;
+    int prepared = 0, resumed = 0;
+    var callbacks = new Queue<Action>();
+    void Change(bool preparing = false) => startup.GameChanged(() => playing, () => closing, download,
+        preparing, () => prepared++, action =>
+        {
+            if (allow) callbacks.Enqueue(action);
+            return allow;
+        }, () => resumed++);
+    download.TryBegin(manual);
+    Change();
+    Check(!manual.IsCancellationRequested && !startup.ResumePending, "manual download survives game start");
+    download.End(manual);
+    download.TryBegin(automatic, automatic: true);
+    Change(true);
+    Check(automatic.IsCancellationRequested && prepared == 1 && startup.ResumePending,
+        "game start cancels automatic work and defers resume");
+    download.End(automatic);
+    playing = false;
+    Change();
+    allow = true;
+    Change();
+    Change();
+    Check(callbacks.Count == 1, "rejected enqueue retries and duplicate game exits coalesce");
+    playing = true;
+    callbacks.Dequeue()();
+    Check(resumed == 0 && startup.ResumePending, "new game suppresses old exit");
+    playing = false;
+    Change();
+    callbacks.Dequeue()();
+    Check(resumed == 1, "next game exit resumes");
+    Change();
+    closing = true;
+    callbacks.Dequeue()();
+    Check(resumed == 1, "shutdown rejects pending update resume");
+}
 await LaunchFlowChecks.RunAsync(Check);
 using var rootBus = new PluginEventBus();
 using var abandoned = new PluginEventBus(rootBus);

@@ -8,6 +8,37 @@ internal sealed class StartupUpdateCheck
     internal enum Next { None, Prepare, Download }
     internal bool ResumePending { get; private set; }
     internal void Defer() => ResumePending = true;
+    private bool _resumeQueued;
+
+    internal void GameChanged(Func<bool> playing, Func<bool> closing, UpdateOperation download,
+        bool preparing, Action cancelPreparation, Func<Action, bool> enqueue, Action resume)
+    {
+        if (closing()) return;
+        if (playing())
+        {
+            if (!download.Automatic && !preparing) return;
+            Defer();
+            try { download.CancelAutomatic(); }
+            finally { if (preparing) cancelPreparation(); }
+            return;
+        }
+        if (!ResumePending || _resumeQueued) return;
+        _resumeQueued = true;
+        bool accepted = false;
+        try
+        {
+            accepted = enqueue(() =>
+            {
+                _resumeQueued = false;
+                if (ResumePending && !closing() && !playing()) resume();
+            });
+        }
+        finally
+        {
+            if (!accepted) _resumeQueued = false;
+        }
+    }
+
     internal enum ModeChange { Rejected, Resumed, Stopped }
 
     internal ModeChange ChangeMode(bool manual, bool silent, Func<bool> persist, Func<bool> playing,

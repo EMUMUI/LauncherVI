@@ -92,21 +92,11 @@ public sealed partial class MainWindow
     private bool GameOrLaunchActive =>
         _launchInFlight || _settingsSession.Game.IsRunning || LauncherProcess.IsRunningNoPump(_gameProcess);
 
-    private void OnUpdateGameStateChanged()
-    {
-        if (_closed) return;
-        if (_settingsSession.Game.IsRunning)
-        {
-            if (_backgroundDownload.Busy || _preparingUpdate.Busy)
-            {
-                _startupUpdate.Defer();
-                _backgroundDownload.CancelAutomatic();
-                _preparingUpdate.Cancel();
-            }
-        }
-        else if (_startupUpdate.ResumePending)
-            DispatcherQueue.TryEnqueue(ResumeSilentUpdate);
-    }
+    private void OnUpdateGameStateChanged() =>
+        _startupUpdate.GameChanged(() => _settingsSession.Game.IsRunning,
+            () => _closed || _exitRequested || _modules.Update.Token.IsCancellationRequested,
+            _backgroundDownload, _preparingUpdate.Busy, _preparingUpdate.Cancel,
+            action => DispatcherQueue.TryEnqueue(() => action()), ResumeSilentUpdate);
 
     private bool PreparationReady => _preparingUpdate.ReadyFor(_verifiedUpdatePackage);
 
