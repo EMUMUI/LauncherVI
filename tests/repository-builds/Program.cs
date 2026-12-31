@@ -40,6 +40,17 @@ void Check(bool condition, string name)
     var populated = new RepositoryCatalog { Repositories = [new() { Repo = name }] };
     var empty = new RepositoryCatalog();
     var snapshots = new PublishedSnapshot<RepositoryCatalog> { Current = populated };
+    Check(CustomRepositoryLookup.Choose(name, "1", false, null, name, snapshots.Current)?.Version == "1",
+        "unchanged remote keeps selected version");
+    Check(CustomRepositoryLookup.Choose("other", "1", false, null, name, snapshots.Current)?.Version == "",
+        "different remote clears selected version");
+    Check(CustomRepositoryLookup.Choose(name, "1", false, null, name, null) is null, "removed remote rejected");
+    Check(CustomRepositoryLookup.Choose(name, "1", false, "local.exe", null, null)?.Repo == LauncherLocalRepository.Id,
+        "choose local repository");
+    Check(CustomRepositoryLookup.Choose(LauncherLocalRepository.Id, "1", true, null, null, null)?.Repo == "",
+        "remove selected local");
+    Check(CustomRepositoryLookup.Choose(name, "1", true, null, null, null)?.Version == "1",
+        "local removal preserves remote");
     Check(await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => throw new Exception()) == name,
         "custom repository cache hit");
     foreach (bool added in new[] { true, false })
@@ -65,6 +76,8 @@ void Check(bool condition, string name)
     catch (OperationCanceledException) { Check(snapshots.Current == empty, "cancelled result discarded"); }
     try { await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => throw new IOException()); }
     catch (IOException) { Check(snapshots.Current == empty, "failed lookup leaves snapshot intact"); }
+    Check(CustomRepositoryLookup.Choose(name, "1", false, null, name, snapshots.Current) is null,
+        "stale selection rejected after remote disappeared");
     Check(await CustomRepositoryLookup.VerifyAsync(snapshots, name, default, _ => Task.FromResult(populated)) == name,
         "custom repository retry");
 }
@@ -705,6 +718,14 @@ File.WriteAllText(scriptPath, """
 string testGameExe = Path.Combine(removalRoot, "GTA6", "game.exe");
 bool parsedScript = LauncherLocalRepository.TryReadBatchScript(scriptPath, testGameExe,
     out string scriptLaunchExe, out string[] scriptLaunchArgs, out var scriptEnvironment, out string scriptError);
+Check(await CustomRepositoryLookup.ExistsAsync(scriptExe, default) &&
+    !await CustomRepositoryLookup.ExistsAsync(scriptExe + ".missing.exe", default), "repository executable existence");
+try
+{
+    await CustomRepositoryLookup.ExistsAsync(scriptExe, new CancellationToken(true));
+    Check(false, "cancelled executable check");
+}
+catch (OperationCanceledException) { Check(true, "cancelled executable check"); }
 var backgroundScript = await LauncherLocalRepository.ReadScriptAsync(scriptPath, testGameExe, default);
 Check(backgroundScript.Valid && backgroundScript.Path == scriptLaunchExe &&
     backgroundScript.Arguments.SequenceEqual(scriptLaunchArgs) &&

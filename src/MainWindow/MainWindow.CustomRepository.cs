@@ -30,6 +30,7 @@ public sealed partial class MainWindow
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? verifiedRepo = null;
         bool busy = false;
+        bool executableFound = false;
         var theme = LauncherDialogTheme.FromPalette(_palette,
             _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         var modes = new RadioButtons
@@ -119,7 +120,7 @@ public sealed partial class MainWindow
             localControls.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
             gamePath.Text = gameDir.Length > 0 ? gameDir : _text.Get("customRepositoryGamePathUnset");
             info.Text = _text.Get(local ? "customRepositoryHelp" : "customRepositoryAddressHelp");
-            bool hasExecutable = local && IsCustomExecutable(path);
+            bool hasExecutable = local && executableFound;
             arguments.IsEnabled = !busy && hasExecutable;
             passLaunchParams.IsEnabled = !busy && hasExecutable;
             detect.IsEnabled = !busy && hasExecutable;
@@ -140,7 +141,6 @@ public sealed partial class MainWindow
         {
             busy = value;
             modes.IsEnabled = address.IsEnabled = browse.IsEnabled = !value;
-            detect.IsEnabled = !value && IsCustomExecutable(path);
             detectScript.IsEnabled = !value;
             dialog.IsSecondaryButtonEnabled = !value;
             Refresh();
@@ -198,6 +198,8 @@ public sealed partial class MainWindow
                     SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), parsed.Error), InfoBarSeverity.Warning);
                     return;
                 }
+                executableFound = await CustomRepositoryLookup.ExistsAsync(parsed.Path, token);
+                if (_closed || token.IsCancellationRequested) return;
                 path = file.Text = parsed.Path;
                 arguments.Text = string.Join("\r\n", parsed.Arguments);
                 environment = parsed.Environment;
@@ -226,11 +228,13 @@ public sealed partial class MainWindow
                     ShowStatus("launchXboxTitleAsPort");
                     return;
                 }
-                if (!IsCustomExecutable(selected.Path))
+                if (!await CustomRepositoryLookup.ExistsAsync(selected.Path, token))
                 {
                     ShowStatus("customRepositoryMissing");
                     return;
                 }
+                if (_closed || token.IsCancellationRequested) return;
+                executableFound = true;
                 path = file.Text = selected.Path;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
@@ -256,22 +260,24 @@ public sealed partial class MainWindow
             if (busy || _closed) return;
             _ = _modules.Repository.RunAsync("repository.verify", async () =>
             {
-                if (IsLocal())
-                {
-                    args.Cancel = !IsCustomExecutable(path);
-                    if (args.Cancel) ShowStatus("customRepositoryMissing");
-                    return;
-                }
-                string repo = CustomRepositoryLookup.Normalize(address.Text, GithubApi.IsValidRepo);
-                if (repo.Length == 0)
-                {
-                    ShowStatus("customRepositoryAddressHelp");
-                    return;
-                }
                 var deferral = args.GetDeferral();
                 try
                 {
                     SetBusy(true);
+                    if (IsLocal())
+                    {
+                        executableFound = await CustomRepositoryLookup.ExistsAsync(path, token);
+                        if (_closed || token.IsCancellationRequested) return;
+                        args.Cancel = !executableFound;
+                        if (args.Cancel) ShowStatus("customRepositoryMissing");
+                        return;
+                    }
+                    string repo = CustomRepositoryLookup.Normalize(address.Text, GithubApi.IsValidRepo);
+                    if (repo.Length == 0)
+                    {
+                        ShowStatus("customRepositoryAddressHelp");
+                        return;
+                    }
                     verifiedRepo = await CustomRepositoryLookup.VerifyAsync(_repositories.Catalog, repo,
                         _modules.Repository.Token, _repositories.FetchCatalog);
                     if (_closed) return;
@@ -296,29 +302,22 @@ public sealed partial class MainWindow
         SetMainInteractive(false);
         try
         {
+            if (path.Length > 0)
+            {
+                executableFound = await CustomRepositoryLookup.ExistsAsync(path, token);
+                if (_closed || token.IsCancellationRequested) return;
+                Refresh();
+            }
             var result = await LauncherDialog.ShowSerializedAsync(dialog, "repository");
-            if (_closed) return;
+            if (_closed || token.IsCancellationRequested || result == ContentDialogResult.None) return;
+            bool useLocal = result == ContentDialogResult.Primary && IsLocal();
+            if (useLocal && !await CustomRepositoryLookup.ExistsAsync(path, token)) return;
+            if (_closed || token.IsCancellationRequested) return;
             var current = _settingsSession.Current.Ui;
-            string repo = current.SelectedRepo, version = current.SelectedVersion;
-            string? executable = null;
-            if (result == ContentDialogResult.Primary && IsLocal() && IsCustomExecutable(path))
-            {
-                executable = path;
-                (repo, version) = (CustomRepositoryId, string.Empty);
-            }
-            else if (result == ContentDialogResult.Primary && verifiedRepo is not null &&
-                _repositories.Current?.Find(verifiedRepo) is not null)
-            {
-                if (!string.Equals(repo, verifiedRepo, StringComparison.OrdinalIgnoreCase)) version = string.Empty;
-                repo = verifiedRepo;
-            }
-            else if (result == ContentDialogResult.Secondary)
-            {
-                executable = string.Empty;
-                if (repo == CustomRepositoryId) (repo, version) = (string.Empty, string.Empty);
-            }
-            else return;
-
+            if (CustomRepositoryLookup.Choose(current.SelectedRepo, current.SelectedVersion,
+                result == ContentDialogResult.Secondary, useLocal ? path : null,
+                verifiedRepo, _repositories.Current) is not { } choice) return;
+            var (repo, version, executable) = choice;
             bool local = !string.IsNullOrEmpty(executable);
             bool selectionChanged = repo != current.SelectedRepo || version != current.SelectedVersion;
             if (!_launchWrites.SaveCustomRepository(baseline, repo, version, executable,

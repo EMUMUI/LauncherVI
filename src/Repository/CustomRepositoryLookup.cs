@@ -4,6 +4,18 @@ namespace LauncherVI;
 
 internal static class CustomRepositoryLookup
 {
+    internal static Task<bool> ExistsAsync(string path, CancellationToken token) =>
+        Task.Run(() => LauncherLocalRepository.IsExecutable(path), token).WaitAsync(token);
+
+    internal static (string Repo, string Version, string? Executable)? Choose(
+        string repo, string version, bool remove, string? local, string? verified, RepositoryCatalog? catalog)
+    {
+        if (remove) return repo == LauncherLocalRepository.Id ? ("", "", "") : (repo, version, "");
+        if (!string.IsNullOrEmpty(local)) return (LauncherLocalRepository.Id, "", local);
+        if (verified is null || catalog?.Find(verified) is null) return null;
+        return (verified, string.Equals(repo, verified, StringComparison.OrdinalIgnoreCase) ? version : "", null);
+    }
+
     internal static string Normalize(string input, Func<string, bool> valid)
     {
         input = input.Trim();
