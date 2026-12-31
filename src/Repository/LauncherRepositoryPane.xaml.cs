@@ -45,6 +45,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
     private Brush _dangerBrush = null!;
 
     private SaveAccess _saveAccess = null!;
+    private OperationReports _reports = null!;
     private WindowSettings _access = null!;
     private RepositoryAccess _repositoryAccess = null!;
     private LauncherJobManager _jobManager = null!;
@@ -52,8 +53,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
     private LauncherPortOperation _deployment = null!;
 
     internal void AttachServices(WindowSettings settings, RepositoryAccess repositories, LauncherJobManager jobs,
-        LauncherUpdateCoordinator transfers, LauncherPortOperation deployment)
+        LauncherUpdateCoordinator transfers, LauncherPortOperation deployment, OperationReports reports)
     {
+        _reports = reports;
         _access = settings;
         _saveAccess = new(deployment, settings.Read);
         _repositoryAccess = repositories;
@@ -746,7 +748,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         var download = new RepositoryDownloadTrace(version.Name) { TargetBuild = build.Id, AssetId = build.Asset.AssetId };
         if (version.Retired || !build.Asset.IsUsable)
         {
-            OperationReports.ReportLaunchFailure("deploy-install", repo: repository.Repo, operation: "NoBuild", download: download);
+            _reports.ReportLaunchFailure("deploy-install", repo: repository.Repo, operation: "NoBuild", download: download);
             ShowActionNotice("repositoryActionUnavailable");
             return;
         }
@@ -792,7 +794,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         void ReportInstallFailure(Exception error, string failureOperation)
         {
             if (!installed && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled && ReferenceEquals(_job, job))
-                OperationReports.ReportLaunchFailure(stage, error: error, repo: repository.Repo, operation: failureOperation,
+                _reports.ReportLaunchFailure(stage, error: error, repo: repository.Repo, operation: failureOperation,
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
         }
 
@@ -873,7 +875,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             if (ReferenceEquals(_cancelledByButton, job) && download is { MirrorTransferFailed: true, Fallback: "cancelled" })
             {
                 download.CancelledFallbackByUser = true;
-                OperationReports.ReportLaunchFailure("deploy-download", repo: repository.Repo, operation: "Network",
+                _reports.ReportLaunchFailure("deploy-download", repo: repository.Repo, operation: "Network",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
             }
             row.DemoStatus.Text = Get("repositoryDemoStepStopped");

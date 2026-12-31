@@ -75,6 +75,8 @@ public sealed partial class MainWindow : Window
     private readonly ScoutSettingsWrites _scoutWrites;
 
     private readonly ModStatusQuery _modStatus;
+    private readonly OperationReports _operationReports;
+    private readonly Func<System.Net.Http.HttpClient> _reportClient;
     private readonly CrashDumpMaintenance _dumpMaintenance;
 
     internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
@@ -83,8 +85,10 @@ public sealed partial class MainWindow : Window
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
         LauncherPortOperation portOperation, LauncherUpdateCoordinator updateCoordinator, LauncherJobManager jobs, SemaphoreSlim dialogs,
         PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network,
-        WindowAccount identity)
+        Func<System.Net.Http.HttpClient> reportClient, WindowAccount identity)
     {
+        _reportClient = reportClient;
+        _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
         _settingsSession = settings;
         _dumpMaintenance = dumpMaintenance;
         _modStatus = createModStatus(_modules.Mod, QueueModBridgeChanged);
@@ -134,7 +138,7 @@ public sealed partial class MainWindow : Window
                 () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForAiAsync);
             PreferencesPane.NotificationClient = _infoWindowClient;
             PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
-                _renewal.ForAiAsync, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets));
+                _renewal.ForAiAsync, _operationReports, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets));
             ParamsFlyout.AttachServices(repositories, settings);
             _infoWindowClient.Attach(DispatcherQueue, _text, NoticeStyle, () => _account?.Uid ?? 0);
             Root.GotFocus += (_, e) => LauncherCrashContext.Record(LauncherCrashContext.Action.Focus, e.OriginalSource?.GetType().Name);
@@ -972,8 +976,8 @@ public sealed partial class MainWindow : Window
             _modules.Repository.Start("InitializePortUpdates", () => InitializePortUpdates());
             _modules.Core.Start("InitializeHomeCanvas", () => InitializeHomeCanvas());
             _modules.Repository.Start("StartIconPrefetch", () => StartIconPrefetch());
-            _ = _modules.Core.RunAsync("crash-report", () => UpdateMaintenance.FlushPendingCrashReportsAsync(_modules.Token));
-            _ = _modules.Core.RunAsync("operation-report", () => OperationReports.FlushOperationReportsAsync(_modules.Token));
+            _ = _modules.Core.RunAsync("crash-report", () => Task.Run(() => UpdateMaintenance.FlushPendingCrashReportsAsync(_reportClient, _modules.Token), _modules.Token));
+            _ = _modules.Core.RunAsync("operation-report", () => Task.Run(() => _operationReports.FlushOperationReportsAsync(_modules.Token), _modules.Token));
             _ = _modules.Account.RunAsync("greeting", () => RefreshGreetingPresenceAsync());
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));

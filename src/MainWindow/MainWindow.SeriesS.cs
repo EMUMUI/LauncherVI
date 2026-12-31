@@ -34,7 +34,7 @@ public sealed partial class MainWindow
             error =>
             {
                 if (larp) { LauncherLog.Write("launch", $"larp: recovery launch failed: {error.Message}"); return; }
-                OperationReports.ReportLaunchFailure("launch-process", error: error, repo: repo, operation: "SeriesS",
+                _operationReports.ReportLaunchFailure("launch-process", error: error, repo: repo, operation: "SeriesS",
                     elapsedSeconds: (DateTime.UtcNow - _preparation.StartedAt)?.TotalSeconds);
                 ShowLauncherNotice("game.retry", _text.Get("launchFailedTitle"), error.Message);
                 SetLaunchHint(null);

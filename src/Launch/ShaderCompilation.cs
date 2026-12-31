@@ -8,7 +8,7 @@ internal static class ShaderCompilation
     internal const double VerifyBandEnd = 30;
     internal const double ShaderBandEnd = 95;
 
-    internal static async Task<PrecompileOutcome> RunAsync(LauncherJob job, LauncherAdapter? adapter,
+    internal static async Task<PrecompileOutcome> RunAsync(LauncherJob job, OperationReports reports, LauncherAdapter? adapter,
         LauncherSettings settings, InstalledPort installed, RepositoryVersion? version, RepositoryCatalog? catalog,
         GameDirectoryAccess gamePaths, LaunchSettingsWrites writes, LauncherUpdateCoordinator updates,
         string title, Func<bool> current, Action<string> captionChanged, Func<PrecompileProgress, string> present,
@@ -74,7 +74,7 @@ internal static class ShaderCompilation
             }
             // An optional compiler failure does not consume a subsequent launch failure.
             if (session.Active)
-                OperationReports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
+                reports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
                     exitCode: precompileResult.ExitCode, repo: repo,
                     operation: "Optional",
                     elapsedSeconds: (DateTime.UtcNow - stageStartedAt).TotalSeconds);

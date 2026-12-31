@@ -154,7 +154,7 @@ public partial class App : Application
         pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
             repositories, game, static () => null, offline);
         pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
-            runtime.UpdateCoordinator, runtime.Jobs, offline, receivers);
+            runtime.UpdateCoordinator, runtime.Jobs, offline, new(receivers.Update, settings.Read, repositories.Read, () => throw new InvalidOperationException("offline")), receivers);
         return pane;
     }
 

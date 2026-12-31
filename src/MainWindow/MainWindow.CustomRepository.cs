@@ -374,7 +374,7 @@ public sealed partial class MainWindow
             hint: key => SetLaunchHint(_text.Get(key)),
             error: (title, detail) => ShowErrorDialogAsync(_text.Get(title), detail),
             text: _text.Get,
-            report: failure => OperationReports.ReportLaunchFailure(failure.Stage, null, failure.Error, failure.Code,
+            report: failure => _operationReports.ReportLaunchFailure(failure.Stage, null, failure.Error, failure.Code,
                 CustomRepositoryId, failure.Stage == "launch-executable" ? "XboxTitle" : "Custom", failure.Seconds),
             watch: (attempt, plan, output, gpu) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu),
             ensureWatcher: attempt => EnsureStartupWatcher(attempt),

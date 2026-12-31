@@ -2,7 +2,7 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
-internal sealed class PortUpdateBatch(LauncherPortOperation ports, LauncherUpdateCoordinator coordinator,
+internal sealed class PortUpdateBatch(OperationReports reports, LauncherPortOperation ports, LauncherUpdateCoordinator coordinator,
     LauncherJobManager jobs, LauncherRepositoryRegistration registration, Func<string, string> text,
     Action<string> log, Func<bool> current, Func<bool> available, Func<bool> automaticAllowed)
 {
@@ -94,7 +94,7 @@ internal sealed class PortUpdateBatch(LauncherPortOperation ports, LauncherUpdat
                     if (outcome.Skipped)
                         Interlocked.CompareExchange(ref skippedReason, outcome.Error, null);
                     else if (current())
-                        OperationReports.ReportLaunchFailure("deploy-update", outcome.Error, repo: repo,
+                        reports.ReportLaunchFailure("deploy-update", outcome.Error, repo: repo,
                             operation: silent ? "Automatic" : "Manual", elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
                 }
             }
@@ -108,7 +108,7 @@ internal sealed class PortUpdateBatch(LauncherPortOperation ports, LauncherUpdat
                 failure = error.Message;
                 taskHandle.Complete(false, error.Message);
                 if (current() && !cancellation.IsCancellationRequested && job?.Token.IsCancellationRequested != true)
-                    OperationReports.ReportLaunchFailure("deploy-update", error: error, repo: repo,
+                    reports.ReportLaunchFailure("deploy-update", error: error, repo: repo,
                         operation: error is OperationCanceledException ? "Timeout" : silent ? "Automatic" : "Manual",
                         elapsedSeconds: job is null ? 0 : (DateTime.UtcNow - job.StartedAt).TotalSeconds, download: download);
                 log($"{repo} 更新失败：{error.Message}");

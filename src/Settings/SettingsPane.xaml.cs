@@ -26,19 +26,19 @@ public sealed partial class SettingsPane : UserControl
     private Engine.LauncherPresets _presetService = null!;
     internal void BindPanes(WindowSettings settings, GameDirectoryAccess paths, RepositoryAccess repositories,
         Engine.LauncherPortOperation ports, Engine.LauncherUpdateCoordinator updates, Engine.LauncherJobManager jobs,
-        Ai.AiProtocolClient.RenewSession renew, WorkshopReceivers receivers)
+        Ai.AiProtocolClient.RenewSession renew, OperationReports reports, WorkshopReceivers receivers)
     {
         AiIntegrationControl.Renew = renew;
         _presetService = new(settings.Read, repositories.Read, ports, settings.TryCommit);
         ConnectionSettingsControl.AttachServices(settings);
-        _bindSaves = pane => pane.AttachServices(settings, repositories, jobs, updates, ports);
+        _bindSaves = pane => pane.AttachServices(settings, repositories, jobs, updates, ports, reports);
         GameDirectoryControl.AttachServices(ports, paths, settings);
         LaunchParamsControl.AttachServices(paths, repositories, settings);
         ModsControl.AttachServices(updates, ports, settings);
         PluginsControl.AttachServices(jobs, ports, settings.Game);
         WorkshopControl.AttachServices(ports, updates, repositories, settings);
         BindWorkshopNotifications(receivers);
-        PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings);
+        PrecompileControl.AttachServices(jobs, ports, updates, paths, repositories, settings, reports);
         _bindManage = pane => pane.AttachServices(ports, updates, repositories, settings);
         AttachServices(updates, settings);
     }

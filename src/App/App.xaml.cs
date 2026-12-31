@@ -275,6 +275,8 @@ public partial class App : Application
             new(() => LauncherOnlineStatus.Current, preferences.Network, LauncherOnlineStatus.SetManualOffline,
                 LauncherOnlineStatus.TryBeginReconnect, token => LauncherConnectionRuntime.RecheckSiteRoutesAsync(token, force: true)),
             LauncherOnlineStatus.ForWindow(),
+            () => new System.Net.Http.HttpClient(OnlineOperation.Guard(LauncherConnectionHttp.CreateHandler(
+                LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite))) { Timeout = Timeout.InfiniteTimeSpan },
             new(preferences.Session, LauncherAccountClient.AccessTokenFor, LauncherAccountClient.TryForgetToken,
                 LauncherAccountClient.RenewWithOutcomeAsync, LauncherAccountClient.RenewalLeadTime));
         _window = window;

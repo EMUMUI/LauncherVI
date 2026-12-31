@@ -24,7 +24,7 @@ public sealed partial class MainWindow
         Exception? error = null, int? exitCode = null, string? operation = null, RepositoryDownloadTrace? download = null)
     {
         if (_closed || _preparation.ForceStopped || !_preparation.TryReportFailure(job)) return;
-        OperationReports.ReportLaunchFailure(stage, detail, error, exitCode, job.Repo, operation,
+        _operationReports.ReportLaunchFailure(stage, detail, error, exitCode, job.Repo, operation,
             (DateTime.UtcNow - (_preparation.StartedAt ?? job.StartedAt)).TotalSeconds, download: download);
     }
 
@@ -653,7 +653,7 @@ public sealed partial class MainWindow
         StartStage(title);
         int stage = _stageGeneration;
         int generation = _preparation.Generation;
-        return await ShaderCompilation.RunAsync(job, adapter, settings, installed,
+        return await ShaderCompilation.RunAsync(job, _operationReports, adapter, settings, installed,
             VersionFor(installed.Repo, installed.Version), _repositories.Current, _gamePaths, _launchWrites,
             _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
                 && !_preparation.ForceStopped && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
@@ -1010,7 +1010,7 @@ public sealed partial class MainWindow
         Task<KnownGoodRun?>? recoveryCapture = null)
     {
         int generation = _preparation.Generation;
-        var exit = new GameExitCoordinator(_modules.GameLaunch, _deferredExit, () => CanContinueGameExit(generation),
+        var exit = new GameExitCoordinator(_operationReports, _modules.GameLaunch, _deferredExit, () => CanContinueGameExit(generation),
             () => _settingsSession.Current, _repositories.AdapterFor, _launchWrites.RecordLaunchedDirectory,
             _text.Get, ReleaseGameProcess, () => ScheduleAutoCleanCrashDumps("crash-collect"),
             hint => SetLaunchHint(hint), RestoreFromGameMinimize,

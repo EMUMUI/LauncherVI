@@ -21,14 +21,16 @@ public sealed partial class PrecompilePane : UserControl
     private Engine.LauncherUpdateCoordinator _transfers = null!;
     private GameDirectoryAccess _directoryAccess = null!;
     private RepositoryAccess _repos = null!;
+    private OperationReports _reports = null!;
     private WindowSettings _access = null!;
-    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment, Engine.LauncherUpdateCoordinator transfers, GameDirectoryAccess directoryAccess, RepositoryAccess repos, WindowSettings access)
+    internal void AttachServices(Engine.LauncherJobManager jobManager, Engine.LauncherPortOperation deployment, Engine.LauncherUpdateCoordinator transfers, GameDirectoryAccess directoryAccess, RepositoryAccess repos, WindowSettings access, OperationReports reports)
     {
         _jobManager = jobManager;
         _deployment = deployment;
         _transfers = transfers;
         _directoryAccess = directoryAccess;
         _repos = repos;
+        _reports = reports;
         _access = access;
     }
 
@@ -483,7 +485,7 @@ public sealed partial class PrecompilePane : UserControl
         {
             if (contractError.Length > 0)
             {
-                OperationReports.ReportLaunchFailure("precompile", contractError, repo: repo, operation: "Manual");
+                _reports.ReportLaunchFailure("precompile", contractError, repo: repo, operation: "Manual");
                 RunStatus.Text = contractError;
             }
             return;
@@ -558,7 +560,7 @@ public sealed partial class PrecompilePane : UserControl
             if (!ok && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled && ReferenceEquals(_job, job))
             {
                 reported = true;
-                OperationReports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
+                _reports.ReportLaunchFailure("precompile", error, error: precompileResult.Cause,
                     exitCode: precompileResult.ExitCode, repo: repo,
                     operation: "Manual",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds);
@@ -584,7 +586,7 @@ public sealed partial class PrecompilePane : UserControl
                                           or ArgumentException or System.ComponentModel.Win32Exception or InvalidDataException)
         {
             if (!reported && !completed && ReferenceEquals(_job, job) && !token.IsCancellationRequested && job.State != LauncherJobState.Cancelled)
-                OperationReports.ReportLaunchFailure("precompile", error: error, repo: repo, operation: "Manual",
+                _reports.ReportLaunchFailure("precompile", error: error, repo: repo, operation: "Manual",
                     elapsedSeconds: (DateTime.UtcNow - job.StartedAt).TotalSeconds);
             if (ReferenceEquals(_job, job))
                 RunStatus.Text = error.Message;

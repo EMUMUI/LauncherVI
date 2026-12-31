@@ -260,7 +260,7 @@ public sealed partial class MainWindow
     private async Task ApplyPortUpdatesCoreAsync(IReadOnlyList<string> repos, bool silent, CancellationToken cancellation,
         UpdateCheckResult? checkedResult = null)
     {
-        var batch = new PortUpdateBatch(_portOperation, _updateCoordinator, _jobs, _repositories.Registration,
+        var batch = new PortUpdateBatch(_operationReports, _portOperation, _updateCoordinator, _jobs, _repositories.Registration,
             _text.Get, LogPortUpdate, () => !_closed && !_exitRequested && !_updateHandoffInProgress,
             () => !_clearingShaders && !GameOrLaunchActive,
             () => !_network.ManualOffline && _settingsSession.Current.Updates is { AutoCheck: true, AutoApply: true });

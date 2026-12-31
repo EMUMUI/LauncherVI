@@ -34,15 +34,14 @@ internal static class UpdateMaintenance
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    internal static async Task FlushPendingCrashReportsAsync(CancellationToken token)
+    internal static async Task FlushPendingCrashReportsAsync(Func<HttpClient> createClient, CancellationToken token)
     {
         string? installDir = UpdateWatchdog.TryGetCurrentInstallDirectory();
         string? runtimeCrashQueueDir = installDir is not null
             ? UpdateWatchdog.GetCrashQueueDirectory(installDir)
             : null;
-        using var handler = LauncherConnectionHttp.CreateHandler(
-            LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
-        using var http = new HttpClient(OnlineOperation.Guard(handler)) { Timeout = Timeout.InfiniteTimeSpan };
+        token.ThrowIfCancellationRequested();
+        using var http = createClient();
         await LauncherCrashReporter.FlushPendingReportsAsync(runtimeCrashQueueDir, http, token)
             .ConfigureAwait(false);
     }

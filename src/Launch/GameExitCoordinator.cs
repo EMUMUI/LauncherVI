@@ -17,7 +17,7 @@ internal readonly record struct Rdna4UpscalerCrashFix(
 internal sealed record GameCrashPresentation(string Reason, int Code, string Report, NvidiaProfileCrashFix? Nvidia,
     Rdna4UpscalerCrashFix? Rdna4, string? Version, double? Seconds, DateTimeOffset? Ended, Ai.AiDialogEvidence? Evidence);
 
-internal sealed class GameExitCoordinator(ModuleLifetime lifetime, GameSettingsSession.DeferredExit deferredExit,
+internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifetime lifetime, GameSettingsSession.DeferredExit deferredExit,
     Func<bool> available, Func<LauncherSettings> settings, Func<string?, LauncherAdapter?> adapterFor,
     Action<string, string> recordDirectory, Func<string, string> text, Action<LaunchSessions.Attempt, int?, double?> release,
     Action cleanup, Action<string?> hintChanged, Action restore, Func<string, string, Func<bool>, Task> showError,
@@ -75,7 +75,7 @@ internal sealed class GameExitCoordinator(ModuleLifetime lifetime, GameSettingsS
         {
             if (startupReported || !result.StartupFailure || !flow.CanPresent) return;
             startupReported = true;
-            lifetime.TryRun("game.failure-report", () => OperationReports.ReportLaunchFailure(
+            lifetime.TryRun("game.failure-report", () => reports.ReportLaunchFailure(
                 "launch-early-exit", custom ? null : detail, exitCode: code, repo: repo,
                 operation: custom ? "Custom" : exitedBeforeWindow ? "BeforeWindow" : "EarlyExit",
                 elapsedSeconds: outcome.Seconds, nativeExit: nativeExit, runVersion: runVersion));
