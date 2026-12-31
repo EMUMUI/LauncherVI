@@ -36,15 +36,15 @@ public sealed partial class MainWindow
     /// <summary>
     /// Repaints once for any number of plugin brush changes, always on a later dispatcher turn.
     /// </summary>
-    private void QueuePluginRepaint()
+    private void QueuePluginRepaint(LauncherPluginHost host)
     {
         if (_closed || Interlocked.Exchange(ref _pluginRepaintQueued, 1) != 0)
             return;
         if (!DispatcherQueue.TryEnqueue(() =>
             {
                 Volatile.Write(ref _pluginRepaintQueued, 0);
-                if (!_closed)
-                    ApplyAppearance();
+                if (!_closed && _pluginHost == host)
+                    _modules.Theme.TryRun("plugin.repaint", () => ApplyAppearance());
             }))
         {
             Volatile.Write(ref _pluginRepaintQueued, 0);
@@ -71,6 +71,11 @@ public sealed partial class MainWindow
             _modules.Plugin.TryRun("home.rescan", BindHomePlugins);
         }
         _modules.Widgets.TryRun("home.shell", ApplySurfaceShell);
+        _modules.Core.Start("InitializeHomeCanvas", FinishHomeCanvas);
+    }
+
+    private void FinishHomeCanvas()
+    {
         _homeCanvasInitialized = true;
         TransitionHomeWidgets(!_startupHomePending && !_themePlaybackHidesCaption);
         SyncDashboardCardsWithSurface();
@@ -78,76 +83,60 @@ public sealed partial class MainWindow
 
     private void StartHomePlugins()
     {
-        _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
-        _pluginServices.AttachLoadSampler(SampleMachineLoad);
+        var services = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
+        services.AttachLoadSampler(SampleMachineLoad);
         // Plugins get the window's own view of the theme, window state and machine load.
-        _pluginServices.Bridge = this;
+        services.Bridge = this;
 
         // 插件网络走连接设置里的代理，窗口状态走同一套最小化判定：两者都是「能力」，
         // 在 Start() 之前就要挂上，否则插件在 Initialize 里读到的是空壳。
-        var host = new LauncherPluginHost(_pluginServices)
+        var host = new LauncherPluginHost(services)
         {
             DanmakuNotifications = _infoWindowClient,
             NotificationCatalog = new(_infoWindowClient.Enqueue),
             Http = new PluginHttpAccess(),
             Window = _hostWindowState,
         };
-        // 账号能力要在 Start() 之前挂上：插件在 Initialize 里就会读 IPluginHost.Account。
-        // 这里只给「账号现在在哪」，登录 / 登出由 UpdateAccountDisplay 推一次变化通知。
-        host.AttachAccount(() => _account, HandlePluginAuthRejectedAsync);
-        EventHandler preferencesUpdated = (_, _) =>
-        {
-            DispatcherQueue.TryEnqueue(() =>
+        var dispatcher = DispatcherQueue;
+        var stop = host.StartBound(() => _account, HandlePluginAuthRejectedAsync,
+            () => QueuePluginRepaint(host),
+            (_, _) => dispatcher.TryEnqueue(() =>
             {
                 if (!_closed && _pluginHost == host)
                     _modules.Account.TryRun("plugin.preferences", () => RefreshAccountPreferences(force: true));
-            });
-        };
-
-        // A theme plugin that restyles a brush asks for a repaint; ApplyAppearance rewrites
-        // every palette brush, so the override reaches the shell without a restart.
-        // Queued instead of called inline: a plugin may restyle a brush from any thread
-        // (ApplyAppearance on a worker thread throws RPC_E_WRONG_THREAD), and a plugin that
-        // restyles from inside a theme notification would otherwise re-enter ApplyAppearance
-        // while the window is still laying out.
-        host.ThemeOverridesChanged = QueuePluginRepaint;
-        EventHandler<string> widgetRefresh = (_, pluginId) =>
-        {
-            DispatcherQueue.TryEnqueue(() =>
+            }),
+            (_, id) => dispatcher.TryEnqueue(() =>
             {
-                if (_closed || _pluginHost != host) return;
-                var provider = _pluginHost?.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == pluginId);
-                var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == pluginId);
-                if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
-                if (pluginId == PluginStartupPolicy.DanmakuId)
-                {
-                    RefreshNicknameRankBadges();
-                    PreferencesPane.RefreshRankStyles();
-                    return;
-                }
-                var surface = _pluginHost?.SurfacePlugins().FirstOrDefault();
-                if (!ReferenceEquals(_mountedSurfaceProvider, surface?.SurfaceProvider)) ApplyPluginSurface();
-                else if (surface?.Manifest.Id != pluginId || surface.Worker == null) RefreshPluginSurfaceWidgets();
-            });
-        };
-        host.AccountPreferencesUpdated += preferencesUpdated;
-        host.WidgetRefreshRequested += widgetRefresh;
-        try
-        {
-            host.CleanupRemoved();
-            host.Start();
-        }
-        catch
-        {
-            host.Shutdown();
-            throw;
-        }
+                if (!_closed && _pluginHost == host) RefreshHomePlugin(host, id);
+            }));
+        _modules.Plugin.OnClose("plugins.shutdown", stop);
+        if (_closed || _modules.Stopping) return;
+        _pluginServices = services;
         _pluginHost = host;
-        _modules.Plugin.OnClose("host.preferences", () => host.AccountPreferencesUpdated -= preferencesUpdated);
-        _modules.Plugin.OnClose("host.widgets", () => host.WidgetRefreshRequested -= widgetRefresh);
-        _modules.Plugin.OnClose("host.theme", () => host.ThemeOverridesChanged = null);
         _modules.Plugin.TryRun("host.settings", () => PreferencesPane.AttachPluginHost(host));
         if (_account != null) _modules.Account.TryRun("host.badges", () => RefreshNicknameRankBadges());
+    }
+
+    private void RefreshHomePlugin(LauncherPluginHost host, string id)
+    {
+        _modules.Widgets.TryRun("plugin.overlay", () =>
+        {
+            var provider = host.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == id);
+            var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == id);
+            if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
+        });
+        if (id == PluginStartupPolicy.DanmakuId)
+        {
+            _modules.Account.TryRun("plugin.badges", () => RefreshNicknameRankBadges());
+            _modules.Widgets.TryRun("plugin.rankStyles", () => PreferencesPane.RefreshRankStyles());
+            return;
+        }
+        _modules.Plugin.TryRun("plugin.surface", () =>
+        {
+            var surface = host.SurfacePlugins().FirstOrDefault();
+            if (!ReferenceEquals(_mountedSurfaceProvider, surface?.SurfaceProvider)) ApplyPluginSurface();
+            else if (surface?.Manifest.Id != id || surface.Worker == null) RefreshPluginSurfaceWidgets();
+        });
     }
 
     private void StartHomeWidgets()
@@ -233,7 +222,10 @@ public sealed partial class MainWindow
             if (args.WindowActivationState != WindowActivationState.Deactivated)
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
-                    if (!_closed && !IsWindowMinimized()) RescanPlugins();
+                    if (!_closed) _modules.Plugin.TryRun("home.activate", () =>
+                    {
+                        if (!IsWindowMinimized()) RescanPlugins();
+                    });
                 });
         }
         Activated += Rescan;

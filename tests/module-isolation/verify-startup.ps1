@@ -37,6 +37,10 @@ $failed = @()
 $modules = @()
 if (!$StartupOnly) { $modules += $accountHooks }
 if (!$AccountsOnly) { $modules += $starts | ForEach-Object { $_.Groups[2].Value } }
+if (!$AccountsOnly) {
+    $owners.Add('home.rollback', 'Plugin')
+    $modules += 'home.rollback'
+}
 if ($ModuleName) {
     foreach ($name in $ModuleName) {
         if ($name -cnotin $modules) { throw "Unknown injection point: $name" }
@@ -135,8 +139,9 @@ foreach ($module in $modules) {
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $ready = $false
-        $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
-        $peer = switch ($module) {
+        $operation = if ($module -eq 'home.rollback') { 'home.plugins' } else { $module }
+        $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $operation failed" }
+        $peer = switch ($operation) {
             'home.plugins' { 'home widgets ready' }
             'home.widgets' { 'plugin host ready' }
             'onlineStatusTimer' { 'notice.tick received' }
@@ -206,10 +211,19 @@ foreach ($module in $modules) {
             $receipt = Select-String -LiteralPath $log -SimpleMatch $peer | Select-Object -Last 1
             $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
         }
+        if ($module -eq 'InitializeHomeCanvas') {
+            foreach ($label in 'home widgets ready', 'plugin host ready') {
+                if (!(Select-String -LiteralPath $log -SimpleMatch $label -Quiet)) { $delivered = $false }
+            }
+        }
+        if ($module -eq 'home.rollback') {
+            $delivered = $delivered -and !(Select-String -LiteralPath $log -SimpleMatch 'plugin host ready' -Quiet) -and
+                (Select-String -LiteralPath $log -SimpleMatch 'home.plugins failed (InvalidOperationException, Plugin)' -Quiet)
+        }
         $health = @(Select-String -LiteralPath $log -ErrorAction SilentlyContinue -Pattern (
             '\[modules\] health ' + [regex]::Escape($owners[$module]) + ' starts=\d+ faults=1\b'))
         if ($health.Count -eq 1 -and $delivered -and $closed -and $proc.ExitCode -eq 0 -and $errors.Count -eq 1 -and
-            $errors[0].Line.Contains("[modules] $module failed")) {
+            $errors[0].Line.Contains("[modules] $operation failed")) {
             Write-Output "PASS $module"
         } else {
             $failed += $module

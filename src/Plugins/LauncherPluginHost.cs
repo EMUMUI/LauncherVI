@@ -658,6 +658,39 @@ internal sealed class LauncherPluginHost
         }
     }
 
+    internal Action StartBound(Func<LauncherAccount?> current,
+        Func<string, CancellationToken, Task<bool>> rejected, Action repaint,
+        EventHandler preferences, EventHandler<string> refresh)
+    {
+        void Stop()
+        {
+            ThemeOverridesChanged = null;
+            AccountPreferencesUpdated -= preferences;
+            WidgetRefreshRequested -= refresh;
+            PluginCallbacks.Run(Shutdown, ReportCallbackFailure);
+        }
+
+        try
+        {
+            AttachAccount(current, rejected);
+            ThemeOverridesChanged = repaint;
+            AccountPreferencesUpdated += preferences;
+            WidgetRefreshRequested += refresh;
+            CleanupRemoved();
+            Start();
+#if MODULE_FAULT_TESTS
+            if (Environment.GetEnvironmentVariable("LAUNCHER_VI_FAIL_START") == "home.rollback")
+                throw new InvalidOperationException("Injected post-start failure");
+#endif
+            return Stop;
+        }
+        catch
+        {
+            Stop();
+            throw;
+        }
+    }
+
     /// <summary>Discover, validate and initialize every plugin. Never throws.</summary>
     internal void Start()
     {
@@ -1837,9 +1870,9 @@ internal sealed class LauncherPluginHost
         foreach (var plugin in plugins)
         {
             plugin.Enabled = false;
-            _capabilitySessions.Deactivate(plugin);
+            PluginCallbacks.Run(() => _capabilitySessions.Deactivate(plugin), ReportCallbackFailure);
         }
-        StopWorkers();
+        PluginCallbacks.Run(StopWorkers, ReportCallbackFailure);
         foreach (var plugin in plugins)
             PluginCallbacks.Run(plugin.ReleaseReferences, ReportCallbackFailure);
     }
