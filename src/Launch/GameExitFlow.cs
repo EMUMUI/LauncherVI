@@ -20,6 +20,7 @@ internal sealed class GameExitFlow(LaunchSessions.Attempt attempt, ModuleLifetim
     private bool _ownsWatch;
     private bool _sampleSent;
     private bool _retryAttempted;
+    private bool _presented;
 
     internal bool CanPresent => _result.HasValue && !lifetime.Token.IsCancellationRequested &&
         windowAvailable() && attempt.CanPresentExit;
@@ -67,6 +68,22 @@ internal sealed class GameExitFlow(LaunchSessions.Attempt attempt, ModuleLifetim
         bool started = false;
         await lifetime.RunAsync("game.retry", async () => started = await restart());
         return started;
+    }
+
+    internal async Task PresentAsync(Action hint, Action restore, bool beforeWindow, Func<Task>? backup)
+    {
+        if (_presented || _result is not { } result || !CanPresent) return;
+        _presented = true;
+        if (result.Crashed)
+        {
+            lifetime.TryRun("game.restore", restore);
+            if (CanPresent) lifetime.TryRun("game.hint", hint);
+            return;
+        }
+        lifetime.TryRun("game.hint", hint);
+        if (CanPresent) lifetime.TryRun("game.restore", restore);
+        if (result.PreparationCompleted && !result.Forced && !beforeWindow && backup != null && CanPresent)
+            await lifetime.RunAsync("game.backup", backup);
     }
 
     internal async Task<bool> WaitForReportAsync()

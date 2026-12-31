@@ -64,10 +64,8 @@ internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifeti
         if (!flow.CanPresent) return;
         if (!result.Crashed)
         {
-            hintChanged(result.Forced ? text("launchForceStopped") : null);
-            restore();
-            if (result.PreparationCompleted && !result.Forced && code == 0 && !exitedBeforeWindow && backup != null)
-                await backup();
+            await flow.PresentAsync(() => hintChanged(result.Forced ? text("launchForceStopped") : null),
+                restore, exitedBeforeWindow, backup);
             return;
         }
 
@@ -98,8 +96,8 @@ internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifeti
         }
 
         if (!flow.CanPresent) return;
-        restore();
-        hintChanged(null);
+        await flow.PresentAsync(() => hintChanged(null), restore, exitedBeforeWindow, backup);
+        if (!flow.CanPresent) return;
         GameCrashAnalysis? analysis = null;
         if (plan is not null)
             await lifetime.RunAsync("game.crash-analysis", async () =>

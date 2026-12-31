@@ -474,6 +474,40 @@ for (int broken = 0; broken < 5; broken++)
     Check(calls.Sum() == 5013, "ignore output after shutdown");
 }
 
+foreach (var scenario in new[] { "hint", "restore", "backup", "close", "replace", "forced", "early", "crash", "crash-close" })
+{
+    bool crashReplay = scenario.StartsWith("crash", StringComparison.Ordinal);
+    using var run = new Replay(crashReplay ? 1 : 0);
+    run.Attempt.Forced = scenario == "forced";
+    await run.ObserveAsync();
+    List<string> steps = [];
+    void Step(string step)
+    {
+        steps.Add(step);
+        if (scenario == step || (scenario == "crash" && step == "restore")) throw new InvalidOperationException(step);
+        if ((scenario == "close" && step == "hint") || (scenario == "crash-close" && step == "restore"))
+            run.WindowOpen = false;
+        if (scenario == "replace" && step == "restore") run.Sessions.Begin(new() { RepositoryId = "next" }).Finish(null);
+    }
+    Task Present() => run.Flow.PresentAsync(() => Step("hint"), () => Step("restore"), scenario == "early",
+        () => { Step("backup"); return Task.CompletedTask; });
+    await Present();
+    await Present();
+    run.Flow.Dispose();
+    string[] expected = scenario switch
+    {
+        "close" => ["hint"],
+        "replace" or "early" or "forced" => ["hint", "restore"],
+        "crash" => ["restore", "hint"],
+        "crash-close" => ["restore"],
+        _ => ["hint", "restore", "backup"]
+    };
+    Check(steps.SequenceEqual(expected), "independent exit steps " + scenario);
+    Check(run.ReleasedOnce && run.Samples.Count == 1, "exit cleanup " + scenario);
+    if (scenario is "hint" or "restore" or "backup" or "crash")
+        Check(run.Faults.SequenceEqual(["game." + (crashReplay ? "restore" : scenario)]), "exit isolation " + scenario);
+}
+
 await GameRunSamplingChecks.RunAsync(Check);
 Check(Replay.AllGames.Count > 0 && Replay.AllGames.All(game => !game.IsRunning), "all settings sessions released");
 Console.WriteLine($"Game exit checks passed: {checks}");
