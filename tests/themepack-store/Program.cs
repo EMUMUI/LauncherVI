@@ -797,10 +797,32 @@ internal static partial class Program
         Assert(await retry.DownloadAsync(bytes, (_, _) => { }, (_, _) => failures++, default)
             && failures == 1 && retry.Pending.Single().Id == "second" &&
             store.LoadInstalled().Any(p => p.Id == "third"), "bad second pack does not block third");
+        int refreshes = 0;
+        bool active = true;
+        Task<bool> Refresh() { refreshes++; return Task.FromResult(true); }
+        Task<bool> Skip() => Task.FromResult(false);
+        Task<bool> Done() => Task.FromResult(true);
+        bool Installed(string id) => id == "third";
+        Assert(await retry.RunAsync("third", Skip, Refresh, _ => throw new Exception(), Installed, () => active) is null
+            && refreshes == 1, "cancel refreshes completed installs without applying");
+        Assert(await retry.RunAsync("third", Done, Skip, _ => throw new Exception(), Installed, () => active) is null,
+            "failed inventory blocks apply");
+        Assert(await retry.RunAsync("third", Done, Refresh, _ => Skip(), Installed, () => active) == "third",
+            "declining retry keeps successful selection");
+        Assert(await retry.RunAsync("third", Done, Refresh, _ => { active = false; return Done(); }, Installed,
+            () => active) is null, "late retry rejected");
+        active = true;
+        var prompt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRun = retry.RunAsync("third", Done, Refresh, _ => prompt.Task, Installed, () => active);
+        Assert(await retry.RunAsync("third", () => throw new Exception(), Refresh, _ => Skip(), Installed, () => active)
+            is null, "concurrent welcome flow rejected");
+        prompt.SetResult(false);
+        Assert(await firstRun == "third", "original request remains active");
         handler.Package = secondBytes;
         int attempts = 0;
-        Assert(await retry.DownloadAsync(bytes, (_, _) => attempts++, (_, _) => failures++, default) &&
-            attempts == 1 && failures == 1 && retry.Pending.Count == 0, "retry processes only failed item");
+        Assert(await retry.RunAsync(null, () => retry.DownloadAsync(bytes, (_, _) => attempts++, (_, _) => failures++, default),
+            Refresh, _ => Skip(), _ => throw new Exception(), () => active) is null &&
+            attempts == 1 && failures == 1 && retry.Pending.Count == 0, "download only retries failed item without applying");
         Assert(store.LoadInstalled().Select(p => p.Id).Order().SequenceEqual(new[] { "second", "third", "vi-classic" }) &&
                new LauncherThemeInstallRecords(Path.Combine(cache, "installed.json")).Version("second") == "test",
             "retry installs only the selected second pack");

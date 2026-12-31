@@ -150,6 +150,31 @@ internal sealed class WelcomeThemeBatch(LauncherThemeCatalogClient client, Launc
 {
     internal IReadOnlyList<LauncherThemeCatalogEntry> Pending { get; private set; } = selection.ToArray();
 
+    private bool _running;
+
+    internal async Task<string?> RunAsync(string? applyId, Func<Task<bool>> download,
+        Func<Task<bool>> refresh, Func<string, Task<bool>> confirmRetry, Func<string, bool> installed,
+        Func<bool> current)
+    {
+        if (_running || !current()) return null;
+        _running = true;
+        try
+        {
+            while (Pending.Count > 0)
+            {
+                bool completed = await download();
+                // A cancelled batch may still have installed earlier items.
+                if (!current() || !await refresh() || !current() || !completed) return null;
+                if (Pending.Count == 0) break;
+                bool retry = await confirmRetry(string.Join(", ", Pending.Select(item => item.DisplayName)));
+                if (!current()) return null;
+                if (!retry) break;
+            }
+            return applyId is not null && installed(applyId) ? applyId : null;
+        }
+        finally { _running = false; }
+    }
+
     internal async Task<bool> DownloadAsync(IProgress<long> bytes, Action<int, string> show,
         Action<string, Exception> report, CancellationToken token)
     {
