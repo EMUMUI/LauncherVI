@@ -70,6 +70,36 @@ internal static class PortBatchReplay
 {
     internal static async Task RunAsync(CancellationToken token)
     {
+        foreach (bool offline in new[] { true, false })
+        foreach (string catalogCase in new[] { "fresh", "late", "cancel" })
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var snapshot = new PublishedSnapshot<RepositoryCatalog>();
+            var result = new RepositoryCatalog();
+            var replacement = new RepositoryCatalog();
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int local = 0, remote = 0;
+            var source = new LaunchCatalog(() => offline, async _ =>
+            {
+                local++;
+                await gate.Task;
+                return result;
+            }, async (_, _) =>
+            {
+                remote++;
+                await gate.Task;
+                return (new(result, true, false, false, null), new(false, true, false, 0, null));
+            });
+            var refresh = source.RefreshAsync(snapshot, new LauncherJob("launch", catalogCase), stop.Token, true);
+            if (catalogCase == "late") snapshot.Current = replacement;
+            if (catalogCase == "cancel") stop.Cancel();
+            gate.SetResult();
+            try { await refresh.WaitAsync(token); }
+            catch (OperationCanceledException) when (catalogCase == "cancel" && !token.IsCancellationRequested) { }
+            if (snapshot.Current != (catalogCase == "late" ? replacement : catalogCase == "fresh" ? result : null) ||
+                refresh.IsCanceled != (catalogCase == "cancel") || local != (offline ? 1 : 0) || local + remote != 1)
+                throw new InvalidOperationException($"Catalog race: {offline} {catalogCase}");
+        }
         var ports = new LauncherPortOperation();
         var queue = new LauncherUpdateCoordinator(() => 1);
         bool online = true;

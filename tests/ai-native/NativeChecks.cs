@@ -143,6 +143,8 @@ public partial class App : Application
             () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
         var game = new GameDirectoryAccess(runtime.GameExePath, path => LauncherSettingsChanges.SelectGameDirectory(runtime.Settings, path));
         var repositories = new RepositoryAccess(runtime.Repositories,
+            new(() => true, _ => Task.FromResult(runtime.Repositories.Current),
+                (_, _) => throw new InvalidOperationException("No cloud probes in isolated host.")),
             _ => throw new InvalidOperationException("No remote catalog in the isolated UI host."),
             () => runtime.Catalog, runtime.AdapterFor,
             runtime.RegisterInstalledPort, port => LauncherSettingsStore.SaveInstallation(port),

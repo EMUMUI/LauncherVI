@@ -423,7 +423,7 @@ public sealed partial class MainWindow
                 (title, detail) => FailAsync(_text.Get(title), detail), token);
 
             var prerequisites = new LaunchPrerequisites(stages, _settingsSession, _shaderPreflight, _launchWrites, VersionFor);
-            await prerequisites.RunAsync(flow, job, request, adapter, _repositories.Catalog, _gamePreflight, memory,
+            await prerequisites.RunAsync(flow, job, request, adapter, _repositories, _gamePreflight, memory,
                 LaunchCurrent, () => BlockedLaunchVersion(repo, requestedVersion)?.LauncherRequirementLabel(_text.Language),
                 reason => SetLaunchHint(reason),
                 () => _diagnostics.Record(job, repo, requestedVersion, _settingsSession.Current, _gamePaths),

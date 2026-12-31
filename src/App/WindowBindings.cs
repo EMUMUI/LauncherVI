@@ -7,7 +7,7 @@ internal sealed record GameDirectoryAccess(Func<string> GameExePath, Func<string
     internal bool GameReady() => GameExePath().Length > 0;
 }
 
-internal sealed record RepositoryAccess(PublishedSnapshot<RepositoryCatalog> Catalog,
+internal sealed record RepositoryAccess(PublishedSnapshot<RepositoryCatalog> Catalog, LaunchCatalog Launch,
     Func<CancellationToken, Task<RepositoryCatalog>> FetchCatalog,
     Func<LauncherCatalog> Local, Func<string?, LauncherAdapter?> AdapterFor,
     Func<LauncherSettings, string, InstalledBuild, LauncherAdapter?, InstalledPort> RegisterInstalledPort,

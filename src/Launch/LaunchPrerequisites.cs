@@ -6,7 +6,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
     LaunchSettingsWrites writes, Func<string, string, RepositoryVersion?> versionFor)
 {
     internal Task RunAsync(GameLaunchFlow flow, LauncherJob job, LaunchRequest request, LauncherAdapter? adapter,
-        PublishedSnapshot<RepositoryCatalog> catalog, GamePreflight game, LaunchMemory memory,
+        RepositoryAccess repositories, GamePreflight game, LaunchMemory memory,
         Func<bool> current, Func<string?> blocked, Action<string> hint, Action diagnostics,
         Func<string, string> text, Func<string> permissionContext, Func<LaunchPreflightFailure?, Task<bool>> check,
         Action afterDeploy, Action starting, Func<Action, Task<InstalledPort?>> install, Action deployed,
@@ -16,7 +16,7 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
     {
         string repo = request.Repo;
         return flow.RunStagesAsync<InstalledPort, RepositoryVersion>(
-            () => LaunchCatalog.RefreshAsync(catalog, job, token, request.InstallAction is null),
+            () => repositories.Launch.RefreshAsync(repositories.Catalog, job, token, request.InstallAction is null),
             blocked, hint, diagnostics, DownloadPackageCache.BeginBatch,
             () => PrepareAsync(job, repo, request.Version, adapter, PathReadyAsync, install, deployed,
                 async item => await check(await CheckCacheAsync(job, repo, item, text, permissionContext, token)),
