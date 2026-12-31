@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LauncherVI.Engine;
+using LauncherVI.Updates;
 
 int checks = 0;
 void Check(bool condition, string description)
@@ -161,6 +162,43 @@ foreach (var fixture in new[] { new Fixture(HttpStatusCode.Found, "{}"), new Fix
     catch (Exception error) when (error is InvalidDataException or HttpRequestException)
     { Check(fixture.Calls == 1, "invalid response never redirects or retries"); }
 }
+{
+    var session = new NoticeSession("1.2", new NoticeClock(time));
+    bool online = true;
+    int changes = 0, failures = 0, checksRun = 0;
+    Task<bool> Read(Func<CancellationToken, Task<LauncherNotices>> fetch) =>
+        session.ReadAsync(fetch, () => online, (required, _) => { if (required) changes++; }, _ => failures++, default);
+    var source = new TaskCompletionSource<LauncherNotices>();
+    var first = Read(_ => source.Task);
+    Check(ReferenceEquals(first, Read(_ => throw new Exception())), "shared fetch");
+    source.SetResult(feed);
+    Check(await first && changes == 1 && !session.RefreshDue(false) && session.Blocking("1.10", false), "gate admitted");
+    Check(!await Read(_ => throw new IOException()) && failures == 1 && session.Blocking("1.10", false),
+        "failed refresh keeps gate");
+    Check(!await Read(_ => { online = false; return Task.FromResult(new LauncherNotices(null, null)); })
+        && changes == 1 && session.Blocking("1.10", false), "offline ignores late result");
+    online = true;
+    Task Verify() { checksRun++; return Task.CompletedTask; }
+    Task Policy(bool automatic, CancellationToken token = default) => session.CheckAsync(false,
+        () => throw new Exception(), () => new(online, false, automatic, false), () => throw new Exception(), Verify, token);
+    var waiting = Policy(true);
+    Check(ReferenceEquals(waiting, Policy(false)), "launch joins automatic check");
+    online = false;
+    await waiting;
+    Check(checksRun == 0, "offline during coordinator wait");
+    online = true;
+    using var stop = new CancellationTokenSource();
+    var canceled = Policy(true, stop.Token);
+    stop.Cancel();
+    try { await canceled; } catch (OperationCanceledException) { }
+    Check(canceled.IsCanceled && checksRun == 0, "shutdown interrupts wait");
+    await Policy(false);
+    await Policy(false);
+    Check(checksRun == 1, "verification throttled");
+    await Read(_ => Task.FromResult(feed with { RequiredUpdate = update with { Id = "replacement" } }));
+    await Policy(false);
+    Check(changes == 2 && checksRun == 2, "replacement requires verification");
+}
 Console.WriteLine($"Launcher notice checks passed: {checks}.");
 
 sealed class Fixture(HttpStatusCode status, string content, string type = "application/json") : HttpMessageHandler
@@ -177,4 +215,9 @@ sealed class Fixture(HttpStatusCode status, string content, string type = "appli
         if (status == HttpStatusCode.Found) response.Headers.Location = new Uri("https://other.invalid/");
         return Task.FromResult(response);
     }
+}
+
+sealed class NoticeClock(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
 }

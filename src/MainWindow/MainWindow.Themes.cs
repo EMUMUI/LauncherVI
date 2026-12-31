@@ -426,68 +426,34 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async Task RemoveThemesAsync(string[] ids)
-    {
-        if (_closed || _themePackStore is not { } store) return;
-        int removed = 0;
-        var inventory = _installedThemePacks;
-        var incompatible = _incompatibleThemes;
-        foreach (var id in ids)
-        {
-            if (_closed) return;
-            if (!ReferenceEquals(inventory, _installedThemePacks) || !ReferenceEquals(incompatible, _incompatibleThemes)) break;
-            var confirmed = incompatible.FirstOrDefault(p => p.Id == id);
-            var pack = inventory.FirstOrDefault(p => p.Id == id);
-            if (PreferencesPane.IsThemeBusy(id) || (confirmed is null && pack is null)) continue;
-            try
-            {
-                if (!await Task.Run(() => store.Uninstall(id, confirmed, pack))) continue;
-                if (_closed || _exitRequested) return;
-                if (!ReferenceEquals(inventory, _installedThemePacks) || !ReferenceEquals(incompatible, _incompatibleThemes)) break;
-                removed++;
-                PreferencesPane.ForgetThemeInstall(id);
-            }
-            catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException)
-            {
-                LauncherLog.Write("theme", $"Batch uninstall failed: {error.GetType().Name}");
-            }
-        }
-        if (_closed || !await UpdateThemeInventoryAsync(BeginThemeScan()) || _themeStoreUnavailable) return;
-        PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themeBatchResult"), removed, ids.Length - removed),
-            error: removed != ids.Length);
-    }
+    private Task RemoveThemesAsync(string[] ids) =>
+        _modules.Theme.RunAsync("theme.removeBatch", () => RemoveThemeSelectionAsync(ids, batch: true));
 
     private void ThemePackUninstallRequested(string id) =>
-        _ = _modules.Theme.RunAsync("ThemePackUninstallRequested", () => ThemePackUninstallRequestedAsync(id));
+        _ = _modules.Theme.RunAsync("ThemePackUninstallRequested", () => RemoveThemeSelectionAsync([id], batch: false));
 
-    private async Task ThemePackUninstallRequestedAsync(string id)
+    private async Task RemoveThemeSelectionAsync(string[] ids, bool batch)
     {
-        if (_closed || _themePackStore is not { } store ||
-            !(_installedThemePacks.Any(pack => pack.Id == id) || _incompatibleThemes.Any(pack => pack.Id == id)))
-            return;
-        if (PreferencesPane.IsThemeBusy(id))
+        if (_closed || _exitRequested || _themePackStore is not { } store) return;
+        var inventory = _installedThemePacks;
+        var incompatible = _incompatibleThemes;
+        bool Current() => !_closed && !_exitRequested && ReferenceEquals(inventory, _installedThemePacks)
+            && ReferenceEquals(incompatible, _incompatibleThemes);
+        var (state, removed) = await ThemeRemoval.RunAsync(ids, inventory, incompatible, store.Uninstall,
+            Current, PreferencesPane.IsThemeBusy, PreferencesPane.ForgetThemeInstall,
+            error => LauncherLog.Write("theme", $"Uninstall failed: {error.GetType().Name}"), _modules.Theme.Token);
+        if (_closed || _exitRequested || _modules.Theme.Token.IsCancellationRequested) return;
+        if (state == ThemeRemoval.Status.Busy && !batch)
         {
             PreferencesPane.SetThemePackStatus(_text.Get("skinPackageBusy"), error: true);
             return;
         }
-        try
-        {
-            var inventory = _installedThemePacks;
-            var incompatible = _incompatibleThemes;
-            var confirmed = incompatible.FirstOrDefault(item => item.Id == id);
-            var pack = inventory.FirstOrDefault(item => item.Id == id);
-            bool removed = await Task.Run(() => store.Uninstall(id, confirmed, pack));
-            if (_closed || _exitRequested) return;
-            if (removed && ReferenceEquals(inventory, _installedThemePacks) && ReferenceEquals(incompatible, _incompatibleThemes))
-                PreferencesPane.ForgetThemeInstall(id);
-            if (!await UpdateThemeInventoryAsync(BeginThemeScan()) || _themeStoreUnavailable) return;
-            PreferencesPane.SetThemePackStatus(_text.Get(removed ? "themePackRemoved" : "themePackRemoveFailed"), error: !removed);
-        }
-        catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException)
-        {
-            if (!_closed)
-                PreferencesPane.SetThemePackStatus(_text.Get("themePackRemoveFailed"), error: true);
-        }
+        if (state == ThemeRemoval.Status.Missing && !batch) return;
+        if (!await UpdateThemeInventoryAsync(BeginThemeScan()) || _themeStoreUnavailable ||
+            _closed || _exitRequested || state == ThemeRemoval.Status.Stale) return;
+        string status = batch ? string.Format(_text.Get("themeBatchResult"), removed, ids.Length - removed)
+            : _text.Get(removed == 1 ? "themePackRemoved" : "themePackRemoveFailed");
+        PreferencesPane.SetThemePackStatus(status, error: removed != ids.Length);
     }
 
     /// <summary>

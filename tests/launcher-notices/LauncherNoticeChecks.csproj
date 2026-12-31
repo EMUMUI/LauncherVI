@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Updates/NoticeSession.cs" />
     <Compile Include="../../src/Updates/NoticeHistory.cs" />
     <Compile Include="../../src/Engine/LauncherNotices.cs" Link="LauncherNotices.cs" />
   </ItemGroup>

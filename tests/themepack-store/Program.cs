@@ -428,6 +428,33 @@ internal static partial class Program
             AssertThrows<LauncherThemePackStoreException>(() => store.Uninstall(installed.Id, confirmed: confirmed),
                 "changed manifest rejects stale removal");
             var replacement = store.LoadInstalled().Single(item => item.Id == installed.Id);
+            {
+                LauncherThemePackIncompatibility[] blocked = [new("first", "First", "9"), new("second", "Second", "9")];
+                int attempts = 0, forgotten = 0, failures = 0;
+                var selection = new[] { "first", "second" };
+                var partial = await ThemeRemoval.RunAsync(selection, [], blocked, (id, item, pack) =>
+                {
+                    attempts++;
+                    if (id == "first") throw new IOException();
+                    return item == blocked[1] && pack == null;
+                }, () => true, _ => false, _ => forgotten++, _ => failures++, default);
+                Assert(partial.Removed == 1 && attempts == 2 && forgotten == 1 && failures == 1, "partial uninstall");
+                foreach (bool shutdown in new[] { false, true })
+                {
+                    using var stop = new CancellationTokenSource();
+                    attempts = forgotten = 0;
+                    bool current = true;
+                    var stale = await ThemeRemoval.RunAsync(selection, [], blocked, (_, _, _) =>
+                    {
+                        attempts++;
+                        if (shutdown) stop.Cancel(); else current = false;
+                        return true;
+                    }, () => current, _ => false, _ => forgotten++, _ => failures++, stop.Token);
+                    Assert(stale.State == ThemeRemoval.Status.Stale && attempts == 1 && forgotten == 0,
+                        "stop or replacement suppresses stale completion");
+                }
+                Console.WriteLine("PASS batch uninstall, partial failure, stale inventory and shutdown");
+            }
             Assert(store.Uninstall(installed.Id, confirmed: replacement), "fresh confirmation removes replacement");
             Console.WriteLine("PASS exact HRESULT classification and transient move policy");
             Console.WriteLine("PASS capacity boundary and small-package install/reload/uninstall");
