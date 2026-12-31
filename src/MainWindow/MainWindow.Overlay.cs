@@ -330,7 +330,7 @@ public sealed partial class MainWindow
 
 #if MODULE_FAULT_TESTS
     private Task ProbeOverlayAsync() => new OverlayReplay(
-        _modules.Widgets.Token, _overlayMounts,
+        _modules.Widgets.Token, _pluginHost!, () => _installedThemePacks.Any(p => p.Id == "worker-theme"), _overlayMounts,
         old =>
         {
             _overlayMounts.Remove(old);

@@ -9,7 +9,7 @@ using OverlayMount = LauncherVI.MainWindow.OverlayMount;
 namespace LauncherVI;
 
 internal sealed class OverlayReplay(
-    CancellationToken token, IReadOnlyList<OverlayMount> mounts, Action<OverlayMount> remount,
+    CancellationToken token, LauncherPluginHost plugins, Func<bool> installedTheme, IReadOnlyList<OverlayMount> mounts, Action<OverlayMount> remount,
     Action<OverlayMount> syncStyle, Func<bool> panelsOpen, Action<bool> setPanelsOpen, Action syncGeometry,
     Func<string, IPluginSettings> settingsFor, Func<bool> restartDanmaku, Func<bool> restartOverlay,
     Func<object?> content, Func<FrameworkElement> surface, Func<FrameworkElement?> widgets,
@@ -594,6 +594,24 @@ internal sealed class OverlayReplay(
             if (!controls.IsHitTestVisible || !greeting.IsHitTestVisible ||
                 greeting.RenderTransform is TranslateTransform { X: 17, Y: 13 })
                 throw new InvalidOperationException("Surface state leaked");
+            async Task ThemeAsync(string step, bool granted, bool installed)
+            {
+                const string target = "probe.target";
+                plugins.SetPluginCapabilityWithResult(target, PluginCapabilities.ThemeOverride, granted);
+                plugins.ExecuteCommand(target, "theme-test", step);
+                var marker = System.IO.Path.Combine(LauncherPaths.DataDir, $"theme-{step}-{granted}");
+                await WaitAsync(() => System.IO.File.Exists(marker) && new System.IO.FileInfo(marker).Length > 0);
+                if (System.IO.File.ReadAllText(marker) == Environment.ProcessId.ToString())
+                    throw new InvalidOperationException("Expected independent theme worker");
+                var root = System.IO.Path.Combine(LauncherPaths.DataDir, "theme-store", "worker-theme");
+                if (System.IO.Directory.Exists(root) != installed)
+                    throw new InvalidOperationException("Unexpected theme directory after " + step);
+                await WaitAsync(() => installedTheme() == installed);
+            }
+            await ThemeAsync("install", true, true);
+            await ThemeAsync("denied", false, true);
+            await ThemeAsync("remove", true, false);
+            LauncherLog.Write("modules", "worker theme install, revoke and removal passed");
             var disabled = new Microsoft.UI.Xaml.Controls.Button { IsEnabled = false };
             using (var shell = new SurfaceShellBinding(new Grid(), new Grid(), disabled))
                 shell.SetInteractive(false);

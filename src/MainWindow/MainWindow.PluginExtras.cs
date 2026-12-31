@@ -27,13 +27,15 @@ public sealed partial class MainWindow
         }
     }
 
-    async Task<ThemePackInfo?> IPluginHostBridge.InstallThemePackAsync(string archivePath)
+    async Task<ThemePackInfo?> IPluginHostBridge.InstallThemePackAsync(string archivePath, CancellationToken token)
     {
         // Importing a validated native skin does not require WebView2.
         try
         {
             if (_closed || _modules.Stopping) return null;
-            LauncherThemePack installed = await _themeCatalog.EnsureStore().InstallArchiveAsync(archivePath, _modules.Token);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Token);
+            var store = _themeCatalog.EnsureStore();
+            LauncherThemePack installed = await Task.Run(() => store.InstallArchiveAsync(archivePath, lifetime.Token), lifetime.Token);
             if (_closed || _modules.Stopping) return null;
             PreferencesPane.ForgetThemeInstall(installed.Id);
             if (!await UpdateThemeInventoryAsync(BeginThemeScan())) return null;

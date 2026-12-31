@@ -38,7 +38,7 @@ internal sealed class DefaultHostBridge : IPluginHostBridge
     public void CopyText(string text) =>
         LauncherVI.Engine.LauncherLog.Write("plugins", $"[剪贴板] 窗口未就绪，{text.Length} 个字符未写入");
 
-    public Task<ThemePackInfo?> InstallThemePackAsync(string archivePath) =>
+    public Task<ThemePackInfo?> InstallThemePackAsync(string archivePath, CancellationToken token) =>
         Task.FromResult<ThemePackInfo?>(null);
 
     public bool UninstallThemePack(string themePackId) => false;

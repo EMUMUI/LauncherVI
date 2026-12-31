@@ -1613,7 +1613,8 @@ public sealed class SurfaceFixture : ILauncherPlugin, ISurfaceProvider, IWidgetP
 
 public sealed class TargetFixture : ILauncherPlugin, IWidgetProvider, ICommandProviderV10
 {
-    public void Initialize(IPluginHost host) { }
+    private IPluginHost _host = null!;
+    public void Initialize(IPluginHost host) => _host = host;
     public void Shutdown() { }
     public IEnumerable<WidgetDescriptor> GetWidgets() => [new()
     {
@@ -1625,6 +1626,16 @@ public sealed class TargetFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
     }];
     public bool TryExecuteCommand(string id, string? argument)
     {
+        if (id == "theme-test")
+        {
+            var data = Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!;
+            var theme = _host.Services.Get<IThemeService>();
+            bool ok = argument == "install"
+                ? theme.InstallThemePackAsync(Path.Combine(data, "worker.vitheme")).GetAwaiter().GetResult()?.Id == "worker-theme"
+                : theme.UninstallThemePack("worker-theme");
+            File.WriteAllText(Path.Combine(data, $"theme-{argument}-{ok}"), Environment.ProcessId.ToString());
+            return true;
+        }
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "shared-command"),
             id + "/" + argument + ",");
         return true;

@@ -29,7 +29,7 @@ internal interface IPluginHostBridge
     void CopyText(string text);
 
     /// <summary>Installs a .vitheme archive and returns the installed pack, or null on failure.</summary>
-    Task<ThemePackInfo?> InstallThemePackAsync(string archivePath);
+    Task<ThemePackInfo?> InstallThemePackAsync(string archivePath, CancellationToken token);
 
     /// <summary>Removes an installed theme pack. Returns false when it is unknown or in use.</summary>
     bool UninstallThemePack(string themePackId);
@@ -166,14 +166,16 @@ internal sealed class PluginThemeService : IThemeService
         return switched;
     }
 
-    public async Task<ThemePackInfo?> InstallThemePackAsync(string archivePath)
+    public Task<ThemePackInfo?> InstallThemePackAsync(string archivePath) => InstallThemePackAsync(archivePath, default);
+
+    internal async Task<ThemePackInfo?> InstallThemePackAsync(string archivePath, CancellationToken token)
     {
         if (!_owner.CanThemeOverride(_manifest, _identity, _session, out string reason))
         {
             _owner.LogFor(_manifest.Id).Warn($"安装主题包被拒绝：{reason}");
             return null;
         }
-        if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
+        if (string.IsNullOrWhiteSpace(archivePath))
         {
             _owner.LogFor(_manifest.Id).Warn($"主题包文件不存在：{archivePath}");
             return null;
@@ -181,12 +183,13 @@ internal sealed class PluginThemeService : IThemeService
 
         try
         {
-            ThemePackInfo? installed = await _bridge.InstallThemePackAsync(archivePath);
+            ThemePackInfo? installed = await _bridge.InstallThemePackAsync(archivePath, token);
             _owner.LogFor(_manifest.Id).Info(installed is null
                 ? $"主题包安装失败：{archivePath}"
                 : $"主题包已安装：{installed.Id}");
             return installed;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
         catch (Exception error)
         {
             _owner.LogFor(_manifest.Id).Error($"主题包安装失败：{archivePath}", error);

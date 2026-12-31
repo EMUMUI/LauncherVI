@@ -66,7 +66,7 @@ foreach ($module in $modules) {
         $target = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.target" -Force
         Copy-Item "$($surface.FullName)/PluginHostChecks.dll" $target.FullName
         @{id='probe.target';name='Target';version='1.0.0';contractVersion=11;defaultEnabled=$true
-          entryAssembly='PluginHostChecks.dll';entryType='TargetFixture'} |
+          entryAssembly='PluginHostChecks.dll';entryType='TargetFixture';capabilities=@('theme.override')} |
             ConvertTo-Json | Set-Content "$($target.FullName)/plugin.json" -Encoding utf8
         $destination = New-Item -ItemType Directory -Path "$($data.FullName)/plugins/probe.overlay" -Force
         Copy-Item "$env:GTAVI_TMP/plugin-host/bin/net8.0-windows10.0.22621.0/PluginHostChecks.dll" $destination.FullName
@@ -75,6 +75,15 @@ foreach ($module in $modules) {
             ConvertTo-Json | Set-Content "$($destination.FullName)/plugin.json" -Encoding utf8
     }
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    if ($RemoteOverlay) {
+        $info.EnvironmentVariables['LAUNCHER_THEME_DIR'] = Join-Path $data.FullName 'theme-store'
+        $pack = New-Item -ItemType Directory -Path (Join-Path $data.FullName 'theme-fixture')
+        @{schemaVersion=1;id='worker-theme';displayName='Worker';gameVariant='vi';loadingTextLayout='VI'
+          frameDurationMilliseconds=100;buttonSounds=@();launcherIntroFrames=@('intro.webp');gameLaunchLoopFrames=@('loop.webp')} |
+            ConvertTo-Json | Set-Content "$($pack.FullName)/theme.json" -Encoding utf8
+        foreach ($frame in 'intro.webp','loop.webp') { [IO.File]::WriteAllBytes("$($pack.FullName)/$frame", [byte[]]@(0)) }
+        [IO.Compression.ZipFile]::CreateFromDirectory($pack.FullName, "$($data.FullName)/worker.vitheme")
+    }
     $info.UseShellExecute = $false
     $info.WindowStyle = 'Hidden'
     $info.WorkingDirectory = Split-Path $exe
