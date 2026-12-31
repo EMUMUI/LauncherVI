@@ -29,7 +29,7 @@ internal static class CustomGameRun
             ("game.progress", autoLmb ? progress : null),
             ("game.tail", tail.Observe)), console, CustomLaunch.IsConsoleHost(plan.Exe) ? CustomLaunch.ConsoleOutputEncoding() : null);
         attempt.AttachGame(process, process.Id, deferStarted: true);
-        refreshStop();
+        lifetime.TryRun("launch.stop-button", refreshStop);
         var exit = await CustomLaunch.ExitCodeSoonAsync(process, TimeSpan.FromSeconds(2), token);
         token.ThrowIfCancellationRequested();
         var error = tail.Error(plan.Exe, exit);

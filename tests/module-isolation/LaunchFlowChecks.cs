@@ -79,6 +79,26 @@ internal static class LaunchFlowChecks
 
     private static async Task CheckCustomAsync(Action<bool, string> check)
     {
+        foreach (string mode in new[] { "cancel", "throw", "released", "unattached", "normal" })
+        {
+            using var host = new ModuleManager(_ => { });
+            var flow = new CustomLaunchFlow(new(), host.GameLaunch, _ => { });
+            int observed = 0;
+            var exit = new TaskCompletionSource();
+            var work = flow.TrackAsync(() => mode switch
+            {
+                "cancel" => Task.FromCanceled(new CancellationToken(true)),
+                "throw" => Task.FromException(new IOException()),
+                _ => Task.CompletedTask
+            }, () => mode is not ("released" or "unattached"), () => { observed++; return exit.Task; });
+            check(work.IsCompleted && observed == (mode is "released" or "unattached" ? 0 : 1),
+                $"custom exit observer survives preparation {mode}");
+            exit.SetResult();
+            try { await work; }
+            catch (OperationCanceledException) when (mode == "cancel") { }
+            catch (IOException) when (mode == "throw") { }
+        }
+
         foreach (string path in new[] { "report", "watch", "stop", "close", "obsolete", "dialog", "normal" })
         {
             List<string> faults = [];

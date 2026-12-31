@@ -213,9 +213,11 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             owner.NotifyStarted(info);
         }
 
+        internal bool NeedsWatcher => !Watching && !_finished && Process != null;
+
         internal bool TryWatch()
         {
-            if (Watching || _finished || Process is null) return false;
+            if (!NeedsWatcher) return false;
             Watching = true;
             return true;
         }

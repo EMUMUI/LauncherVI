@@ -101,29 +101,32 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                     return attempt.IsVisible;
                 }, token) || attempt is null) return;
 
-            var settingsRun = attempt.Settings;
-            var run = await CustomGameRun.StartAsync(lifetime, localPlan, attempt, mode, output, custom.AutoLmb,
-                custom.ConsoleEnabled, progress(), () => safeMode(settingsRun), updateStop, token);
-            var process = run.Game;
-            if (run.Error is { } detail)
+            await flow.TrackAsync(async () =>
             {
-                if (run.Exit != unchecked((int)0xC000013A))
-                    flow.Fail("launch-early-exit", code: run.Exit);
-                release(attempt, run.Exit);
-                await dismiss();
-                if (Current()) await error("launchExitTitle", detail);
-                return;
-            }
-            lifetime.TryRun("launch.stop-button", updateStop);
-            if (custom.AutoLmb || custom.IsLarp)
-                await GameWindowObserver.ObserveStartupWindowAsync(process, token);
-            await dismiss();
-            token.ThrowIfCancellationRequested();
-            if (current() && attempt.IsVisible && !attempt.CloseRequested)
-            {
-                hint("customRepositoryRunning");
-            }
-            _ = lifetime.CompleteAsync("game.exit", () => watch(attempt, localPlan, output, gpu, cloud.Backup));
+                var settingsRun = attempt.Settings;
+                var run = await CustomGameRun.StartAsync(lifetime, localPlan, attempt, mode, output, custom.AutoLmb,
+                    custom.ConsoleEnabled, progress(), () => safeMode(settingsRun), updateStop, token);
+                var process = run.Game;
+                if (run.Error is { } detail)
+                {
+                    if (run.Exit != unchecked((int)0xC000013A))
+                        flow.Fail("launch-early-exit", code: run.Exit);
+                    release(attempt, run.Exit);
+                    await lifetime.RunAsync("custom.dismiss", dismiss);
+                    if (Current()) await error("launchExitTitle", detail);
+                    return;
+                }
+                lifetime.TryRun("launch.stop-button", updateStop);
+                if (custom.AutoLmb || custom.IsLarp)
+                    await GameWindowObserver.ObserveStartupWindowAsync(process, token);
+                await lifetime.RunAsync("custom.dismiss", dismiss);
+                token.ThrowIfCancellationRequested();
+                if (current() && attempt.IsVisible && !attempt.CloseRequested)
+                {
+                    lifetime.TryRun("custom.running", () => hint("customRepositoryRunning"));
+                }
+            }, () => attempt.NeedsWatcher,
+                () => watch(attempt, localPlan, output, gpu, cloud.Backup));
         }
     }
 }

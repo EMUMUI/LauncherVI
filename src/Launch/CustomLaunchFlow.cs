@@ -20,6 +20,17 @@ internal sealed class CustomLaunchFlow(LaunchPreparation preparation, ModuleLife
             (DateTime.UtcNow - preparation.StartedAt)?.TotalSeconds)));
     }
 
+    // Register before starting the process. A cancelled preparation must still
+    // hand the original launch and cloud context to the exit observer.
+    internal async Task TrackAsync(Func<Task> start, Func<bool> attached, Func<Task> observe)
+    {
+        try { await start(); }
+        finally
+        {
+            if (attached()) _ = lifetime.CompleteAsync("game.exit", observe);
+        }
+    }
+
     internal async Task RunAsync(Func<CancellationToken, Task> start, Func<bool> obsolete,
         Action watch, Func<string, Task> showError, Func<Task> restore)
     {

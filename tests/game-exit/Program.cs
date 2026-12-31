@@ -246,7 +246,9 @@ foreach (bool sent in new[] { true, false })
         sessions.AnyRunning(Running));
     Check(occupied.Occupied && occupied.Plan == null && occupied.Action == LaunchSessions.TrayAction.Show,
         "earlier game blocks start without redirecting stop");
+    Check(last.NeedsWatcher, "attached process needs an exit observer");
     last.Finish(0);
+    Check(!last.NeedsWatcher && !last.TryWatch(), "released process cannot acquire a watcher");
     Check(latestStop.Resolve(new(Plan(), true)) == LaunchSessions.TrayAction.Show, "stale tray stop cannot target earlier game");
     first.Finish(0);
     var idle = new LaunchSessions.TrayCommand(Plan(), sessions.AnyRunning(Running));
