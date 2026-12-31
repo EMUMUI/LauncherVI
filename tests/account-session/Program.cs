@@ -52,6 +52,9 @@ Check("Window grants follow renewal but never cross login boundaries", () =>
     current = new(11, "renewed", DateTimeOffset.UtcNow.AddHours(4), first.Login);
     if (!identity.CanEdit || identity.NeedsRenewal || identity.TokenFor(first) != "renewed" ||
         identity.Expire(first, profile)) throw new Exception("renewal");
+    if (!identity.ApplyPreferences(first.Login, new("style"), ["one"], ["one", "two"]) ||
+        !identity.ApplyPreferences(first.Login, null, null) || identity.Profile?.DanmakuStyle?.Id != "style" ||
+        identity.Profile.RankTags.Length != 2 || identity.WornRankTags != null) throw new Exception("renewed preferences");
     if (guestDownload() != null || download() != "renewed" || !identity.SignedIn) throw new Exception("download login");
     disabled = true;
     if (download() != null || identity.SignedIn) throw new Exception("disabled account");
@@ -60,6 +63,8 @@ Check("Window grants follow renewal but never cross login boundaries", () =>
     if (identity.Active != null || identity.TokenFor(first) != null || identity.Bind(profile, first))
         throw new Exception("replacement");
     if (!identity.Bind(profile, current) || download() != null) throw new Exception("download crossed login");
+    if (identity.ApplyPreferences(first.Login, null, ["late"]) || identity.Remember(profile) ||
+        identity.Profile != profile || identity.WornRankTags != null) throw new Exception("late profile");
     var activeDownload = identity.ForDownload();
     identity.Clear();
     if (activeDownload() != null || identity.SignedIn) throw new Exception("late download after logout");
@@ -68,7 +73,11 @@ Check("Window grants follow renewal but never cross login boundaries", () =>
     current = new(11, null, null);
     if (!identity.Bind(profile, current) || identity.CanEdit || identity.NeedsRenewal) throw new Exception("read-only");
     identity.Clear();
-    if (identity.Active != null) throw new Exception("signed out");
+    if (identity.Active != null || identity.Profile != null || identity.Remembered != null) throw new Exception("signed out");
+    if (!identity.Remember(profile) || !identity.Bind(profile, current) || identity.Remembered != null ||
+        !identity.Expire(current, profile) || identity.Profile != null || identity.Remembered != profile ||
+        identity.Active != null) throw new Exception("profile expiration");
+    identity.Clear();
 });
 
 Check("Window profile access is revoked on same-UID relogin without touching the new window", () =>

@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     private (int Greeting, int Details) _accountAvatarSampleSize;
     private readonly AccountRenewal _renewal;
     private readonly ModuleEvent<long?> _accountChanged = new();
-    private LauncherAccount? _rememberedAccount;
+    private LauncherAccount? _rememberedAccount => _identity.Remembered;
 
     private void AccountActionRequested(object? sender, EventArgs args) =>
         _ = _modules.Account.RunAsync("account.action", AccountActionAsync);
@@ -45,9 +45,6 @@ public sealed partial class MainWindow
             _identity.Clear();
             if (expected != null)
                 _ = _modules.Account.RunAsync("account.revoke", () => _signIn.SignOutAsync(expected));
-            _account = null;
-            _rememberedAccount = null;
-            _wornRankTags = null;
             _accountAvatar = null;
             _greetingAvatarSource = null;
             _accountAvatarPng = null;
@@ -295,14 +292,11 @@ public sealed partial class MainWindow
         (ImageSource? Greeting, ImageSource? Details) pictures = png is null
             ? default : await DecodeAccountAvatarAsync(png, sampleSize);
         cancellation.ThrowIfCancellationRequested();
+        var previous = _account?.Uid;
         if (!_identity.Bind(account, session)) return false;
         _accountAvatarPng = pictures.Details is null ? null : png;
         _accountAvatarSampleSize = sampleSize;
         (_greetingAvatarSource, _accountAvatar) = pictures;
-        var previous = _account?.Uid;
-        _account = account;
-        _rememberedAccount = null;
-        _wornRankTags = null;
         _accountStatus = _identity.CanEdit ? null : "accountPreferencesReadOnly";
         PublishAccountTransition(previous);
         _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
@@ -325,7 +319,7 @@ public sealed partial class MainWindow
             await _signIn.RestoreAsync(_modules.Account.Token, () => !_closed && _account is null,
                 () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), profile =>
                 {
-                    _rememberedAccount = profile;
+                    if (!_identity.Remember(profile)) return;
                     _accountStatus = "accountNeedsSignIn";
                     UpdateAccountDisplay();
                 }, ApplyAccountAsync);
@@ -340,11 +334,7 @@ public sealed partial class MainWindow
     private void ExpireAccountSession(LauncherAccount account, LauncherSessionState.Snapshot session)
     {
         // 续不上 / 服务端明确拒绝（401）：把令牌从内存和会话文件清掉，资料留着，界面与插件同步退出登录态。
-        if (_account?.Uid != account.Uid || !_identity.Expire(session, account)) return;
-        _identity.Clear();
-        _rememberedAccount = account;
-        _account = null;
-        _wornRankTags = null;
+        if (!_identity.Expire(session, account)) return;
         _accountStatus = "accountNeedsSignIn";
         if (!_closed) PublishAccountTransition(account.Uid);
     }

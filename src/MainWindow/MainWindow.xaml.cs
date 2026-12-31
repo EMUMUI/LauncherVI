@@ -41,7 +41,7 @@ public sealed partial class MainWindow : Window
     // 令牌到期前静默续期：五分钟看一次剩余时间，剩下不到一小时就在后台换新的。
     private readonly DispatcherQueueTimer _accountTimer;
     private LauncherConfiguration _configuration = LauncherConfiguration.BuiltIn();
-    private LauncherAccount? _account;
+    private LauncherAccount? _account => _identity.Profile;
     private ImageSource? _accountAvatar;
     private string? _accountStatus;
     private bool _reduceMotion = !new UISettings().AnimationsEnabled;

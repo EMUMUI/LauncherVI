@@ -9,6 +9,24 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     TimeSpan renewalLead)
 {
     private volatile object? _login;
+    internal LauncherAccount? Profile { get; private set; }
+    internal LauncherAccount? Remembered { get; private set; }
+    internal string[]? WornRankTags { get; private set; }
+
+    internal bool Remember(LauncherAccount profile)
+    {
+        if (_login != null) return false;
+        Remembered = profile;
+        return true;
+    }
+
+    internal bool ApplyPreferences(object login, LauncherDanmakuStyle? style, string[]? worn, string[]? owned = null)
+    {
+        if (Profile is not { } profile || !ReferenceEquals(Active?.Login, login)) return false;
+        Profile = profile with { DanmakuStyle = style ?? profile.DanmakuStyle, RankTags = owned ?? profile.RankTags };
+        WornRankTags = worn;
+        return true;
+    }
     internal object LoginIdentity => current().Login;
     internal Snapshot? Active
     {
@@ -22,11 +40,19 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     internal bool Bind(LauncherAccount profile, Snapshot session)
     {
         if (profile.Uid != session.Uid || !session.SameLogin(current())) return false;
+        Profile = profile;
+        Remembered = null;
+        WornRankTags = null;
         _login = session.Login;
         return true;
     }
 
-    internal void Clear() => _login = null;
+    internal void Clear()
+    {
+        _login = null;
+        Profile = Remembered = null;
+        WornRankTags = null;
+    }
     internal long? DisplayedUid(LauncherAccount? profile) =>
         profile != null && Active?.Uid == profile.Uid ? profile.Uid : null;
     internal bool CanEdit => Active?.Token != null;
@@ -43,8 +69,14 @@ internal sealed class WindowAccount(Func<Snapshot> current, Func<Snapshot, strin
     internal bool NeedsRenewal => Active is { Token: not null } live &&
         (live.ExpiresAt is not { } expiry || expiry - DateTimeOffset.UtcNow < renewalLead);
     internal string? TokenFor(Snapshot login) => Active is { } live && live.SameLogin(login) ? token(login) : null;
-    internal bool Expire(Snapshot expected, LauncherAccount profile) =>
-        ReferenceEquals(Active, expected) && forget(expected, profile, "rejected");
+    internal bool Expire(Snapshot expected, LauncherAccount profile)
+    {
+        if (Profile?.Uid != profile.Uid || !ReferenceEquals(Active, expected) || !forget(expected, profile, "rejected"))
+            return false;
+        Clear();
+        Remembered = profile;
+        return true;
+    }
 
     internal AccountRenewal Renewal(Func<LauncherAccount?> profile, Func<bool> offline, Func<CancellationToken> network,
         Action<LauncherAccount, Snapshot, LauncherRenewalOutcome> publish, CancellationToken lifetime) =>

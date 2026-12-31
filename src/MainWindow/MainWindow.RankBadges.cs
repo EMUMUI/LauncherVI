@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     /// null = 站点自动档，显示管理身份、创作者与共创。
     /// 而不是把账号拥有的全部称号一股脑摆出来。
     /// </summary>
-    private string[]? _wornRankTags;
+    private string[]? _wornRankTags => _identity.WornRankTags;
 
     private bool RefreshNicknameRankBadges()
     {
