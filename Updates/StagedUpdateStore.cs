@@ -162,8 +162,22 @@ public static class StagedUpdateStore
         out UpdateRelease? release,
         out string? packagePath,
         out string? reason,
-        string? installedRuntime = null)
+        string? installedRuntime = null) =>
+        TryLoadValid(stagingDirectory, installedVersion, out release, out packagePath, out reason, installedRuntime, default);
+
+    public static bool TryLoadValid(string stagingDirectory, string installedVersion, out UpdateRelease? release,
+        out string? packagePath, out string? reason, string? installedRuntime, CancellationToken cancellation)
     {
+        using var client = new UpdateFeedClient();
+        return TryLoadValid(client, stagingDirectory, installedVersion, out release, out packagePath,
+            out reason, installedRuntime, cancellation);
+    }
+
+    internal static bool TryLoadValid(UpdateFeedClient client, string stagingDirectory, string installedVersion,
+        out UpdateRelease? release, out string? packagePath, out string? reason,
+        string? installedRuntime, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         release = null;
         packagePath = null;
         reason = null;
@@ -179,6 +193,7 @@ public static class StagedUpdateStore
             bytes != null && snapshot.AsSpan().SequenceEqual(bytes);
         void Discard(string? package = null)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (read) ClearCore(root, package, null, Same);
         }
 
@@ -230,7 +245,7 @@ public static class StagedUpdateStore
 
             byte[] envelope = Convert.FromBase64String(record.ManifestBase64);
             var feedUri = new Uri(record.FeedUri, UriKind.Absolute);
-            using var client = new UpdateFeedClient();
+            cancellation.ThrowIfCancellationRequested();
             UpdateRelease verified = client.VerifyConfiguredEnvelope(envelope, feedUri);
             string comparable = UpdateVersion.Comparable(verified.Version);
             if (!string.Equals(comparable, record.TargetVersion, StringComparison.Ordinal)
@@ -276,6 +291,7 @@ public static class StagedUpdateStore
                 return false;
             }
 
+            cancellation.ThrowIfCancellationRequested();
             if (!Same(ReadBoundedMetadata(path)))
             {
                 reason = "staging-changed";

@@ -67,8 +67,9 @@ public sealed partial class MainWindow
 
     private async Task<bool> LoadStagedUpdateOnStartupAsync()
     {
-        var verified = await _staging.LoadAsync(_modules.Token);
-        if (_closed || _exitRequested || _modules.Token.IsCancellationRequested || verified is null) return false;
+        bool Current() => !_closed && !_exitRequested && !_updateHandoffInProgress;
+        var verified = await _staging.LoadAsync(_modules.Update.Token, () => (_availableUpdate, _verifiedUpdatePackage), Current);
+        if (verified is null || !Current() || _modules.Update.Token.IsCancellationRequested) return false;
         var release = verified.Release;
         _availableUpdate = release;
         _verifiedUpdatePackage = verified;
