@@ -296,6 +296,33 @@ public sealed partial class MainWindow
         var healthy = new SystemMemoryHeadroom(16 * gb, 8 * gb, 32 * gb, 9 * gb);
         var low = healthy with { AvailablePhysicalBytes = LauncherMemoryCleanup.LowPhysicalBytes - 1 };
         var critical = healthy with { AvailablePageFileBytes = LauncherMemoryCleanup.CriticalCommitBytes - 1 };
+        async Task VerifyAsync(SystemMemoryHeadroom sample, MemoryHeadroomLevel expected)
+        {
+            var notices = new List<string>();
+            var launch = new LaunchMemory(job, _text, (_, _) => Task.CompletedTask, notices.Add, () => sample);
+            await launch.PrepareAsync("precompile", "", token);
+            await launch.PrepareAsync("launch", "", token);
+            var key = expected == MemoryHeadroomLevel.Critical ? "memoryLowCriticalFormat" : "memoryLowWarningFormat";
+            if (expected == MemoryHeadroomLevel.Healthy ? notices.Count != 0 :
+                notices.Count != 1 || notices[0] != string.Format(_text.Get(key),
+                    LauncherMemoryCleanup.FormatGiB(sample.AvailablePhysicalBytes),
+                    LauncherMemoryCleanup.FormatGiB(sample.AvailablePageFileBytes)))
+                throw new InvalidOperationException("Incorrect memory warning " + expected);
+        }
+        var edge = healthy with { AvailablePhysicalBytes = LauncherMemoryCleanup.LowPhysicalBytes,
+            AvailablePageFileBytes = LauncherMemoryCleanup.LowCommitBytes };
+        await VerifyAsync(edge, MemoryHeadroomLevel.Healthy);
+        await VerifyAsync(low, MemoryHeadroomLevel.Low);
+        await VerifyAsync(edge with { AvailablePageFileBytes = edge.AvailablePageFileBytes - 1 }, MemoryHeadroomLevel.Low);
+        var severe = healthy with { AvailablePhysicalBytes = LauncherMemoryCleanup.CriticalPhysicalBytes,
+            AvailablePageFileBytes = LauncherMemoryCleanup.CriticalCommitBytes };
+        await VerifyAsync(severe, MemoryHeadroomLevel.Low);
+        await VerifyAsync(severe with { AvailablePhysicalBytes = severe.AvailablePhysicalBytes - 1 }, MemoryHeadroomLevel.Critical);
+        await VerifyAsync(critical, MemoryHeadroomLevel.Critical);
+        var actual = LauncherMemoryCleanup.ReadMemoryHeadroom() ?? throw new InvalidOperationException("Missing memory sample");
+        var level = LauncherMemoryCleanup.EvaluateMemoryHeadroom(actual);
+        await VerifyAsync(actual, level);
+        LauncherLog.Write("modules", $"memory thresholds verified, actual={level}");
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int cleaned = 0, reads = 0, warnings = 0;
         var memory = new LaunchMemory(job, _text, (ct, _) => { cleaned++; return release.Task.WaitAsync(ct); },
@@ -601,6 +628,16 @@ public sealed partial class MainWindow
         var port = new InstalledPort { Repo = repo, Version = "1" };
         settings.Installed[repo] = port;
         var job = new LauncherJob("launch", repo, repo);
+        settings.Precompile.CacheMode = "perPort";
+        var access = _settingsSession with { Read = () => settings };
+        var contract = new RepositoryVersion { Name = port.Version, ShaderCache = new() { Supported = true, Precompile = new() } };
+        settings.MarkPrecompileUnsupported(repo, port.Version);
+        var refused = _launchWrites with { SetPrecompileUnsupported = (_, _, _, _) => false };
+        var updated = new ShaderPreflight((_, _) => contract, (_, _, _, _) => false);
+        var retry = updated.BeforeExtras(job, settings, port, null, access, refused);
+        if (!settings.IsPrecompileUnsupported(repo, port.Version) || !retry.Supported || retry.Translated || !retry.Pending)
+            throw new InvalidOperationException("Stale unsupported mark hid required shader translation");
+        settings.Precompile.Unsupported.Clear();
         int writes = 0;
         bool allow = false;
         var probe = new ShaderPreflight((_, _) => null, (owner, id, version, path) =>
@@ -625,7 +662,12 @@ public sealed partial class MainWindow
         foreach (bool translated in new[] { true, false })
         {
             var stages = new LaunchStages(false, false, false, "");
-            var before = new ShaderPreflight.Check(null, true, translated, !translated);
+            if (translated) settings.MarkShaderCompiled(repo, port.Version);
+            else settings.Precompile.Compiled.Clear();
+            var adapter = new LauncherAdapter { Preload = new() { Exe = "fixture.exe" } };
+            var before = probe.BeforeExtras(job, settings, port, adapter, access, _launchWrites);
+            if (!before.Supported || before.Translated != translated || before.Pending == translated)
+                throw new InvalidOperationException("Unexpected pre-extras decision");
             var step = await stages.PrepareAsync(() => false, _ => Task.FromResult(true), _ => Task.FromResult(true),
                 () => throw new InvalidOperationException(), () => Task.FromResult(true), () =>
                 {

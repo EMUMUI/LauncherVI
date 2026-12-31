@@ -67,9 +67,12 @@ internal sealed class ShaderPreflight(Func<string, string, RepositoryVersion?> v
     // 避免仓库升级后明明本地缓存还在、按钮却误退回「编译着色器」。
     internal bool ShadersReady(LauncherSettings settings, string repo, string version)
     {
-        if (settings.ShadersUsable(repo, version))
-            return true;
-        if (versionFor(repo, version) is { ShaderCache.Supported: false })
+        if (settings.IsShaderCompiled(repo, version)) return true;
+        // An explicit compile plan supersedes a stale marker even if clearing it failed.
+        var contract = versionFor(repo, version);
+        if (contract is { ShaderCache.Supported: false } ||
+            (contract is not { IsLauncherCompatible: true, ShaderCache.Precompile: not null } &&
+             settings.IsPrecompileUnsupported(repo, version)))
             return true;
         if (settings.Precompile.CacheMode != "perPort" && HasReusableLocalCache(settings, repo))
             return true;
