@@ -225,62 +225,36 @@ public sealed partial class MainWindow : IPluginHostBridge
             return new ModBridgeActionResult(false, "Unavailable.");
 
         string lang = _text.Language;
-        cancellation.ThrowIfCancellationRequested();
-        var expected = await _modStatus.RepairTargetAsync(normalized, RepairSelection, cancellation);
         var unavailable = new ModBridgeActionResult(false, LocPluginBridge(lang,
             "当前无法确认修复目标，请检查所选版本、文件归属和占用情况。",
             "目前無法確認修復目標，請檢查所選版本、檔案歸屬和佔用情況。",
             "Repair unavailable. Check the selected version, file ownership and running tasks.",
             "修復できません。選択中のバージョン、ファイルの所有元と使用状況を確認してください。"));
-        if (expected is null)
-            return unavailable;
-        string title = LocPluginBridge(lang, "修复 Mod", "修復 Mod", "Repair Mod", "Mod を修復");
-        string message = LocPluginBridge(
-            lang,
-            $"是否重新校验并修复「{normalized}」？这会还原缺失或损坏的 Mod 文件，并保留你的个人配置。",
-            $"是否重新校驗並修復「{normalized}」？這會還原缺失或損壞的 Mod 檔案，並保留你的個人設定。",
-            $"Re-verify and repair \"{normalized}\"? Missing or damaged mod files will be restored while preserving your personal settings.",
-            $"「{normalized}」を再検証して修復しますか？不足または破損した Mod ファイルを復元し、個人設定は保持されます。");
-        string confirm = LocPluginBridge(lang, "立即修复", "立即修復", "Repair Now", "今すぐ修復");
-        string cancel = LocPluginBridge(lang, "取消", "取消", "Cancel", "キャンセル");
-
-        bool confirmed = await ((IPluginHostBridge)this).ConfirmPluginDialogAsync(
-            title, $"{message}\n\n{expected.SelectedRepository} · {expected.SelectedVersion}\n{expected.InstallPath}",
-            confirm, cancel, destructive: false);
-        if (!confirmed || cancellation.IsCancellationRequested)
-        {
-            return new ModBridgeActionResult(false,
+        var cancelled = new ModBridgeActionResult(false,
                 LocPluginBridge(lang, "已取消修复。", "已取消修復。", "Repair cancelled.", "修復をキャンセルしました。"));
-        }
-
-        var handler = _pluginHost?.ModRepairHandler;
-        if (handler is null)
-        {
-            return new ModBridgeActionResult(false,
+        var missing = new ModBridgeActionResult(false,
                 LocPluginBridge(lang, "当前未注册修复服务，请在「设置 → Mod」中手动重新部署。",
                     "目前未註冊修復服務，請在「設定 → Mod」中手動重新部署。",
                     "Repair service is not registered. Please redeploy from Settings → Mods.",
                     "修復サービスが登録されていません。「設定 → Mod」から再配置してください。"));
-        }
+        return await _modStatus.RepairAsync(normalized, RepairSelection, () => _pluginHost?.ModRepairHandler,
+            ConfirmAsync, unavailable, cancelled, missing, cancellation);
 
-        try
+        Task<bool> ConfirmAsync(ModBridgeSnapshot expected)
         {
-            var current = await _modStatus.RepairTargetAsync(normalized, RepairSelection, cancellation);
-            if (!ModStatusQuery.SameRepairTarget(expected, current) || handler != _pluginHost?.ModRepairHandler)
-                return unavailable;
-            var (ok, detail) = await handler(expected, cancellation);
-            QueueModBridgeChanged();
-            return new ModBridgeActionResult(ok, detail ?? string.Empty);
-        }
-        catch (OperationCanceledException)
-        {
-            return new ModBridgeActionResult(false,
-                LocPluginBridge(lang, "已取消修复。", "已取消修復。", "Repair cancelled.", "修復をキャンセルしました。"));
-        }
-        catch (Exception error)
-        {
-            LauncherLog.Write("plugins", $"IModBridgeService 修复 Mod 失败 ({normalized})：{error.Message}");
-            return new ModBridgeActionResult(false, error.Message);
+            string title = LocPluginBridge(lang, "修复 Mod", "修復 Mod", "Repair Mod", "Mod を修復");
+            string message = LocPluginBridge(
+                lang,
+                $"是否重新校验并修复「{normalized}」？这会还原缺失或损坏的 Mod 文件，并保留你的个人配置。",
+                $"是否重新校驗並修復「{normalized}」？這會還原缺失或損壞的 Mod 檔案，並保留你的個人設定。",
+                $"Re-verify and repair \"{normalized}\"? Missing or damaged mod files will be restored while preserving your personal settings.",
+                $"「{normalized}」を再検証して修復しますか？不足または破損した Mod ファイルを復元し、個人設定は保持されます。");
+            string confirm = LocPluginBridge(lang, "立即修复", "立即修復", "Repair Now", "今すぐ修復");
+            string cancel = LocPluginBridge(lang, "取消", "取消", "Cancel", "キャンセル");
+
+            return ((IPluginHostBridge)this).ConfirmPluginDialogAsync(
+                title, $"{message}\n\n{expected.SelectedRepository} · {expected.SelectedVersion}\n{expected.InstallPath}",
+                confirm, cancel, destructive: false);
         }
     }
 

@@ -296,6 +296,26 @@ try
             var target = query.RepairTargetAsync("sample", () => ("repo", "v1", false), stop.Token)
                 .GetAwaiter().GetResult();
             Assert(ModStatusQuery.SameRepairTarget(expected, target), "stable target");
+            foreach (var scenario in new[] { "reject", "changed", "service", "cancel", "ok" })
+            {
+                int repairs = 0, notifications = 0;
+                using var caller = new CancellationTokenSource();
+                var repairQuery = new ModStatusQuery(() => [build], () => [record], work.Enqueue, stop.Token, () => notifications++);
+                bool replaced = false;
+                var result = repairQuery.RepairAsync("sample", () => ("repo", "v1", false),
+                    () => replaced ? null : (_, _) => { repairs++; return Task.FromResult((true, "done")); },
+                    _ =>
+                    {
+                        if (scenario == "changed") record.Version = "changed";
+                        if (scenario == "service") replaced = true;
+                        if (scenario == "cancel") caller.Cancel();
+                        return Task.FromResult(scenario != "reject");
+                    }, new(false, "stale"), new(false, "cancel"), new(false, "missing"), caller.Token)
+                    .GetAwaiter().GetResult();
+                record.Version = expected.InstalledVersion;
+                Assert(result.Message == (scenario switch { "ok" => "done", "reject" or "cancel" => "cancel", _ => "stale" })
+                    && repairs == (scenario == "ok" ? 1 : 0) && notifications == repairs, "repair confirmation " + scenario);
+            }
             record.Version = "changed";
             Assert(!ModStatusQuery.SameRepairTarget(expected, Read()), "different install version");
             int reads = 0;

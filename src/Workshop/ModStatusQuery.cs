@@ -24,6 +24,34 @@ internal sealed class ModStatusQuery(
             new ModBridgeSnapshot { ModId = id, Busy = true, HealthStatus = "conflict" };
     }
 
+    internal async Task<ModBridgeActionResult> RepairAsync(string id,
+        Func<(string Repo, string Version, bool Unavailable)> selection,
+        Func<Func<ModBridgeSnapshot, CancellationToken, Task<(bool Ok, string Message)>>?> service,
+        Func<ModBridgeSnapshot, Task<bool>> confirm, ModBridgeActionResult unavailable,
+        ModBridgeActionResult cancelled, ModBridgeActionResult missing, CancellationToken cancellation)
+    {
+        var expected = await RepairTargetAsync(id, selection, cancellation);
+        if (expected is null) return unavailable;
+        var handler = service();
+        if (!await confirm(expected) || cancellation.IsCancellationRequested || stop.IsCancellationRequested)
+            return cancelled;
+        if (handler is null) return missing;
+        try
+        {
+            var current = await RepairTargetAsync(id, selection, cancellation);
+            if (!SameRepairTarget(expected, current) || handler != service()) return unavailable;
+            var (ok, detail) = await handler(expected, cancellation);
+            if (!stop.IsCancellationRequested) changed();
+            return new(ok, detail ?? string.Empty);
+        }
+        catch (OperationCanceledException) { return cancelled; }
+        catch (Exception error)
+        {
+            LauncherLog.Write("plugins", $"IModBridgeService 修复 Mod 失败 ({id})：{error.Message}");
+            return new(false, error.Message);
+        }
+    }
+
     internal async Task<ModBridgeSnapshot?> RepairTargetAsync(string id,
         Func<(string Repo, string Version, bool Unavailable)> selection, CancellationToken cancellation)
     {
