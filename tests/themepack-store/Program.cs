@@ -140,6 +140,57 @@ internal static partial class Program
         Console.WriteLine("PASS: new, interrupted, skipped, theme-only, scout-only, combined and repeat onboarding");
     }
 
+    private static async Task CheckSceneSyncAsync()
+    {
+        var sync = new LauncherSceneSync();
+        var view = new LauncherSceneSync.Selection("a", true, true);
+        int errors = 0, calls = 0;
+        Task Run(Func<Task> hide, CancellationToken token = default) =>
+            sync.RefreshAsync(() => view, hide, _ => errors++, token);
+        await Run(() => throw new Exception());
+        Assert(sync.Deferred && sync.Applied == null, "covered scene deferred");
+        view = new(null, true, true);
+        await Run(() => throw new Exception());
+        Assert(!sync.Deferred, "reverted selection clears deferral");
+        view = new("b", false, true);
+        var gate = new TaskCompletionSource();
+        var pending = Run(() => gate.Task);
+        view = new("c", false, false);
+        await Run(() => throw new Exception());
+        gate.SetResult();
+        await pending;
+        Assert(sync.Applied == "c", "selection after hide wins");
+        view = new("d", false, true);
+        using var stop = new CancellationTokenSource();
+        await Run(() => { stop.Cancel(); return Task.CompletedTask; }, stop.Token);
+        Assert(sync.Applied == "c", "close while hiding ignores completion");
+        await Run(async () =>
+        {
+            if (++calls == 1)
+            {
+                view = new("e", false, true);
+                await Run(() => throw new Exception());
+                throw new IOException();
+            }
+        });
+        Assert(sync.Applied == "e" && calls == 2 && errors == 1, "retry queued switch");
+        view = new(null, true, true);
+        await Run(() => Task.CompletedTask);
+        Assert(sync.Applied == null && !sync.Deferred, "removal while covered");
+        view = new("f", false, true);
+        calls = 0;
+        await AssertThrowsAsync<IOException>(() => Run(async () =>
+        {
+            calls++;
+            await Run(() => throw new Exception());
+            throw new IOException();
+        }), "repeated scene failure");
+        Assert(sync.Applied == null && calls == 2 && errors == 2, "bounded retries preserve signature");
+        await Run(() => Task.CompletedTask);
+        Assert(sync.Applied == "f", "fresh request after repeated failure");
+        Console.WriteLine("PASS scene switch, deferral, cancellation and retry");
+    }
+
     private static async Task<int> Main(string[] args)
     {
         var testRoot = Path.Combine(Environment.GetEnvironmentVariable("GTAVI_TMP") ?? AppContext.BaseDirectory,
@@ -498,6 +549,7 @@ internal static partial class Program
                 }
                 Console.WriteLine("PASS batch uninstall, partial failure, stale inventory and shutdown");
             }
+            await CheckSceneSyncAsync();
             var session = new ThemeCatalogSession();
             var earlier = session.ScanAsync(default);
             var latest = await session.ScanAsync(default);

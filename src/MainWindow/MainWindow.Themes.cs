@@ -35,13 +35,7 @@ public sealed partial class MainWindow
     private PointerEventHandler? _themeSliderReleaseHandler;
     private object? _pendingThemeKeySound;
 
-    // 主题包是运行期才会装上/选中的，而 launcher 模式的渲染器只在启动时按当时的包起过一次。
-    // 这里记下「launcher 渲染器现在代表哪个包」，包一变就沿同一条启动路径重建。
-    private string? _launcherRendererPackSignature;
-    private bool _launcherRendererSyncRunning;
-    private bool _launcherRendererSyncPending;
-    private bool _launcherRendererDeferred;
-
+    private readonly LauncherSceneSync _launcherScene = new();
     private Task _initialThemeLoad = Task.CompletedTask;
     private Task<ThemeInventory> BeginThemeScan() => _themeCatalog.ScanAsync(_modules.Theme.Token);
 
@@ -65,7 +59,7 @@ public sealed partial class MainWindow
         PreferencesPane.AppearanceChanged.Subscribe(_modules.Theme, "appearance.renderer", _ => RequestLauncherThemeRendererSync("外观变更"));
         PreferencesPane.ClosedNotifications.Subscribe(_modules.Theme, "settings.renderer", _ =>
         {
-            if (!_launcherRendererDeferred)
+            if (!_launcherScene.Deferred)
                 return;
             // 排到面板自己的收尾之后再补建：构造函数里那个 Dismissed 会恢复主界面交互，
             // 抢在它前面起开场，交互状态会当场被顶回去。
@@ -385,7 +379,7 @@ public sealed partial class MainWindow
         if (initial)
         {
             // Startup owns the first intro. Refreshes must not play it a second time.
-            _launcherRendererPackSignature = LauncherRendererSignature(UseSkinIntroMedia ? ActiveSkinPack : null);
+            _launcherScene.Initialize(UseSkinIntroMedia ? ActiveSkinPack : null);
             Engine.LauncherLog.Write("theme", $"Installed={_installedThemePacks.Count} active={_activeThemePack?.Id ?? "none"} " +
                 $"available={snapshot.Available} recovery={_skinRecovery}");
         }
@@ -953,110 +947,23 @@ public sealed partial class MainWindow
     /// </summary>
     private void ResumeDeferredLauncherThemeRenderer()
     {
-        if (_launcherRendererDeferred)
+        if (_launcherScene.Deferred)
             RequestLauncherThemeRendererSync("加载页收起");
     }
 
-    /// <summary>
-    /// 包的身份：id 之外还带上安装目录 —— 同 id 但换了来源/重装过的包也算变了。
-    /// 只是把同一个包重新选中一次时签名不变，正在播的 launcher 场景就不该被掐掉重播。
-    /// </summary>
-    private static string? LauncherRendererSignature(LauncherThemePack? pack) =>
-        pack is null ? null : $"{pack.Id}@{pack.RootPath}";
-
-    /// <summary>
-    /// 「生效的主题包」可能变（装完新包并设为当前、切到另一个已装包、卸载掉当前包），
-    /// 而 launcher 模式的渲染器只在启动时按当时的包建过一次 —— 不补这一步，主界面会一直是素底。
-    /// </summary>
     private void RequestLauncherThemeRendererSync(string reason)
     {
-        if (_closed)
-            return;
-        if (_launcherRendererSyncRunning)
-        {
-            // 重建期间又变了：记一笔，等这一轮结束再用最新的「生效的包」重算。
-            _launcherRendererSyncPending = true;
-            return;
-        }
-        _ = _modules.Theme.RunAsync("SyncLauncherThemeRenderer", () => SyncLauncherThemeRendererAsync(reason));
-    }
-
-    private async Task SyncLauncherThemeRendererAsync(string reason)
-    {
-        _launcherRendererSyncRunning = true;
-        try
-        {
-            do
+        if (_closed) return;
+        _ = _modules.Theme.RunAsync("SyncLauncherThemeRenderer", () => _launcherScene.RefreshAsync(
+            () => new(LauncherSceneSync.Signature(UseSkinIntroMedia ? ActiveSkinPack : null),
+                PreferencesPane.IsOpen || _launchLoadingScreenOpen || _inlineLaunchLoading,
+                ThemePlayback.HasLauncherRun),
+            () =>
             {
-                _launcherRendererSyncPending = false;
-                await ApplyLauncherThemeRendererAsync(reason);
-            }
-            while (_launcherRendererSyncPending && !_closed);
-        }
-        finally
-        {
-            _launcherRendererSyncRunning = false;
-        }
-    }
-
-    private async Task ApplyLauncherThemeRendererAsync(string reason)
-    {
-        string? desired = LauncherRendererSignature(UseSkinIntroMedia ? ActiveSkinPack : null);
-        if (string.Equals(desired, _launcherRendererPackSignature, StringComparison.Ordinal))
-            return;
-
-        string previous = _launcherRendererPackSignature ?? "(无)";
-        string next = ActiveSkinPack?.Id ?? "(无)";
-
-        if (_closed)
-            return;
-
-        // launcher 场景要盖满整屏，这几种状态下启动路径本身就会拒播（PlayStartupThemeIntroAsync 里那句判断）。
-        // 与其在这里另造一条被压在面板下面的半隐播放，不如先记着，等它们收起再补建 —— 那时用户正好在看主界面。
-        if (desired is not null &&
-            (PreferencesPane.IsOpen || _launchLoadingScreenOpen || _inlineLaunchLoading))
-        {
-            _launcherRendererDeferred = true;
-            Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，界面还在占用，等它收起后再建 launcher 渲染器");
-            return;
-        }
-
-        _launcherRendererDeferred = false;
-
-        if (ThemePlayback.HasLauncherRun)
-        {
-            // 换包必须先收掉旧的：PlayLauncherIntroAsync 遇到在跑的开场只会等它结束，不会重来；
-            // 而且旧渲染器留在 SceneHost 里就是两份画面叠着。
-            Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，先停掉旧的 launcher 渲染器");
-            await ThemePlayback.HideAsync();
-        }
-
-        _launcherRendererPackSignature = desired;
-        if (desired is null)
-        {
-            Engine.LauncherLog.Write("theme", "主题包切换：已没有生效的主题包，launcher 渲染器不再重建");
-            return;
-        }
-
-        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，换掉 launcher 渲染器但不重播开场");
-        // 这里以前是复用启动那条路径（PlayStartupThemeIntroAsync）重建，结果每换一次主题包
-        // 就把整段开场动画又放一遍 —— 用户看到的就是「退出设置时突然开始播启动动画」。
-        // 换包只需要换背景：静态底（主题色/底图）由 ApplyAppearance 立刻换好，
-        // 动画那一层等下次启动自然播。所以这里只保留「收掉旧渲染器」这一步。
-        _launcherRendererDeferred = false;
-    }
-
-    private async Task PlayLauncherRendererAsync()
-    {
-        try
-        {
-            await PlayStartupThemeIntroAsync();
-        }
-        catch (Exception error)
-        {
-            // 开场播不出来只影响观感，不该把窗口带崩：落到日志里就够。
-            Engine.LauncherLog.Write("theme", $"launcher 渲染器重建失败：{error.GetType().Name}: {error.Message}");
-        }
+                Engine.LauncherLog.Write("theme", $"主题包切换：{reason}，停止旧场景");
+                return ThemePlayback.HideAsync();
+            },
+            error => _modules.Theme.Report("theme.hide", error), _modules.Theme.Token));
     }
 
     private async Task PlayStartupThemeIntroAsync()
