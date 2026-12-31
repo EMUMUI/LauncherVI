@@ -428,7 +428,7 @@ public sealed partial class MainWindow : Window
         _modules.GameLaunch.OnClose("launch.animation", StopLaunchExpansion);
         _modules.Theme.OnClose("theme.cover", () => ThemePlayback.HasStartupCover = null);
         _modules.Theme.OnClose("theme.intro", () => ThemePlayback.IntroFadingOut -= RevealHomeBehindIntro);
-        _modules.Core.OnClose("home", DisposeHomeCanvas);
+        _modules.Widgets.OnClose("home", DisposeHomeCanvas);
         _modules.Theme.OnClose("appearance", DisposeAppearance);
         _modules.Theme.OnClose("theme.preview", () =>
         {

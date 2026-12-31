@@ -128,7 +128,7 @@ public sealed partial class MainWindow
             }));
         _portWatchClient.SetPollingPaused(_settingsSession.Game.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
         if (!LauncherSingleInstance.NotificationProbe)
-            _portWatchClient.Start();
+            _ = _modules.Widgets.RunAsync("widgets.portwatch", () => _portWatchClient.StartAsync(_modules.Widgets.Token));
 #if DEBUG
         else if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PORTWATCH_PROBE") is { Length: > 0 } sample)
         {
@@ -479,8 +479,7 @@ public sealed partial class MainWindow
 
     private void DisposeHomeCanvas()
     {
-        _portWatchClient?.Dispose();
-        _portWatchClient = null;
+        Interlocked.Exchange(ref _portWatchClient, null);
     }
 
     private void RefreshPluginSurfaceWidgets()

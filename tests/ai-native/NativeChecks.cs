@@ -135,7 +135,7 @@ public partial class App : Application
         InitializeComponent();
     }
 
-    private static AiChatDrawerPane CreateDrawer(WorkshopReceivers receivers)
+    private static AiChatDrawerPane CreateDrawer(WorkshopReceivers receivers, Func<PortWatchSnapshot?>? ranking = null)
     {
         var runtime = Program.Runtime;
         var settings = new WindowSettings(() => runtime.Settings, LauncherSettingsStore.ReloadLive,
@@ -152,7 +152,7 @@ public partial class App : Application
         AiProtocolClient.RenewSession offline = static (_, _) => Task.FromResult(false);
         var pane = new AiChatDrawerPane { DeepSettingsPane = new SettingsPane() };
         pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
-            repositories, game, static () => null, offline);
+            repositories, game, ranking ?? (() => null), offline);
         pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
             runtime.UpdateCoordinator, runtime.Jobs, offline, new(receivers.Update, settings.Read, repositories.Read, () => throw new InvalidOperationException("offline")), receivers);
         return pane;
@@ -163,6 +163,15 @@ public partial class App : Application
         try {
             Program.Record(LauncherIntegrity.Describe());
             if (LauncherPaths.DataDir != Path.Combine(Program.Root, "fixture")) throw new Exception("Isolation check");
+            if (Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_RANKING_ONLY") == "1")
+            {
+                _host = new Window();
+                await CheckRankingAsync();
+                Program.Record("PASS native UI");
+                _host.Close();
+                Exit();
+                return;
+            }
             bool packMenu = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_MOD_PACK_MENU_ONLY") == "1";
             bool cloud = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_CLOUD_SAVES_ONLY") == "1";
             if (cloud || packMenu || Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")

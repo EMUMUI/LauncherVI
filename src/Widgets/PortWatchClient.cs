@@ -11,7 +11,7 @@ namespace LauncherVI;
 /// Uses <see cref="PluginHttpAccess"/> so it strictly follows the launcher's default network
 /// and proxy settings.
 /// </summary>
-internal sealed class PortWatchClient : IDisposable
+internal sealed class PortWatchClient
 {
     private const string BaseUrl = "https://portwatch-vi.xyz";
     private const string SiteStatsUrl = "https://vi.ramirinko.top/api/stats/summary";
@@ -22,8 +22,7 @@ internal sealed class PortWatchClient : IDisposable
     private readonly PluginHttpAccess _http = new();
     private readonly Func<TimeSpan> _refreshInterval;
     private readonly Action _onUpdated;
-    private readonly CancellationTokenSource _cts = new();
-    private readonly SemaphoreSlim _fetchGate = new(1, 1);
+    private int _started;
 
     private volatile PortWatchSnapshot _snapshot = new();
     private volatile bool _pollingPaused;
@@ -40,10 +39,12 @@ internal sealed class PortWatchClient : IDisposable
 
     private static string CacheDir => Path.Combine(LauncherPaths.DataDir, "portwatch-cache");
 
-    public void Start()
+    internal Task StartAsync(CancellationToken token)
     {
-        LoadDiskCache();
-        _ = RunLoopAsync(_cts.Token);
+        if (token.IsCancellationRequested || Interlocked.Exchange(ref _started, 1) != 0)
+            return Task.CompletedTask;
+        LoadDiskCache(token);
+        return RunLoopAsync(token);
     }
 
     private readonly Dictionary<string, DateTimeOffset> _parseWarnCooldowns = new(StringComparer.Ordinal);
@@ -61,7 +62,7 @@ internal sealed class PortWatchClient : IDisposable
         LauncherLog.Warn("portwatch", $"解析 {source} 失败：{error.GetType().Name}: {error.Message}");
     }
 
-    private void LoadDiskCache()
+    private void LoadDiskCache(CancellationToken token)
     {
         var cached = new PortWatchSnapshot { FromCache = true, SiteStatsFromCache = true, LabSamplesFromCache = true };
         bool any = false;
@@ -84,6 +85,7 @@ internal sealed class PortWatchClient : IDisposable
 
         if (any)
         {
+            if (token.IsCancellationRequested) return;
             _snapshot = cached;
             _onUpdated();
         }
@@ -113,9 +115,6 @@ internal sealed class PortWatchClient : IDisposable
 
     private async Task FetchAllAsync(bool forceData, CancellationToken ct)
     {
-        if (!await _fetchGate.WaitAsync(0, ct).ConfigureAwait(false))
-            return;
-
         try
         {
             var now = DateTimeOffset.UtcNow;
@@ -200,7 +199,7 @@ internal sealed class PortWatchClient : IDisposable
                 changed = true;
             }
 
-            if (changed)
+            if (changed && !ct.IsCancellationRequested)
             {
                 _snapshot = next;
                 _onUpdated();
@@ -212,10 +211,6 @@ internal sealed class PortWatchClient : IDisposable
         catch (Exception ex)
         {
             LauncherLog.Write("widgets", $"PortWatch 数据拉取失败：{ex.Message}");
-        }
-        finally
-        {
-            _fetchGate.Release();
         }
     }
 
@@ -296,11 +291,4 @@ internal sealed class PortWatchClient : IDisposable
         SiteStatsFromCache = src.SiteStatsFromCache,
         LabSamplesFromCache = src.LabSamplesFromCache,
     };
-
-    public void Dispose()
-    {
-        _cts.Cancel();
-        _cts.Dispose();
-        _fetchGate.Dispose();
-    }
 }
