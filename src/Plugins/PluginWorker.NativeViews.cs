@@ -10,11 +10,13 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
+    private static bool HasWidgetView(WidgetDescriptor widget) => widget.HideHeader && widget.CreateView != null;
+
     private static bool NeedsNative(WidgetDescriptor widget) =>
-        widget.CreateView != null && widget.Render == null && widget.Body == null;
+        !widget.HideHeader && widget.CreateView != null && widget.Render == null && widget.Body == null;
 
     // The pipe loop and XAML dispatcher both live in the disposable worker.
-    // Only the bounded declarative snapshot crosses the process boundary.
+    // Headerless views stay on this dispatcher. Other cards use bounded snapshots.
     private sealed partial class NativeViews(Action<string, string?> execute)
     {
         private readonly Dictionary<WidgetDescriptor, IWidgetView> _views = [];
@@ -177,6 +179,9 @@ internal sealed partial class PluginWorker
                 _captureArea = null;
                 _renderWindow?.AppWindow.Hide();
                 _renderWindow = null;
+                foreach (var window in _windows.Values)
+                    try { window.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }
+                _windows.Clear();
                 BeginSnapshot();
                 foreach (var view in _views.Values)
                     try { view.Dispose(); } catch (Exception error) { Console.Error.WriteLine(error); }

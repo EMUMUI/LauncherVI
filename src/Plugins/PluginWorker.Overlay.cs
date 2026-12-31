@@ -13,7 +13,7 @@ internal sealed partial class PluginWorker
     private sealed record WidgetLayout(Rect Slot, Rect Column);
     private sealed record Area(double Width, double Height, double Scale, Rect Anchor, long Revision, WidgetLayout? Widget);
     private sealed record OverlayFrame(UiNode Body, bool Visible, bool Interactive, string? Sound,
-        int Horizontal, int Vertical);
+        int Horizontal, int Vertical, bool Live = false);
 
     internal sealed record WidgetStyle(bool Skin, double? Radius, string Style, Dictionary<string, Windows.UI.Color> Colors)
     {
@@ -54,6 +54,7 @@ internal sealed partial class PluginWorker
         private OverlayFrame? _frame;
         private IOverlayContext? _context;
         private Border? _root;
+        private ViewSlot? _live;
 
         public FrameworkElement? CreateOverlay(IOverlayContext context)
         {
@@ -66,6 +67,8 @@ internal sealed partial class PluginWorker
             Update(_frame);
             return _root;
         }
+
+        internal bool DeferCommand(Request command) => _live?.DeferCommand(command) == true;
 
         internal void Update(OverlayFrame frame)
         {
@@ -81,12 +84,19 @@ internal sealed partial class PluginWorker
             });
             if (owner._plugin.NativeWidget)
                 root.Child ??= CreatePanel();
-            else root.Child = renderer.Render(frame.Body);
+            else if (frame.Live)
+                root.Child = (_live ??= new ViewSlot(owner, null, ++owner._session)).Root;
+            else
+            {
+                _live?.Dispose();
+                _live = null;
+                root.Child = renderer.Render(frame.Body);
+            }
             if (Enum.IsDefined((HorizontalAlignment)frame.Horizontal))
                 root.HorizontalAlignment = (HorizontalAlignment)frame.Horizontal;
             if (Enum.IsDefined((VerticalAlignment)frame.Vertical))
                 root.VerticalAlignment = (VerticalAlignment)frame.Vertical;
-            context.SetHitTestVisible(frame.Interactive);
+            context.SetHitTestVisible(!frame.Live && frame.Interactive);
             context.SetOverlayVisible(frame.Visible);
             if (!string.IsNullOrWhiteSpace(frame.Sound)) context.PlaySound(frame.Sound);
         }
@@ -94,6 +104,8 @@ internal sealed partial class PluginWorker
         internal void Detach()
         {
             if (_context != null) _context.GeometryChanged -= owner.Resize;
+            _live?.Dispose();
+            _live = null;
             owner._revision++;
             CancelSend();
             _choices = null;
@@ -185,6 +197,7 @@ internal sealed partial class PluginWorker
 #endif
         private RemoteOverlay? _context;
         private FrameworkElement? _root;
+        private bool _liveOverlay;
 
         internal void UpdateDanmaku(string payload)
         {
@@ -201,7 +214,23 @@ internal sealed partial class PluginWorker
 #endif
         }
 
-        internal OverlayFrame? RenderOverlay(IOverlaySurfaceProvider provider, WorkerHost host, Area? area) =>
+        private bool _overlayFailed;
+        internal OverlayFrame? RenderOverlay(IOverlaySurfaceProvider provider, WorkerHost host, Area? area)
+        {
+            if (host.IsDanmaku) return RenderCore(provider, host, area);
+            if (!_overlayFailed)
+            {
+                try { return RenderCore(provider, host, area); }
+                catch (Exception error)
+                {
+                    _overlayFailed = true;
+                    Console.Error.WriteLine($"Overlay stopped: {error}");
+                }
+            }
+            return new(new UiNode(), false, false, null, 0, 0);
+        }
+
+        private OverlayFrame? RenderCore(IOverlaySurfaceProvider provider, WorkerHost host, Area? area) =>
             Invoke<OverlayFrame?>(() =>
             {
                 if (_context == null)
@@ -258,8 +287,20 @@ internal sealed partial class PluginWorker
                 }
                 var sound = _context.Sound;
                 _context.Sound = null;
-                return new(Capture(_root), _context.Visible && _root.Visibility == Visibility.Visible,
-                    _context.Interactive, sound, (int)_root.HorizontalAlignment, (int)_root.VerticalAlignment);
+                if (!_liveOverlay)
+                {
+                    try
+                    {
+                        return new(Capture(_root), _context.Visible && _root.Visibility == Visibility.Visible,
+                            _context.Interactive, sound, (int)_root.HorizontalAlignment, (int)_root.VerticalAlignment);
+                    }
+                    catch (Exception e) when (e is NotSupportedException or System.IO.InvalidDataException)
+                    {
+                        _liveOverlay = true;
+                    }
+                }
+                return new(new UiNode(), true, false, sound, (int)HorizontalAlignment.Stretch,
+                    (int)VerticalAlignment.Stretch, Live: true);
             });
     }
 }

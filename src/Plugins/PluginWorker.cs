@@ -17,11 +17,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
         ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null, Submission? Submit = null, PanelAction? Panel = null, int Caret = -1, MentionPick? Pick = null,
-        [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
-    private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
+        [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null,
+        ViewPlacement? Placement = null);
+    private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body, bool HasView = false);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
     private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool? Released,
-        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native, SurfaceFrame? Surface = null);
+        ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native, SurfaceFrame? Surface = null,
+        ViewResult? View = null, bool Booted = false);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -51,10 +53,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 #if DEBUG
     internal int ChildProcessId { get; private set; }
 #endif
-    internal void Start() => _ = Task.Run(RunAsync, _token);
+    internal void Start(SemaphoreSlim boots) => _ = Task.Run(() => RunAsync(boots), _token);
 
-    public bool TryExecuteCommand(string commandId, string? argument) =>
-        _queue.Writer.TryWrite(new("command", commandId, argument));
+    public bool TryExecuteCommand(string commandId, string? argument)
+    {
+        var command = new Request("command", commandId, argument);
+        return _overlay?.DeferCommand(command) == true || _queue.Writer.TryWrite(command);
+    }
 
     private int _overflow;
 
@@ -161,10 +166,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
     private volatile CallbackBudget? _budget;
 
-    private async Task RunAsync()
+    private async Task RunAsync(SemaphoreSlim boots)
     {
+        bool booting = false;
         try
         {
+            await boots.WaitAsync(_token);
+            booting = true;
             var start = new ProcessStartInfo(Path.ChangeExtension(typeof(PluginWorker).Assembly.Location, ".exe"))
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
@@ -172,6 +180,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             };
             if (_token.IsCancellationRequested) return;
             using var child = Process.Start(start) ?? throw new IOException();
+            _workerPid = child.Id;
 #if DEBUG
             ChildProcessId = child.Id;
 #endif
@@ -204,6 +213,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 child.Exited += WorkerExited;
                 child.EnableRaisingEvents = true;
                 var exit = ReceiveAsync(input, writer, replies.Writer);
+                // Pay for process creation and CLR startup before starting the DLL's callback clock.
+                var ready = await replies.Reader.ReadAsync(_token).AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(12), _token);
+                if (!ready.Booted) throw new InvalidDataException("Missing worker startup acknowledgement");
+                // Release before sending start. Even a hanging Initialize cannot occupy a boot slot.
+                booting = false;
+                boots.Release();
                 async Task<Reply> Exchange(Request request)
                 {
                     await writer.Send(new(Request: request));
@@ -251,6 +267,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     }
                 }
 
+                byte[]? priorCards = null;
+                Card[]? stableCards = null;
                 var request = _first;
                 while (true)
                 {
@@ -273,6 +291,25 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         if (request.Op == "start" && _plugin.NativeWidget)
                             LauncherLog.Write("plugins", $"Danmaku worker ready pid={child.Id}");
                         native = reply.Native;
+                        if (request.Op == "view")
+                        {
+                            if (reply.View is { } result)
+                                _ui?.Post(_ => ApplyView(result), null);
+                            goto NextRequest;
+                        }
+                        // Geometry updates also carry a complete snapshot. Preserve immutable
+                        // node identity across identical replies within one worker session.
+                        if (reply.Overlay?.Live == true && reply.Cards.Length > 0)
+                        {
+                            var bytes = JsonSerializer.SerializeToUtf8Bytes(reply.Cards);
+                            if (stableCards != null && bytes.AsSpan().SequenceEqual(priorCards))
+                                reply = reply with { Cards = stableCards };
+                            else
+                            {
+                                priorCards = bytes;
+                                stableCards = reply.Cards;
+                            }
+                        }
                         if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null || reply.Surface != null)
                         {
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
@@ -304,7 +341,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 foreach (var c in reply.Cards)
                                     _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
-                                        Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body });
+                                        Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body,
+                                        Render = c.HasView ? _ => c.Body ?? new UiNode() : null,
+                                        CreateView = c.HasView ? ViewFactory(c) : null });
                                 _plugin.Commands.Clear();
                                 foreach (var c in reply.Commands)
                                     _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
@@ -316,6 +355,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 pending.Enqueue(Publish(ApplySnapshot));
                         }
                     }
+                    NextRequest:
                     do
                     {
                         if (await NextAsync() is not { } item) return;
@@ -355,6 +395,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} {_plugin.Error}");
             }, failure: true);
         }
+        finally { if (booting) boots.Release(); }
     }
 
     private static readonly JsonSerializerOptions WireOptions = new()
@@ -423,12 +464,15 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             Request Next() => inbox.Reader.ReadAsync().AsTask().GetAwaiter().GetResult();
             using var output = Console.OpenStandardOutput();
             Console.SetOut(TextWriter.Null);
+            var writer = new Sender(output);
+            writer.Send(new(Reply: new Reply([], [], false, false, false, null, null, null, null, false,
+                Booted: true))).GetAwaiter().GetResult();
             var first = Next();
-            var manifest = first.Manifest!;
-            string folder = first.Folder!;
+            // Closing during the bootstrap handshake can make stop the first request.
+            if (first.Op == "stop") return 0;
+            if (first.Op != "start" || first.Manifest is not { } manifest || first.Folder is not { } folder) return 3;
             if (!LauncherPaths.TryResolveFileInside(folder, manifest.EntryAssembly, out var path)) return 3;
             ILauncherPlugin instance = null!;
-            var writer = new Sender(output);
             var host = new WorkerHost(first, writer, results, network);
             ModContribution? contribution = null;
             ModDefinition[]? mods = null;
@@ -473,7 +517,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 return native.Run(() => { native.Invoke(Initialize); return Exchange(); });
             }
             Initialize();
-            if (widgets.Any(NeedsNative) || instance is IOverlaySurfaceProvider or ISurfaceProvider)
+            if (widgets.Any(w => NeedsNative(w) || HasWidgetView(w)) || instance is IOverlaySurfaceProvider or ISurfaceProvider)
                 native = new NativeViews(Execute);
             return native is null ? Exchange() : native.Run(Exchange);
 
@@ -493,7 +537,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         native?.BeginSnapshot();
                         return new Reply(widgets.Select(w => new Card(w.Id, w.Title, w.Glyph, w.PreferredWidth,
                             w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
-                            NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
+                            NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w),
+                            HasWidgetView(w))).ToArray(),
                             commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
                             instance is IGameProcessObserver, null, mods, contribution,
                             overlay == null ? null : native!.RenderOverlay(overlay, host, area), native != null,
@@ -503,10 +548,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     mods = null;
                     contribution = null;
                     var request = Next();
-                    while (request.Op == "probe" && native != null)
+                    while (request.Op is "probe" or "view" && native != null)
                     {
                         var pong = native.Invoke(() =>
                         {
+                            if (request.Placement is { } placement)
+                            {
+                                var index = Array.FindIndex(widgets, w => w.Id == request.Id);
+                                if (!placement.Overlay && index < 0) throw new InvalidDataException();
+                                var result = placement.Overlay
+                                    ? native.Place(null, host, null, placement)
+                                    : native.Place(widgets[index], host, reply.Cards[index].Body, placement);
+                                return new Reply([], [], false, false, false, null, null, null, null, true, View: result);
+                            }
                             if (!native.Dirty) return new Reply([], [], false, false, false, null, null, null, null, true);
                             native.BeginSnapshot(repaint: true);
                             reply = reply with

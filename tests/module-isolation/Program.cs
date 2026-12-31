@@ -626,6 +626,17 @@ foreach (bool failMod in new[] { true, false })
 
 await DirectoryChecks.RunAsync(Check);
 
+foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
+{
+    var geometry = new WidgetGeometry(dpi);
+    Check(geometry.Edge(-500.5) + geometry.Span(-500.5, 11.25) == geometry.Edge(11.25)
+        && geometry.Span(0, 15.5) + geometry.Span(15.5, 301) == geometry.Edge(301)
+        && geometry.Edge(100) == 100 * dpi, $"widget shared edges at {dpi}x");
+}
+Check(WidgetGeometry.Above(4, 3, false) && WidgetGeometry.Above(3, 3, true)
+    && !WidgetGeometry.Above(3, 3, false) && !WidgetGeometry.Above(2, 3, true),
+    "widget occlusion follows z index then insertion order");
+
 static void Check(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException(name);

@@ -17,6 +17,8 @@ namespace LauncherVI;
 internal sealed class LauncherPluginHost
 {
     private readonly List<LoadedPlugin> _plugins = [];
+    // Bound simultaneous CLR boots per launcher, never plugin callbacks.
+    private readonly SemaphoreSlim _workerBoots = new(4, 4);
     private readonly Dictionary<string, IPluginSettings> _settings = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _disabled = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _replacing = new(StringComparer.OrdinalIgnoreCase);
@@ -1576,7 +1578,7 @@ internal sealed class LauncherPluginHost
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { LauncherLog.Write("plugins", $"{manifest.Id} theme restore: {error.Message}"); }
-        if (Current()) worker.Start();
+        if (Current()) worker.Start(_workerBoots);
     }
 
     /// <summary>Reads the overrides a theme plugin stored last time, without waking the plugin.</summary>

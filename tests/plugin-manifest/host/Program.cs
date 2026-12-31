@@ -67,6 +67,7 @@ void Install(string id, bool code)
     {
         manifest.EntryAssembly = Path.GetFileName(probe.Location);
         manifest.EntryType = id == "probe.process" ? nameof(ProcessFixture) : nameof(PluginFixture);
+        if (id == "probe.canvas") manifest.EntryType = nameof(CanvasFixture);
         if (id.StartsWith("probe.native")) manifest.EntryType = nameof(NativeFixture);
         if (id is "probe.command" or "probe.rival")
         {
@@ -187,6 +188,7 @@ Install(Disabled, true);
 Install(Swap, false);
 Install(Widget, false);
 
+Install("probe.canvas", true);
 Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
@@ -225,6 +227,10 @@ string Marker(string id) => Path.Combine(data, id);
 bool Ready(string id) => SpinWait.SpinUntil(() => File.Exists(Marker(id)), 8000);
 Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
 Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
+var canvas = Find("probe.canvas");
+Check(SpinWait.SpinUntil(() => canvas.GetType().GetProperty("OverlayProvider", Members)!.GetValue(canvas) != null, 15000),
+    "Canvas overlay published without terminating isolated worker");
+Check(PluginFlag(host, "probe.canvas", "Enabled"), "Canvas worker still enabled");
 if (radioDll != null)
 {
     void CheckRadio()
@@ -232,6 +238,7 @@ if (radioDll != null)
         var radio = Find(Radio);
         var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
         Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
+        Check(cards[0].CreateView != null && cards[0].Render != null, "isolated native view and fallback both available");
         Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
         var handoff = (ILaunchHandoffObserver)Observer(radio, "Handoff")!;
         handoff.OnGameLaunching(new());
@@ -1073,9 +1080,10 @@ try
             }
         }
         finally { File.WriteAllText(Marker(key + ".resume"), "go"); }
-        waiting.GetAwaiter().GetResult();
+        var mixedNotes = waiting.GetAwaiter().GetResult();
         string[] expected = target == quick ? ["--isolated"] : target == slow ? ["--legacy"] : [];
-        Check(ArgsFor(plan).SequenceEqual(expected), $"discard revoked mixed result {target}");
+        Check(ArgsFor(plan).SequenceEqual(expected),
+            $"discard revoked mixed result {target} (got {string.Join(",", ArgsFor(plan))}, notes {string.Join(",", mixedNotes)})");
     }
     var freshPlan = Plan();
     ((Task<List<string>>)Call(host, "ApplyModsAsync", freshPlan, "mixed", "Repo", "1", CancellationToken.None))
@@ -1131,7 +1139,12 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         var marker = Path.Combine(Path.GetDirectoryName(_file)!, "mixed.launch");
         if (Path.GetFileName(_file) == "probe.mod.slow") File.WriteAllText(marker, "ok");
         if (Path.GetFileName(_file) == "probe.mod.quick")
-            File.WriteAllText(_file + ".peer", SpinWait.SpinUntil(() => File.Exists(marker), 2000) ? "ready" : "late");
+        {
+            // Ready() observes existence. Publish only after the writer has closed the file.
+            string temp = _file + ".peer.tmp";
+            File.WriteAllText(temp, SpinWait.SpinUntil(() => File.Exists(marker), 2000) ? "ready" : "late");
+            File.Move(temp, _file + ".peer", overwrite: true);
+        }
     }
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
@@ -1564,6 +1577,22 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
             _context?.Command("disposed", null);
             if (_owner == Environment.CurrentManagedThreadId) File.WriteAllText(_path + ".disposed", "ok");
         }
+    }
+}
+
+public sealed class CanvasFixture : ILauncherPlugin, IOverlaySurfaceProvider
+{
+    public void Initialize(IPluginHost host) { }
+    public void Shutdown() { }
+    public Microsoft.UI.Xaml.FrameworkElement CreateOverlay(IOverlayContext context)
+    {
+        context.SetHitTestVisible(true);
+        var panel = new Microsoft.UI.Xaml.Controls.Canvas();
+        var input = new Microsoft.UI.Xaml.Controls.TextBox { Width = 160, PlaceholderText = "Overlay test" };
+        Microsoft.UI.Xaml.Controls.Canvas.SetLeft(input, 40);
+        Microsoft.UI.Xaml.Controls.Canvas.SetTop(input, 300);
+        panel.Children.Add(input);
+        return panel;
     }
 }
 

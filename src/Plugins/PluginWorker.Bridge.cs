@@ -121,6 +121,9 @@ internal sealed partial class PluginWorker
             case "command": _facade.ExecuteCommand(call.A); break;
             case "copy": _facade.CopyToClipboard(call.A); break;
             case "refresh": _queue.Writer.TryWrite(new("render")); break;
+            case "widget.font":
+                return long.TryParse(call.A, out var viewId) && _slots.TryGetValue(viewId, out var slot)
+                    ? await slot.Font(call.B ?? "", call.C ?? "") : null;
             case "theme": return _facade.Theme.Current;
             case "packs": return _facade.Theme.Packs;
             case "activate": return _facade.Theme.ActivateThemePack(call.A);
@@ -291,6 +294,8 @@ internal sealed partial class PluginWorker
             }
             finally { results.TryRemove(id, out _); }
         }
+        internal Task<byte[]?> ReadFont(long session, string pack, string file, CancellationToken ct) =>
+            Send<byte[]?>(new("widget.font", session.ToString(CultureInfo.InvariantCulture), pack, file)).WaitAsync(ct);
         private T Sync<T>(Call call) => Send<T>(call).GetAwaiter().GetResult();
         public string Get(string key, string defaultValue = "") => Sync<string>(new("setting", key, defaultValue));
         public double GetNumber(string key, double defaultValue = 0) =>
