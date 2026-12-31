@@ -184,44 +184,15 @@ public sealed partial class MainWindow
     private void UpdateCheckRequested(object? sender, EventArgs args) =>
         _ = _modules.Update.RunAsync("update.check", () => CheckForUpdatesAsync(interactive: true));
 
-    private void UpdateModeChanged(object? sender, string mode)
-    {
-        string normalized = UpdateSettings.NormalizeMode(mode);
-        var result = _startupUpdate.ChangeMode(normalized == UpdateSettings.ModeManual, normalized == UpdateSettings.ModeSilent,
-            () => _updateWrites.SetMode(normalized), () => GameOrLaunchActive, _updateOperation, _backgroundDownload,
-            _updateNotesRequest.Stop, () => _modules.Update.TryRun("update.invalidate", _preparingUpdate.Invalidate),
-            ResumeSilentUpdate);
-        if (!UpdatePreferenceSaved(result != StartupUpdateCheck.ModeChange.Rejected)) return;
-        LauncherLog.Write("update", $"更新方式已切换为：{normalized}");
-        if (result == StartupUpdateCheck.ModeChange.Stopped &&
-            _lastUpdateSnapshot.Activity == UpdateUiActivity.Downloading && _lastUpdateSnapshot.BackgroundDownload && _availableUpdate is not null)
-        {
-            PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Available, _availableUpdate.Version,
-                CanInstall: true, SourceConfigured: UpdateTrustConfiguration.Compiled.IsConfigured));
-            return;
-        }
-
-        PublishUpdateState(_lastUpdateSnapshot);
-    }
-
     private bool UpdatePreferenceSaved(bool saved)
     {
         if (!saved)
         {
             PublishUpdateState(_lastUpdateSnapshot);
-            ShowLauncherNotice("launcher.preference", _text.Get("updates"), _text.Get("updatePreferenceSaveFailed"));
+            string message = PreferencesPane.ShowUpdatePreferenceFailure(key => _text.Get(key));
+            ShowLauncherNotice("launcher.preference", _text.Get("updates"), message);
         }
         return saved;
-    }
-
-    private void UpdateSourcePreferenceChanged(object? sender, (bool AutoProbe, string PreferredSource) pref)
-    {
-        if (!UpdatePreferenceSaved(_updateWrites.SetSource(pref.AutoProbe, pref.PreferredSource ?? string.Empty))) return;
-        var updates = _settingsSession.Current.Updates;
-        LauncherLog.Write("update", pref.AutoProbe
-            ? "更新源设置：已开启自动测速选源"
-            : $"更新源设置：已关闭自动测速，优先使用 {(string.IsNullOrEmpty(updates.PreferredSource) ? "默认顺序 (R2)" : updates.PreferredSource)}");
-        PublishUpdateState(_lastUpdateSnapshot);
     }
 
     private async Task<string> TrackPackageDownloadAsync(UpdateFeedClient feed, UpdateRelease release,

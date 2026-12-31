@@ -174,10 +174,12 @@ public partial class App : Application
             }
             bool packMenu = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_MOD_PACK_MENU_ONLY") == "1";
             bool cloud = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_CLOUD_SAVES_ONLY") == "1";
-            if (cloud || packMenu || Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
+            bool updates = Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_UPDATES_ONLY") == "1";
+            if (updates || cloud || packMenu || Environment.GetEnvironmentVariable("LAUNCHER_VI_TEST_PLUGINS_ONLY") == "1")
             {
                 _host = new Window();
-                if (cloud) await LauncherRepositoryPane.CheckCloudSavesAsync(_host);
+                if (updates) await UpdatePane.CheckPreferencesAsync(_host);
+                else if (cloud) await LauncherRepositoryPane.CheckCloudSavesAsync(_host);
                 else if (packMenu) await ModsPane.CheckPackMenuAsync(_host);
                 else await PluginsPane.CheckPluginModesAsync(_host);
                 Program.Record("PASS native UI");
