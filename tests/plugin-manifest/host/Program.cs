@@ -674,6 +674,53 @@ foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == 
     Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
         .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "peer survives saturated worker stop");
 }
+if (int.TryParse(Environment.GetEnvironmentVariable("VI_WORKER_CYCLES"), out int cycles) && cycles > 0)
+{
+    var healthy = (ILaunchHandoffObserver)Worker("probe.process");
+    var retired = new List<WeakReference>();
+    using var parent = System.Diagnostics.Process.GetCurrentProcess();
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    void Sample()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        parent.Refresh();
+        Console.WriteLine($"SOAK cycles={retired.Count} live={retired.Count(w => w.IsAlive)} " +
+            $"handles={parent.HandleCount} private={parent.PrivateMemorySize64} seconds={watch.Elapsed.TotalSeconds:F1}");
+    }
+    WeakReference Restart(bool hang)
+    {
+        const string id = "probe.idle";
+        File.Delete(Marker(id + ".exit"));
+        File.Delete(Marker(id + ".blocked"));
+        Check((bool)Call(host, "SetEnabled", id, true) && CommandsReady(id), "cycle ready");
+        var worker = Worker(id);
+        using var process = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(Marker(id))));
+        if (hang) Hang(id); else RequestIdleExit("stop");
+        var deadline = Environment.TickCount64 + 10000;
+        do
+        {
+            Check(ReferenceEquals(healthy, Worker("probe.process")) && healthy.PrepareForGameLaunchAsync(default)
+                .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "cycle peer responds");
+        } while (!process.WaitForExit(500) && Environment.TickCount64 < deadline);
+        Check(process.HasExited && SpinWait.SpinUntil(() => Worker(id) is null &&
+            !PluginFlag(host, id, "Enabled"), 3000), "cycle process and binding retired");
+        return new WeakReference(worker);
+    }
+    Sample();
+    for (int cycle = 1; cycle <= cycles; cycle++)
+    {
+        retired.Add(Restart(cycle % 2 == 0));
+        if (cycle % 5 == 0) Sample();
+    }
+    Check(SpinWait.SpinUntil(() =>
+    {
+        GC.Collect();
+        return retired.All(w => !w.IsAlive);
+    }, 5000), "retired worker references reclaimed");
+    Sample();
+}
 Call(host, "RaiseThemeChanged");
 Check(Ready("probe.command.theme"), "worker theme notification");
 Send("probe.command", "paint");
