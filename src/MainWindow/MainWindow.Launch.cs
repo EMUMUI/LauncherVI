@@ -1162,39 +1162,9 @@ public sealed partial class MainWindow
                 "The game is still running. Try again.", "ゲームはまだ実行中です。もう一度お試しください。"));
     }
 
-    // ShadersReady also returns true for repositories that never need precompilation.
-    // Only a supported contract or an adapter fallback can warrant a lightning icon.
-    private bool LaunchButtonNeedsGameDirectory()
-    {
-        if (_settingsSession.Current.HasGameDirectory)
-            return false;
-
-        var settings = _settingsSession.Current;
-        string? repo = SelectedRepository;
-        if (repo is null)
-            return true;
-        if (repo == CustomRepositoryId)
-        {
-            // An explicit custom command may be independent of the Xbox title.
-            // Standalone LMB's generated run command always needs the game executable.
-            string exe = settings.Ui.CustomRepositoryExecutable;
-            return LauncherLocalRepository.NormalizeArguments(settings.Ui.CustomRepositoryArguments).Length == 0
-                && IsCustomExecutable(exe) && LauncherLocalRepository.IsStandaloneLmb(exe);
-        }
-
-        var installed = _settingsSession.Current.FindInstalled(repo);
-        string wanted = RepositoryPickerPanel.SelectedVersion;
-        bool hasDeployRoot = !string.IsNullOrWhiteSpace(settings.EffectivePortsDir);
-        if (LaunchRequest.Deployment(installed, wanted) is not null)
-        {
-            // 未配游戏目录但用户已显式配置了「仓库位置」时，允许先部署/切换版本，不提前卡死。
-            return !hasDeployRoot;
-        }
-
-        string version = wanted.Length > 0 ? wanted : installed?.Version ?? string.Empty;
-        bool? needsGame = ContractNeedsGamePath(repo, version, _repositories.AdapterFor(repo));
-        return needsGame != false;
-    }
+    private bool LaunchButtonNeedsGameDirectory() =>
+        LaunchAvailability.NeedsDirectory(_settingsSession.Current, SelectedRepository, RepositoryPickerPanel.SelectedVersion,
+            (repo, version) => ContractNeedsGamePath(repo, version, _repositories.AdapterFor(repo)));
 
     private void SetLaunchSymbol(string? glyph)
     {
@@ -1227,17 +1197,8 @@ public sealed partial class MainWindow
         LaunchCaption.MaxWidth = withMark ? room - mark : room;
     }
 
-    private RepositoryVersion? BlockedLaunchVersion(string? repo, string requested)
-    {
-        if (string.IsNullOrEmpty(repo) || repo == CustomRepositoryId) return null;
-        var record = ActiveRepositoryCatalog?.Find(repo);
-        if (record is null) return null;
-        string? target = string.IsNullOrEmpty(requested) ? _settingsSession.Current.FindInstalled(repo)?.Version : requested;
-        if (!string.IsNullOrEmpty(target))
-            return record.Versions.FirstOrDefault(v => !v.IsLauncherCompatible &&
-                string.Equals(v.Name, target, StringComparison.OrdinalIgnoreCase));
-        return record.LatestCompatible is null ? record.Versions.FirstOrDefault(v => !v.IsLauncherCompatible) : null;
-    }
+    private RepositoryVersion? BlockedLaunchVersion(string? repo, string requested) =>
+        LaunchAvailability.BlockedVersion(_settingsSession.Current, ActiveRepositoryCatalog, repo, requested);
 
     private void UpdateLaunchAvailability()
     {

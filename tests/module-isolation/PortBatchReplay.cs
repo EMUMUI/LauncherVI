@@ -45,6 +45,23 @@ public sealed partial class MainWindow
             if ((current.SelectedRepo, current.SelectedVersion) != saved || revision != _settingsSession.ReadDiskRevision())
                 throw new InvalidOperationException("Cancelled deployment changed settings");
         }
+        var settings = new LauncherSettings();
+        bool Needs(string? repo, string version = "", bool? required = null) =>
+            LaunchAvailability.NeedsDirectory(settings, repo, version, (_, _) => required);
+        settings.Ui.CustomRepositoryArguments = ["--help"];
+        if (!Needs(null) || Needs(LauncherLocalRepository.Id))
+            throw new InvalidOperationException("Custom launch directory policy");
+        settings.DeployRoot = System.IO.Path.GetTempPath();
+        if (Needs("probe", "new")) throw new InvalidOperationException("Standalone deployment blocked");
+        var blocked = new RepositoryVersion { Name = "old", Requirement = new("99", "", false) };
+        var catalog = new RepositoryCatalog { Repositories = [
+            new RepositoryRecord { Repo = "probe", Versions = [blocked, new RepositoryVersion { Name = "new" }] }
+        ] };
+        RepositoryVersion? Blocked(string version) => LaunchAvailability.BlockedVersion(settings, catalog, "probe", version);
+        if (Blocked("") != null || Blocked("OLD") != blocked) throw new InvalidOperationException("Catalog fallback");
+        settings.Installed["probe"] = new InstalledPort { Repo = "probe", Version = "old" };
+        if (Blocked("") != blocked || Blocked("new") != null || !Needs("probe") || Needs("probe", "", false))
+            throw new InvalidOperationException("Installed launch policy");
         await PortBatchReplay.RunAsync(token);
     }
 }
