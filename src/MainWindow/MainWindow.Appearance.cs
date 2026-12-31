@@ -60,11 +60,9 @@ public sealed partial class MainWindow
     private string? _failedCustomPath;
     private DateTime _failedCustomWriteTime;
     private AppearanceMotionEffects? _appliedMotionEffects;
-    private string? _wallpaperAccentHex;
+    private readonly WallpaperAccentSession _wallpaperAccent = new();
     private string? StageAccentId => _stageWallpaper is { Mode: "custom" } ? _appearance.EffectiveLauncherAccentId : null;
     private bool HasChosenAccent => StageAccentId is not null;
-    private string _wallpaperColorKey = string.Empty;
-    private int _wallpaperColorVersion;
     private bool _windowActive;
     private bool _highContrast;
 
@@ -121,7 +119,7 @@ public sealed partial class MainWindow
     private void DisposeAppearance()
     {
         ++_wallpaperSourceVersion;
-        ++_wallpaperColorVersion;
+        _wallpaperAccent.Invalidate();
         _systemColors.ColorValuesChanged -= SystemColorsChanged;
         ContentViewport.SizeChanged -= AdaptiveViewportChanged;
         if (_appearanceSubclass is not null)
@@ -255,7 +253,7 @@ public sealed partial class MainWindow
         var accentId = colors?.Accent ?? StageAccentId;
         _palette = LauncherPalette.Create(_systemColors, dark, _highContrast,
             accentId, accentId is null ? "wallpaper" : "custom",
-            _stageWallpaper is not null && accentId is null ? _wallpaperAccentHex : null,
+            _stageWallpaper is not null && accentId is null ? _wallpaperAccent.Color : null,
             colors?.Background, colors?.Text);
         ApplySkinMotionSettings();
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
@@ -787,45 +785,21 @@ public sealed partial class MainWindow
         UpdateSkinPlaybackState();
     }
 
-    private void SyncWallpaperAccentExtraction(ActiveWallpaper? wallpaper)
-    {
-        string key = wallpaper is null
-            ? string.Empty
-            : $"{wallpaper.Mode}|{wallpaper.ProjectDir}|{wallpaper.MainPath}|{wallpaper.PreviewPath}|{wallpaper.CustomWriteTimeUtc.Ticks}";
-        if (string.Equals(_wallpaperColorKey, key, StringComparison.OrdinalIgnoreCase)) return;
-
-        // The player may hold the previous image while the new source resolves. Its
-        // color must not become the fallback for the next image or the built-in theme.
-        _wallpaperColorKey = key;
-        _wallpaperAccentHex = null;
-        int version = ++_wallpaperColorVersion;
-        if (wallpaper is not null)
-            _ = _modules.Theme.RunAsync("ExtractWallpaperAccent", () => ExtractWallpaperAccentAsync(wallpaper, version, _modules.Token));
-    }
-
-    private async Task ExtractWallpaperAccentAsync(ActiveWallpaper wallpaper, int version, CancellationToken token)
-    {
-        try
-        {
-            var hex = await Task.Run(() => LauncherWallpaperColorExtractor.ExtractAsync(wallpaper, token), token);
-            if (!_closed && !token.IsCancellationRequested && version == _wallpaperColorVersion && hex is not null)
-                ApplyExtractedWallpaperColor(hex);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-    }
+    private void SyncWallpaperAccentExtraction(ActiveWallpaper? wallpaper) =>
+        _ = _modules.Theme.RunAsync("ExtractWallpaperAccent", () => _wallpaperAccent.SyncAsync(
+            wallpaper, LauncherWallpaperColorExtractor.ExtractAsync, ApplyExtractedWallpaperColor, _modules.Theme.Token));
 
     private void OnWallpaperColorExtracted(string hex)
     {
         if (_closed || _stageWallpaper is null || !LauncherPalette.TryParseColor(hex, out _)) return;
         // The wallpaper layer validates the renderer and publishes frames on the UI thread.
-        ++_wallpaperColorVersion;
+        _wallpaperAccent.Invalidate();
         ApplyExtractedWallpaperColor(hex);
     }
 
     private void ApplyExtractedWallpaperColor(string hex)
     {
-        if (string.Equals(_wallpaperAccentHex, hex, StringComparison.OrdinalIgnoreCase)) return;
-        _wallpaperAccentHex = hex;
+        if (!_wallpaperAccent.Set(hex)) return;
         LauncherLog.Write("wallpaper", $"已提取壁纸主题色：{hex}");
         if (!HasChosenAccent) QueueSystemAppearance();
     }

@@ -10,6 +10,21 @@ void Check(bool result, string name)
     Console.WriteLine($"PASS {++passed} {name}");
 }
 
+{
+    var session = new WallpaperAccentSession();
+    var pending = new TaskCompletionSource<string?>();
+    var source = new ActiveWallpaper("test", default, "first", "", "", "", "", 0, 30, "");
+    void Apply(string hex) => session.Set(hex);
+    var old = session.SyncAsync(source, (_, _) => pending.Task, Apply, default);
+    session.Invalidate();
+    Apply("#112233");
+    pending.SetResult("#ffffff");
+    await old;
+    await session.SyncAsync(source, (_, _) => throw new Exception("duplicate source"), Apply, default);
+    Check(session.Color == "#112233", "renderer wins over delayed extraction");
+    await session.SyncAsync(source with { MainPath = "second" }, (_, _) => Task.FromResult<string?>(null), Apply, default);
+    Check(session.Color == null, "new wallpaper never inherits stale accent");
+}
 string root = LauncherPaths.DataDir;
 try
 {
