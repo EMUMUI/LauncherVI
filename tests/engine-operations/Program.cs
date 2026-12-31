@@ -284,6 +284,23 @@ async Task TestGameDirectoryProbeAsync()
         File.WriteAllBytes(Path.Combine(child, exe), [0]);
         await flow.ChooseAsync(() => Task.FromResult<string?>(parent.FullName), () => true, Select, default);
         Check(writes.SequenceEqual([ready, child]), "unique nested folder applied after cancellation");
+        var preview = new LauncherVI.GameDirectorySelection.Preview();
+        bool current = true;
+        async Task Preview(string? path) => await preview.ChooseAsync(flow, () => Task.FromResult(path),
+            () => true, () => current, _ => { }, default);
+        await Preview(parent.FullName);
+        Check(preview.Path == child && writes.Count == 2, "preview resolves child without saving");
+        await Preview(null);
+        Check(preview.Path == child, "picker cancellation retains preview");
+        current = false;
+        Check(!preview.Apply(Select) && writes.Count == 2, "obsolete preview cannot overwrite directory");
+        current = true;
+        await Preview(ready);
+        Check(!preview.Apply(_ => false) && preview.Path == ready, "rejected save retains preview");
+        Check(preview.Apply(Select) && !preview.Apply(Select) && writes.Count == 3, "confirmed preview applied once");
+        await Preview(ready);
+        await Preview(outer);
+        Check(preview.Path is null && !preview.Apply(Select), "ambiguous selection clears preview");
     }
     Check(LauncherGameDirProbe.Inspect(outer).State == GameDirectoryState.Ambiguous,
         "two nested copies are reported as ambiguous instead of guessed");
