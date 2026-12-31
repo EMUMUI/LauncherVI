@@ -57,6 +57,19 @@ internal sealed class GameSettingsSession
         private bool _pending;
         internal bool Pending => _pending;
 
+        internal enum Decision { Exit, Confirm, WaitForGame }
+
+        internal Decision Decide(bool shutdown, bool warned, Func<bool> hasTasks)
+        {
+            if (shutdown)
+            {
+                Cancel();
+                return Decision.Exit;
+            }
+            if (Request()) return Decision.WaitForGame;
+            return !warned && hasTasks() ? Decision.Confirm : Decision.Exit;
+        }
+
         internal bool Request() => _pending = owner.IsRunning;
         internal void Cancel() => _pending = false;
         internal bool TryComplete()

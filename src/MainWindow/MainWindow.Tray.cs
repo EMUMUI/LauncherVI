@@ -360,7 +360,8 @@ public sealed partial class MainWindow
     private void RequestExit(bool warnedAboutTasks)
     {
         if (_exitRequested || _closed) return;
-        if (!warnedAboutTasks && !Environment.HasShutdownStarted && !_settingsSession.Game.IsRunning && HasPendingTasks)
+        var decision = _deferredExit.Decide(Environment.HasShutdownStarted, warnedAboutTasks, () => HasPendingTasks);
+        if (decision == GameSettingsSession.DeferredExit.Decision.Confirm)
         {
             _ = _modules.Core.RunAsync("ConfirmTaskExit", () => ConfirmTaskExitAsync());
             return;
@@ -368,7 +369,7 @@ public sealed partial class MainWindow
 
         // A tracked game can be writing a save or its redirected stdout. Keep the
         // watcher and pipe readers alive until every run exits on its own.
-        if (!Environment.HasShutdownStarted && _deferredExit.Request())
+        if (decision == GameSettingsSession.DeferredExit.Decision.WaitForGame)
         {
             if (CancellingDeployment)
                 CancelLaunchPreparation();

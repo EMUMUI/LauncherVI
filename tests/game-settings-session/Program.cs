@@ -238,9 +238,16 @@ gameState.Changed += BrokenObserver;
 gameState.Changed += () => events++;
 var exitRequest = new GameSettingsSession.DeferredExit(gameState);
 Check(!exitRequest.Request(), "immediate launcher exit without a game");
+Check(exitRequest.Decide(false, false, () => true) == GameSettingsSession.DeferredExit.Decision.Confirm &&
+    exitRequest.Decide(false, true, () => throw new Exception()) == GameSettingsSession.DeferredExit.Decision.Exit,
+    "confirm pending tasks once");
 initial.Started(first);
 gameState.Changed -= BrokenObserver;
 Check(events == 1, "healthy game settings listener survives failing predecessor");
+Check(exitRequest.Decide(false, true, () => throw new Exception()) == GameSettingsSession.DeferredExit.Decision.WaitForGame &&
+    exitRequest.Pending, "game started during confirmation defers exit");
+Check(exitRequest.Decide(true, false, () => throw new Exception()) == GameSettingsSession.DeferredExit.Decision.Exit &&
+    !exitRequest.Pending, "system shutdown clears pending exit");
 Check(exitRequest.Request() && !exitRequest.TryComplete(), "hold launcher exit while a game is tracked");
 Check(stops.ActionFor(first, 9999) == GameSettingsSession.StopAction.Close, "launcher exit did not request a stop");
 exitRequest.Cancel();

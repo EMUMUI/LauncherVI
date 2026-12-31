@@ -243,8 +243,9 @@ Assert(Regex.IsMatch(trayCs, @"void ExitFromTray\(\)\s*=>\s*RequestExit\(warnedA
     "tray Exit must enter the shared exit path without skipping the active-task prompt");
 string trayExit = MethodBody(trayCs, "void RequestExit(");
 string taskPrompt = MethodBody(trayCs, "Task ConfirmTaskExitAsync(");
-Assert(Regex.IsMatch(trayExit, @"if \(!warnedAboutTasks && !Environment\.HasShutdownStarted && !_settingsSession\.Game\.IsRunning && HasPendingTasks\)\s*\{\s*_ = _modules\.Core\.RunAsync\(""ConfirmTaskExit"", \(\) => ConfirmTaskExitAsync\(\)\);\s*return;") &&
-    trayExit.IndexOf("ConfirmTaskExitAsync()", StringComparison.Ordinal) < trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
+Assert(trayExit.Contains("_deferredExit.Decide(Environment.HasShutdownStarted, warnedAboutTasks, () => HasPendingTasks)") &&
+    Regex.IsMatch(trayExit, @"if \(decision == GameSettingsSession\.DeferredExit\.Decision\.Confirm\)\s*\{\s*_ = _modules\.Core\.RunAsync\(""ConfirmTaskExit"", \(\) => ConfirmTaskExitAsync\(\)\);\s*return;") &&
+    trayExit.IndexOf("ConfirmTaskExitAsync()", StringComparison.Ordinal) < trayExit.IndexOf("decision == GameSettingsSession.DeferredExit.Decision.WaitForGame", StringComparison.Ordinal) &&
     taskPrompt.Contains("defaultButton: ContentDialogButton.Close") &&
     Regex.IsMatch(taskPrompt, @"== ContentDialogResult\.Primary\)\s*RequestExit\(warnedAboutTasks:\s*true\);") &&
     !taskPrompt.Contains("_modules.RequestStop()") && !taskPrompt.Contains("_exitRequested = true"),
@@ -256,8 +257,8 @@ Assert(Regex.IsMatch(taskPrompt, @"if \(_taskExitPromptOpen\)\s*\{\s*ShowFromTra
 string prepareCancel = MethodBody(launchCs, "void CancelLaunchPreparation(");
 Assert(!trayCs.Contains("KillTrackedPortProcesses(") && !trayCs.Contains("TryRequestGameClose(") &&
     !windowCs.Contains("KillTrackedPortProcesses(") && !prepareCancel.Contains("Kill") && !prepareCancel.Contains("_gameProcess") &&
-    trayExit.Contains("_deferredExit.Request()") && trayExit.Contains("MinimizeToTaskbarForGame()") &&
-    trayExit.IndexOf("_modules.RequestStop()", StringComparison.Ordinal) > trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
+    trayExit.Contains("decision == GameSettingsSession.DeferredExit.Decision.WaitForGame") && trayExit.Contains("MinimizeToTaskbarForGame()") &&
+    trayExit.IndexOf("_modules.RequestStop()", StringComparison.Ordinal) > trayExit.IndexOf("decision == GameSettingsSession.DeferredExit.Decision.WaitForGame", StringComparison.Ordinal) &&
     MethodBody(trayCs, "void ShowFromTray(").Contains("_deferredExit.Cancel()") &&
     sessionCs.Contains("GameRelease.Complete(attempt, code, seconds, _modules.GameLaunch, _deferredExit") &&
     File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameRelease.cs")).Contains("deferred.TryComplete()"),
