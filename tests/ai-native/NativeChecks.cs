@@ -154,7 +154,7 @@ public partial class App : Application
         AiProtocolClient.RenewSession offline = static (_, _) => Task.FromResult(false);
         var pane = new AiChatDrawerPane { DeepSettingsPane = new SettingsPane() };
         pane.AttachServices(settings, ManagedSettings.Create(), runtime.Jobs, runtime.PortOperation,
-            repositories, game, ranking ?? (() => null), offline);
+            repositories, game, ranking ?? (() => null), offline, () => settings);
         pane.DeepSettingsPane.BindPanes(settings, game, repositories, runtime.PortOperation,
             runtime.UpdateCoordinator, runtime.Jobs, offline, new(receivers.Update, settings.Read, repositories.Read, () => throw new InvalidOperationException("offline")), receivers);
         return pane;

@@ -258,6 +258,9 @@ internal static class AiProtocolClient
                         }
                     }
                     string body = await AiResponseReader.ReadTextAsync(resp.Content, timeoutCts.Token).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (!login.SameLogin(LauncherAccountClient.CurrentSession) || LauncherOnlineStatus.AccountsDisabled)
+                        throw new OperationCanceledException(ct);
                     return AiProtocolParsers.ParseQuotaJson(body, (int)resp.StatusCode);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -362,7 +365,8 @@ internal static class AiProtocolClient
                 await AiResponseReader.ReadOfficialEventsAsync(resp.Content, emit, ct).ConfigureAwait(false);
                 return;
             }
-        }, onEvent, ct).ConfigureAwait(false);
+        }, onEvent, ct, () => !LauncherOnlineStatus.AccountsDisabled &&
+            login.SameLogin(LauncherAccountClient.CurrentSession)).ConfigureAwait(false);
     }
 
     private static void EmitOfficialJsonResponse(string rawJson, Action<AiStreamEvent> onEvent)

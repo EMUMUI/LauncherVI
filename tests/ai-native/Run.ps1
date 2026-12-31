@@ -49,7 +49,9 @@ $exe = (Resolve-Path -LiteralPath 'bin/x64/Debug/net8.0-windows10.0.22621.0/Laun
 if (!$exe.StartsWith($test + '\')) { throw 'Expected isolated test host.' }
 # Use the installed .NET runtime. On a low-integrity drive the generated
 # apphost cannot reach the normal save approval flow.
-$runtime = Join-Path $env:ProgramFiles 'dotnet/dotnet.exe'
+$runtime = if ($env:DOTNET_ROOT_X64) {
+    Resolve-Path -LiteralPath (Join-Path $env:DOTNET_ROOT_X64 'dotnet.exe') -ErrorAction Stop
+} else { Join-Path $env:ProgramFiles 'dotnet/dotnet.exe' }
 $assembly = [IO.Path]::ChangeExtension($exe, '.dll')
 $env:LAUNCHER_VI_TEST_PLUGINS_ONLY = if ($PluginsOnly) { '1' } else { $null }
 $env:LAUNCHER_VI_TEST_MOD_PACK_MENU_ONLY = if ($ModPackMenuOnly) { '1' } else { $null }

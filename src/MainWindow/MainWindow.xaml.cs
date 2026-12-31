@@ -146,7 +146,7 @@ public sealed partial class MainWindow : Window
             LoopingMotion.Register(Root, _hostWindowState);
             ConsolePane.AttachServices(settings, jobs);
             AiChatDrawer.AttachServices(settings, managed, jobs, portOperation, repositories, gamePaths,
-                () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForRequestAsync);
+                () => Volatile.Read(ref _portWatchClient)?.Current, _renewal.ForRequestAsync, () => preferences.Session().Login);
             PreferencesPane.NotificationClient = _infoWindowClient;
             PreferencesPane.BindPanes(settings, gamePaths, repositories, portOperation, updateCoordinator, jobs,
                 _renewal.ForRequestAsync, _operationReports, new(_modules.Mod, _modules.Plugin, _modules.Update, _modules.Workshop, _modules.Widgets), BindCloudSaves);
