@@ -73,6 +73,7 @@ internal static class RenewalChecks
         var first = reconnect.ForPluginAsync(session.Token!, default);
         link = default;
         oldNetwork.Cancel();
+        Check(!await first.WaitAsync(TimeSpan.FromSeconds(1)), "disconnect releases original caller before transport returns");
         var retry = reconnect.ForPluginAsync(session.Token!, default);
         Check(!retry.IsCompleted && attempts == 1, "reconnect keeps one renewal per login");
         interrupted.SetResult(LauncherRenewalOutcome.Renewed);
@@ -86,6 +87,7 @@ internal static class RenewalChecks
         queued = coordinator.ForPluginAsync(session.Token!, default);
         stop.Cancel();
         Check(!await queued.WaitAsync(TimeSpan.FromSeconds(1)), "shutdown releases queued work");
+        Check(!await active.WaitAsync(TimeSpan.FromSeconds(1)), "shutdown detaches active caller before transport returns");
         busy.SetResult(LauncherRenewalOutcome.Renewed);
         Check(!await active && updates == 0, "no publication after shutdown");
     }

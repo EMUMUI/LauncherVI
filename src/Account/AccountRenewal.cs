@@ -34,15 +34,11 @@ internal sealed class AccountRenewal(
         var state = _logins.GetValue(expected.Login, static _ => new Pending());
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, lifetime, connection);
         var token = linked.Token;
-        var wait = source switch
-        {
-            Source.Timer => TimeSpan.Zero,
-            Source.Request => TimeSpan.FromSeconds(5),
-            _ => Timeout.InfiniteTimeSpan
-        };
+        var wait = source == Source.Timer ? TimeSpan.Zero : TimeSpan.FromSeconds(5);
         try
         {
             if (!await state.Gate.WaitAsync(wait, token).ConfigureAwait(false)) return false;
+            Task<LauncherRenewalOutcome>? pending = null;
             try
             {
                 var active = current();
@@ -59,7 +55,9 @@ internal sealed class AccountRenewal(
                     state.LastRejection = (connection, now);
                 }
 
-                var result = await renew(profile, active, token).ConfigureAwait(false);
+                pending = renew(profile, active, token);
+                var result = await pending.WaitAsync(token).ConfigureAwait(false);
+                pending = null;
                 var live = current();
                 if (token.IsCancellationRequested || connection != network() || offline() ||
                     !active.SameLogin(live) || live.Token is null || account()?.Uid != live.Uid ||
@@ -69,7 +67,11 @@ internal sealed class AccountRenewal(
                     publish(profile, active, result);
                 return result == LauncherRenewalOutcome.Renewed;
             }
-            finally { state.Gate.Release(); }
+            finally
+            {
+                if (pending == null) state.Gate.Release();
+                else _ = DrainAsync(pending, state.Gate);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -77,5 +79,13 @@ internal sealed class AccountRenewal(
             Engine.LauncherLog.Write("account", $"Renewal stopped ({error.GetType().Name})");
             return false;
         }
+    }
+
+    // The caller can leave before the transport. Keep the login gate until the transport settles.
+    private static async Task DrainAsync(Task work, SemaphoreSlim gate)
+    {
+        try { await work.ConfigureAwait(false); }
+        catch (Exception) { /* Already reported by the waiter or cancelled before delivery. */ }
+        finally { gate.Release(); }
     }
 }
