@@ -15,6 +15,14 @@ internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? T
         return Repo == customId ? custom(generation, Operation) : repository(generation, this);
     }
 
+    internal static bool CanContinue(LaunchSelection selection, string customId, bool busy,
+        LauncherSettings settings, Func<bool> needsDirectory, Func<string, string, bool> blocked)
+    {
+        var repo = selection.Repo;
+        if (busy || string.IsNullOrWhiteSpace(repo) || repo == customId || needsDirectory()) return false;
+        return !blocked(repo, selection.Version) && Deployment(settings.FindInstalled(repo), selection.Version) is null;
+    }
+
     internal static string? Deployment(InstalledPort? installed, string wanted) =>
         installed is null ? "launchDeployNow" :
         wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;

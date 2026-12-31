@@ -50,6 +50,15 @@ const string repo = "test/example";
 var source = new LauncherSettings();
 source.Precompile.CacheMode = "perPort";
 source.Installed[repo] = new InstalledPort { Repo = repo, Version = "1", PortDir = "A" };
+{
+    bool Ready(string? id, string version = "1", bool busy = false, bool missing = false, bool blocked = false) =>
+        LaunchRequest.CanContinue(new(id, version), "custom", busy, source, () => missing,
+            (key, wanted) => blocked || key != id || wanted != version);
+    Check(Ready(repo) && Ready(repo, ""), "continue installed version");
+    Check(!Ready(null) && !Ready(" ") && !Ready("custom") && !Ready("missing"), "continue requires installed repository");
+    Check(!Ready(repo, "2") && !Ready(repo, busy: true) && !Ready(repo, missing: true) &&
+        !Ready(repo, blocked: true), "continue respects deployment, launch, path and version gates");
+}
 source.Params.ExtraArgs.Add("unrelated");
 source.SetPortProfileValue(repo, "resolution", "1080");
 source.SetPortProfileValue(repo, "path", "secret");

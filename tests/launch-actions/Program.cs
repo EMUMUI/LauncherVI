@@ -118,6 +118,16 @@ async Task CheckContinueAsync()
     Check(File.Exists(rollback) && writes == 0 && clears == 1 && changes == 1, "Scan never repairs or writes");
     Check(action.Select(access, repo, action.Options[0]) == ContinueSave.Selection.Ready && writes == 0,
         "Already-active selection does not write");
+    var reentrant = new ContinueSave();
+    int reads = 0;
+    string? ReadRepo()
+    {
+        if (++reads == 2)
+            _ = reentrant.RefreshAsync(access, () => null, _ => "", () => { }, () => { }, default);
+        return repo;
+    }
+    await reentrant.RefreshAsync(access, ReadRepo, _ => "", () => { }, () => { }, default);
+    Check(reads == 2 && reentrant.Options.Count == 0, "Reentrant deselection wins during scan completion");
     var candidate = action.Options[1];
     Check(action.Select(access, repo, candidate) == ContinueSave.Selection.Failed && writes == 1 &&
         LauncherSaves.ActiveSlotFor(settings, repo) == active && settings.Saves.PendingSlotActivations.Count == 0,
