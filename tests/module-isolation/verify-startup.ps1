@@ -137,6 +137,8 @@ foreach ($module in $modules) {
         $ready = $false
         $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
         $peer = switch ($module) {
+            'home.plugins' { 'home widgets ready' }
+            'home.widgets' { 'plugin host ready' }
             'onlineStatusTimer' { 'notice.tick received' }
             'InitializeLauncherNotices' { 'online.tick received' }
             default { if ($module.StartsWith('account.')) { 'account.ai received' } }

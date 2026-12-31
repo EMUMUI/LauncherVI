@@ -56,6 +56,28 @@ public sealed partial class MainWindow
 
     private void InitializeHomeCanvas()
     {
+        _modules.Plugin.Start("home.plugins", StartHomePlugins);
+        _modules.Widgets.Start("home.widgets", StartHomeWidgets);
+        _modules.Mod.Start("home.mod", StartHomeModBridge);
+        _ = _modules.Workshop.RunAsync("registry.watch", () =>
+            WorkshopRegistryWatch.StartAsync(_modules.Workshop, _dataDirectory(), QueueModBridgeChanged));
+
+        _modules.Widgets.OnClose("surface.detach", DetachSurface);
+        _modules.Widgets.Start("home.overlays", InitializePluginOverlays);
+        if (_pluginHost != null)
+        {
+            _modules.Plugin.TryRun("home.surface", ApplyPluginSurface);
+            _modules.Plugin.TryRun("home.overlays.apply", ApplyPluginOverlays);
+            _modules.Plugin.TryRun("home.rescan", BindHomePlugins);
+        }
+        _modules.Widgets.TryRun("home.shell", ApplySurfaceShell);
+        _homeCanvasInitialized = true;
+        TransitionHomeWidgets(!_startupHomePending && !_themePlaybackHidesCaption);
+        SyncDashboardCardsWithSurface();
+    }
+
+    private void StartHomePlugins()
+    {
         _pluginServices = new LauncherPluginServices(() => _text.Language, PluginGreeting, _settingsSession.Read, _repositories.Local, _jobs);
         _pluginServices.AttachLoadSampler(SampleMachineLoad);
         // Plugins get the window's own view of the theme, window state and machine load.
@@ -63,7 +85,7 @@ public sealed partial class MainWindow
 
         // 插件网络走连接设置里的代理，窗口状态走同一套最小化判定：两者都是「能力」，
         // 在 Start() 之前就要挂上，否则插件在 Initialize 里读到的是空壳。
-        _pluginHost = new LauncherPluginHost(_pluginServices)
+        var host = new LauncherPluginHost(_pluginServices)
         {
             DanmakuNotifications = _infoWindowClient,
             NotificationCatalog = new(_infoWindowClient.Enqueue),
@@ -72,13 +94,13 @@ public sealed partial class MainWindow
         };
         // 账号能力要在 Start() 之前挂上：插件在 Initialize 里就会读 IPluginHost.Account。
         // 这里只给「账号现在在哪」，登录 / 登出由 UpdateAccountDisplay 推一次变化通知。
-        _pluginHost.AttachAccount(() => _account, HandlePluginAuthRejectedAsync);
-        _pluginHost.AccountPreferencesUpdated += (_, _) =>
+        host.AttachAccount(() => _account, HandlePluginAuthRejectedAsync);
+        EventHandler preferencesUpdated = (_, _) =>
         {
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (!_closed)
-                    RefreshAccountPreferences(force: true);
+                if (!_closed && _pluginHost == host)
+                    _modules.Account.TryRun("plugin.preferences", () => RefreshAccountPreferences(force: true));
             });
         };
 
@@ -88,12 +110,12 @@ public sealed partial class MainWindow
         // (ApplyAppearance on a worker thread throws RPC_E_WRONG_THREAD), and a plugin that
         // restyles from inside a theme notification would otherwise re-enter ApplyAppearance
         // while the window is still laying out.
-        _pluginHost.ThemeOverridesChanged = QueuePluginRepaint;
-        _pluginHost.WidgetRefreshRequested += (_, pluginId) =>
+        host.ThemeOverridesChanged = QueuePluginRepaint;
+        EventHandler<string> widgetRefresh = (_, pluginId) =>
         {
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_closed) return;
+                if (_closed || _pluginHost != host) return;
                 var provider = _pluginHost?.OverlayPlugins().FirstOrDefault(p => p.Manifest.Id == pluginId);
                 var mounted = _overlayMounts.FirstOrDefault(m => m.Plugin.Manifest.Id == pluginId);
                 if (!ReferenceEquals(provider, mounted?.Plugin)) ApplyPluginOverlays();
@@ -108,12 +130,28 @@ public sealed partial class MainWindow
                 else if (surface?.Manifest.Id != pluginId || surface.Worker == null) RefreshPluginSurfaceWidgets();
             });
         };
-        _pluginHost.CleanupRemoved();
-        _pluginHost.Start();
-        PreferencesPane.AttachPluginHost(_pluginHost);
-        // Account restoration can finish before the widget settings are available.
-        if (_account != null) RefreshNicknameRankBadges();
+        host.AccountPreferencesUpdated += preferencesUpdated;
+        host.WidgetRefreshRequested += widgetRefresh;
+        try
+        {
+            host.CleanupRemoved();
+            host.Start();
+        }
+        catch
+        {
+            host.Shutdown();
+            throw;
+        }
+        _pluginHost = host;
+        _modules.Plugin.OnClose("host.preferences", () => host.AccountPreferencesUpdated -= preferencesUpdated);
+        _modules.Plugin.OnClose("host.widgets", () => host.WidgetRefreshRequested -= widgetRefresh);
+        _modules.Plugin.OnClose("host.theme", () => host.ThemeOverridesChanged = null);
+        _modules.Plugin.TryRun("host.settings", () => PreferencesPane.AttachPluginHost(host));
+        if (_account != null) _modules.Account.TryRun("host.badges", () => RefreshNicknameRankBadges());
+    }
 
+    private void StartHomeWidgets()
+    {
         _frameSettings = _widgetPreferences.Read();
         RefreshSelectedFps();
         _ = _modules.Widgets.RunAsync("CacheFrameGpu", CacheFrameGpuAsync);
@@ -158,9 +196,13 @@ public sealed partial class MainWindow
 
         // A plugin can be enabled, disabled, installed or removed from settings; any of
         // those can change which surface is on screen.
-        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.home-surface", _ => ApplyPluginSurface());
-        PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
-        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
+#if MODULE_FAULT_TESTS
+        LauncherLog.Write("modules", "home widgets ready");
+#endif
+    }
+
+    private void StartHomeModBridge()
+    {
         PreferencesPane.PluginsChanged.Subscribe(_modules.Mod, "plugins.mod-bridge", _ => QueueModBridgeChanged());
         PreferencesPane.RepositoryStateChanged.Subscribe(_modules.Mod, "settings.repository", _ => QueueModBridgeChanged());
         PreferencesPane.WorkshopTransferChanged.Subscribe(_modules.Mod, "workshop.inventory", activity =>
@@ -172,31 +214,30 @@ public sealed partial class MainWindow
         var dispatcher = DispatcherQueue;
         _modChanges = new(_modules.Mod, action => dispatcher.TryEnqueue(action.Invoke),
             () => _pluginHost?.NotifyModBridgeChanged());
-        _ = _modules.Workshop.RunAsync("registry.watch", () =>
-            WorkshopRegistryWatch.StartAsync(_modules.Workshop, _dataDirectory(), QueueModBridgeChanged));
+    }
 
-        _modules.Widgets.OnClose("surface.detach", DetachSurface);
-        InitializePluginOverlays();
-        ApplyPluginSurface();
-        ApplyPluginOverlays();
-        ApplySurfaceShell();
-        _homeCanvasInitialized = true;
-        // The ordinary startup cover releases widgets and shell together.
-        TransitionHomeWidgets(!_startupHomePending && !_themePlaybackHidesCaption);
-        SyncDashboardCardsWithSurface();
-
+    private void BindHomePlugins()
+    {
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.home-surface", _ => ApplyPluginSurface());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
         LogPluginSummary();
+#if MODULE_FAULT_TESTS
+        LauncherLog.Write("modules", $"plugin host ready count={_pluginHost!.Plugins.Count}");
+#endif
 
         // Dropping a plugin folder next to the exe is enough: re-scan whenever the window
         // comes back to the foreground, then mount whatever is new.
-        Activated += (_, args) =>
+        void Rescan(object sender, WindowActivatedEventArgs args)
         {
             if (args.WindowActivationState != WindowActivationState.Deactivated)
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     if (!_closed && !IsWindowMinimized()) RescanPlugins();
                 });
-        };
+        }
+        Activated += Rescan;
+        _modules.Plugin.OnClose("host.rescan", () => Activated -= Rescan);
     }
 
     /// <summary>
@@ -216,6 +257,9 @@ public sealed partial class MainWindow
         ApplyPluginSurface();
         ApplyPluginOverlays();
         LogPluginSummary();
+#if MODULE_FAULT_TESTS
+        LauncherLog.Write("modules", $"plugin host ready count={_pluginHost!.Plugins.Count}");
+#endif
     }
 
     /// <summary>
