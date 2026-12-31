@@ -547,7 +547,7 @@ public sealed partial class MainWindow : Window
     {
         string normalized = LauncherText.NormalizeLanguage(language);
         SettingsReload.ChangeLanguage(_modules,
-            () => _settingsSession.Edit(target => target.Ui.Language = normalized),
+            () => _settingsSession.SaveLanguage(normalized),
             () => ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed")),
             () => _text.SetLanguage(normalized), () => ThemePlayback.CaptionLanguage = _text.Language,
             () => InitializeLabels(),

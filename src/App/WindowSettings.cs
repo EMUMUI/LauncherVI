@@ -77,6 +77,8 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<Launcher
     internal LauncherSettings Current => Read();
 
     // Apply only deterministic field edits. The live document changes after persistence.
+    internal bool SaveLanguage(string language) => Edit(settings => settings.Ui.Language = language);
+
     internal bool Edit(Action<LauncherSettings> apply) =>
         TryCommit(draft => { apply(draft); return true; }, (live, _) => apply(live));
 

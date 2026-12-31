@@ -34,7 +34,7 @@ internal static class CompiledWindowChecks
         call.StartsWith("System.Net.Http.HttpClient.", StringComparison.Ordinal) ||
         call is "System.IO.FileStream..ctor" or "System.IO.DirectoryInfo..ctor" or "System.IO.FileInfo..ctor"
         or "System.Diagnostics.Process.Start" or "System.Diagnostics.Process.Kill" or "System.Diagnostics.Process.WaitForExit"
-        or "LauncherVI.Engine.LauncherSettingsStore.Save" or "LauncherVI.Engine.LauncherRepositoryInstall.FindVerifiedLocalAsync"
+        or "LauncherVI.WindowSettings.Edit" or "LauncherVI.Engine.LauncherSettingsStore.Save" or "LauncherVI.Engine.LauncherRepositoryInstall.FindVerifiedLocalAsync"
         or "LauncherVI.Engine.ManagedExtraInstaller.InstallAsync" or "LauncherVI.Engine.ManagedExtraInstaller.Plan";
 
     private static HashSet<string> Scan(string path, string root)

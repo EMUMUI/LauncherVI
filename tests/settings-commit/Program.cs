@@ -255,6 +255,17 @@ Check(SetVolume(windowSettings, live.Notifications, 80, 32) && Store.Load(false)
 live.Notifications.Volume = 77;
 Check(windowSettings.SaveWelcome(live, ["directory"]) && live.WelcomeSeen.Contains("directory") && Store.Load(false).WelcomeSeen.Contains("directory") &&
     Store.Load(false).Notifications.Volume == 80, "welcome persists independently");
+{
+    string original = live.Ui.Language;
+    string next = original == "en" ? "zh-CN" : "en";
+    LauncherPaths.Denied = true;
+    try { Check(!windowSettings.SaveLanguage(next), "language write denied"); }
+    finally { LauncherPaths.Denied = false; }
+    Check(live.Ui.Language == original && Store.Load(false).Ui.Language == original, "language rejection preserves state");
+    Check(windowSettings.SaveLanguage(next) && live.Ui.Language == next && Store.Load(false).Ui.Language == next &&
+        Store.Load(false).Notifications.Volume == 80, "language changes independently");
+    Check(windowSettings.SaveLanguage(original), "language restored");
+}
 Check(windowSettings.Edit(value => value.Updates.IntervalMinutes = 37) &&
     Store.Load(false).Updates.IntervalMinutes == 37 && live.Updates.IntervalMinutes == 37 &&
     Store.Load(false).Notifications.Volume == 80, "window edit commits only changed field");
