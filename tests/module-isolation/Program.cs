@@ -879,7 +879,16 @@ using (var replacement = new ProcessObserverWorker(Environment.ProcessPath!, Tim
 
 Directory.Delete(LauncherPaths.DataDir, true);
 
-foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow*.cs", SearchOption.AllDirectories))
+var windowFiles = Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow*.cs", SearchOption.AllDirectories).ToArray();
+var windowText = string.Join("\n", windowFiles.Select(File.ReadAllText));
+var bindings = System.Text.RegularExpressions.Regex.Matches(windowText, @"\bPreferencesPane\.(\w+)\s*\+=\s*([^;]+);");
+foreach (System.Text.RegularExpressions.Match binding in bindings)
+{
+    var handler = System.Text.RegularExpressions.Regex.Escape(binding.Groups[2].Value.Trim());
+    var unsubscribe = $@"\bPreferencesPane\.{binding.Groups[1].Value}\s*-=\s*{handler}\s*[;)]";
+    Check(System.Text.RegularExpressions.Regex.IsMatch(windowText, unsubscribe), "settings detach " + binding.Groups[1].Value);
+}
+foreach (var path in windowFiles)
 {
     Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*(?:\w+\.)*(?!(?:Run|Observe|Complete|CancelOwned)Async\b)\w+Async\s*\(");
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");

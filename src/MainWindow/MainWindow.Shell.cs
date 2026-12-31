@@ -98,14 +98,17 @@ public sealed partial class MainWindow
         };
         TitleBarRight.SizeChanged += (_, _) => ResizeShellBar(Root.ActualWidth);
         CaptionInset.RegisterPropertyChangedCallback(ColumnDefinition.WidthProperty, (_, _) => ResizeShellBar(Root.ActualWidth));
-        PreferencesPane.SectionChanged += page => SelectPageMark(page);
+        PreferencesPane.SectionChanged += SelectPageMark;
+        _modules.Core.OnClose("settings.SectionChanged", () => PreferencesPane.SectionChanged -= SelectPageMark);
         PreferencesPane.ClosedNotifications.Subscribe(_modules.Core, "settings.navigation", _ =>
         {
             FinishPageMotion();
             SelectPageMark(_basePage);
         });
         PreferencesPane.ShellBackRequested += ReturnToPreviousPage;
+        _modules.Core.OnClose("settings.ShellBackRequested", () => PreferencesPane.ShellBackRequested -= ReturnToPreviousPage);
         PreferencesPane.CommandPaletteRequested += OpenCommandPalette;
+        _modules.Core.OnClose("settings.CommandPaletteRequested", () => PreferencesPane.CommandPaletteRequested -= OpenCommandPalette);
         RepositoryPickerPanel.CatalogChanged += InvalidateShelf;
         RepositoryPickerPanel.BeforeShow += () =>
         {

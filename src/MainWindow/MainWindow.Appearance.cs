@@ -99,7 +99,9 @@ public sealed partial class MainWindow
         Root.Loaded += (_, _) => SyncCornerRadii(Root);
         PreferencesPane.Opened.Subscribe(_modules.Theme, "settings.corners", _ => SyncCornerRadiiAfterLayout(PreferencesPane));
         ArtworkBlur.Loaded += (_, _) => SyncHomePanelShade();
-        PreferencesPane.Loaded += (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
+        Microsoft.UI.Xaml.RoutedEventHandler onLoaded = (_, _) => SyncCornerRadiiAfterLayout(PreferencesPane);
+        PreferencesPane.Loaded += onLoaded;
+        _modules.Theme.OnClose("settings.Loaded", () => PreferencesPane.Loaded -= onLoaded);
         ParamsFlyout.Loaded += (_, _) => SyncCornerRadiiAfterLayout(ParamsFlyout);
         ConsolePane.Loaded += (_, _) => SyncCornerRadiiAfterLayout(ConsolePane);
         RepositoryPickerPanel.Loaded += (_, _) => SyncCornerRadiiAfterLayout(RepositoryPickerPanel);

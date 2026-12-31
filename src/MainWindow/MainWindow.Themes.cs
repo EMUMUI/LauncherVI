@@ -48,10 +48,15 @@ public sealed partial class MainWindow
     private void InitializeThemeSystem(Task<ThemeInventory> initialScan)
     {
         PreferencesPane.ThemePackInstallRequested += ThemePackInstallRequested;
+        _modules.Theme.OnClose("settings.ThemePackInstallRequested", () => PreferencesPane.ThemePackInstallRequested -= ThemePackInstallRequested);
         PreferencesPane.WallpaperImportRequested += WallpaperImportRequested;
+        _modules.Theme.OnClose("settings.WallpaperImportRequested", () => PreferencesPane.WallpaperImportRequested -= WallpaperImportRequested);
         PreferencesPane.ThemePreviewRequested += ThemePreviewRequested;
+        _modules.Theme.OnClose("settings.ThemePreviewRequested", () => PreferencesPane.ThemePreviewRequested -= ThemePreviewRequested);
         PreferencesPane.ThemePackUninstallRequested += ThemePackUninstallRequested;
+        _modules.Theme.OnClose("settings.ThemePackUninstallRequested", () => PreferencesPane.ThemePackUninstallRequested -= ThemePackUninstallRequested);
         PreferencesPane.RemoveThemesAsync = RemoveThemesAsync;
+        _modules.Theme.OnClose("settings.removeThemes", () => PreferencesPane.RemoveThemesAsync = null);
         PreferencesPane.ThemePackStoreInstalled.Subscribe(_modules.Theme, "workshop.theme-inventory",
             args => ThemePackStoreInstalled(PreferencesPane, args));
         PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Theme.Token);
@@ -514,11 +519,19 @@ public sealed partial class MainWindow
 
     private void InitializeThemeSounds()
     {
-        PreferencesPane.BackNavigationRequested += (_, _) => PlayThemeSound("back");
+        EventHandler onBackNavigationRequested = (_, _) => PlayThemeSound("back");
+        PreferencesPane.BackNavigationRequested += onBackNavigationRequested;
+        _modules.Theme.OnClose("settings.BackNavigationRequested", () => PreferencesPane.BackNavigationRequested -= onBackNavigationRequested);
         // 一级进二级是「按下」（selected）；select 只留给同层移动选中项。
-        PreferencesPane.EnterLevelSoundRequested += (_, _) => PlayThemeSound("selected");
-        PreferencesPane.SliderProgressSoundRequested += (_, _) => PlayThemeSound("progress");
-        PreferencesPane.PluginsSoundRequested += (_, id) => PlayThemeSound(id);
+        EventHandler onEnterLevelSoundRequested = (_, _) => PlayThemeSound("selected");
+        PreferencesPane.EnterLevelSoundRequested += onEnterLevelSoundRequested;
+        _modules.Theme.OnClose("settings.EnterLevelSoundRequested", () => PreferencesPane.EnterLevelSoundRequested -= onEnterLevelSoundRequested);
+        EventHandler onSliderProgressSoundRequested = (_, _) => PlayThemeSound("progress");
+        PreferencesPane.SliderProgressSoundRequested += onSliderProgressSoundRequested;
+        _modules.Theme.OnClose("settings.SliderProgressSoundRequested", () => PreferencesPane.SliderProgressSoundRequested -= onSliderProgressSoundRequested);
+        EventHandler<string> onPluginsSoundRequested = (_, id) => PlayThemeSound(id);
+        PreferencesPane.PluginsSoundRequested += onPluginsSoundRequested;
+        _modules.Theme.OnClose("settings.PluginsSoundRequested", () => PreferencesPane.PluginsSoundRequested -= onPluginsSoundRequested);
         InitializeJobSounds();
         AttachThemeSoundKeyScope(Root);
         Root.Loaded += (_, _) =>

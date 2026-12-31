@@ -315,11 +315,17 @@ public sealed partial class MainWindow : Window
             UpdateAccountDisplay();
             _modules.Account.Start("telemetry", InitializeTelemetryUi);
             PreferencesPane.AccountActionRequested += AccountActionRequested;
+            _modules.Account.OnClose("settings.AccountActionRequested", () => PreferencesPane.AccountActionRequested -= AccountActionRequested);
             PreferencesPane.AccountPreferencesLoadRequested += AccountPreferencesLoadRequested;
+            _modules.Account.OnClose("settings.AccountPreferencesLoadRequested", () => PreferencesPane.AccountPreferencesLoadRequested -= AccountPreferencesLoadRequested);
             PreferencesPane.AccountPreferencesSaveRequested += AccountPreferencesSaveRequested;
+            _modules.Account.OnClose("settings.AccountPreferencesSaveRequested", () => PreferencesPane.AccountPreferencesSaveRequested -= AccountPreferencesSaveRequested);
             PreferencesPane.AuthorizationPageRequested += AuthorizationPageRequested;
+            _modules.Account.OnClose("settings.AuthorizationPageRequested", () => PreferencesPane.AuthorizationPageRequested -= AuthorizationPageRequested);
             PreferencesPane.UpdateCheckRequested += UpdateCheckRequested;
+            _modules.Update.OnClose("settings.UpdateCheckRequested", () => PreferencesPane.UpdateCheckRequested -= UpdateCheckRequested);
             PreferencesPane.UpdateInstallRequested += UpdateInstallRequested;
+            _modules.Update.OnClose("settings.UpdateInstallRequested", () => PreferencesPane.UpdateInstallRequested -= UpdateInstallRequested);
             var preferencesBinding = new UpdatePreferences(_modules.Update, _updateWrites, _startupUpdate,
                 _updateOperation, _backgroundDownload, () => GameOrLaunchActive, _updateNotesRequest.Stop,
                 _preparingUpdate.Invalidate, ResumeSilentUpdate, () => _lastUpdateSnapshot,
@@ -350,8 +356,12 @@ public sealed partial class MainWindow : Window
                     RefreshRepositoryList(deferPanelLoad: true, useSavedSelection: true);
                 }
             });
-            PreferencesPane.RepositoryPickerRequested += (_, _) => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(null));
-            PreferencesPane.WorkshopRepositoryPickerRequested += repo => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(repo));
+            EventHandler onRepositoryPickerRequested = (_, _) => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(null));
+            PreferencesPane.RepositoryPickerRequested += onRepositoryPickerRequested;
+            _modules.Repository.OnClose("settings.RepositoryPickerRequested", () => PreferencesPane.RepositoryPickerRequested -= onRepositoryPickerRequested);
+            Action<string?> onWorkshopRepositoryPickerRequested = repo => _ = _modules.Repository.RunAsync("OpenRepositoryPickerFor", () => OpenRepositoryPickerForAsync(repo));
+            PreferencesPane.WorkshopRepositoryPickerRequested += onWorkshopRepositoryPickerRequested;
+            _modules.Repository.OnClose("settings.WorkshopRepositoryPickerRequested", () => PreferencesPane.WorkshopRepositoryPickerRequested -= onWorkshopRepositoryPickerRequested);
             _modules.Workshop.Start("workshop.progress", InitializeWorkshopProgress);
             Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
             Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
@@ -399,13 +409,15 @@ public sealed partial class MainWindow : Window
                 PreferencesPane.PrepareLaunchProfilePage(pageId);
                 OpenSettingsCategory(PreferencesPane.SelectLaunchParamsCategory, ParamsButton, "launchParams");
             };
-            PreferencesPane.QuickSettingsRequested += pageId => _ = _modules.GameLaunch.RunAsync("settings.quick", async () =>
+            Action<string> onQuickSettingsRequested = pageId => _ = _modules.GameLaunch.RunAsync("settings.quick", async () =>
             {
                 if (!PreferencesPane.IsOpenAndActive || !await PreferencesPane.DismissAsync()
                     || _closed || _launchLoadingScreenOpen || MainOverlayOpen) return;
                 PlayThemeSound("selected");
                 OpenQuickParams(pageId);
             });
+            PreferencesPane.QuickSettingsRequested += onQuickSettingsRequested;
+            _modules.GameLaunch.OnClose("settings.QuickSettingsRequested", () => PreferencesPane.QuickSettingsRequested -= onQuickSettingsRequested);
             _greetingTimer = DispatcherQueue.CreateTimer();
             _greetingTimer.Interval = TimeSpan.FromSeconds(30);
             _greetingTimer.Tick += (_, _) =>
