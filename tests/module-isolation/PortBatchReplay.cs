@@ -334,6 +334,36 @@ public sealed partial class MainWindow
         await crash.WaitAsync(token);
         LauncherLog.Write("modules", "upscaler lock and retry verified");
 
+        const string profiled = "fixture/profile";
+        const string option = LauncherLarpLaunch.DisableUpscalerProfileKey;
+        var profile = new PortLaunchProfile
+        {
+            Pages = [new() { Sections = [new() { Options = [new() { Key = option }] }] }]
+        };
+        crash = ShowGameCrashDialogAsync("fixture", 1, "fixture", decoys: false,
+            rdna4UpscalerFix: new Rdna4UpscalerCrashFix(profiled, profile));
+        popup = await VisibleAsync(control);
+        apply = Find(popup, control)!;
+        status = ((StackPanel)apply.Parent).Children.OfType<TextBlock>().Last();
+        var profileDraft = new Dictionary<string, string> { [option] = "false", ["draft"] = "pending" };
+        _settingsSession.Current.Ui.LaunchProfiles[profiled] = profileDraft;
+        await ClickAsync("updatePreferenceSaveFailed");
+        if (!apply.IsEnabled || profileDraft[option] != "false" ||
+            LauncherSettingsStore.Load(false).LaunchProfileFor(profiled).ContainsKey(option))
+            throw new InvalidOperationException("Overwrote pending upscaler edit");
+        profileDraft.Remove(option);
+        await ClickAsync("rdna4UpscalerCrashAppliedNotice");
+        var persisted = LauncherSettingsStore.Load(false);
+        if (apply.IsEnabled || profileDraft[option] != "true" || profileDraft["draft"] != "pending" ||
+            persisted.LaunchProfileFor(profiled).GetValueOrDefault(option) != "true" ||
+            persisted.LaunchProfileFor(profiled).ContainsKey("draft") ||
+            persisted.Launch.Rdna4DisableUpscalerRepos.Contains(profiled) ||
+            !persisted.Launch.Rdna4DisableUpscalerRepos.Contains(repo))
+            throw new InvalidOperationException("Profile save mixed unrelated preferences");
+        popup.Hide();
+        await crash.WaitAsync(token);
+        LauncherLog.Write("modules", "upscaler profile isolation verified");
+
         var install = AskRequiredExtraAsync("runtime", RequiredExtraPrompt.Install, token, false);
         var first = await VisibleAsync();
         using (var queued = CancellationTokenSource.CreateLinkedTokenSource(token))
