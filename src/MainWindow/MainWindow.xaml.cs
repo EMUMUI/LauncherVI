@@ -163,11 +163,16 @@ public sealed partial class MainWindow : Window
             _modules.Connection.Start("InitializeOnlineStatusUi", () => InitializeOnlineStatusUi());
             _onlineStatusTimer = DispatcherQueue.CreateTimer();
             _onlineStatusTimer.Interval = TimeSpan.FromSeconds(5);
-            _onlineStatusTimer.Tick += (_, _) =>
+            void OnlineTick(DispatcherQueueTimer sender, object args) => _modules.Connection.TryRun("online.tick", () =>
             {
                 _network.Tick();
                 RequestOnlineRefresh(false);
-            };
+#if MODULE_FAULT_TESTS
+                LauncherLog.Write("modules", "online.tick received");
+#endif
+            });
+            _onlineStatusTimer.Tick += OnlineTick;
+            _modules.Connection.OnClose("online.unsubscribe", () => _onlineStatusTimer.Tick -= OnlineTick);
             _modules.Connection.Start("onlineStatusTimer", _onlineStatusTimer.Start);
             InitializeLabels();
             RepositoryPicker.AttachPanel(RepositoryPickerPanel);
@@ -970,7 +975,7 @@ public sealed partial class MainWindow : Window
             if (startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync());
             _modules.Repository.Start("RefreshRepositoryList", () => RefreshRepositoryList());
             _modules.Update.Start("InitializeUpdateSupport", () => InitializeUpdateSupport());
-            _modules.Core.Start("InitializeLauncherNotices", () => InitializeLauncherNotices());
+            _modules.Update.Start("InitializeLauncherNotices", InitializeLauncherNotices);
             _modules.Update.Start("StartPendingUpdatePromotionWatchdog", () => StartPendingUpdatePromotionWatchdog(healthProbeActive));
             _modules.Update.Start("LauncherUninstallRegistry.SyncDisplayVersion", () => LauncherUninstallRegistry.SyncDisplayVersion());
             _modules.Repository.Start("InitializePortUpdates", () => InitializePortUpdates());

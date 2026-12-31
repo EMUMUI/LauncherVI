@@ -189,6 +189,8 @@ public sealed partial class MainWindow
         TimeSpan desiredOnlineInterval = GameBackgroundPolicy.OnlineInterval(playing, hidden, OnlineStatusFlyout.IsOpen);
         if (_onlineStatusTimer.Interval != desiredOnlineInterval)
             _onlineStatusTimer.Interval = desiredOnlineInterval;
+        if (_noticeTimer is { } notices && notices.Interval != desiredOnlineInterval)
+            notices.Interval = desiredOnlineInterval;
 
         if (_greetingTimerEnabled)
         {

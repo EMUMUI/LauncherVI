@@ -285,7 +285,10 @@ public sealed partial class MainWindow
     private void OnlineStatusRoot_ActualThemeChanged(FrameworkElement sender, object args) =>
         OnlineStatusPanel.RequestedTheme = Root.ActualTheme;
 
-    private void UpdateVisibleOnlineRoutes(DispatcherQueueTimer timer, object args)
+    private void UpdateVisibleOnlineRoutes(DispatcherQueueTimer timer, object args) =>
+        _modules.Connection.TryRun("online.routes", RefreshVisibleRoutes);
+
+    private void RefreshVisibleRoutes()
     {
         // A fresh measurement need not change the mode. Reuse the shell timer and
         // the published snapshot only, without issuing new probes from the UI.

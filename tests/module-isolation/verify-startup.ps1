@@ -99,7 +99,11 @@ foreach ($module in $modules) {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $ready = $false
         $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }
-        $account = $module.StartsWith('account.')
+        $peer = switch ($module) {
+            'onlineStatusTimer' { 'notice.tick received' }
+            'InitializeLauncherNotices' { 'online.tick received' }
+            default { if ($module.StartsWith('account.')) { 'account.ai received' } }
+        }
         # Three complete widget sessions precede the separate overlay crash and hang checks.
         $timeout = if ($WorkerDanmaku -and $RemoteOverlay) { 90 } else { 45 }
         while (!$proc.HasExited -and $timer.Elapsed.TotalSeconds -lt $timeout) {
@@ -107,7 +111,7 @@ foreach ($module in $modules) {
             $proc.Refresh()
             if ($timer.Elapsed.TotalSeconds -lt 5 -or $proc.HasExited -or $proc.MainWindowHandle -eq 0 -or ![IO.File]::Exists($log)) { continue }
             if (!(Select-String -LiteralPath $log -SimpleMatch $expected -Quiet)) { continue }
-            if ($account -and !(Select-String -LiteralPath $log -SimpleMatch 'account.ai received' -Quiet)) { continue }
+            if ($peer -and !(Select-String -LiteralPath $log -SimpleMatch $peer -Quiet)) { continue }
             if ($proc.Responding) { $ready = $true; break }
         }
         $closed = $ready -and $proc.CloseMainWindow() -and $proc.WaitForExit(5000)
@@ -153,8 +157,8 @@ foreach ($module in $modules) {
             continue
         }
         $delivered = $true
-        if ($account -and $errors.Count -eq 1) {
-            $receipt = Select-String -LiteralPath $log -SimpleMatch "account.ai received" | Select-Object -First 1
+        if ($peer -and $errors.Count -eq 1) {
+            $receipt = Select-String -LiteralPath $log -SimpleMatch $peer | Select-Object -Last 1
             $delivered = $receipt.LineNumber -gt $errors[0].LineNumber
         }
         $health = @(Select-String -LiteralPath $log -ErrorAction SilentlyContinue -Pattern (

@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     private LauncherNotices _notices => _noticeSession.Feed;
     private readonly NoticeHistory _noticeHistory = new(Path.Combine(LauncherPaths.DataDir, "launcher-notices.seen"),
         LauncherPaths.WriteAllTextAtomic, error => LauncherLog.Write("notices", $"公告历史读写失败：{error.GetType().Name}"));
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
     private bool _noticeTickBusy;
     private DateTimeOffset _noticeDisplayAt;
     private readonly LaunchAdmission _admission = new();
@@ -61,7 +62,24 @@ public sealed partial class MainWindow
                 _ = _modules.Update.RunAsync("notice-details", () => ShowAnnouncementAsync(notice));
         };
         // Keep local expiry active on the slower game timer. ProcessNotices gates network work separately.
-        _onlineStatusTimer.Tick += (_, _) => ProcessNotices();
+        var timer = _noticeTimer = DispatcherQueue.CreateTimer();
+        timer.Interval = _onlineStatusTimer.Interval;
+        void Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) =>
+            _modules.Update.TryRun("notice.tick", () =>
+            {
+                ProcessNotices();
+#if MODULE_FAULT_TESTS
+                LauncherLog.Write("modules", "notice.tick received");
+#endif
+            });
+        timer.Tick += Tick;
+        _modules.Update.OnClose("notice.timer", () =>
+        {
+            timer.Tick -= Tick;
+            timer.Stop();
+            _noticeTimer = null;
+        });
+        timer.Start();
         ProcessNotices();
     }
 
