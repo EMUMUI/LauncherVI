@@ -14,7 +14,41 @@ internal sealed class ThemeCatalogSession
 {
     private int _version;
     internal LauncherThemePackStore? Store { get; private set; }
-    internal LauncherThemePackStore EnsureStore() => Store ??= new LauncherThemePackStore();
+    private LauncherThemePackStore EnsureStore() => Store ??= new LauncherThemePackStore();
+
+    internal ThemeInventory Current { get; private set; } = new(0, true, [], []);
+
+    internal bool Publish(ThemeInventory snapshot, CancellationToken token)
+    {
+        if (!IsCurrent(snapshot, token) || snapshot.Version <= Current.Version) return false;
+        Current = snapshot;
+        return true;
+    }
+
+    internal Task<LauncherThemePack> InstallAsync(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var store = EnsureStore();
+        return Task.Run(() => store.InstallArchiveAsync(path, token), token);
+    }
+
+    internal async Task<string?> RemovePluginThemeAsync(string id, Func<string, bool> busy, CancellationToken token)
+    {
+        if (!Current.Available || Store is not { } store || string.IsNullOrWhiteSpace(id)) return null;
+        id = id.ToLowerInvariant();
+        if (busy(id) || Current.Packs.FirstOrDefault(p => p.Id == id) is not { } pack) return null;
+        return await store.UninstallAsync(pack, token) ? id : null;
+    }
+
+    internal Task<(ThemeRemoval.Status State, int Removed)> RemoveAsync(IReadOnlyList<string> ids,
+        Func<bool> open, Func<string, bool> busy, Action<string> forget, Action<Exception> failed, CancellationToken token)
+    {
+        var snapshot = Current;
+        if (!snapshot.Available || Store is not { } store)
+            return Task.FromResult((ThemeRemoval.Status.Stale, 0));
+        return ThemeRemoval.RunAsync(ids, snapshot.Packs, snapshot.Incompatible, store.Uninstall,
+            () => open() && ReferenceEquals(Current, snapshot), busy, forget, failed, token);
+    }
 
     internal bool IsCurrent(ThemeInventory result, CancellationToken token) =>
         !token.IsCancellationRequested && result.Version == _version;

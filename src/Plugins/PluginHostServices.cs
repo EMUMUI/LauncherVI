@@ -32,7 +32,6 @@ internal interface IPluginHostBridge
     Task<ThemePackInfo?> InstallThemePackAsync(string archivePath, CancellationToken token);
 
     /// <summary>Removes an installed theme pack. Returns false when it is unknown or in use.</summary>
-    bool UninstallThemePack(string themePackId);
     Task<bool> UninstallThemePackAsync(string themePackId, CancellationToken token);
 
     /// <summary>Native file / folder dialog; the window marshals it to the UI thread.</summary>
@@ -203,8 +202,8 @@ internal sealed class PluginThemeService : IThemeService
         }
     }
 
-    public bool UninstallThemePack(string themePackId) =>
-        CanUninstall() && ReportRemoval(themePackId, _bridge.UninstallThemePack(themePackId));
+    // The synchronous API is implemented by WorkerHost. Host dispatch uses the async bridge.
+    bool IThemeService.UninstallThemePack(string themePackId) => false;
 
     internal async Task<bool> UninstallThemePackAsync(string id, CancellationToken token)
     {

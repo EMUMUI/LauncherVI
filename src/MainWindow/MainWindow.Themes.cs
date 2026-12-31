@@ -14,8 +14,8 @@ public sealed partial class MainWindow
 {
     private readonly ThemeCatalogSession _themeCatalog = new();
     private LauncherThemePackStore? _themePackStore => _themeCatalog.Store;
-    private IReadOnlyList<LauncherThemePack> _installedThemePacks = Array.Empty<LauncherThemePack>();
-    private IReadOnlyList<LauncherThemePackIncompatibility> _incompatibleThemes = [];
+    private IReadOnlyList<LauncherThemePack> _installedThemePacks => _themeCatalog.Current.Packs;
+    private IReadOnlyList<LauncherThemePackIncompatibility> _incompatibleThemes => _themeCatalog.Current.Incompatible;
     private LauncherThemePack? _activeThemePack;
     private readonly ThemeSoundSession _themeSoundPlayer = new();
     private bool _themeSoundPreloadEnabled;
@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     private int _preLaunchDialogDepth;
     private bool _restoreThemePlaybackTabStop;
     private bool _hasProtocolActivation;
-    private bool _themeStoreUnavailable;
+    private bool _themeStoreUnavailable => !_themeCatalog.Current.Available;
     private bool _themeImportPending;
     private bool _suppressNextRepositoryPickerOpenSound;
     private readonly HashSet<Control> _themePointerTargets = new();
@@ -117,7 +117,7 @@ public sealed partial class MainWindow
         // can be imported and used on a machine without WebView2.
         if (_closed || _themeImportPending)
             return;
-        if (_themePackStore is not { } store)
+        if (_themePackStore is null)
         {
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInvalidInstalled"), error: true);
             return;
@@ -134,7 +134,7 @@ public sealed partial class MainWindow
 
             picking = false;
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
-            LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _modules.Token);
+            LauncherThemePack installed = await _themeCatalog.InstallAsync(selectedPath, _modules.Theme.Token);
             if (_closed || _modules.Stopping) return;
             PreferencesPane.ForgetThemeInstall(installed.Id);
 
@@ -374,9 +374,7 @@ public sealed partial class MainWindow
         if (_closed || !_themeCatalog.IsCurrent(snapshot, _modules.Token)) return false;
         if (!initial && selectionVersion == _appearanceSession.ThemeSelectionVersion) PreserveKeySoundSource();
         string? activeId = _appearance.ActiveThemePackId;
-        _themeStoreUnavailable = !snapshot.Available;
-        _installedThemePacks = snapshot.Packs;
-        _incompatibleThemes = snapshot.Incompatible;
+        if (!_themeCatalog.Publish(snapshot, _modules.Theme.Token)) return false;
         _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == activeId);
         if (_themeStoreUnavailable)
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInvalidInstalled"), error: true);
@@ -410,13 +408,9 @@ public sealed partial class MainWindow
 
     private async Task RemoveThemeSelectionAsync(string[] ids, bool batch)
     {
-        if (_closed || _exitRequested || _themePackStore is not { } store) return;
-        var inventory = _installedThemePacks;
-        var incompatible = _incompatibleThemes;
-        bool Current() => !_closed && !_exitRequested && ReferenceEquals(inventory, _installedThemePacks)
-            && ReferenceEquals(incompatible, _incompatibleThemes);
-        var (state, removed) = await ThemeRemoval.RunAsync(ids, inventory, incompatible, store.Uninstall,
-            Current, PreferencesPane.IsThemeBusy, PreferencesPane.ForgetThemeInstall,
+        if (_closed || _exitRequested) return;
+        var (state, removed) = await _themeCatalog.RemoveAsync(ids, () => !_closed && !_exitRequested,
+            PreferencesPane.IsThemeBusy, PreferencesPane.ForgetThemeInstall,
             error => LauncherLog.Write("theme", $"Uninstall failed: {error.GetType().Name}"), _modules.Theme.Token);
         if (_closed || _exitRequested || _modules.Theme.Token.IsCancellationRequested) return;
         if (state == ThemeRemoval.Status.Busy && !batch)

@@ -33,9 +33,8 @@ public sealed partial class MainWindow
         try
         {
             if (_closed || _modules.Stopping) return null;
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Token);
-            var store = _themeCatalog.EnsureStore();
-            LauncherThemePack installed = await Task.Run(() => store.InstallArchiveAsync(archivePath, lifetime.Token), lifetime.Token);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Theme.Token);
+            var installed = await _themeCatalog.InstallAsync(archivePath, lifetime.Token);
             if (_closed || _modules.Stopping) return null;
             PreferencesPane.ForgetThemeInstall(installed.Id);
             if (!await UpdateThemeInventoryAsync(BeginThemeScan())) return null;
@@ -50,35 +49,14 @@ public sealed partial class MainWindow
         }
     }
 
-    private LauncherThemePack? PluginRemovalTarget(string id)
-    {
-        if (_closed || _modules.Stopping || _themeStoreUnavailable || _themePackStore is null ||
-            string.IsNullOrWhiteSpace(id) || SkinEditorOpen) return null;
-        id = id.ToLowerInvariant();
-        return PreferencesPane.IsThemeBusy(id) ? null : _installedThemePacks.FirstOrDefault(p => p.Id == id);
-    }
-
-    bool IPluginHostBridge.UninstallThemePack(string id)
-    {
-        if (PluginRemovalTarget(id) is not { } pack) return false;
-        try
-        {
-            return _themePackStore!.Uninstall(pack.Id, confirmed: pack) && RefreshRemovedTheme(pack.Id);
-        }
-        catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException)
-        {
-            LauncherLog.Write("plugins", $"插件卸载主题包失败：{error.Message}");
-            return false;
-        }
-    }
-
     async Task<bool> IPluginHostBridge.UninstallThemePackAsync(string id, CancellationToken token)
     {
-        if (PluginRemovalTarget(id) is not { } pack) return false;
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Token);
+        if (_closed || _modules.Stopping || SkinEditorOpen) return false;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Theme.Token);
         try
         {
-            return await _themePackStore!.UninstallAsync(pack, lifetime.Token) && RefreshRemovedTheme(pack.Id);
+            var removed = await _themeCatalog.RemovePluginThemeAsync(id, PreferencesPane.IsThemeBusy, lifetime.Token);
+            return removed != null && RefreshRemovedTheme(removed);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return false; }
         catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException)

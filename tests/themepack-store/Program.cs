@@ -460,6 +460,11 @@ internal static partial class Program
             var latest = await session.ScanAsync(default);
             Assert(!session.IsCurrent(await earlier, default) && session.IsCurrent(latest, default),
                 "scan request order wins over observation order");
+            Assert(!session.Publish(latest, new CancellationToken(true)) && session.Publish(latest, default) &&
+                !session.Publish(await earlier, default) && !session.Publish(latest, default) &&
+                ReferenceEquals(session.Current, latest), "only latest catalog published once");
+            Assert(await session.RemovePluginThemeAsync(replacement.Id.ToUpperInvariant(), id => id == replacement.Id,
+                default) is null && Directory.Exists(replacement.RootPath), "busy theme retained");
             Assert(!session.IsCurrent(latest, new CancellationToken(true)) &&
                 !new ThemeInventory(0, false, [], []).Missing(installed.Id) &&
                 !new ThemeInventory(0, true, [], [new(installed.Id, "Blocked", "9")]).Missing(installed.Id) &&
