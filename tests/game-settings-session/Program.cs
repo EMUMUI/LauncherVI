@@ -80,6 +80,43 @@ var plan = new LaunchPlan
     Workdir = Path.Combine(Environment.GetEnvironmentVariable("GTAVI_TMP") ?? Path.GetTempPath(),
         "session-" + Guid.NewGuid().ToString("N")),
 };
+{
+    Task<LarpSafeMode.Choice> Unexpected(Func<bool> _, CancellationToken token) =>
+        throw new InvalidOperationException("stale safe-mode prompt");
+    Check(await LarpSafeMode.ChooseAsync(plan, () => true, Unexpected, default, _ => false)
+        == LarpSafeMode.Choice.Automatic, "automatic without marker");
+    foreach (var expected in new[] { LarpSafeMode.Choice.Safe, LarpSafeMode.Choice.NormalOnce, LarpSafeMode.Choice.Cancel })
+        Check(await LarpSafeMode.ChooseAsync(plan, () => true, (_, _) => Task.FromResult(expected), default, _ => true)
+            == expected, $"safe-mode choice {expected}");
+    bool active = true;
+    Check(await LarpSafeMode.ChooseAsync(plan, () => active, Unexpected, default, _ => { active = false; return true; })
+        == LarpSafeMode.Choice.Cancel, "selection changed while reading marker");
+    active = true;
+    Check(await LarpSafeMode.ChooseAsync(plan, () => active, (current, _) =>
+    {
+        active = false;
+        Check(!current(), "queued prompt receives live guard");
+        return Task.FromResult(LarpSafeMode.Choice.NormalOnce);
+    }, default, _ => true) == LarpSafeMode.Choice.Cancel, "stale safe mode choice rejected");
+    using var cancel = new CancellationTokenSource();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pending = LarpSafeMode.ChooseAsync(plan, () => true, Unexpected, cancel.Token, _ =>
+    {
+        entered.SetResult();
+        release.Task.Wait(TimeSpan.FromSeconds(5));
+        return true;
+    });
+    try
+    {
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        cancel.Cancel();
+        try { await pending.WaitAsync(TimeSpan.FromSeconds(1)); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        Check(pending.IsCanceled, "stop releases blocked marker wait");
+    }
+    finally { release.TrySetResult(); }
+}
 Check(LarpSafeMode.EnvironmentFor(plan, LarpSafeMode.Choice.NormalOnce)["LARP_SAFE_MODE"] == "0"
     && plan.Env["LARP_SAFE_MODE"] == "", "per-start opt-out must not carry into retries");
 plan.Env["LARP_SAFE_MODE"] = "off";

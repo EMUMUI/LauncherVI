@@ -9,12 +9,12 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
     internal readonly record struct Review(LaunchPlan? Plan, LarpSafeMode.Choice Mode, string? Conflict);
 
     internal async Task<Review> ReviewAsync(LauncherJob job, string repo, PortLaunchProfile? profile,
-        LaunchTrial? trial, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> choose,
+        LaunchTrial? trial, LarpSafeMode.Prompt choose,
         Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> preflight,
-        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, Action check, CancellationToken token)
+        Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, Func<bool> current, Action check, CancellationToken token)
     {
         check();
-        var mode = LarpFamily ? await choose(Plan, token) : LarpSafeMode.Choice.Automatic;
+        var mode = LarpFamily ? await LarpSafeMode.ChooseAsync(Plan, current, choose, token) : LarpSafeMode.Choice.Automatic;
         check();
         if (mode == LarpSafeMode.Choice.Cancel) return default;
         var plan = await preflight(Plan, mode, token);
@@ -94,7 +94,7 @@ internal static class GameLaunchPlanner
         LauncherSettings settings, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? version,
         RepositoryRecord? record, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
         Func<bool> current, Func<string, string> text, Action<string, string?, string?> report,
-        Func<string, Task> fail, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> choose,
+        Func<string, Task> fail, LarpSafeMode.Prompt choose,
         Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> preflight,
         Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap,
         Func<PortLaunchProfile?, string, string> conflictReason, Action cancelled, CancellationToken token)
@@ -113,7 +113,7 @@ internal static class GameLaunchPlanner
             await fail(flow.PlanError(failure, error, installed.PortDir, text, report));
             return null;
         }
-        var review = await prepared.ReviewAsync(job, repo, profile, trial, choose, preflight, prepareHeap, Check, token);
+        var review = await prepared.ReviewAsync(job, repo, profile, trial, choose, preflight, prepareHeap, Current, Check, token);
         Check();
         if (review.Conflict is { } conflict)
         {

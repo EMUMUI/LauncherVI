@@ -6,7 +6,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
     GamePreflight preflight, Func<LauncherSettings> read, Func<string> gameExe, Func<bool> current)
 {
     internal async Task RunAsync(Func<Task> configure, Func<Task> showLoading, Func<Task> dismiss,
-        Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> chooseMode,
+        LarpSafeMode.Prompt chooseMode,
         Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, Func<CancellationToken, Task> clean,
         Func<LaunchPlan, CancellationToken, Task<LaunchSessions.Attempt>> begin, Func<Action<string>> progress,
         Action<GameSettingsSession.Run> safeMode, Action updateStop, Action<LaunchSessions.Attempt, int?> release,
@@ -61,7 +61,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                 if (Current()) await error("launchFailedTitle", text("launchGameDirInvalidHint"));
                 return;
             }
-            var mode = custom.IsLarp ? await chooseMode(localPlan, token) : LarpSafeMode.Choice.Automatic;
+            var mode = custom.IsLarp ? await LarpSafeMode.ChooseAsync(localPlan, Current, chooseMode, token) : LarpSafeMode.Choice.Automatic;
             if (mode == LarpSafeMode.Choice.Cancel)
             {
                 if (Current()) hint("launchCancelled");

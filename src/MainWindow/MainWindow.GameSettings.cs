@@ -10,10 +10,8 @@ public sealed partial class MainWindow
     private string GameText(string zh, string hant, string en, string ja) =>
         _text.Language switch { "zh-Hant" => hant, "en" => en, "ja" => ja, _ => zh };
 
-    private async Task<LarpSafeMode.Choice> ChooseLarpModeAsync(LaunchPlan plan, CancellationToken token)
+    private async Task<LarpSafeMode.Choice> ChooseLarpModeAsync(Func<bool> current, CancellationToken token)
     {
-        if (!await Task.Run(() => LarpSafeMode.HasMatchingMarker(plan), token))
-            return LarpSafeMode.Choice.Automatic;
         token.ThrowIfCancellationRequested();
         if (_closed || Root.XamlRoot is not { } root) return LarpSafeMode.Choice.Cancel;
         using var scope = EnterPreLaunchDialogScope();
@@ -29,15 +27,7 @@ public sealed partial class MainWindow
             primaryButtonText: GameText("安全模式（推荐）", "安全模式（建議）", "Safe mode", "セーフモード"),
             secondaryButtonText: GameText("仅本次正常启动", "僅本次正常啟動", "Normal once", "今回のみ通常起動"),
             closeButtonText: _text.Get("cancel"), useNativeTitle: true);
-        var dispatcher = DispatcherQueue;
-        void Dismiss()
-        {
-            try { dialog.Hide(); }
-            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-        }
-        dialog.Opened += (_, _) => { if (token.IsCancellationRequested || _closed) Dismiss(); };
-        using var registration = token.Register(() => dispatcher.TryEnqueue(Dismiss));
-        var result = await LauncherDialog.ShowSerializedAsync(dialog, "launch");
+        var result = await LauncherDialog.TryShowSerializedAsync(dialog, "launch", current, token);
         token.ThrowIfCancellationRequested();
         if (_closed) return LarpSafeMode.Choice.Cancel;
         return result switch

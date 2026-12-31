@@ -18,7 +18,7 @@ internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperation
     Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting);
 
 internal sealed record LaunchPlanView(Func<string, string> Text, Action<string, string?, string?> Report,
-    Func<string, Task> Fail, Func<LaunchPlan, CancellationToken, Task<LarpSafeMode.Choice>> Choose,
+    Func<string, Task> Fail, LarpSafeMode.Prompt Choose,
     Func<LaunchPlan, LarpSafeMode.Choice, CancellationToken, Task<LaunchPlan?>> Preflight,
     Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> PrepareHeap,
     Func<PortLaunchProfile?, string, string> Conflict, Action Cancelled);
