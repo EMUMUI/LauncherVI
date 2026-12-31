@@ -1,5 +1,8 @@
 #if MODULE_FAULT_TESTS
 using System.IO;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using LauncherVI.Engine;
 
 namespace LauncherVI;
@@ -57,6 +60,82 @@ public sealed partial class MainWindow
         folder.Delete(true);
     }
 
+    private async Task ReplayExtraDialogsAsync(InstalledPort port, RepositoryVersion version, CancellationToken token)
+    {
+        static Button? Find(DependencyObject node, string name)
+        {
+            if (node is Button button && button.Name == name) return button;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); ++i)
+                if (Find(VisualTreeHelper.GetChild(node, i), name) is { } child) return child;
+            return null;
+        }
+        async Task<ContentDialog> VisibleAsync()
+        {
+            for (int i = 0; i < 150; ++i)
+            {
+                var dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
+                    .Where(p => p.IsOpen).Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault();
+                if (dialog is { IsLoaded: true } && Find(dialog, "PrimaryButton") is { IsEnabled: true })
+                    return dialog;
+                await Task.Delay(30, token);
+            }
+            throw new InvalidOperationException("Missing extras dialog");
+        }
+        static void Press(ContentDialog dialog, string name)
+        {
+            var button = Find(dialog, name) ?? throw new InvalidOperationException(name);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
+        }
+
+        var install = AskRequiredExtraAsync("runtime", RequiredExtraPrompt.Install, token, false);
+        var first = await VisibleAsync();
+        using (var queued = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            var adopted = AskAdoptedMissingExtrasAsync("runtime", queued.Token);
+            var optional = ChooseExtrasAsync([new(new RepositoryExtra { Id = "optional" },
+                port.PortDir, false, "optional", "fixture", 0)], queued.Token);
+            if (adopted.IsCompleted || optional.IsCompleted) throw new InvalidOperationException("Dialog queue bypassed");
+            queued.Cancel();
+            foreach (Task pending in new Task[] { adopted, optional })
+            {
+                try { await pending.WaitAsync(TimeSpan.FromSeconds(2), token); }
+                catch (OperationCanceledException) when (pending.IsCanceled) { continue; }
+                throw new InvalidOperationException("Queued cancellation lost");
+            }
+        }
+        if (install.IsCompleted || first != await VisibleAsync()) throw new InvalidOperationException("Peer dismissed");
+        Press(first, "PrimaryButton");
+        if (await install != RequiredExtraChoice.Install) throw new InvalidOperationException("Install mapping");
+        foreach (var (prompt, name, expected) in new[]
+        {
+            (RequiredExtraPrompt.Retry, "SecondaryButton", RequiredExtraChoice.ContinueOnce),
+            (RequiredExtraPrompt.Retry, "PrimaryButton", RequiredExtraChoice.Install),
+            (RequiredExtraPrompt.Integrity, "CloseButton", RequiredExtraChoice.Cancel)
+        })
+        {
+            var request = AskRequiredExtraAsync("runtime", prompt, token, true);
+            var dialog = await VisibleAsync();
+            if (prompt == RequiredExtraPrompt.Integrity && !string.IsNullOrEmpty(dialog.SecondaryButtonText))
+                throw new InvalidOperationException("Integrity bypass");
+            Press(dialog, name);
+            if (await request != expected) throw new InvalidOperationException("Prompt mapping " + name);
+        }
+
+        port.Source = "adopt";
+        var required = new LaunchRequiredExtras(new LauncherUpdateCoordinator(() => 1),
+            new LaunchExtraChoices((_, _) => throw new InvalidOperationException()), () => new LauncherSettings(),
+            _text, Localized, () => false, (_, _) => throw new InvalidOperationException(),
+            AskAdoptedMissingExtrasAsync, AskRequiredExtraAsync, _ => throw new InvalidOperationException(),
+            _ => { }, () => { });
+        var confirm = required.EnsureAsync(new LauncherJob("launch", port.Repo, port.Repo), port, port.Repo,
+            new RequiredExtraPolicy(), token, version, new VersionContractContext { InstallDir = port.PortDir },
+            false, (_, _) => throw new InvalidOperationException());
+        Press(await VisibleAsync(), "PrimaryButton");
+        if (!await confirm || Directory.EnumerateFileSystemEntries(port.PortDir).Any())
+            throw new InvalidOperationException("Adoption changed files");
+    }
+
     private async Task ReplayExtrasAsync(CancellationToken token)
     {
         const string repo = "fixture/extras";
@@ -100,7 +179,10 @@ public sealed partial class MainWindow
                 token, version, new VersionContractContext { InstallDir = port.PortDir }, false, (_, _) => Task.FromResult(true));
             throw new InvalidOperationException("Stage failure missing");
         }
-        catch (InvalidOperationException ex) when (ex.Message == "stage probe" && stopped == 1) { }
+        catch (InvalidOperationException ex) when (ex.Message == "stage probe" && stopped == 1)
+        {
+            await ReplayExtraDialogsAsync(port, version, token);
+        }
         finally { Directory.Delete(port.PortDir); }
     }
 

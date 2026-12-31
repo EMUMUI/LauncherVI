@@ -769,15 +769,7 @@ public sealed partial class MainWindow
             LauncherDialog.Scroll(LauncherDialog.Text(body, theme)),
             primaryButtonText: _text.Get("requiredExtraOnce"),
             closeButtonText: _text.Get("cancel"));
-        var dispatcher = DispatcherQueue;
-        void Dismiss()
-        {
-            try { dialog.Hide(); }
-            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-        }
-        dialog.Opened += (_, _) => { if (token.IsCancellationRequested || _closed) Dismiss(); };
-        using var registration = token.Register(() => dispatcher.TryEnqueue(Dismiss));
-        var result = await LauncherDialog.ShowSerializedAsync(dialog, "extras");
+        var result = await LauncherDialog.TryShowSerializedAsync(dialog, "extras", () => !_closed, token);
         token.ThrowIfCancellationRequested();
         return !_closed && result == ContentDialogResult.Primary;
     }
@@ -803,15 +795,7 @@ public sealed partial class MainWindow
             primaryButtonText: _text.Get(prompt == RequiredExtraPrompt.Install ? "updateInstall" : "themeStoreRetry"),
             secondaryButtonText: prompt == RequiredExtraPrompt.Retry ? _text.Get("requiredExtraOnce") : null,
             closeButtonText: _text.Get("cancel"));
-        var dispatcher = DispatcherQueue;
-        void Dismiss()
-        {
-            try { dialog.Hide(); }
-            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-        }
-        dialog.Opened += (_, _) => { if (token.IsCancellationRequested || _closed) Dismiss(); };
-        using var registration = token.Register(() => dispatcher.TryEnqueue(Dismiss));
-        var result = await LauncherDialog.ShowSerializedAsync(dialog, "extras");
+        var result = await LauncherDialog.TryShowSerializedAsync(dialog, "extras", () => !_closed, token);
         token.ThrowIfCancellationRequested();
         if (_closed) return RequiredExtraChoice.Cancel;
         return result switch
