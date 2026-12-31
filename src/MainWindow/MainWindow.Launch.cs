@@ -933,13 +933,16 @@ public sealed partial class MainWindow
         if (_closed || !AppWindow.IsVisible)
             return;
 
+        var game = _gameProcess;
+        int restored = _trayLifetime.RestoreEpoch;
         // 延后到 Low 优先级再用 Win32 ShowWindow(SW_SHOWMINNOACTIVE) 最小化：
         // 避免在 ReturnFromLaunchLoadingAsync 刚切焦点/收加载页的同一帧里调用
         // OverlappedPresenter.Minimize() 触发 WinUI CoreMessagingXP 0xC000027B (E_INVALIDARG) 崩溃，
         // 同时不抢占刚拉起的游戏前台焦点。
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (_closed || !AppWindow.IsVisible || !LauncherProcess.IsRunningNoPump(_gameProcess))
+            if (_closed || _exitRequested || !AppWindow.IsVisible || restored != _trayLifetime.RestoreEpoch ||
+                !ReferenceEquals(game, _gameProcess) || !LauncherProcess.IsRunningNoPump(game))
                 return;
             try
             {

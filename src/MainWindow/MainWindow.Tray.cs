@@ -158,7 +158,10 @@ public sealed partial class MainWindow
                     : _text.Get("trayCloseExit"),
                 _text.Get("trayCloseCancel"));
 
-            var result = await LauncherDialog.ShowSerializedAsync(dialog, "tray");
+            var result = await LauncherDialog.TryShowSerializedAsync(dialog, "tray",
+                () => !_closed && !_exitRequested, _modules.Token);
+            if (_closed || _exitRequested || (result == ContentDialogResult.Primary && _tray?.IsAttached != true))
+                return;
 
             // 记住的是“这次点了哪个”，取消不算选择。
             if (remember.IsChecked == true)
@@ -225,7 +228,7 @@ public sealed partial class MainWindow
 
     internal void HideToTray()
     {
-        if (_closed)
+        if (_closed || _exitRequested || _tray?.IsAttached != true)
             return;
 
         _trayMenu?.Hide();
@@ -249,6 +252,7 @@ public sealed partial class MainWindow
             return;
 
         _deferredExit.Cancel();
+        _trayLifetime.Restore();
         StopTrayMemoryTimer();
 
         _hiddenInTray = false;
@@ -373,22 +377,9 @@ public sealed partial class MainWindow
         // Defer Close/Exit onto the next dispatcher turn so an active ContentDialog
         // ("点 X -> 关闭程序") finishes closing cleanly instead of swallowing Close().
         var queue = DispatcherQueue;
-        void FinishExit()
-        {
-            try { Close(); } catch { }
-            try { Application.Current?.Exit(); } catch { }
-            // Safety net: if a WinUI XAML island or hidden tray window keeps the message loop alive, force exit.
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(1200).ConfigureAwait(false);
-                Environment.Exit(0);
-            });
-        }
-
-        bool queued = false;
-        _modules.Core.Cleanup("tray.queueExit", () =>
-            queued = queue?.TryEnqueue(DispatcherQueuePriority.Normal, FinishExit) == true);
-        if (!queued) FinishExit();
+        _trayLifetime.QueueExit(_modules.Core,
+            finish => queue?.TryEnqueue(DispatcherQueuePriority.Normal, finish.Invoke) == true,
+            Close, () => Application.Current?.Exit());
     }
 
     /// <summary>右键托盘图标：弹启动器样式的 WinUI 菜单（而不是系统 TrackPopupMenu）。</summary>

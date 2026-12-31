@@ -42,7 +42,16 @@ public sealed partial class MainWindow
         }
 
         await Task.Delay(1200, token);
+        if (_tray?.IsAttached != true)
+        {
+            HideToTray();
+            if (!AppWindow.IsVisible || _hiddenInTray) throw new InvalidOperationException("Missing tray hid window");
+        }
         var first = Start();
+        MinimizeToTaskbarForGame();
+        ShowFromTray();
+        await Task.Delay(300, token);
+        if (IsWindowMinimized() || !AppWindow.IsVisible) throw new InvalidOperationException("Late minimize after restore");
         ExitFromTray();
         await CheckDeferredAsync();
         ShowFromTray();

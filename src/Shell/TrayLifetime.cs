@@ -10,7 +10,39 @@ internal sealed class TrayLifetime
     private int _generation;
     private int _closed;
 
-    internal void Restore() => Interlocked.Increment(ref _generation);
+    private int _exitStarted;
+    private int _restoreEpoch;
+    internal int RestoreEpoch => _restoreEpoch;
+
+    internal void Restore()
+    {
+        _restoreEpoch++;
+        Interlocked.Increment(ref _generation);
+    }
+
+    internal void QueueExit(ModuleLifetime owner, Func<Action, bool> enqueue, Action close, Action exit,
+        Action? fallback = null)
+    {
+        void Finish()
+        {
+            if (Interlocked.Exchange(ref _exitStarted, 1) != 0) return;
+            owner.Cleanup("tray.close", close);
+            owner.Cleanup("tray.exit", exit);
+            if (fallback != null) owner.Cleanup("tray.fallback", fallback);
+            else _ = owner.CompleteAsync("tray.fallback", ExitIfStillRunningAsync);
+        }
+
+        bool queued = false;
+        owner.Cleanup("tray.queueExit", () => queued = enqueue(Finish));
+        if (!queued) Finish();
+    }
+
+    // The module token is already cancelled when WinUI starts closing.
+    private static async Task ExitIfStillRunningAsync()
+    {
+        await Task.Delay(1200).ConfigureAwait(false);
+        Environment.Exit(0);
+    }
 
     internal void Close(ModuleLifetime owner, Action stopTimer, IDisposable? menu, IDisposable? icon)
     {

@@ -9,6 +9,28 @@ internal static class TrayLifetimeChecks
 
     internal static async Task RunAsync(Action<bool, string> check)
     {
+        foreach (string mode in new[] { "reject", "throw", "duplicate", "close", "exit" })
+        {
+            var calls = new List<string>();
+            using var manager = new ModuleManager(_ => { });
+            manager.RequestStop();
+            var tray = new TrayLifetime();
+            void Step(string step)
+            {
+                calls.Add(step);
+                if (mode == step) throw new IOException();
+            }
+            tray.QueueExit(manager.Core, finish =>
+            {
+                if (mode == "reject") return false;
+                if (mode == "throw") throw new IOException();
+                finish();
+                finish();
+                return mode != "duplicate";
+            }, () => Step("close"), () => Step("exit"), () => Step("fallback"));
+            check(calls.SequenceEqual(["close", "exit", "fallback"]), "tray exit " + mode);
+        }
+
         foreach (string fault in new[] { "timer", "menu", "icon" })
         {
             var calls = new List<string>();
