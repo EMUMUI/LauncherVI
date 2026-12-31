@@ -6,6 +6,53 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayExtrasAsync(CancellationToken token)
+    {
+        const string repo = "fixture/extras";
+        var settings = new LauncherSettings();
+        var port = new InstalledPort { Repo = repo, Version = "1" };
+        settings.Installed[repo] = port;
+        var current = LaunchTarget.Watch(port, () => settings);
+        var updates = new LauncherUpdateCoordinator(() => 1);
+        int writes = 0;
+        var choices = new LaunchExtraChoices((_, _) => { writes++; return false; });
+        var downloads = new LaunchExtraDownloads(updates, choices, _text, () => settings, current);
+        Task<string?> pending;
+        using (await updates.AcquireSlotAsync(token))
+        {
+            pending = downloads.InstallAsync(new LauncherJob("launch", repo, repo), repo, port, "",
+                [(new RepositoryExtra { Id = "a" }, "", "A"), (new RepositoryExtra { Id = "b" }, "", "B")],
+                new Dictionary<string, string>(), token);
+            if (pending.IsCompleted || updates.GetSnapshots().Count != 2)
+                throw new InvalidOperationException("Downloads did not queue");
+            port.Version = "2";
+        }
+        if (await pending.WaitAsync(TimeSpan.FromSeconds(5), token) != null || writes != 0 ||
+            updates.GetSnapshots().Any(item => item.IsActive || !item.IsCancelled))
+            throw new InvalidOperationException("Obsolete download published");
+        using (await updates.AcquireSlotAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token)) { }
+
+        port.PortDir = Directory.CreateTempSubdirectory().FullName;
+        var version = RepositoryCatalog.Parse("""
+            [{"repo":"fixture/extras","versions":[{"name":"v","executable":{"assetId":"a","fileName":"a.zip","sizeBytes":1},
+              "extras":[{"id":"runtime","target":"{installDir}","required":true,"source":{"kind":"files","files":[
+              {"url":"https://example.invalid/run.dll","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}}]}]}]
+            """).Find(repo)!.Versions.Single();
+        int stopped = 0;
+        var required = new LaunchRequiredExtras(updates, choices, () => settings, _text, (_, id) => id,
+            () => false, (_, _) => throw new InvalidOperationException(), (_, _) => Task.FromResult(false),
+            (_, _, _, _) => Task.FromResult(RequiredExtraChoice.Install),
+            _ => throw new InvalidOperationException("stage probe"), _ => { }, () => stopped++);
+        try
+        {
+            await required.EnsureAsync(new LauncherJob("launch", repo, repo), port, repo, new RequiredExtraPolicy(),
+                token, version, new VersionContractContext { InstallDir = port.PortDir }, false, (_, _) => Task.FromResult(true));
+            throw new InvalidOperationException("Stage failure missing");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "stage probe" && stopped == 1) { }
+        finally { Directory.Delete(port.PortDir); }
+    }
+
     private async Task ReplayWarmupAsync(CancellationToken token)
     {
         const string repo = "fixture/darner";
@@ -112,7 +159,7 @@ public sealed partial class MainWindow
         settings.Installed["probe"] = new InstalledPort { Repo = "probe", Version = "old" };
         if (Blocked("") != blocked || Blocked("new") != null || !Needs("probe") || Needs("probe", "", false))
             throw new InvalidOperationException("Installed launch policy");
-        try { await ReplayWarmupAsync(token); }
+        try { await ReplayExtrasAsync(token); await ReplayWarmupAsync(token); }
         catch (InvalidOperationException error)
         {
             LauncherLog.Write("modules", $"Warmup replay failed: {error.Message}");

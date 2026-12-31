@@ -737,7 +737,8 @@ public sealed partial class MainWindow
             return true;
         var context = BuildContractContext(installed, version);
         int generation = _preparation.Generation;
-        bool Current() => CanContinueGameExit(generation) && !_preparation.ForceStopped;
+        var unchanged = LaunchTarget.Watch(installed, () => _settingsSession.Current);
+        bool Current() => CanContinueGameExit(generation) && !_preparation.ForceStopped && unchanged();
         var optional = new LaunchOptionalExtras(_updateCoordinator, _extraChoices, _settingsSession.Read,
             _text, Localized, Current, ChooseExtrasAsync, BeginUnifiedDownloadBatch, hint => SetLaunchHint(hint),
             message => { StartStage(message); SetGameLaunchLoadingStatus(message, null); }, StopStage,

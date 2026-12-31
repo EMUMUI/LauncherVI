@@ -220,7 +220,7 @@ internal sealed class LaunchOptionalExtras(
 
         if (toInstall.Count == 0 && selectedMods is null) return true;
         using var unifiedBatch = batch();
-        var downloads = new LaunchExtraDownloads(updates, choices, strings, read);
+        var downloads = new LaunchExtraDownloads(updates, choices, strings, read, current);
         string? hint = await downloads.InstallAsync(job, repo, installed, exe,
             toInstall.Select(item => (item.Extra, item.Target, localized(item.Extra.Titles, item.Extra.Id))),
             contractEnvironment, token);
