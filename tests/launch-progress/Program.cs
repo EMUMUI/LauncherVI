@@ -211,7 +211,7 @@ Assert(Regex.IsMatch(back, @"if \(_themePreviewCancellation is null && _launchIn
     !back.Contains("CancelLaunchPreparation(") && !back.Contains("KillTrackedPortProcesses(") && back.Contains("ReturnFromLaunchLoadingAsync()"),
     "only a real, pending launch may enter the normal stop flow from the loading screen");
 string stop = MethodBody(launchCs, "void ForceStopCurrentLaunch(");
-Assert(Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Close:\s*RequestGameClose\(target\);\s*return;") &&
+Assert(Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Close:\s*_ = _modules\.GameLaunch\.RunAsync\(""game\.close"", \(\) => RequestGameCloseAsync\(target\)\);\s*return;") &&
     Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Wait:\s*SetLaunchHint\(WaitingForGameExit\);\s*return;") &&
     stop.IndexOf("CancelLaunchPreparation()", StringComparison.Ordinal) > stop.IndexOf("GameSettingsSession.StopAction.Wait", StringComparison.Ordinal) &&
     stop.IndexOf("KillTrackedPortProcesses(target,", StringComparison.Ordinal) > stop.IndexOf("CancelLaunchPreparation()", StringComparison.Ordinal),
@@ -219,11 +219,18 @@ Assert(Regex.IsMatch(stop, @"case GameSettingsSession.StopAction.Close:\s*Reques
 string trayCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.Tray.cs"));
 string windowCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.xaml.cs"));
 string sessionCs = File.ReadAllText(Path.Combine(repoRoot, "src", "MainWindow", "MainWindow.GameSettings.cs"));
+string closeRequest = MethodBody(sessionCs, "Task RequestGameCloseAsync(");
+Assert(closeRequest.Contains("await Sessions.RequestCloseAsync(process, token)") &&
+    closeRequest.IndexOf("process != _gameProcess", StringComparison.Ordinal) >
+    closeRequest.IndexOf("await Sessions.RequestCloseAsync", StringComparison.Ordinal),
+    "late close acknowledgements must still belong to the tracked game");
 string runCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameRunCoordinator.cs"));
 string samplingCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameRunSampling.cs"));
 Assert(!launchCs.Contains("TaskCompletionSource<GameRunExitOutcome>") &&
-    launchCs.Contains("EnsureStartupWatcher(attempt, sampling)") &&
-    MethodBody(sessionCs, "void EnsureStartupWatcher(").Contains("sampling.ObserveExitAsync(") &&
+    launchCs.Contains("coordinator.EnsureWatcher(WatchInterruptedGameAsync)") &&
+    runCs.Contains("GameRunSampling.EnsureWatcherAsync(lifetime, _attempt, fallback, _sampling)") &&
+    sessionCs.Contains("GameRunSampling.EnsureWatcherAsync(_modules.GameLaunch, attempt, WatchInterruptedGameAsync)") &&
+    samplingCs.Contains("await sample.ObserveExitAsync(preparationCompleted: false)") &&
     !launchCs.Contains("selected.HandoffAsync(") && !launchCs.Contains("coordinator.StartAsync(") &&
     Regex.Matches(launchCs, "await coordinator[.]LaunchAsync").Count == 1 &&
     Regex.Matches(runCs, "await StartAsync").Count == 1 &&
@@ -300,7 +307,8 @@ Assert(!playback.Contains("LauncherThemePreview.Open(") && !playback.Contains("S
 string installation = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchInstallation.cs"));
 string launchFlow = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameLaunchFlow.cs"));
 string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
-Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,") &&
+string prerequisiteCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchPrerequisites.cs"));
+Assert(launchCs.Contains("onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,") &&
     launchCs.Contains("LaunchCurrent, guard)") && launchCs.Contains("guard.Adopt(port.Version)") &&
     launchCs.Contains("new LaunchStages(oneClick, trial is not null, installAction is not null") &&
     Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
@@ -308,10 +316,12 @@ Assert(launchCs.Contains("install: onDeployment => EnsureInstalledAsync(job, rep
     launchCs.Contains("action => BeginInstallProgress(job, action, token)") &&
     MethodBody(launchCs, "private RepositoryProgress BeginInstallProgress(").Contains("StartStage(action);") &&
     Regex.IsMatch(stages, @"if \(deploy\)\s*\{\s*deployed\(\);\s*EnsureCurrent\(token\);\s*if \(!oneClick && !trial\) return LaunchStep.Deployed;") &&
-    launchCs.Contains("deployed: RenderRepositorySelection") &&
-    launchCs.Contains("await flow.RunStagesAsync<InstalledPort, RepositoryVersion>") &&
+    launchCs.Contains("LaunchCurrent, guard), RenderRepositorySelection,") &&
+    launchCs.Contains("await prerequisites.RunAsync(flow, job, request,") &&
+    prerequisiteCs.Contains("return flow.RunStagesAsync<InstalledPort, RepositoryVersion>") &&
     launchFlow.Contains("await CompletePreparationAsync(step, port,") &&
-    Regex.IsMatch(launchCs, @"case LaunchStep.Deployed:[\s\S]*?prerequisites.NeedsCompile[\s\S]*?return;"),
+    launchCs.Contains("flow.PublishStep(step, () => prerequisites.NeedsCompile(") &&
+    launchFlow.Contains("bool deployed = step == LaunchStep.Deployed;") && launchFlow.Contains("key = needsCompile() ?"),
     "Repairing a damaged import must pin the chosen version and stop after deployment by default");
 string registration = File.ReadAllText(Path.Combine(repoRoot, "src", "Engine", "LauncherRepositoryRegistration.cs"));
 string verifyCurrent = MethodBody(registration, "VerifyCurrentAsync(");

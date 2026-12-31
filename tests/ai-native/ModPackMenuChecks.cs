@@ -52,6 +52,28 @@ public sealed partial class ModsPane
         pane.AttachServices(runtime.UpdateCoordinator, runtime.PortOperation,
             new(() => runtime.Settings, LauncherSettingsStore.ReloadLive, LauncherSettingsStore.TryCommit,
                 LauncherSettingsChanges.PersistSaveSelection, () => runtime.Settings.DiskRevision));
+        using (var exclusive = runtime.PortOperation.TryEnter() ?? throw new InvalidOperationException("fixture already busy"))
+        {
+            if (LauncherWorkshopStore.TryBeginModUpdate() != null)
+                throw new InvalidOperationException("Workshop bypassed the launch lease.");
+        }
+        using (LauncherWorkshopStore.TryBeginModUpdate() ?? throw new InvalidOperationException("Update lease unavailable"))
+        {
+            if (runtime.PortOperation.TryEnter() != null)
+                throw new InvalidOperationException("Launch bypassed the workshop lease.");
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<IDisposable> pending;
+        using (await runtime.UpdateCoordinator.AcquireRepoWriteLockAsync(build.Repo, timeout.Token))
+        {
+            pending = LauncherWorkshopStore.AcquireRepoWriteLock(build.Repo, timeout.Token);
+            if (pending.IsCompleted) throw new InvalidOperationException("Workshop did not share the repository lock.");
+        }
+        (await pending).Dispose();
+        if (LauncherWorkshopStore.IsModVersionSkipped(id, "test") || !pane._access.SkipModVersion(id, "test") ||
+            !LauncherWorkshopStore.IsModVersionSkipped(id, "test"))
+            throw new InvalidOperationException("Workshop did not observe committed preferences.");
+        Program.Record("PASS workshop and application share leases and committed preferences");
         var text = new LauncherText(CultureInfo.GetCultureInfo("en"), "en");
         pane.ApplyLocalization(text);
         pane._folders.Add(new("Test", Path.Combine(root, "mods"), build));

@@ -509,12 +509,15 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Core"), "*.cs",
 foreach (var path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
 {
     string relative = Path.GetRelativePath(src, path).Replace('\\', '/');
-    if (!relative.StartsWith("App/", StringComparison.Ordinal) && relative != "Engine/LauncherSettingsChanges.cs")
-        Reject(path, @"\bLauncherSettingsChanges\s*\.");
-    if (!relative.StartsWith("App/", StringComparison.Ordinal)) Reject(path, @"\bProgram\s*\.\s*Runtime\b");
+    if (relative is not ("App/App.xaml.cs" or "Engine/LauncherSettingsChanges.cs"))
+        Reject(path, @"\bLauncherSettingsChanges\b");
+    if (relative is not ("App/App.xaml.cs" or "App/Program.cs" or "App/WorkshopBindings.cs"))
+        Reject(path, @"\bProgram\s*\.\s*Runtime\b|\busing\s+(?:static\s+|\w+\s*=\s*)(?:global::)?(?:LauncherVI\.)?Program\s*;");
+    if (relative is not ("App/Program.cs" or "App/WorkshopBindings.cs" or "Engine/LauncherRuntime.cs"))
+        Reject(path, @"\bLauncherRuntime\b");
     if (relative is not ("App/App.xaml.cs" or "App/Program.cs" or "App/ManagedSettings.cs" or
-        "Engine/LauncherSettings.cs" or "Engine/LauncherSettingsChanges.cs"))
-        Reject(path, @"\bLauncherSettingsStore\s*\.");
+        "Engine/LauncherSettings.cs" or "Engine/LauncherSettingsChanges.cs" or "Engine/LauncherSettingsUpgrade.cs"))
+        Reject(path, @"\bLauncherSettingsStore\b");
 }
 Console.WriteLine("PASS host dependency checks");
 
@@ -635,17 +638,6 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Launch"), "*.cs
 
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Plugins"), "*.cs", SearchOption.AllDirectories))
     Reject(path, @"\b(LauncherRuntime|MainWindow)\b");
-
-foreach (var area in new[] { "Settings", "Repository", "Console", "Connection", "Shared", "Ai", "Mcp", "Workshop" })
-foreach (var path in Directory.EnumerateFiles(Path.Combine(src, area), "*.cs", SearchOption.AllDirectories))
-    Reject(path, @"\bLauncherRuntime\b");
-
-foreach (var area in new[] { "Ai", "Mcp", "Settings", "Repository" })
-foreach (var path in Directory.EnumerateFiles(Path.Combine(src, area), "*.cs", SearchOption.AllDirectories))
-    Reject(path, @"\bLauncherSettingsStore\b");
-
-foreach (var file in new[] { "LauncherUpdates.cs", "LauncherRepositoryRegistration.cs", "LauncherDeploy.cs", "LauncherCatalog.cs", "LauncherClones.cs", "LauncherPortAdoption.cs", "ShaderCleanupPlan.cs", "LauncherIcons.cs", "LauncherStorage.cs", "LauncherPresets.Storage.cs", "PortableConfiguration.cs" })
-    Reject(Path.Combine(src, "Engine", file), @"\bLauncherSettingsStore\b");
 
 var failures = new List<string>();
 using var lifecycleHost = new ModuleManager(fault => failures.Add(fault.Operation));
