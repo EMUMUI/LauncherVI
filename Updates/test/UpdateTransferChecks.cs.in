@@ -478,14 +478,16 @@ namespace LauncherVI
                 catch (IOException error) when (reason == "exception" && error.Message == "predicate") { }
                 Check(!File.Exists(zip) && File.Exists(unrelated), $"wrong cleanup after {reason}");
             }
-            foreach (var mode in new[] { "success", "cancel", "reenter", "stale", "network", "swapped", "failure", "replace" })
+            foreach (var mode in new[] { "success", "display", "cancel", "reenter", "stale", "network", "swapped", "failure", "replace" })
             {
+                bool success = mode is "success" or "display";
+                Action<int>? delayed = null;
                 var operation = new UpdateOperation();
                 using var successor = new CancellationTokenSource();
                 var folder = Directory.CreateDirectory(Path.Combine(staging, mode, "staging")).FullName;
                 var zip = Path.Combine(folder, $"{Guid.NewGuid():N}-{release.PackageFile}");
                 List<UpdateUiActivity> states = [];
-                int started = 0, resumed = 0, accepted = 0, failed = 0;
+                int started = 0, resumed = 0, accepted = 0, failed = 0, displayErrors = 0;
                 bool eligible = true;
                 using var sessionReplacement = new CancellationTokenSource();
                 bool sessionChanged = false;
@@ -493,6 +495,7 @@ namespace LauncherVI
                     () => sessionChanged ? sessionReplacement.Token : OnlineOperation.SessionToken, () => true, () => eligible,
                     (_, progress) =>
                     {
+                        delayed = progress;
                         started++;
                         if (mode == "failure") throw new IOException();
                         if (mode == "cancel") throw new OperationCanceledException();
@@ -514,15 +517,18 @@ namespace LauncherVI
                     }, state =>
                     {
                         states.Add(state.Activity);
+                        if (mode == "display") throw new InvalidOperationException();
                         if (mode == "reenter") eligible = false;
-                    }, (package, _) => { Check(package.Matches(release), "package mismatch"); accepted++; },
-                    _ => failed++, () => { Check(!operation.Busy, "resume while busy"); resumed++; });
-                Check(started == (mode == "reenter" ? 0 : 1) && accepted == (mode == "success" ? 1 : 0)
-                    && failed == (mode == "failure" ? 1 : 0) && File.Exists(zip) == (mode == "success"),
+                    }, package => { Check(package.Matches(release), "package mismatch"); accepted++; },
+                    _ => { if (mode == "display") throw new InvalidOperationException(); },
+                    _ => displayErrors++, _ => failed++, () => { Check(!operation.Busy, "resume while busy"); resumed++; });
+                delayed?.Invoke(98);
+                Check(started == (mode == "reenter" ? 0 : 1) && accepted == (success ? 1 : 0)
+                    && failed == (mode == "failure" ? 1 : 0) && displayErrors == (mode == "display" ? 4 : 0) && File.Exists(zip) == (success),
                     $"background ownership {mode}");
                 Check(mode == "replace" ? operation.End(successor) && resumed == 0 && states.Count == 1 :
-                    !operation.Busy && resumed == 1 && states.Count == (mode == "success" ? 3 : 2) &&
-                    states.Last() == (mode == "success" ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available),
+                    !operation.Busy && resumed == 1 && states.Count == (success ? 3 : 2) &&
+                    states.Last() == (success ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available),
                     $"background completion {mode}");
             }
             await CheckNetworkSwitchAsync(staging, release, key, feeds);

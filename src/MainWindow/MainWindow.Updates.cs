@@ -188,7 +188,8 @@ public sealed partial class MainWindow
             !_updateHandoffInProgress && EligibleForSilentUpdate(release) && !GameOrLaunchActive;
 
         return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Update.Token, () => _network.NetworkToken, Current, Eligible,
-            DownloadAsync, PublishUpdateState, Accept,
+            DownloadAsync, PublishUpdateState, Accept, DisplaySource,
+            error => _modules.Update.Report("update.download.display", error),
             error => LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}"),
             () =>
             {
@@ -205,10 +206,14 @@ public sealed partial class MainWindow
             return new(staging, package, feed.LastDownloadFeedUri);
         }
 
-        void Accept(VerifiedUpdatePackage verified, Uri? source)
+        void Accept(VerifiedUpdatePackage verified)
         {
             if (!_updateSelection.Accept(release, verified))
                 throw new InvalidOperationException("Update selection changed during download.");
+        }
+
+        void DisplaySource(Uri? source)
+        {
             if (source is { } dlFeed)
             {
                 _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(dlFeed);

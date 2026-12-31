@@ -13,7 +13,8 @@ internal static class BackgroundUpdate
 
     internal static async Task RunAsync(UpdateOperation operation, UpdateRelease release, CancellationToken lifetime,
         Func<CancellationToken> readNetwork, Func<bool> current, Func<bool> eligible, Func<CancellationToken, Action<int>, Task<Download>> download,
-        Action<UpdateUiSnapshot> publish, Action<VerifiedUpdatePackage, Uri?> accept, Action<Exception> failed,
+        Action<UpdateUiSnapshot> publish, Action<VerifiedUpdatePackage> accept, Action<Uri?> displaySource,
+        Action<Exception> displayFailed, Action<Exception> failed,
         Action resume)
     {
         var network = new UpdateNetworkSession(readNetwork);
@@ -24,10 +25,16 @@ internal static class BackgroundUpdate
 
         bool Owns() => operation.Owns(request) && !lifetime.IsCancellationRequested && current();
         bool Active() => Owns() && !request.IsCancellationRequested && network.Current && eligible();
+        void Display(Action show)
+        {
+            try { show(); }
+            catch (Exception error) { displayFailed(error); }
+        }
+
         void Progress(int percent)
         {
-            if (Active()) publish(new(UpdateUiActivity.Downloading, release.Version, percent,
-                IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true));
+            if (Active()) Display(() => publish(new(UpdateUiActivity.Downloading, release.Version, percent,
+                IsWorking: true, CanInstall: false, SourceConfigured: true, BackgroundDownload: true)));
         }
 
         bool ready = false;
@@ -39,8 +46,9 @@ internal static class BackgroundUpdate
             var package = UpdatePackageTransfer.StageBackground(result.Directory, result.Path, release,
                 network, request.Token, Active);
             if (package is null) return;
-            accept(package, result.Source);
+            accept(package);
             ready = true;
+            if (Owns()) Display(() => displaySource(result.Source));
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is UpdateRuntimeChangedException or HttpRequestException or IOException
@@ -54,8 +62,8 @@ internal static class BackgroundUpdate
             try
             {
                 if (Owns())
-                    publish(new(ready ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available,
-                        release.Version, CanInstall: true, SourceConfigured: true));
+                    Display(() => publish(new(ready ? UpdateUiActivity.ReadyToInstall : UpdateUiActivity.Available,
+                        release.Version, CanInstall: true, SourceConfigured: true)));
             }
             finally
             {
