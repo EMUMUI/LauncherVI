@@ -73,6 +73,12 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
         InstalledPort? installed = null;
         bool compiled = false;
         ShaderPreflight.Check check = default;
+        PrecompileCommit? target = null;
+        void EnsureTarget()
+        {
+            stages.EnsureCurrent(token);
+            if (target?.Current != true) throw new LaunchSupersededException(token);
+        }
         InstalledPort Port() => installed ?? throw new InvalidOperationException("Installation not completed");
         var step = await stages.PrepareAsync(
             missing: () => LaunchRequest.Deployment(access.Current.FindInstalled(repo), requestedVersion) != null,
@@ -81,17 +87,23 @@ internal sealed class LaunchPrerequisites(LaunchStages stages, WindowSettings ac
             deployed: deployed,
             cacheReady: () =>
             {
+                target = new PrecompileCommit(access, access.Current, Port());
                 check = shaders.BeforeExtras(job, access.Current, Port(), adapter, access, writes);
                 return cacheReady(Port());
             },
-            extrasReady: () => extrasReady(Port()),
+            extrasReady: () =>
+            {
+                EnsureTarget();
+                return extrasReady(Port());
+            },
             compile: async () =>
             {
+                EnsureTarget();
                 if (!shaders.AfterExtras(check, job, access.Current, Port(), writes))
                     return (PrecompileOutcome.Skipped, check.Translated);
                 compiled = true;
                 await prepareMemory();
-                stages.EnsureCurrent(token);
+                EnsureTarget();
                 return (await compile(access.Current, Port()), check.Translated);
             }, token);
         if (step != LaunchStep.Ready) return (step, installed, null);

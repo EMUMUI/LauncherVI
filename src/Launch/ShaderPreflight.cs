@@ -120,8 +120,11 @@ internal sealed class ShaderPreflight(Func<string, string, RepositoryVersion?> v
         //    对 larp 而言，如果管线清单（drawn-pipelines.txt / created-pipelines.bin）在本次发生了变化，
         //    仍应继续走第 3 步补热新增管线，而不是被旧的 blobs 永久挡住。
         var index = settings.CurrentPipelineIndex(repo, dirs.Pipelines);
-        bool indexChanged = index.Exists && settings.RecordedPipelineIndex(repo, version) != index;
-        if (!pipelineInterrupted && (!isLarp || !indexChanged))
+        var recorded = settings.RecordedPipelineIndex(repo, version);
+        bool indexChanged = index.Exists && recorded != index;
+        // An existing Darner cache can be imported once. Later index changes need fresh work.
+        bool import = !isLarp && recorded == LauncherPipelineWarmup.IndexStamp.Unknown;
+        if (!pipelineInterrupted && (!indexChanged || import))
         {
             var done = LauncherPipelineWarmup.Output([dirs.Pipelines], null, isLarp);
             if (done.Produced)

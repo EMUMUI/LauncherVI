@@ -1,10 +1,60 @@
 #if MODULE_FAULT_TESTS
+using System.IO;
 using LauncherVI.Engine;
 
 namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayWarmupAsync(CancellationToken token)
+    {
+        const string repo = "fixture/darner";
+        var settings = new LauncherSettings { ShaderRoot = Directory.CreateTempSubdirectory().FullName };
+        settings.Precompile.OnLaunch = true;
+        var port = new InstalledPort { Repo = repo, Version = "1" };
+        settings.Installed[repo] = port;
+        var job = new LauncherJob("launch", repo, repo);
+        int writes = 0;
+        bool allow = false;
+        var probe = new ShaderPreflight((_, _) => null, (owner, id, version, path) =>
+        {
+            writes++;
+            if (allow) owner.MarkPipelineWarmed(id, version, path);
+            return allow;
+        });
+        var dirs = probe.PrecompileDirectories(settings, repo);
+        Directory.CreateDirectory(dirs.Pipelines);
+        string index = Path.Combine(dirs.Pipelines, LauncherPipelineWarmup.IndexFile);
+        File.WriteAllText(index, "first");
+        File.WriteAllText(Path.Combine(dirs.Pipelines, LauncherPipelineWarmup.DoneFile), "done");
+        bool Pending() => probe.PipelineWarmupPending(job, settings, repo, port.Version);
+        if (Pending() || settings.IsPipelineWarm(repo, port.Version, dirs.Pipelines) || writes != 1)
+            throw new InvalidOperationException("Rejected warmup marker was published");
+        allow = true;
+        if (Pending() || Pending() || writes != 2) throw new InvalidOperationException("Warm cache not reused");
+        LauncherPipelineWarmup.MarkIncomplete(dirs.Cache, false, true);
+        if (!Pending()) throw new InvalidOperationException("Interrupted warmup ignored");
+        LauncherPipelineWarmup.ClearIncomplete(dirs.Cache);
+        foreach (bool translated in new[] { true, false })
+        {
+            var stages = new LaunchStages(false, false, false, "");
+            var before = new ShaderPreflight.Check(null, true, translated, !translated);
+            var step = await stages.PrepareAsync(() => false, _ => Task.FromResult(true), _ => Task.FromResult(true),
+                () => throw new InvalidOperationException(), () => Task.FromResult(true), () =>
+                {
+                    File.AppendAllText(index, "added");
+                    return Task.FromResult(true);
+                }, () =>
+                {
+                    if (!probe.AfterExtras(before, job, settings, port, _launchWrites) || writes != 2)
+                        throw new InvalidOperationException("Stale completion hid new pipelines");
+                    return Task.FromResult((PrecompileOutcome.Succeeded, translated));
+                }, token);
+            if (step != (translated ? LaunchStep.Ready : LaunchStep.Compiled))
+                throw new InvalidOperationException("Incorrect manual precompile step");
+        }
+    }
+
     private async Task ReplayDeploymentAsync()
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
@@ -62,6 +112,13 @@ public sealed partial class MainWindow
         settings.Installed["probe"] = new InstalledPort { Repo = "probe", Version = "old" };
         if (Blocked("") != blocked || Blocked("new") != null || !Needs("probe") || Needs("probe", "", false))
             throw new InvalidOperationException("Installed launch policy");
+        try { await ReplayWarmupAsync(token); }
+        catch (InvalidOperationException error)
+        {
+            LauncherLog.Write("modules", $"Warmup replay failed: {error.Message}");
+            throw;
+        }
+        LauncherLog.Write("modules", "Warmup replay passed");
         await PortBatchReplay.RunAsync(token);
     }
 }
