@@ -163,7 +163,17 @@ try
     var recovery = GameExitRetry.Select(crash, larp, output, gpu, true, new());
     Check(recovery is { Kind: GameRetryKind.Larp } && recovery.Plan.Args.Contains("1600")
         && recovery.Plan.Args.TakeLast(2).SequenceEqual(["--", "game-arg"]), "actual Larp limits and passthrough preserved");
-    recovery!.Plan.Notes.Clear();
+    var cloud = new CloudBackupSession();
+    int records = 0, reports = 0;
+    var lower = recovery!.Prepare(gpu, cloud, () => records++, _ => reports++);
+    var fallback = series.Prepare(gpu, cloud, () => records++, _ => reports++);
+    Check(lower.Output != null && lower.Output != output && lower.Gpu == gpu && lower.Record == null &&
+        lower.Hint == "launchLarpRecovery" && lower.Cloud == cloud, "Larp has fresh output and carries backup");
+    fallback.Record?.Invoke();
+    fallback.Failure(new InvalidOperationException());
+    Check(fallback.Output == null && fallback.Gpu == null && fallback.Cloud == cloud &&
+        fallback.Hint == "launchSeriesSRetry" && records == 1 && reports == 1, "Series S records and carries backup");
+    recovery.Plan.Notes.Clear();
     recovery.Plan.Env.Clear();
     Check(larp.Notes.Count == 1 && larp.Env["LARP_FRAME_GENERATION"] == "1" && larp.Args.Count == 3,
         "Larp contributions cannot modify original evidence");
@@ -635,3 +645,5 @@ sealed class Replay : IDisposable
         Modules.Dispose();
     }
 }
+
+namespace LauncherVI { internal sealed class CloudBackupSession { } }

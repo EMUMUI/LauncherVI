@@ -8,6 +8,15 @@ internal enum GameRetryKind { Larp, SeriesS }
 
 internal sealed record GameExitRetry(GameRetryKind Kind, LaunchPlan Plan)
 {
+    internal sealed record Restart(LauncherLarpLaunch.Output? Output, GpuAdapter? Gpu, CloudBackupSession? Cloud,
+        string Hint, Action? Record, Action<Exception> Failure);
+
+    internal Restart Prepare(GpuAdapter? gpu, CloudBackupSession? cloud, Action record, Action<Exception> report) =>
+        Kind == GameRetryKind.Larp
+            ? new(new LauncherLarpLaunch.Output(), gpu, cloud, "launchLarpRecovery", null,
+                error => LauncherLog.Write("launch", $"larp: recovery launch failed: {error.Message}"))
+            : new(null, null, cloud, "launchSeriesSRetry", record, report);
+
     internal static GameExitRetry? Select(GameExitResult exit, LaunchPlan plan, LauncherLarpLaunch.Output? output,
         GpuAdapter? gpu, bool seriesEnabled, LauncherAdapter? adapter)
     {
