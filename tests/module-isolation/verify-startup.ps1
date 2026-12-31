@@ -4,6 +4,7 @@ param(
     [Parameter(ParameterSetName='Overlay', Mandatory)][switch]$Overlay,
     [Parameter(ParameterSetName='Overlay')][switch]$RemoteOverlay,
     [Parameter(ParameterSetName='Overlay')][switch]$WorkerDanmaku,
+    [Parameter(ParameterSetName='TrayExit', Mandatory)][switch]$TrayExit,
     [Parameter(ParameterSetName='PortBatch', Mandatory)][switch]$PortBatch,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
@@ -41,6 +42,7 @@ if ($ModuleName) {
     }
     $modules = $modules | Where-Object { $_ -cin $ModuleName }
 }
+if ($TrayExit) { $modules = @('tray-exit') }
 if ($PortBatch) { $modules = @('port-batch') }
 if ($Overlay) { $modules = @('overlay') }
 foreach ($module in $modules) {
@@ -80,7 +82,10 @@ foreach ($module in $modules) {
     $info.EnvironmentVariables['LAUNCHER_CONNECTION_DIR'] = $data.FullName
     $info.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $data.FullName 'webview'
     $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'repository'
-    if ($PortBatch) {
+    if ($TrayExit) {
+        $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'tray-exit'
+        $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
+    } elseif ($PortBatch) {
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'port-batch'
         $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
     } elseif ($Overlay) {
@@ -96,6 +101,16 @@ foreach ($module in $modules) {
         # A cold XAML startup can exceed five seconds under build load. Wait for
         # this process's fault and responsive window before requesting shutdown.
         $log = Join-Path $data.FullName 'logs/launcher.log'
+        if ($TrayExit) {
+            if (!$proc.WaitForExit(45000) -or $proc.ExitCode -ne 0) { throw "Tray exit timed out or failed. See $log" }
+            $events = Get-Content -LiteralPath $log -Raw
+            if ($events -match '\[modules\].*failed|\[crash:' -or
+                $events -notmatch '(?s)tray restored attached=(True|False).*tray waiting for last child.*tray exit requested.*tray closed') {
+                throw "Incomplete tray shutdown. See $log"
+            }
+            Write-Output "PASS deferred exit, restore and final child shutdown (tray attached=$($Matches[1]))"
+            continue
+        }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $ready = $false
         $expected = if ($PortBatch) { '[modules] port batch passed' } elseif ($Overlay) { '[modules] overlay remount passed' } else { "[modules] $module failed" }

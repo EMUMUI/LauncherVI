@@ -57,6 +57,7 @@
     <Compile Remove="tests/**/*.cs" />
     <Compile Include="tests/module-isolation/OverlayReplay.cs" Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'" />
     <Compile Include="tests/module-isolation/PortBatchReplay.cs" Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'" />
+    <Compile Include="tests/module-isolation/TrayExitReplay.cs" Condition="'$(Configuration)' == 'Debug' and '$(LauncherModuleFaultTests)' == 'true'" />
     <Compile Remove="InfoHost/**/*.cs" />
     <Compile Remove="Updates/**/*.cs" />
     <Compile Remove="tools/**/*.cs" />

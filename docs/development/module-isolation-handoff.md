@@ -51,9 +51,12 @@ dotnet run --project tests/shader-cleanup
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherModuleFaultTests=true -p:LauncherSkipNativeBootstrap=true
 pwsh -File tests/module-isolation/verify-startup.ps1 -Overlay -RemoteOverlay -WorkerDanmaku
 pwsh -File tests/module-isolation/verify-startup.ps1 -PortBatch
+pwsh -File tests/module-isolation/verify-startup.ps1 -TrayExit
 pwsh -File tests/module-isolation/verify-startup.ps1
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstrap=true
 ```
+
+`-TrayExit` 使用受控子进程模拟游戏，验证最后一个进程结束后启动器自行退出。结果中的 `tray attached=False` 只覆盖任务栏回退，实际通知区图标仍须在可注册图标的桌面验证。
 
 要重放进程外插件的连续故障，请先恢复普通 Debug 构建，在测试用 PowerShell 中执行以下命令。每轮检查一个故障进程和一个健康同伴。每五轮触发垃圾回收并记录旧实例、宿主句柄及私有字节，观察多轮趋势。该检查不能替代长时间可见窗口运行。
 
