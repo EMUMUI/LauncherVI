@@ -19,7 +19,10 @@ internal static class PortBatchReplay
         var registration = new LauncherRepositoryRegistration((_, _) => throw Unexpected(),
             () => throw Unexpected(), () => throw Unexpected(), (_, _) => throw Unexpected(),
             _ => throw Unexpected(), (_, _, _, _) => throw Unexpected());
-        var batch = new PortUpdateBatch(ports, queue, new LauncherJobManager(), registration,
+        using var modules = new ModuleManager(_ => accesses++);
+        var reports = new OperationReports(modules.Core, () => throw Unexpected(), () => throw Unexpected(),
+            () => throw Unexpected());
+        var batch = new PortUpdateBatch(reports, ports, queue, new LauncherJobManager(), registration,
             key => key, _ => { }, () => true, () => true, () => online);
         var pending = new UpdateCheckResult { Updates = [new() { Repo = "probe", LatestVersion = "1" }] };
         Task<PortUpdateBatch.Outcome> operation;
