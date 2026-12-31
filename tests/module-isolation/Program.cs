@@ -3,6 +3,12 @@ using LauncherVI;
 using LauncherVI.Ai;
 using LauncherVI.Engine;
 
+if (args is ["--window-assembly", var assembly])
+{
+    CompiledWindowChecks.Verify(assembly);
+    return;
+}
+
 if (args is ["--observe-game-event"])
 {
     static void PublishReceipt(string path, string value)
