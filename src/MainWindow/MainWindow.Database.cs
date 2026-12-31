@@ -330,12 +330,12 @@ public sealed partial class MainWindow
             return;
         }
         bool servers = _scoutSection == ScoutSection.Servers;
-        bool busy = servers ? _serversLoading : _scoutLoading;
+        bool busy = servers ? _servers.Loading : _scoutLoading;
         DatabaseBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         DatabaseRefresh.IsEnabled = !busy;
         if (servers)
         {
-            DatabaseUpdated.Text = _serverOnline is { } online
+            DatabaseUpdated.Text = _servers.Online is { } online
                 ? (online.FromCache ? Db("Cached") + "  ·  " : "") + string.Format(Db("Updated"), online.UpdatedAt.ToLocalTime().ToString("T"))
                 : busy ? Db("Loading") : "";
             ToolTipService.SetToolTip(DatabaseUpdated, DatabaseUpdated.Text);

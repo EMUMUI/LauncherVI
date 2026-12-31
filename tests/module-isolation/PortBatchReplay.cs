@@ -9,6 +9,45 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private static async Task ReplayServersAsync()
+    {
+        List<string> faults = [];
+        using var modules = new ModuleManager(f => faults.Add(f.Operation));
+        var delayed = new TaskCompletionSource<ScoutOnlineSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loads = 0, renders = 0;
+        bool visible = false;
+        CancellationToken previous = default;
+        var session = new ScoutServerSession(modules.Connection, () => visible,
+            () => throw new InvalidOperationException("Status probe"), () => renders++,
+            ct =>
+            {
+                if (++loads == 1) { previous = ct; return delayed.Task; }
+                if (loads == 3) throw new IOException();
+                return Task.FromResult<ScoutOnlineSnapshot?>(new(42, DateTimeOffset.UtcNow, []));
+            },
+            _ => loads == 2 ? throw new IOException() :
+                Task.FromResult(new Dictionary<string, ScoutServerMetrics> { ["main"] =
+                    new(DateTimeOffset.UtcNow, 1, null, null, null, null, null, null, null, null, null) }));
+        session.Show(true);
+        if (loads != 0) throw new InvalidOperationException("Hidden poll");
+        visible = true;
+        session.Show(true, true);
+        session.Show(true);
+        if (loads != 1 || !session.Loading) throw new InvalidOperationException("Duplicate poll");
+        session.Show(true, true);
+        delayed.SetResult(new(99, DateTimeOffset.UtcNow, []));
+        await Task.Yield();
+        if (!previous.IsCancellationRequested || session.Online?.Total != 42 || session.Loading ||
+            !session.Checked || renders != 1 || session.Metrics.Count != 0)
+            throw new InvalidOperationException("Stale server data");
+        session.Show(true, true);
+        if (session.Online is not { Total: 42, FromCache: true } || renders != 2 ||
+            !session.Metrics.ContainsKey("main") || !faults.Contains("servers.online") ||
+            !faults.Contains("servers.metrics") || !faults.Contains("servers.status"))
+            throw new InvalidOperationException("Server peer isolation");
+        session.Show(false);
+    }
+
     private async Task ReplayConsentAsync()
     {
         using var modules = new ModuleManager(_ => { });
@@ -427,6 +466,7 @@ public sealed partial class MainWindow
                                : metrics is not { Presented: null, Fps: 60, Low: 48, Early: 58, Late: 62 }))
                     throw new InvalidOperationException("Invalid report conversion");
             }
+            await ReplayServersAsync();
             await ReplayConsentAsync();
             await ReplayScoutSyncAsync();
             await ReplayMemoryAsync(token);
