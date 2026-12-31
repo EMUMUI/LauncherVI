@@ -12,6 +12,7 @@
     <Compile Include="../../src/Launch/CustomLaunch.cs" />
     <Compile Include="../../src/Launch/GameSettingsSession.cs" />
     <Compile Include="../../src/App/WindowSettings.cs" />
+    <Compile Include="../../src/Engine/RepositoryExtras.Profile.cs" />
     <Compile Include="../../src/Engine/LauncherSettings.cs" />
     <Compile Include="../../src/Engine/LauncherSettingsChanges.cs" />
     <Compile Include="../../src/Engine/LauncherOptionSets.cs" />
