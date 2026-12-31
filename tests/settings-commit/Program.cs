@@ -200,6 +200,18 @@ Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Not
     Check(completion.Commit(RecordCompile) && live.Precompile.Compiled["manual-test"] ==
         Store.Load(false).Precompile.Compiled["manual-test"] && Store.Load(false).Notifications.Volume == 80,
         "build-only target records completion without flushing pending volume");
+    void SwitchCache(LauncherSettings s)
+    {
+        s.Precompile.CacheMode = "perPort";
+        s.ResetCacheProgress();
+    }
+    LauncherPaths.Denied = true;
+    Check(!windowSettings.Edit(SwitchCache) && live.Precompile.Compiled.ContainsKey("manual-test"),
+        "cache mode rejection preserves previous compilation");
+    LauncherPaths.Denied = false;
+    Check(windowSettings.Edit(SwitchCache) && !live.Precompile.Compiled.ContainsKey("manual-test") &&
+        !Store.Load(false).Precompile.Compiled.ContainsKey("manual-test") && Store.Load(false).Notifications.Volume == 80,
+        "committed cache mode resets progress without touching pending volume");
     bool original = live.Launch.OneClickLaunch;
     LauncherPaths.Denied = true;
     Check(!windowSettings.Edit(s => s.Launch.OneClickLaunch = !original) && live.Launch.OneClickLaunch == original,

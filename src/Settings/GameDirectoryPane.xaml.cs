@@ -80,6 +80,7 @@ public sealed partial class GameDirectoryPane : UserControl
         };
         Unloaded += (_, _) =>
         {
+            _pickerGeneration++;
             _cacheSizeGeneration++;
             _downloadsGeneration++;
             _crashDumpsGeneration++;
@@ -424,6 +425,28 @@ public sealed partial class GameDirectoryPane : UserControl
             : formatted;
     }
 
+    private int _pickerGeneration;
+
+    private async Task<string?> PickCurrentFolderAsync(TextBox box)
+    {
+        int generation = ++_pickerGeneration;
+        var owner = _access.Current;
+        string gameDir = owner.GameDir, text = box.Text;
+        string? picked = await PickFolderAsync();
+        return IsLoaded && generation == _pickerGeneration && ReferenceEquals(owner, _access.Current)
+            && gameDir == owner.GameDir && text == box.Text ? picked : null;
+    }
+
+    private bool CommitDirectoryEdit(Action<LauncherSettings> edit, Action<LauncherSettings> restore)
+    {
+        if (_access.Edit(edit)) return true;
+        _loading = true;
+        try { restore(_access.Current); }
+        finally { _loading = false; }
+        SetScanStatus(_loc("updatePreferenceSaveFailed"), StatusTone.Warning);
+        return false;
+    }
+
     private void CacheScope_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_loading || CacheScope.SelectedIndex < 0)
@@ -432,10 +455,12 @@ public sealed partial class GameDirectoryPane : UserControl
         string mode = CacheScope.SelectedIndex == 1 ? "perPort" : "shared";
         if (mode == settings.Precompile.CacheMode)
             return;
-        settings.Precompile.CacheMode = mode;
+        if (!CommitDirectoryEdit(s =>
+        {
+            s.Precompile.CacheMode = mode;
+            s.ResetCacheProgress();
+        }, s => CacheScope.SelectedIndex = s.Precompile.CacheMode == "perPort" ? 1 : 0)) return;
         UpdateAutoPruneUi((int)AutoPruneLimitBox.Value);
-        settings.ResetCacheProgress();
-        _access.Save();
         UpdateCacheSize();
     }
 
@@ -675,8 +700,9 @@ public sealed partial class GameDirectoryPane : UserControl
         if (_loading)
             return;
         var dumps = _access.Current.CrashDumps;
-        dumps.AutoClean = AutoCleanCrashDumpsToggle.IsOn;
-        _access.Save();
+        bool enabled = AutoCleanCrashDumpsToggle.IsOn;
+        CommitDirectoryEdit(s => s.CrashDumps.AutoClean = enabled,
+            s => AutoCleanCrashDumpsToggle.IsOn = s.CrashDumps.AutoClean);
         UpdateCrashDumpsPolicyUi(dumps.RetentionDays, dumps.MaxTotalMb);
     }
 
@@ -704,8 +730,9 @@ public sealed partial class GameDirectoryPane : UserControl
         }
         if (dumps.RetentionDays != clamped)
         {
-            dumps.RetentionDays = clamped;
-            _access.Save();
+            int requested = clamped;
+            if (!CommitDirectoryEdit(s => s.CrashDumps.RetentionDays = requested, s => CrashDumpsDaysBox.Value = s.CrashDumps.RetentionDays))
+                clamped = dumps.RetentionDays;
         }
         UpdateCrashDumpsPolicyUi(clamped, dumps.MaxTotalMb);
     }
@@ -734,8 +761,9 @@ public sealed partial class GameDirectoryPane : UserControl
         }
         if (dumps.MaxTotalMb != clamped)
         {
-            dumps.MaxTotalMb = clamped;
-            _access.Save();
+            int requested = clamped;
+            if (!CommitDirectoryEdit(s => s.CrashDumps.MaxTotalMb = requested, s => CrashDumpsLimitBox.Value = s.CrashDumps.MaxTotalMb))
+                clamped = dumps.MaxTotalMb;
         }
         UpdateCrashDumpsPolicyUi(dumps.RetentionDays, clamped);
     }
@@ -762,10 +790,13 @@ public sealed partial class GameDirectoryPane : UserControl
         if (_loading)
             return;
         var precompile = _access.Current.Precompile;
-        precompile.AutoPruneCache = AutoPruneShadersToggle.IsOn;
+        bool enabled = AutoPruneShadersToggle.IsOn;
         int limitGb = Math.Clamp(precompile.AutoPruneMaxGb <= 0 ? 10 : precompile.AutoPruneMaxGb, 1, 200);
-        precompile.AutoPruneMaxGb = limitGb;
-        _access.Save();
+        CommitDirectoryEdit(s =>
+        {
+            s.Precompile.AutoPruneCache = enabled;
+            s.Precompile.AutoPruneMaxGb = limitGb;
+        }, s => AutoPruneShadersToggle.IsOn = s.Precompile.AutoPruneCache);
         UpdateAutoPruneUi(limitGb);
     }
 
@@ -792,8 +823,9 @@ public sealed partial class GameDirectoryPane : UserControl
         var precompile = _access.Current.Precompile;
         if (precompile.AutoPruneMaxGb != clamped)
         {
-            precompile.AutoPruneMaxGb = clamped;
-            _access.Save();
+            int requested = clamped;
+            if (!CommitDirectoryEdit(s => s.Precompile.AutoPruneMaxGb = requested, s => AutoPruneLimitBox.Value = s.Precompile.AutoPruneMaxGb))
+                clamped = precompile.AutoPruneMaxGb;
         }
         UpdateAutoPruneUi(clamped);
     }
@@ -1159,15 +1191,14 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
             }
         }
-        _access.Current.DeployRoot = cleaned;
-        _access.Save();
+        if (!CommitDirectoryEdit(s => s.DeployRoot = cleaned, s => PortsDirBox.Text = s.DeployRoot)) return;
         UpdateStorageAvailability();
         UpdateDetected();
     }
 
     private async void PortsBrowse_Click(object sender, RoutedEventArgs args)
     {
-        string? picked = await PickFolderAsync();
+        string? picked = await PickCurrentFolderAsync(PortsDirBox);
         if (picked is null)
             return;
         PortsDirBox.Text = picked;
@@ -1206,18 +1237,19 @@ public sealed partial class GameDirectoryPane : UserControl
                 return;
             }
         }
-        var settings = _access.Current;
-        if (!string.Equals(settings.ShaderRoot, cleaned, StringComparison.OrdinalIgnoreCase))
-            settings.ResetCacheProgress();
-        settings.ShaderRoot = cleaned;
-        _access.Save();
+        if (!CommitDirectoryEdit(s =>
+        {
+            if (!string.Equals(s.ShaderRoot, cleaned, StringComparison.OrdinalIgnoreCase))
+                s.ResetCacheProgress();
+            s.ShaderRoot = cleaned;
+        }, s => ShaderDirBox.Text = s.ShaderRoot)) return;
         UpdateStorageAvailability();
         UpdateCacheSize();
     }
 
     private async void ShaderBrowse_Click(object sender, RoutedEventArgs args)
     {
-        string? picked = await PickFolderAsync();
+        string? picked = await PickCurrentFolderAsync(ShaderDirBox);
         if (picked is null)
             return;
         ShaderDirBox.Text = picked;
