@@ -3,6 +3,52 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
+public sealed partial class MainWindow
+{
+    private async Task ReplayDeploymentAsync()
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        var token = deadline.Token;
+        var ui = _settingsSession.Current.Ui;
+        var saved = (ui.SelectedRepo, ui.SelectedVersion);
+        var revision = _settingsSession.ReadDiskRevision();
+        foreach (var (repo, peer) in new[] { ("probe-a", "probe-b"), ("probe-b", "probe-a") })
+        {
+            var guard = new LaunchSelectionGuard(() => new(repo, "1"), saved);
+            var job = new LauncherJob("launch", repo, repo);
+            int starts = 0;
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task<InstalledPort?> Install(bool current) => EnsureInstalledAsync(job, repo, "1",
+                new RequiredExtraPolicy(), cancel.Token, () => starts++, () => current, guard);
+            if (await Install(false) != null || starts != 0)
+                throw new InvalidOperationException("Obsolete deployment started");
+            using (await _updateCoordinator.AcquireRepoWriteLockAsync(repo, token))
+            {
+                var pending = Install(true);
+                try
+                {
+                    if (pending.IsCompleted || starts != 1)
+                        throw new InvalidOperationException("Deployment did not wait for lock");
+                    using var other = await _updateCoordinator.AcquireRepoWriteLockAsync(peer, token);
+                }
+                finally { cancel.Cancel(); }
+                try
+                {
+                    await pending.WaitAsync(token);
+                    throw new InvalidOperationException("Cancelled deployment completed");
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && pending.IsCanceled) { }
+            }
+            using var again = await _updateCoordinator.AcquireRepoWriteLockAsync(repo, token);
+            var current = _settingsSession.Current.Ui;
+            if ((current.SelectedRepo, current.SelectedVersion) != saved || revision != _settingsSession.ReadDiskRevision())
+                throw new InvalidOperationException("Cancelled deployment changed settings");
+        }
+        await PortBatchReplay.RunAsync(token);
+    }
+}
+
 internal static class PortBatchReplay
 {
     internal static async Task RunAsync(CancellationToken token)

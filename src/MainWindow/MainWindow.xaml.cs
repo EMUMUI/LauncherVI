@@ -1024,7 +1024,7 @@ public sealed partial class MainWindow : Window
             }
             if (probe == "port-batch")
             {
-                _ = _modules.Repository.RunAsync("ports.probe", () => PortBatchReplay.RunAsync(_modules.Token));
+                _ = _modules.Repository.RunAsync("ports.probe", ReplayDeploymentAsync);
                 return;
             }
             if (probe == "overlay")
