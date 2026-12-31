@@ -163,16 +163,22 @@ public sealed partial class LauncherRepositoryPane
         File.WriteAllText(Path.Combine(copy.Dir, copy.Version, "0"), "ASAV before");
         var baseline = CloudSaveRun.Capture(settings, "fixture", plan, timeout.Token)
             ?? throw new InvalidOperationException("Missing exit backup baseline.");
-        var automatic = new CloudBackupSession(baseline, pane.CaptureCloudSaves()!, 1);
+        using var modules = new ModuleManager(fault => Program.Fail(new InvalidOperationException(fault.ToString())));
+        var session = new CloudSaveSession(pane._access, pane._saveAccess, modules.Save, pane.CaptureCloudSaves,
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+            (_, _, _) => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException(), () => { });
+        if (!session.Enabled()) throw new InvalidOperationException("Save session lost its owner.");
+        var automatic = new CloudBackupSession(baseline, pane.CaptureCloudSaves()!, 0);
         File.WriteAllText(progress, "ASAV fixture");
         var transfer = ReceiveCloudSaveAsync(server, slot, timeout.Token);
-        await automatic.UploadLatestAsync(pane._saveAccess, () => true, pane.ShowCloudBackup, timeout.Token);
+        await session.BackupAsync(automatic, pane.ShowCloudBackup);
         var (_, automaticArchive) = await transfer;
         if (uploads.Count < 2 || uploads[0] != (0, automaticArchive.Length) || uploads[^1] != (automaticArchive.Length, automaticArchive.Length))
             throw new InvalidOperationException("Automatic upload progress mismatch.");
-        await automatic.UploadLatestAsync(pane._saveAccess, () => true, pane.ShowCloudBackup, timeout.Token);
+        await session.BackupAsync(automatic, pane.ShowCloudBackup);
         if (notices != 2 || results is not [true, true] || server.Pending())
             throw new InvalidOperationException("Exit backup must upload one changed slot exactly once.");
+        await session.BackupAsync(automatic with { Revision = -1 }, () => throw new InvalidOperationException());
         Program.Record("PASS persisted opt-in, stale decision and automatic exit upload");
         await pane.CheckCloudLaunchAsync(server, plan, item, archive, progress, Path.Combine(copy.Dir, copy.Version, "0"), account);
     }

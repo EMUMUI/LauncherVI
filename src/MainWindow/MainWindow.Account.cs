@@ -193,14 +193,17 @@ public sealed partial class MainWindow
         pane.SaveLifetime = _modules.Save.Token;
         pane.CaptureCloudSaves = _captureCloud;
         pane.ShowCloudBackup = _infoWindowClient.BeginCloudBackup;
-        pane.ReadCloudSavesEnabled = CloudSavesEnabled;
+        pane.ReadCloudSavesEnabled = _cloud.Enabled;
         pane.SetCloudSavesEnabled = enabled => _ = _modules.Save.RunAsync("saves.preference",
-            () => SetCloudSavesAsync(enabled, _modules.Save.Token));
+            () => _cloud.SetAsync(enabled, _modules.Save.Token));
         pane.RefreshCloudSaveAccess();
     }
 
     private void BindAccountConsumers()
     {
+        var cloudDispatcher = DispatcherQueue;
+        _network.Subscribe(_modules.Save, () => cloudDispatcher.TryEnqueue(() =>
+            _modules.Save.TryRun("saves.route", () => _checkCloudDialog?.Invoke())));
         _accountChanged.Subscribe(_modules.Save, "account.saves", _ =>
         {
             _checkCloudDialog?.Invoke();

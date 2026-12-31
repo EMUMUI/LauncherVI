@@ -382,7 +382,7 @@ public sealed partial class MainWindow
             restore: () => FinishLaunchUiAsync(generation, CustomRepositoryId),
             prepareCloud: async (plan, token) =>
             {
-                var result = await PrepareCloudSaveAsync(CustomRepositoryId, plan, operation, token);
+                var result = await _cloud.PrepareAsync(CustomRepositoryId, plan, operation, token);
                 cloud = result.Backup;
                 return !result.Stop;
             });

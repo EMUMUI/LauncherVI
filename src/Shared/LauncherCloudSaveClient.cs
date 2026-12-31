@@ -35,6 +35,8 @@ internal sealed class LauncherCloudSaveClient
         return login.Uid > 0 && session.Current ? new(session, renew) : null;
     }
 
+    internal long Uid => _session.Account.Uid;
+    internal bool Online => _session.Access.Status().Mode != OnlineMode.Offline;
     internal bool IsCurrent => _session.Current;
 
     internal async Task<IReadOnlyList<CloudSaveItem>> ListAsync(CancellationToken cancellation)

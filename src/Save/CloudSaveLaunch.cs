@@ -18,13 +18,13 @@ internal static class CloudSaveLaunch
     {
         var settings = access.ReadSettings();
         bool Authorized() => !token.IsCancellationRequested && current() && client.IsCurrent &&
-            CloudSaveConsent.IsEnabled(access.ReadSettings().Saves.CloudBackupOwner, LauncherAccountClient.CurrentSession.Uid);
+            CloudSaveConsent.IsEnabled(access.ReadSettings().Saves.CloudBackupOwner, client.Uid);
         if (!Authorized()) return new(null);
         Task<CloudSaveRun?> Capture() => Task.Run(() => CloudSaveRun.Capture(access.ReadSettings(), repo, plan, token), token);
         var run = await Capture();
         if (run is null || !Authorized()) return new(null);
         bool Current() => Authorized() && run.Scope.Matches(access.ReadSettings()) &&
-            LauncherOnlineStatus.Current.Mode != OnlineMode.Offline;
+            client.Online;
         if (!Current()) return new(run);
         const string failed = "savesCloudCompareFailed";
         CloudLaunchResult stopped = new(null, true, "savesCloudReplaceFailed");

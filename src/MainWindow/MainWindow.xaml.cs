@@ -119,6 +119,10 @@ public sealed partial class MainWindow : Window
         _gamePreflight = new(settings.Read, gamePaths.GameExePath, gamePaths.SelectGameDirectory, _text.Get);
         _shaderPreflight = new(VersionFor, launchWrites.MarkPipelineWarmed);
         _portOperation = portOperation;
+        _cloud = new(settings, new(portOperation, settings.Read), _modules.Save, _captureCloud, CloudLoginAsync,
+            AskCloudSavesAsync, ConfirmCloudSaveAsync,
+            (id, key) => ShowLauncherNotice(id, _text.Get("savesCloudTitle"), _text.Get(key)),
+            () => PreferencesPane.RefreshCloudSaveAccess());
         _updateCoordinator = updateCoordinator;
         _jobs = jobs;
         LauncherCrashContext.StartWindow();

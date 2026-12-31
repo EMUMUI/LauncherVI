@@ -476,7 +476,7 @@ public sealed partial class MainWindow
                     () => BeginGameLaunchLoadingAsync(), () => StartStage(_text.Get("launchStarting")),
                     async plan =>
                     {
-                        var result = await PrepareCloudSaveAsync(repo, plan, request.Operation, token);
+                        var result = await _cloud.PrepareAsync(repo, plan, request.Operation, token);
                         token.ThrowIfCancellationRequested();
                         if (result.Stop) await FailAsync(_text.Get("launchFailedTitle"), _text.Get("savesCloudReplaceFailed"));
                         cloud = result.Backup;
@@ -1038,7 +1038,7 @@ public sealed partial class MainWindow
             (run, version) => RecordPersonalRun(attempt, repo, version, run.Evidence.Code, run.Evidence.Seconds,
                 run.Evidence.Ended, run.Forced, exitedBeforeWindow),
             (retry, version) => RestartGameAsync(retry, repo, larpGpu, runPortDir, version, runContract, cloud),
-            cloud is null ? null : () => _modules.Save.RunAsync("saves.exit-backup", () => BackupAfterGameAsync(cloud, pairedScout)));
+            cloud is null ? null : () => _modules.Save.RunAsync("saves.exit-backup", () => _cloud.BackupAsync(cloud, () => _infoWindowClient.BeginCloudBackup(pairedScout))));
         }
         finally { _infoWindowClient.ReleaseScout(pairedScout); }
     }

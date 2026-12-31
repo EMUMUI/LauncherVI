@@ -36,7 +36,8 @@ internal static class LauncherAccountClient
         }, token)).Value;
 }
 
-internal sealed record OnlineStatusSnapshot(bool AccountsDisabled = false, long AccountRouteVersion = 0, bool ManualOffline = false);
+internal enum OnlineMode { Normal, Limited, Offline }
+internal sealed record OnlineStatusSnapshot(bool AccountsDisabled = false, long AccountRouteVersion = 0, bool ManualOffline = false, OnlineMode Mode = OnlineMode.Normal);
 
 internal enum LauncherSiteSource { ViTop, ViCc }
 
