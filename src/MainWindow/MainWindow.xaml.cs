@@ -974,7 +974,7 @@ public sealed partial class MainWindow : Window
             _ = _modules.Account.RunAsync("greeting", () => RefreshGreetingPresenceAsync());
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
-            _ = _modules.Core.RunAsync("configuration", () => RefreshConfigurationAsync(_modules.Token));
+            _ = _modules.Repository.RunAsync("configuration", RefreshConfigurationAsync);
             _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
             _ = _modules.Widgets.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
             if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));

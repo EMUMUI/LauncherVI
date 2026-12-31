@@ -11,6 +11,7 @@ while (!File.Exists(Path.Combine(workspace, "LauncherVI.csproj")))
     workspace = parent.FullName;
 }
 int passed = 0;
+await RefreshChecks.RunAsync(Check);
 void Check(bool condition, string name)
 {
     if (!condition) throw new InvalidOperationException("FAIL: " + name);

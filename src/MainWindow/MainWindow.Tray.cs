@@ -560,7 +560,7 @@ public sealed partial class MainWindow
         BackdropLayer.Visibility = Visibility.Visible;
 
         // 背景图已经放掉了，走一遍正常的配置刷新把它取回来。
-        _ = _modules.Repository.RunAsync("RefreshConfiguration", () => RefreshConfigurationAsync(_modules.Token));
+        _ = _modules.Repository.RunAsync("RefreshConfiguration", RefreshConfigurationAsync);
         Engine.LauncherLog.Write("tray", "从托盘恢复窗口，重新加载界面资源");
     }
 
