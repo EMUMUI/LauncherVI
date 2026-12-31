@@ -17,7 +17,7 @@ public sealed partial class MainWindow
         {
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, _network.NetworkToken);
             cancel.CancelAfter(TimeSpan.FromSeconds(6));
-            var client = LauncherConnectionHttp.GetSharedClient(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
+            var client = _network.PublicClient;
             using var response = await client.GetAsync("https://vi.ramirinko.top/api/launcher/rank-styles",
                 HttpCompletionOption.ResponseHeadersRead, cancel.Token);
             if (!response.IsSuccessStatusCode || _closed || cancel.IsCancellationRequested) return;

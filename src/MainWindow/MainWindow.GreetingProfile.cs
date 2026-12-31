@@ -94,9 +94,9 @@ public sealed partial class MainWindow
             recovered || (limited && route.Source == LauncherSiteSource.IpDirect)
                 ? new LauncherProbeResult(LauncherProbeState.Reachable, 25)
                 : new LauncherProbeResult(LauncherProbeState.TimedOut));
-        LauncherConnectionRuntime.PublishSiteProbeResults(LauncherConnectionRuntime.Settings, results);
+        _network.PublishFixture(results);
         if (!limited && !recovered)
-            LauncherConnectionRuntime.PublishSiteProbeResults(LauncherConnectionRuntime.Settings,
+            _network.PublishFixture(
                 new Dictionary<LauncherSiteSource, LauncherProbeResult>(results));
         ShowGreetingPresence(limited || recovered ? 539 : null);
     }
@@ -110,12 +110,12 @@ public sealed partial class MainWindow
         _greetingPresenceInFlight = true;
         try
         {
-            var probeAtStart = LauncherConnectionRuntime.LastSiteProbeResults;
+            var probeAtStart = _network.Routes.Results;
             if (!alreadyProbed)
-                LauncherConnectionRuntime.EnsureStartupSiteProbe();
+                _ = _modules.Connection.RunAsync("site-probe", () => _network.ProbeAsync(_modules.Token));
             Uri primary = LauncherData.ServiceOrigin("LAUNCHER_TRAFFIC_ORIGIN", "https://vi.ramirinko.top");
             var candidates = LauncherSiteRoutes.OrderedSiteOrigins(primary).ToList();
-            if (_preferredTrafficOrigin is { } preferred && !LauncherConnectionRuntime.HasSiteProbeResults)
+            if (_preferredTrafficOrigin is { } preferred && _network.Routes.Results.Count == 0)
             {
                 int idx = candidates.FindIndex(u => string.Equals(u.Host, preferred.Host, StringComparison.OrdinalIgnoreCase));
                 if (idx > 0)
@@ -179,8 +179,8 @@ public sealed partial class MainWindow
                 // Recheck once after all candidates failed, unless a newer round already finished.
                 if (!alreadyProbed && _network.Current.Mode == OnlineMode.Normal &&
                     LauncherSiteRoutes.IsOfficialSiteHost(primary.Host) &&
-                    ReferenceEquals(probeAtStart, LauncherConnectionRuntime.LastSiteProbeResults))
-                    await LauncherConnectionRuntime.RecheckSiteRoutesAsync(_modules.Token, force: true);
+                    ReferenceEquals(probeAtStart, _network.Routes.Results))
+                    await _network.ProbeAsync(_modules.Token, force: true);
             }
         }
         finally { _greetingPresenceInFlight = false; }

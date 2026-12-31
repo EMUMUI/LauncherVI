@@ -68,6 +68,18 @@ internal sealed class OnlineRecheck(Func<OnlineStatusSnapshot> read, Func<Cancel
 
 internal sealed class WindowNetwork(OnlineStatusTracker tracker, Func<OnlineStatusSnapshot> routing)
 {
+    internal LauncherConnectionRuntime.SiteSnapshot Routes => LauncherConnectionRuntime.SiteRouting;
+    internal Task<bool> ProbeAsync(CancellationToken token, bool force = false) =>
+        LauncherConnectionRuntime.RecheckSiteRoutesAsync(token, force);
+    internal void ReloadRoutes() => LauncherConnectionRuntime.Reload();
+    internal System.Net.Http.HttpClient PublicClient =>
+        LauncherConnectionHttp.GetSharedClient(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
+    internal System.Net.Http.HttpMessageHandler CreateHandler(LauncherNetworkScope scope) =>
+        OnlineOperation.Guard(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, scope));
+#if DEBUG
+    internal void PublishFixture(Dictionary<LauncherSiteSource, LauncherProbeResult> results) =>
+        LauncherConnectionRuntime.PublishSiteProbeResults(LauncherConnectionRuntime.Settings, results);
+#endif
     internal OnlineStatusSnapshot Current => tracker.Current;
     internal CancellationToken NetworkToken => tracker.NetworkToken;
     internal bool ManualOffline => Current.ManualOffline;

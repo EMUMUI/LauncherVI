@@ -170,7 +170,7 @@ public sealed partial class MainWindow
         }
 
         OnlineStatusRoutes.Visibility = status.ManualOffline ? Visibility.Collapsed : Visibility.Visible;
-        _displayedSiteRoutes = status.ManualOffline ? null : LauncherConnectionRuntime.SiteRouting;
+        _displayedSiteRoutes = status.ManualOffline ? null : _network.Routes;
         OnlineStatusRoutes.Text = _displayedSiteRoutes is null ? string.Empty : OnlineRouteSummary(_displayedSiteRoutes);
         OnlineRecheckButton.IsEnabled = !_recheck.Busy;
         OnlineRecheckLabel.Text = _recheck.Busy
@@ -290,7 +290,7 @@ public sealed partial class MainWindow
         // A fresh measurement need not change the mode. Reuse the shell timer and
         // the published snapshot only, without issuing new probes from the UI.
         if (_closed || !OnlineStatusFlyout.IsOpen || _onlineTransitions.Mode == OnlineMode.Normal || _network.ManualOffline) return;
-        var routes = LauncherConnectionRuntime.SiteRouting;
+        var routes = _network.Routes;
         if (ReferenceEquals(_displayedSiteRoutes, routes)) return;
         _displayedSiteRoutes = routes;
         OnlineStatusRoutes.Text = OnlineRouteSummary(routes);

@@ -174,8 +174,8 @@ public sealed partial class MainWindow
         try
         {
             // This public GET carries no identity. The shared handler opts out of cookies and redirects.
-            var handler = LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.PublicWebsite);
-            var feed = await LauncherNotices.FetchAsync(OnlineOperation.Guard(handler), _modules.Token);
+            var handler = _network.CreateHandler(LauncherNetworkScope.PublicWebsite);
+            var feed = await LauncherNotices.FetchAsync(handler, _modules.Token);
             if (_closed || _exitRequested || _network.ManualOffline) return false;
 
             bool previouslyBlocking = RequiredUpdateBlocking;

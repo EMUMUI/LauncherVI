@@ -585,8 +585,8 @@ public sealed partial class MainWindow
             key => _text.Get(key));
     }
 
-    private static UpdateFeedClient CreateUpdateOperationClient() =>
-        new(OnlineOperation.Guard(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download)));
+    private UpdateFeedClient CreateUpdateOperationClient() =>
+        new(_network.CreateHandler(LauncherNetworkScope.Download));
 
     private async Task<bool> DownloadAndStartUpdateAsync(UpdateRelease release, CancellationToken token,
         Action<int> progress, Action startingHelper)

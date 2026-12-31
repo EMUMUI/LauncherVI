@@ -436,7 +436,7 @@ public sealed partial class MainWindow
         try
         {
             var settings = _settingsSession.Reload();
-            LauncherConnectionRuntime.Reload();
+            _network.ReloadRoutes();
             PreferencesPane.InvalidatePendingWallpaperImport();
             var loadedAppearance = _appearanceSession.Reload();
             bool ratioChanged = loadedAppearance.WindowRatio != _appearance.WindowRatio;
