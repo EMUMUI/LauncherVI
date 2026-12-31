@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
     <Compile Include="../../src/App/SettingsReload.cs" />
     <Compile Include="../../src/Launch/GameDirectoryCommand.cs" />
     <Compile Include="../../src/Workshop/WorkshopRegistryWatch.cs" />

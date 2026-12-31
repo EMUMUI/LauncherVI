@@ -1,6 +1,6 @@
 # MainWindow 分片职责清单
 
-按 27K 工作树整理。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
+按 27L 工作树整理。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
 
 |模块|视图职责|复查入口|分片|
 |---|---|---|---|
@@ -18,3 +18,9 @@
 |Core|首次启动与主题选择|目录草稿、WelcomeThemeBatch 与偏好提交|[Welcome](../../src/MainWindow/MainWindow.Welcome.cs)、[WelcomeDirectory](../../src/MainWindow/MainWindow.WelcomeDirectory.cs)、[WelcomeThemePicker](../../src/MainWindow/MainWindow.WelcomeThemePicker.cs)|
 |Update|公告、任务列表、版本与更新对话|NoticeSession、UpdateSelection、StartupUpdateCheck 与 UpdateInstall|[Notices](../../src/MainWindow/MainWindow.Notices.cs)、[RequiredUpdate](../../src/MainWindow/MainWindow.RequiredUpdate.cs)、[Tasks](../../src/MainWindow/MainWindow.Tasks.cs)、[TitleUpdates](../../src/MainWindow/MainWindow.TitleUpdates.cs)、[UpdateCoordinator](../../src/MainWindow/MainWindow.UpdateCoordinator.cs)、[UpdateDemo](../../src/MainWindow/MainWindow.UpdateDemo.cs)、[Updates](../../src/MainWindow/MainWindow.Updates.cs)|
 |AI|助手入口和上下文展示|助手会话、工具操作与用户确认|[AiContext](../../src/MainWindow/MainWindow.AiContext.cs)、[AiEntry](../../src/MainWindow/MainWindow.AiEntry.cs)、[AiExtras](../../src/MainWindow/MainWindow.AiExtras.cs)、[AiIssueFollowUps](../../src/MainWindow/MainWindow.AiIssueFollowUps.cs)|
+
+## 自动复核范围
+
+运行 `dotnet run --project tests/module-isolation` 会核对清单与 src 下的 MainWindow 文件和分部类。新增、移动或删除分片时同步维护上表。检查使用测试项目的 Roslyn 依赖，覆盖可解析的文件、目录、进程和 HTTP 客户端调用，另查直接调用设置会话 Save。测试内有跨行调用、类型别名及同名视图属性样例。
+
+检查使用默认预处理符号和运行时程序集，未加载完整 WinUI 工程。条件编译分支、未解析符号和经业务接口间接触发的操作仍需人工审计。业务决策归属、生命周期与失败隔离应结合模块测试和实窗回放复核。

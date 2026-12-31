@@ -879,7 +879,7 @@ using (var replacement = new ProcessObserverWorker(Environment.ProcessPath!, Tim
 
 Directory.Delete(LauncherPaths.DataDir, true);
 
-var windowFiles = Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow*.cs", SearchOption.AllDirectories).ToArray();
+var windowFiles = WindowBoundaries.Verify(root.FullName);
 var windowText = string.Join("\n", windowFiles.Select(File.ReadAllText));
 var bindings = System.Text.RegularExpressions.Regex.Matches(windowText, @"\bPreferencesPane\.(\w+)\s*\+=\s*([^;]+);");
 foreach (System.Text.RegularExpressions.Match binding in bindings)
