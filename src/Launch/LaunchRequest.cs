@@ -8,6 +8,13 @@ internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? T
 {
     internal required IDisposable Operation { get; init; }
 
+    internal Task DispatchAsync(string customId, Func<int> begin, Func<int, IDisposable, Task> custom,
+        Func<int, LaunchRequest, Task> repository)
+    {
+        int generation = begin();
+        return Repo == customId ? custom(generation, Operation) : repository(generation, this);
+    }
+
     internal static string? Deployment(InstalledPort? installed, string wanted) =>
         installed is null ? "launchDeployNow" :
         wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;
@@ -24,11 +31,13 @@ internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? T
         if (decision == LaunchAdmissionResult.Clearing) return LaunchRequestResult.Clearing;
         if (decision != LaunchAdmissionResult.Ready || token.IsCancellationRequested || Stale())
             return LaunchRequestResult.Blocked;
-        return await RunAsync(ports, checkedSelection, owner, trial, running, launch);
+        return await RunAsync(ports, checkedSelection, owner, trial, running, launch,
+            () => token.IsCancellationRequested || Stale() || clearing() || selection() != checkedSelection);
     }
 
     internal static async Task<LaunchRequestResult> RunAsync(LauncherPortOperation ports, LaunchSelection selection,
-        LauncherSettings settings, LaunchTrial? trial, Func<bool> running, Func<LaunchRequest, Task> launch)
+        LauncherSettings settings, LaunchTrial? trial, Func<bool> running, Func<LaunchRequest, Task> launch,
+        Func<bool>? stale = null)
     {
         using var lease = ports.TryEnter();
         if (lease is null) return LaunchRequestResult.Busy;
@@ -43,7 +52,9 @@ internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? T
                 return LaunchRequestResult.SelectionChanged;
             version = trial.Version;
         }
-        if (settings.Launch.SingleInstance && running()) return LaunchRequestResult.AlreadyRunning;
+        bool alreadyRunning = settings.Launch.SingleInstance && running();
+        if (stale?.Invoke() == true) return LaunchRequestResult.Blocked;
+        if (alreadyRunning) return LaunchRequestResult.AlreadyRunning;
 
         await launch(new(repo, version, trial, settings.Launch.OneClickLaunch, Deployment(installed, version)) { Operation = lease });
         return LaunchRequestResult.Completed;

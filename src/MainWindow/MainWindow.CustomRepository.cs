@@ -340,10 +340,9 @@ public sealed partial class MainWindow
         }
     }
 
-    private Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation)
+    private Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation, int generation)
     {
         CloudBackupSession? cloud = null;
-        int generation = _preparation.Generation;
         var dispatcher = DispatcherQueue;
         var launch = new CustomLaunchCoordinator(_preparation, _modules.GameLaunch, _gamePreflight,
             () => _settingsSession.Current, _gamePaths.GameExePath,

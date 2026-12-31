@@ -354,7 +354,10 @@ public sealed partial class MainWindow
             _launchInFlight || SkinEditorOpen || RequiredUpdateBlocking;
         var result = await LaunchRequest.AdmitAsync(_admission, _portOperation, Selection, _settingsSession.Read,
             trial, Blocked, () => _clearingShaders, RefreshLaunchNoticesAsync,
-            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => StartSelectedAsync(request, fromButton),
+            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => request.DispatchAsync(
+                CustomRepositoryId, _preparation.NewAttempt,
+                (generation, operation) => LaunchCustomRepositoryAsync(fromButton, operation, generation),
+                (generation, selected) => StartSelectedAsync(selected, fromButton, generation)),
             _modules.GameLaunch.Token);
         if (_closed || _exitRequested || _admission.Waiting) return;
         switch (result)
@@ -380,16 +383,9 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task StartSelectedAsync(LaunchRequest request, bool fromButton)
+    private async Task StartSelectedAsync(LaunchRequest request, bool fromButton, int launchGeneration)
     {
         var (repo, requestedVersion, trial, oneClick, installAction) = request;
-        int launchGeneration = _preparation.NewAttempt();
-        if (repo == CustomRepositoryId)
-        {
-            await LaunchCustomRepositoryAsync(fromButton, request.Operation);
-            return;
-        }
-
         var ui = _settingsSession.Current.Ui;
         var guard = new LaunchSelectionGuard(() => new(SelectedRepository, RepositoryPickerPanel.SelectedVersion),
             (ui.SelectedRepo, ui.SelectedVersion));

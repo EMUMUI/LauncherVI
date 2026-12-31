@@ -85,6 +85,41 @@ Check(pinned.Matches(new InstalledPort { Repo = repo, Version = "1", PortDir = "
                 "admission through launch " + scenario);
         }
     }
+    foreach (var during in new[] { "switch", "replace", "cancel" })
+    {
+        var currentSettings = settings;
+        var currentSelection = new LaunchSelection(repo, "1");
+        using var stop = new CancellationTokenSource();
+        bool Running()
+        {
+            if (during == "cancel") stop.Cancel();
+            if (during == "replace") currentSettings = new();
+            if (during == "switch") currentSelection = new(repo, "2");
+            return false;
+        }
+        var admitted = await LaunchRequest.AdmitAsync(new(), ports, () => currentSelection,
+            () => currentSettings, null, () => false, () => false, () => Task.CompletedTask, Running,
+            _ => throw new InvalidOperationException("stale launch after process check " + during), stop.Token);
+        Check(admitted == LaunchRequestResult.Blocked && !ports.IsBusy, "reject stale process check " + during);
+    }
+    foreach (var route in new[] { "@local", repo })
+    {
+        int attempts = 0;
+        Task<LaunchRequestResult> Start() => LaunchRequest.RunAsync(ports, new(route, "1"), settings, null,
+            () => false, request => request.DispatchAsync("@local", () => ++attempts,
+                (generation, operation) => Visit(generation, operation, true),
+                (generation, selected) => Visit(generation, selected.Operation, false)));
+        Task Visit(int generation, IDisposable lease, bool custom)
+        {
+            using var write = ports.TryEnterLaunchWrite(lease);
+            Check(write != null && custom == (route == "@local") && generation == attempts, "route owns launch write");
+            return generation == 1 ? Task.FromException(new IOException()) : Task.CompletedTask;
+        }
+        try { await Start(); throw new Exception("missing failure"); }
+        catch (IOException) { }
+        Check(!ports.IsBusy && await Start() == LaunchRequestResult.Completed && attempts == 2 && !ports.IsBusy,
+            "failed dispatch can retry " + route);
+    }
     Task<LaunchRequestResult> Run(string name, string version, LaunchTrial? replay = null, bool running = false) =>
         LaunchRequest.RunAsync(ports, new(name, version), settings, replay, () => running,
             request => { captured = request; return Task.CompletedTask; });
