@@ -623,6 +623,17 @@ newWidget("ping", null);
 Check(Ready("probe.idle.reply"), "re-enabled worker responds");
 Check(!File.Exists(Marker("probe.idle.blocked")), "old widget cannot send commands to replacement worker");
 var idleWorker = Worker("probe.idle");
+int publishedViews = 0;
+held.Repeat = true;
+var once = (Task)Call(idleWorker, "Publish", (Action)(() => publishedViews++), false);
+held.Drain();
+held.Repeat = false;
+Check(once.IsCompletedSuccessfully && publishedViews == 1, "duplicate dispatch applies one worker snapshot");
+held.Reject = true;
+var dropped = (Task)Call(idleWorker, "Publish", (Action)(() => publishedViews++), true);
+held.Reject = false;
+held.Drain();
+Check(dropped.IsCompletedSuccessfully && publishedViews == 1, "failure notice rejected by closing dispatcher stays dropped");
 var lifetime = (CancellationToken)idleWorker.GetType().GetField("_token", Members)!.GetValue(idleWorker)!;
 held.Drain();
 var burst = Enumerable.Range(0, 20).Select(_ => ((ILaunchHandoffObserver)idleWorker)
@@ -1321,7 +1332,13 @@ public sealed class ModFixture : PluginFixture, IModProvider
 sealed class HeldUi : SynchronizationContext
 {
     private readonly global::System.Collections.Concurrent.ConcurrentQueue<Action> _pending = new();
-    public override void Post(SendOrPostCallback callback, object? state) => _pending.Enqueue(() => callback(state));
+    internal bool Repeat, Reject;
+    public override void Post(SendOrPostCallback callback, object? state)
+    {
+        _pending.Enqueue(() => callback(state));
+        if (Repeat) _pending.Enqueue(() => callback(state));
+        if (Reject) throw new InvalidOperationException("closing dispatcher");
+    }
     internal int Count => _pending.Count;
     internal void Drain()
     {

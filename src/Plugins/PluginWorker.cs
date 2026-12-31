@@ -144,7 +144,16 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             finally { applied.TrySetResult(); }
         }
         if (_ui is null) Apply(null);
-        else _ui.Post(Apply, null);
+        else
+        {
+            try { CallbackBudget.Post(_ui, Apply, null); }
+            catch (Exception error) when (failure)
+            {
+                // The worker is already revoked. Never retry UI cleanup on the pipe thread.
+                applied.TrySetResult();
+                LauncherLog.Write("plugins", $"{_plugin.Manifest.Id} failure notification rejected: {error.Message}");
+            }
+        }
         return applied.Task;
     }
 
