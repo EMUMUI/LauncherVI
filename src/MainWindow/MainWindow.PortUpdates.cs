@@ -134,7 +134,7 @@ public sealed partial class MainWindow
                 return new(updates.AutoCheck, updates.AutoApply, GameOrLaunchActive, _portUpdateDialogOpen, _network.ManualOffline);
             },
             () => _gameBackground.Defer(ContentCheck.All), _gameBackground.Clear, () => CheckWorkshopUpdatesAsync(),
-            token => LauncherUpdates.CheckAsync(_repositories.Registration, token, LogPortUpdate),
+            token => _checkPorts(_repositories.Registration, token, LogPortUpdate),
             (result, token) => result.Updates.Count == 0 ? Task.CompletedTask :
                 ApplyPortUpdatesCoreAsync(result.Updates.Select(update => update.Repo).ToList(),
                     silent: true, cancellation: token, checkedResult: result),

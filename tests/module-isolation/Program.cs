@@ -31,6 +31,24 @@ if (args is ["--observe-game-event"])
     using var life = new CancellationTokenSource();
     using var view = new CancellationTokenSource();
     var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    int selectedDownloads = 0;
+    var selectedIcons = new RepositoryIcons((_, _, _) => { selectedDownloads++; return Task.FromResult("download"); },
+        life.Token, id => id == "cached" ? "local" : "");
+    Check(await selectedIcons.SelectedAsync("cached", "", () => false, () => true) == "local" &&
+        await selectedIcons.SelectedAsync("empty", "", () => false, () => true) == "" && selectedDownloads == 0, "offline local icon");
+    Check(await selectedIcons.SelectedAsync("empty", "", () => true, () => true) == "download" && selectedDownloads == 1,
+        "online selected icon");
+    var pendingIcon = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    bool sameRepo = true;
+    var changing = new RepositoryIcons((_, _, _) => pendingIcon.Task, life.Token);
+    var oldSelection = changing.SelectedAsync("old", "logo", () => true, () => sameRepo);
+    sameRepo = false;
+    pendingIcon.SetResult("old.png");
+    Check(await oldSelection == "", "late icon discarded after repository switch");
+    using var stoppedIcons = new CancellationTokenSource();
+    stoppedIcons.Cancel();
+    var stopped = new RepositoryIcons((_, _, _) => throw new Exception(), stoppedIcons.Token);
+    Check(stopped.SelectedAsync("closed", "", () => true, () => true).IsCanceled, "closed selection cancels lookup");
     int loads = 0;
     var icons = new RepositoryIcons((_, _, ct) =>
     {
@@ -858,6 +876,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"\b(LauncherWidgetSettingsStore|LauncherDashboardCardsPreferences|LauncherTrayPreferences|LauncherAiSettingsStore\.Load)\b|LauncherUninstallRegistry\.SyncDisplayVersion\s*\(");
     Reject(path, @"\bLauncherLocalRepository\.(TryReadBatchScript|TryDetectArguments|IsExecutable|IsStandaloneLmb)\b");
     Reject(path, @"LauncherData\.|LauncherConfiguration\.FetchAsync|LauncherTelemetryClient\.(ReportInstallAsync|FetchStarScoutTotalsAsync)");
+    Reject(path, @"\b(LauncherIcons|LauncherDashboardCardsClient|LauncherSingleInstance|LauncherNotices\.FetchAsync|LauncherUpdates\.CheckAsync)\b");
     Reject(path, @"TryEnqueue\s*\(\s*async\b");
     Reject(path, @"\b_modules\.Token\b");
     Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");

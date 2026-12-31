@@ -169,12 +169,12 @@ public sealed partial class MainWindow
 
     private void BeginHomeStartup()
     {
-        if (!_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe &&
+        if (!_hasProtocolActivation && !_listener.NotificationProbe &&
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE")))
             PlanWelcome();
         bool welcome = _welcome.Any;
-        bool intro = !_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe && UseSkinIntroMedia;
-        _preparingHome = !welcome && !intro && !_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe;
+        bool intro = !_hasProtocolActivation && !_listener.NotificationProbe && UseSkinIntroMedia;
+        _preparingHome = !welcome && !intro && !_hasProtocolActivation && !_listener.NotificationProbe;
         _startupHomePending = welcome || intro || _preparingHome;
         if (_preparingHome)
         {

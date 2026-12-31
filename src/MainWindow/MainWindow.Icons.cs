@@ -6,13 +6,14 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _iconPrefetchAction;
     private Task _selectedIconLoad = Task.CompletedTask;
 
-    private async Task LoadSelectedIconAsync(string repo, string logo)
+    private async Task LoadSelectedIconAsync(string repo, string? logo)
     {
-        if (_closed || _network.ManualOffline) return;
+        if (_closed) return;
         try
         {
-            string path = await _icons.LoadAsync(repo, logo, _modules.Repository.Token);
-            if (!_closed && path.Length > 0) RepositoryPicker.UpdateSelectionIcon(repo, path);
+            bool Current() => !_closed && string.Equals(SelectedRepository, repo, StringComparison.OrdinalIgnoreCase);
+            string path = await _icons.SelectedAsync(repo, logo, () => !_network.ManualOffline, Current);
+            if (Current() && path.Length > 0) RepositoryPicker.UpdateSelectionIcon(repo, path);
         }
         catch (OperationCanceledException) when (_closed) { }
     }

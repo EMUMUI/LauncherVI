@@ -154,7 +154,7 @@ public sealed partial class MainWindow
         && (manual || DateTimeOffset.UtcNow >= _noticeDisplayAt) && ShellOwnsShortcut(presentingNotice: true);
 
     private Task<bool> ReadNoticesAsync() => _noticeSession.ReadAsync(
-        token => LauncherNotices.FetchAsync(_network.CreateHandler(LauncherNetworkScope.PublicWebsite), token),
+        token => _fetchNotices(_network, token),
         NoticesOnline, (requiredChanged, announcementChanged) =>
         {
             if (requiredChanged) _updateSelection.WithdrawConfirmation();

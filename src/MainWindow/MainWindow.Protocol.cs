@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void StartActivationListener()
     {
-        _ = _modules.Core.RunAsync("protocol.listener", () => LauncherSingleInstance.RunServerAsync(DispatchProtocolRequest, _modules.Core.Token));
+        _ = _modules.Core.RunAsync("protocol.listener", () => _listener.RunAsync(DispatchProtocolRequest, _modules.Core.Token));
     }
 
     private bool DispatchProtocolRequest(LauncherProtocolRequest request)

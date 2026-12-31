@@ -125,7 +125,7 @@ public sealed partial class MainWindow
         _dashboardCardsInitialized = true;
         ScaledContent.Loaded -= DashboardCards_Loaded;
         PreferencesPane.AppearanceChanged.Subscribe(_modules.Widgets, "dashboard.palette", _ => ApplyDashboardCardsPaletteFromRoot());
-        _modules.Widgets.TryRun("cards.settings", () => UpdateDashboardCards(_readCards()));
+        _modules.Widgets.TryRun("cards.settings", () => UpdateDashboardCards(_cards.Read()));
     }
 
     private void DashboardCardsViewport_SizeChanged(object sender, SizeChangedEventArgs args) =>
@@ -178,7 +178,7 @@ public sealed partial class MainWindow
 
         _dashboardRefresh ??= new DashboardRefresh(_modules.Widgets);
         _ = _dashboardRefresh.RunAsync(
-            token => LauncherDashboardCardsClient.FetchAsync(_text.Language, _settingsSession.Current.Cloud.ManifestTtlMinutes, token),
+            token => _cards.FetchAsync(_text.Language, _settingsSession.Current.Cloud.ManifestTtlMinutes, token),
             snapshot =>
             {
                 if (!_closed && DashboardCardsHost.IsLoaded && _dashboardCardOptions == options)

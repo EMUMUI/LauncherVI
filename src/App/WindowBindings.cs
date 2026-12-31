@@ -36,3 +36,9 @@ internal sealed record ScoutSettingsWrites(
 
 internal sealed record UpdateSettingsWrites(Func<string, bool> SetMode, Func<bool, string, bool> SetSource,
     Func<string, bool> SkipVersion);
+
+internal sealed record ProtocolListener(bool NotificationProbe,
+    Func<Func<LauncherProtocolRequest, bool>, CancellationToken, Task> RunAsync);
+
+internal sealed record DashboardSource(Func<LauncherDashboardCardOptions> Read,
+    Func<string, int, CancellationToken, Task<LauncherDashboardCardsSnapshot>> FetchAsync);

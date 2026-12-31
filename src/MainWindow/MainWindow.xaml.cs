@@ -66,7 +66,10 @@ public sealed partial class MainWindow : Window
     private readonly Action _syncDisplayVersion;
     private readonly PresenceRefresh _presence;
     private readonly WidgetPreferences _widgetPreferences;
-    private readonly Func<LauncherDashboardCardOptions> _readCards;
+    private readonly DashboardSource _cards;
+    private readonly ProtocolListener _listener;
+    private readonly Func<WindowNetwork, CancellationToken, Task<LauncherNotices>> _fetchNotices;
+    private readonly Func<LauncherRepositoryRegistration, CancellationToken, Action<string>, Task<UpdateCheckResult>> _checkPorts;
     private readonly Func<LauncherCloseAction> _readCloseAction;
     private readonly Action<LauncherCloseAction> _saveCloseAction;
     private readonly WindowSettings _settingsSession;
@@ -91,7 +94,10 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
     internal MainWindow(WindowSettings settings, PresenceRefresh presence, RepositoryConfigurationRefresh refreshConfiguration,
-        Func<ModuleLifetime, WidgetPreferences> widgetPreferences, Func<LauncherDashboardCardOptions> readCards,
+        Func<ModuleLifetime, WidgetPreferences> widgetPreferences, DashboardSource cards, ProtocolListener listener,
+        Func<WindowNetwork, CancellationToken, Task<LauncherNotices>> fetchNotices,
+        Func<LauncherRepositoryRegistration, CancellationToken, Action<string>, Task<UpdateCheckResult>> checkPorts,
+        Func<CancellationToken, RepositoryIcons> createIcons,
         Func<LauncherCloseAction> readCloseAction, Action<LauncherCloseAction> saveCloseAction,
         Func<bool> showAiButton, Action syncDisplayVersion, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
         Func<string> reportHistoryPath, WelcomeThemeSource welcomeSource, SkinEditorSession layouts, Updates.NoticeHistory history,
@@ -111,7 +117,11 @@ public sealed partial class MainWindow : Window
         _estimate = new(_modules.Account);
         _syncDisplayVersion = syncDisplayVersion;
         _widgetPreferences = widgetPreferences(_modules.Widgets);
-        _readCards = readCards;
+        _cards = cards;
+        _listener = listener;
+        _showPermissionWarning = ReadPermissionWarning();
+        _fetchNotices = fetchNotices;
+        _checkPorts = checkPorts;
         _readCloseAction = readCloseAction;
         _saveCloseAction = saveCloseAction;
         _settingsSession = settings;
@@ -139,8 +149,7 @@ public sealed partial class MainWindow : Window
             () => { RefreshAccountPreferences(force: true); UpdateAccountDisplay(); },
             ScoutSyncSaveFailed, AskScoutRetryAsync);
         _recovery = recovery;
-        _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
-            settings.Current.Cloud.DashboardUrl, token), _modules.Repository.Token);
+        _icons = createIcons(_modules.Repository.Token);
         _identity = identity;
         _renewal = identity.Renewal(() => _account,
             () => _closed || _network.AccountsDisabled || _network.ManualOffline,
@@ -917,7 +926,7 @@ public sealed partial class MainWindow : Window
         ResizeScaledContent(ContentViewport.ActualWidth, ContentViewport.ActualHeight);
         // The native shell stays responsive during validation of local packages. A slow drive
         // cannot hold recovery mode, protocol activations or the startup cover indefinitely.
-        if (!_initialThemeLoad.IsCompleted && !_skinRecovery && !_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe)
+        if (!_initialThemeLoad.IsCompleted && !_skinRecovery && !_hasProtocolActivation && !_listener.NotificationProbe)
         {
             _startupHomePending = true;
             await Task.WhenAny(_initialThemeLoad, Task.Delay(1800, _modules.Core.Token));
@@ -931,7 +940,7 @@ public sealed partial class MainWindow : Window
         UpdateCaptionInset();
         WireRenderSuspension();
 
-        if (LauncherSingleInstance.NotificationProbe)
+        if (_listener.NotificationProbe)
         {
 #if DEBUG
             var companionProbe = Environment.GetEnvironmentVariable("LAUNCHER_VI_STATUS_PROBE");

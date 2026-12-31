@@ -16,12 +16,12 @@ public sealed partial class MainWindow
     private readonly OnlineTransitions _onlineTransitions = new();
     // Integrity is fixed for the lifetime of the process. Only the isolated UI
     // fixture can override the display, never the actual permission checks.
-    private readonly bool _showPermissionWarning = ReadPermissionWarning();
+    private readonly bool _showPermissionWarning;
 
-    private static bool ReadPermissionWarning()
+    private bool ReadPermissionWarning()
     {
 #if DEBUG
-        if (LauncherSingleInstance.NotificationProbe)
+        if (_listener.NotificationProbe)
         {
             switch (Environment.GetEnvironmentVariable("LAUNCHER_VI_PERMISSION_PROBE"))
             {
@@ -348,7 +348,7 @@ public sealed partial class MainWindow
     {
         if (_closed) return;
 #if DEBUG
-        if (LauncherSingleInstance.NotificationProbe &&
+        if (_listener.NotificationProbe &&
             Environment.GetEnvironmentVariable("LAUNCHER_VI_STATUS_PROBE") is "offline" or "limited")
         {
             if (manual) PublishStatusFixture(recovered: true);

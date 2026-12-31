@@ -127,7 +127,7 @@ public sealed partial class MainWindow
                 RefreshVisiblePreview();
             }));
         _portWatchClient.SetPollingPaused(_settingsSession.Game.IsRunning && (_hiddenInTray || _themeSurfaceSuspended));
-        if (!LauncherSingleInstance.NotificationProbe)
+        if (!_listener.NotificationProbe)
             _ = _modules.Widgets.RunAsync("widgets.portwatch", () => _portWatchClient.StartAsync(_modules.Widgets.Token));
 #if DEBUG
         else if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PORTWATCH_PROBE") is { Length: > 0 } sample)

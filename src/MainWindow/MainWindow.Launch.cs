@@ -144,15 +144,14 @@ public sealed partial class MainWindow
             string detail = DescribeRepositoryDetail(repo);
             if (OnLaunchPage) detail = $"{name}  ·  {detail}";
             // A published build may not exist in the separate dashboard snapshot.
-            string iconPath = LauncherIcons.Resolve(repo);
             // The home wordmark already identifies the port. Retain the full localized
             // build description for the icon tooltip, screen readers and the launch shelf.
             string version = RepositoryPickerPanel.SelectedVersion;
             if (version.Length == 0)
                 version = _settingsSession.Current.FindInstalled(repo)?.Version ?? detail;
-            RepositoryPicker.ShowSelection(repo, title, detail, iconPath, placeholder, OnLaunchPage ? null : version);
-            if (iconPath.Length == 0 && ActiveRepositoryCatalog?.Find(repo) is { } record)
-                _selectedIconLoad = LoadSelectedIconAsync(repo, record.Icon);
+            RepositoryPicker.ShowSelection(repo, title, detail, string.Empty, placeholder, OnLaunchPage ? null : version);
+            _selectedIconLoad = _modules.Repository.RunAsync("icons.selection",
+                () => LoadSelectedIconAsync(repo, ActiveRepositoryCatalog?.Find(repo)?.Icon));
         }
 
         // 当前选中的仓库有没有更新的构建：角标跟着选中项走，不看别的仓库。

@@ -2,10 +2,20 @@ namespace LauncherVI;
 
 // A view may stop waiting without cancelling the download another view needs.
 internal sealed class RepositoryIcons(
-    Func<string, string, CancellationToken, Task<string>> download, CancellationToken lifetime)
+    Func<string, string, CancellationToken, Task<string>> download, CancellationToken lifetime, Func<string, string>? resolve = null)
 {
     private readonly Dictionary<string, Task<string>> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _slots = new(6, 6);
+
+    internal async Task<string> SelectedAsync(string repo, string? logo, Func<bool> online, Func<bool> current)
+    {
+        string local = resolve == null ? "" : await Task.Run(() => resolve(repo), lifetime).WaitAsync(lifetime);
+        lifetime.ThrowIfCancellationRequested();
+        if (!current()) return "";
+        if (local.Length != 0 || logo == null || !online()) return local;
+        var downloaded = await LoadAsync(repo, logo, lifetime);
+        return !lifetime.IsCancellationRequested && current() ? downloaded : "";
+    }
 
     internal Task<string> LoadAsync(string repo, string logo, CancellationToken token)
     {
