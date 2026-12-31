@@ -268,6 +268,13 @@ internal sealed class OverlayReplay(
                         await Task.Delay(100, token);
                     LauncherLog.Write("modules", $"Mention list {choices.Items.Count} caret {editor.SelectionStart}");
                     if (choices.Tag == null) throw new InvalidOperationException("Mention list unavailable");
+                    long beforeCancel = worker.ProbeComposition(panel, true);
+                    if (choices.Visibility == Visibility.Visible || choices.Tag != null ||
+                        worker.ProbeMention(panel, Windows.System.VirtualKey.Enter))
+                        throw new InvalidOperationException("Mention picker intercepted composition");
+                    if (worker.ProbeComposition(panel, false) != beforeCancel || choices.Tag == null ||
+                        choices.Visibility != Visibility.Visible)
+                        throw new InvalidOperationException("Cancelled composition lost current suggestions");
                     worker.ProbeInvalidMention(choices.Tag);
                     if (!worker.ProbeMention(panel, Windows.System.VirtualKey.Enter, repeated: true) ||
                         choices.Visibility != Visibility.Visible)

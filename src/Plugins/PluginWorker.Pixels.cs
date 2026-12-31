@@ -290,6 +290,7 @@ internal sealed partial class PluginWorker
                 _composing = active;
                 if (active) CancelSend();
                 else SubmitDraft(panel, editor);
+                UpdateSuggestions(editor, editor.Tag as Draft);
             }
             return _editSequence;
         }

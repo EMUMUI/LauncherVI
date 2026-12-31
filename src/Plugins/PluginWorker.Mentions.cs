@@ -64,6 +64,7 @@ internal sealed partial class PluginWorker
         private bool Pick(TextBox editor, int index)
         {
             if (_choices is not { Visibility: Visibility.Visible, Tag: MentionPick pick } list ||
+                editor.IsReadOnly || !editor.IsEnabled || editor.Visibility != Visibility.Visible ||
                 editor.Tag is not Draft { Mentions: { } choices } || pick.Edit != _editSequence ||
                 editor.Text != pick.Text || editor.SelectionStart != pick.Caret || pick.Revision != owner._revision ||
                 _composing || owner.Lifetime.IsCancellationRequested ||
@@ -112,7 +113,8 @@ internal sealed partial class PluginWorker
         private void UpdateSuggestions(TextBox editor, Draft? draft)
         {
             if (_choices is not { } list) return;
-            if (_composing || draft?.Mentions is not { Names.Length: > 0 and <= 100 } choices ||
+            if (_composing || draft is not { Enabled: true, ReadOnly: false, W: > 0, H: > 0,
+                Mentions: { Names.Length: > 0 and <= 100 } choices } ||
                 choices.Enabled.Length != choices.Names.Length || draft.Applied != _editSequence ||
                 editor.Text != draft.Text || editor.SelectionStart != draft.Caret)
             {
