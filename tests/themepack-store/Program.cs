@@ -741,8 +741,24 @@ internal static partial class Program
         await AssertThrowsAsync<LauncherThemeDownloadException>(() => Install(), "a failed second pack is isolated");
         Assert(store.LoadInstalled().Single().Id == "vi-classic", "the first installation survives");
         handler.BadHash = false;
-        await Install();
-        Assert(store.LoadInstalled().Select(p => p.Id).Order().SequenceEqual(new[] { "second", "vi-classic" }) &&
+        var secondEntry = (await client.FetchAsync(default)).Packs.Single();
+        byte[] secondBytes = handler.Package;
+        CreatePackage(second, "third", "Third", "intro.webp", "loop.webp");
+        handler.Id = "third";
+        handler.Package = File.ReadAllBytes(second);
+        var thirdEntry = (await client.FetchAsync(default)).Packs.Single();
+        var retry = new WelcomeThemeBatch(client, store, cache, [secondEntry, thirdEntry]);
+        int failures = 0;
+        Assert(!await retry.DownloadAsync(bytes, (_, _) => throw new Exception("canceled work"), (_, _) => failures++,
+            new CancellationToken(true)), "canceled welcome batch stops");
+        Assert(await retry.DownloadAsync(bytes, (_, _) => { }, (_, _) => failures++, default)
+            && failures == 1 && retry.Pending.Single().Id == "second" &&
+            store.LoadInstalled().Any(p => p.Id == "third"), "bad second pack does not block third");
+        handler.Package = secondBytes;
+        int attempts = 0;
+        Assert(await retry.DownloadAsync(bytes, (_, _) => attempts++, (_, _) => failures++, default) &&
+            attempts == 1 && failures == 1 && retry.Pending.Count == 0, "retry processes only failed item");
+        Assert(store.LoadInstalled().Select(p => p.Id).Order().SequenceEqual(new[] { "second", "third", "vi-classic" }) &&
                new LauncherThemeInstallRecords(Path.Combine(cache, "installed.json")).Version("second") == "test",
             "retry installs only the selected second pack");
         Console.WriteLine("PASS welcome theme selection, partial failure, retry, version and cache cleanup");
