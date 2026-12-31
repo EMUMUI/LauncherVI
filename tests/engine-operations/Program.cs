@@ -1338,6 +1338,26 @@ async Task TestExtrasAsync()
     Directory.CreateDirectory(readinessDir);
     var readinessVersion = new RepositoryVersion { Name = "v1", Extras = [dlssExtra] };
     var readinessContext = new VersionContractContext { InstallDir = readinessDir };
+    var sdk = new RepositoryExtra
+    {
+        Id = "d3d12", Target = "{installDir}", Marker = "D3D12",
+        Source = new RepositoryExtraSource { Kind = "zip", Url = "https://example.invalid/d3d12.zip" }
+    };
+    Check(!RepositoryExtras.ShouldSkipForWindows(sdk, 19044) && !RepositoryExtras.ShouldSkipForWindows(sdk, 19045),
+        "Windows builds through 19045 keep the optional D3D12 SDK");
+    Check(RepositoryExtras.ShouldSkipForWindows(sdk, 19046)
+          && RepositoryExtras.ShouldSkipForWindows(new RepositoryExtra { Id = "D3D12" }, 22621),
+        "Windows builds above 19045 skip the optional D3D12 SDK regardless of ID case");
+    Check(!RepositoryExtras.ShouldSkipForWindows(new RepositoryExtra { Id = "d3d12", Required = true }, 22621)
+          && !RepositoryExtras.ShouldSkipForWindows(new RepositoryExtra { Id = "d3d12", IsMod = true }, 22621)
+          && !RepositoryExtras.ShouldSkipForWindows(dlssExtra, 22621),
+        "Windows filtering preserves mandatory runtimes, mods and other components");
+    var sdkVersion = new RepositoryVersion { Name = "v1", Extras = [sdk] };
+    var sdkReadiness = RepositoryExtras.CheckExtraReadiness(sdkVersion, readinessContext,
+        new Dictionary<string, string>(), "d3d12");
+    Check(sdkReadiness == (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19046)
+            ? RepositoryExtras.ExtraReadiness.NotApplicable : RepositoryExtras.ExtraReadiness.PendingDownload),
+        "optional D3D12 SDK readiness follows the current Windows build");
     Check(RepositoryExtras.CheckExtraReadiness(readinessVersion, readinessContext, new Dictionary<string, string>(), "dlss")
           == RepositoryExtras.ExtraReadiness.PendingDownload,
         "extra readiness reports PendingDownload when marker and skip state are absent");

@@ -33,7 +33,7 @@ internal sealed class LaunchOptionalExtras(
         foreach (RepositoryExtra extra in version.Extras)
         {
             token.ThrowIfCancellationRequested();
-            if (extra.Required) continue;
+            if (extra.Required || RepositoryExtras.ShouldSkipForWindows(extra)) continue;
             // An offline repository snapshot may still advertise the former Workshop component.
             if (extra.Id.Equals(LauncherWorkshopStore.EmotesExtra, StringComparison.OrdinalIgnoreCase)) continue;
 

@@ -6094,3 +6094,7 @@ GameExitCoordinator 在成功重试后返回，后继观察器必须收到相同
 ### 28L · 原生弹幕布局与任务栏预览
 
 以 `99452a6` 为基线，修复历史面板固定在左上角、收起按钮遮挡账号和离屏窗口产生第二个预览。`tests/module-isolation` 与 `verify-startup.ps1 -Overlay -WorkerDanmaku` 通过。回放确认历史面板位于输入栏上方，100%、125%、150% 缩放下按钮随账号分隔线移动，离屏窗口的 `IsShownInSwitchers` 为 `false`。未人工复核任务栏缩略图或旧版 Windows 的兼容路径。
+
+### 28M · 可选 D3D12 SDK 的 Windows 版本筛选
+
+修复前，本机 Windows build 26300 仍将缺失的可选 `d3d12` 报为待下载。修复后，启动清单与就绪提示共用筛选规则，在读取记忆勾选前跳过该组件。`engine-operations --extras` 236 项、模块隔离 545 项通过，Debug win-x64 构建零警告零错误。模拟 19044、19045 保留，19046、22621 跳过；必需项、Mod 和其他组件不受影响。未在各版 Windows 上实机启动游戏。

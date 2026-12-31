@@ -1026,6 +1026,13 @@ internal static partial class RepositoryExtras
         return total;
     }
 
+    internal static bool ShouldSkipForWindows(RepositoryExtra extra) =>
+        OperatingSystem.IsWindows() && ShouldSkipForWindows(extra, Environment.OSVersion.Version.Build);
+
+    // Build 19045 still needs the optional SDK. Never suppress a required runtime or a mod.
+    internal static bool ShouldSkipForWindows(RepositoryExtra extra, int build) =>
+        build > 19045 && !extra.Required && !extra.IsMod && extra.Id.Equals("d3d12", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// 按已识别显卡厂商跳过明显用不到的厂商超分包（例如 NVIDIA 卡且未选 FSR 时跳过 fsr，
     /// 纯 AMD/Intel 卡跳过 dlss），避免启动前下载或弹窗误导用户等待数百 MB 无用组件。
@@ -1072,7 +1079,7 @@ internal static partial class RepositoryExtras
 
         RepositoryExtra? extra = version.Extras.FirstOrDefault(
             item => string.Equals(item.Id, extraId, StringComparison.OrdinalIgnoreCase));
-        if (extra is null || !extra.IsActionable)
+        if (extra is null || !extra.IsActionable || ShouldSkipForWindows(extra))
             return ExtraReadiness.NotApplicable;
 
         string target = LauncherVersionContract.Expand(extra.Target, context);
