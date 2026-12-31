@@ -26,6 +26,13 @@ public partial class App : Application
     internal App(bool widgetWorker)
     {
         _widgetWorker = widgetWorker;
+#if DEBUG
+        // The dotnet host lives outside the app folder, so its default resource index is unrelated.
+        if (string.Equals(System.IO.Path.GetFileName(Environment.ProcessPath), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            ResourceManagerRequested += (_, args) => args.CustomResourceManager =
+                new Microsoft.Windows.ApplicationModel.Resources.ResourceManager(
+                    System.IO.Path.Combine(AppContext.BaseDirectory, "LauncherVI.pri"));
+#endif
         try { InitializeComponent(); }
         catch (Exception error) when (LauncherStartupRepair.IsMissingResource(error))
         {
