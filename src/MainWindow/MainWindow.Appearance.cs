@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     private DispatcherQueue? _appearanceDispatcher;
     private nint _appearanceHwnd;
     private WindowSubclassProc? _appearanceSubclass;
+    private bool _restackingViews;
     private int _systemUpdateQueued;
     private readonly LauncherAppearanceSession _appearanceSession = new();
     private LauncherAppearanceSettings _appearance = LauncherAppearanceSettings.Defaults;
@@ -217,6 +218,12 @@ public sealed partial class MainWindow
 
         if (message is SystemColorChangedMessage or SettingChangedMessage or ThemeChangedMessage or DpiChangedMessage)
             QueueSystemAppearance();
+        if (message == WindowPositionChangedMessage && !_restackingViews && !_closed)
+        {
+            _restackingViews = true;
+            try { PluginWorker.PreserveViewStack(hwnd, lParam); }
+            finally { _restackingViews = false; }
+        }
         nint result = DefSubclassProc(hwnd, message, wParam, lParam);
         return TryConstrainSizing(message, wParam, lParam) ? 1 : result;
     }

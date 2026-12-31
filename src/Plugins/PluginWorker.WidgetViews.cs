@@ -18,17 +18,47 @@ internal interface IIsolatedWidgetView : IWidgetView
 
 internal sealed partial class PluginWorker
 {
+    private const string HostProperty = "LauncherVI.IsolatedView.Host";
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint hwnd, string name);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, int command);
+
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, int flags);
+
+    // Windows can raise the host without sending WM_WINDOWPOSCHANGING. Put only our own
+    // HWND back behind the displaced group before painting. Never wait for a worker.
+    internal static void PreserveViewStack(nint host, nint position)
+    {
+        const int NoZOrder = 0x4;
+        if (position == 0 ||
+            (Marshal.ReadInt32(position, 2 * IntPtr.Size + 4 * sizeof(int)) & NoZOrder) != 0)
+            return;
+        nint last = 0, cursor = host;
+        for (int i = 0; i < 128; i++)
+        {
+            cursor = GetWindow(cursor, 2); // GW_HWNDNEXT
+            if (cursor == 0 || cursor == host) break;
+            // A shown off-screen render target can sit between the launcher and its views.
+            if (!IsWindowVisible(cursor) || MonitorFromWindow(cursor, 0) == 0) continue;
+            if (GetProp(cursor, HostProperty) != host) break;
+            last = cursor;
+        }
+        if (last != 0)
+            SetWindowPos(host, last, 0, 0, 0, 0, 0x213); // no activate, move, size or owner reorder
+    }
+
     private sealed record ViewPlacement(long Session, long Host, int X, int Y, int Width, int Height,
         double Scale, bool Visible, bool Motion, string Theme, bool Remove = false, int ClientWidth = 0, int ClientHeight = 0, bool Dark = false, bool Horizon = false,
         Dictionary<string, uint>? Brushes = null, string Instance = "", long Revision = 0,
-        int ScreenX = 0, int ScreenY = 0, long Focus = 0, Cutout[]? Covered = null, bool Overlay = false, ViewAnchor[]? Anchors = null, bool CanDrag = false);
+        int ScreenX = 0, int ScreenY = 0, long Focus = 0, Cutout[]? Covered = null, bool Overlay = false, ViewAnchor[]? Anchors = null, bool CanDrag = false, long Dismiss = 0);
     private sealed record ViewAnchor(string Id, Rect Bounds);
     private readonly record struct Cutout(int Left, int Top, int Right, int Bottom);
     private int _workerPid;
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd, ref Windows.Graphics.PointInt32 point);
-    private sealed record ViewResult(long Session, double Height, bool Fallback, bool Front, DragState? Drag = null, bool Ready = false, bool Interactive = false);
+    private sealed record ViewResult(long Session, double Height, bool Fallback, bool Front, DragState? Drag = null, bool Ready = false, bool Interactive = false, long PopupId = 0);
     private sealed record DragState(double X, double Y, bool? Commit = null);
 
     private readonly Dictionary<string, Func<IWidgetView>> _factories = [];
@@ -60,6 +90,23 @@ internal sealed partial class PluginWorker
         private WidgetViewContext? _context;
         private int _pending;
         private bool _ready;
+        private bool _confirmHidden;
+        private UIElement? _escapeRoot;
+        private long _dismiss, _popupId;
+        private void RouteEscape(UIElement? root)
+        {
+            if (_escapeRoot == root) return;
+            if (_escapeRoot != null) _escapeRoot.PreviewKeyDown -= DismissPopup;
+            _escapeRoot = root;
+            if (root != null) root.PreviewKeyDown += DismissPopup;
+        }
+        private void DismissPopup(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || e.KeyStatus.WasKeyDown ||
+                _last?.Visible != true || _owner._token.IsCancellationRequested) return;
+            _dismiss = _popupId;
+            e.Handled = true;
+        }
         private readonly Queue<Request> _startupCommands = new();
         private long _commandDeadline;
         private int _ticks;
@@ -128,6 +175,7 @@ internal sealed partial class PluginWorker
             _timer.Tick -= Tick;
             if (!_owner._slots.Remove(_session)) return;
             CancelDrag();
+            RouteEscape(null);
             _startupCommands.Clear();
             _context = null;
             _owner.Notify(new("view", _id, Placement: new(_session, 0, 0, 0, 0, 0, 1, false, false, "", true, Overlay: _overlaySlot)));
@@ -135,6 +183,8 @@ internal sealed partial class PluginWorker
         internal void Apply(ViewResult result)
         {
             _pending--;
+            _popupId = result.PopupId;
+            RouteEscape(_popupId != 0 && _last?.Visible == true ? Root.XamlRoot?.Content : null);
             if (_overlaySlot && _pending == 0) _ready = result.Ready;
             if (_overlaySlot && _trace && _interactive != result.Interactive)
             {
@@ -186,6 +236,14 @@ internal sealed partial class PluginWorker
             try
             {
                 var placement = Locate(_context);
+                // Reattaching the shell can briefly unload its overlay. Do not tear down
+                // the worker's open popup on a single missing layout sample.
+                if (_overlaySlot && !immediate && !placement.Visible && _last?.Visible == true && !_confirmHidden)
+                {
+                    _confirmHidden = true;
+                    return;
+                }
+                if (!immediate || placement.Visible) _confirmHidden = false;
                 if (immediate && (!placement.Visible || (placement == _last && (_ready || _pending > 0)))) return;
                 if (!immediate && !_dragging && _last == placement && (!placement.Visible || ++_ticks < 5)) return;
                 _ticks = 0;
@@ -281,7 +339,7 @@ internal sealed partial class PluginWorker
                 ClientHeight: geometry.Edge(xaml.Size.Height), Dark: shell.ActualTheme == ElementTheme.Dark,
                 Horizon: shell.FindName("HorizonHost") is UIElement { Visibility: Visibility.Visible },
                 Brushes: _brushes, Instance: context?.Widget.Placement.InstanceId ?? "", Revision: _revision,
-                ScreenX: origin.X, ScreenY: origin.Y, Focus: _focus, Covered: covered, Overlay: _overlaySlot, Anchors: Anchors(shell), CanDrag: _canDrag?.Invoke() == true);
+                ScreenX: origin.X, ScreenY: origin.Y, Focus: _focus, Covered: covered, Overlay: _overlaySlot, Anchors: Anchors(shell), CanDrag: _canDrag?.Invoke() == true, Dismiss: _dismiss);
         }
     }
 
@@ -414,7 +472,19 @@ internal sealed partial class PluginWorker
                 if (overlay?.IsLoaded == true) Visit(overlay, 0);
                 if (_shell.XamlRoot is { } root)
                     foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
-                        if (popup.IsOpen && popup.Child is { } child) Visit(child, 0);
+                        if (popup.IsOpen)
+                        {
+                            // WinUI owns the transparent dismiss layer, including the second
+                            // click on the anchor. Clip it to this launcher, never the desktop.
+                            if (popup.IsLightDismissEnabled)
+                            {
+                                if (_popup != popup) _popupId++;
+                                _popup = popup;
+                                return [new(0, 0, p.ClientWidth, p.ClientHeight)];
+                            }
+                            if (popup.Child is { } child) Visit(child, 0);
+                        }
+                _popup = null;
                 return parts.ToArray();
             }
 
@@ -438,11 +508,11 @@ internal sealed partial class PluginWorker
                 _anchors.UpdateLayout();
             }
 
+            private Microsoft.UI.Xaml.Controls.Primitives.Popup? _popup;
+            private long _popupId;
             private bool? _interactive;
             private const string FloatingProperty = "LauncherVI.IsolatedView.Floating";
-            private const string HostProperty = "LauncherVI.IsolatedView.Host";
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetProp(nint hwnd, string name, nint data);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint hwnd, string name);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint RemoveProp(nint hwnd, string name);
             private void Layout(ViewPlacement p)
             {
@@ -518,6 +588,7 @@ internal sealed partial class PluginWorker
                     if (_shell.XamlRoot is { } root)
                         foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root).ToArray()) popup.IsOpen = false;
                 }
+                _popup = null;
                 _shown = false;
             }
             public void Dispose()
@@ -570,6 +641,10 @@ internal sealed partial class PluginWorker
                     _window.SystemBackdrop = new ClearBackdrop();
                 }
                 if (!p.CanDrag) _gesture?.Cancel();
+                // A delayed Escape must never close the next popup in this session.
+                if (_popup is { IsOpen: true, IsLightDismissEnabled: true } && p.Dismiss == _popupId &&
+                    _last?.Dismiss != p.Dismiss)
+                    _popup.IsOpen = false;
                 Layout(p);
                 if (view != null && widget != null && (_last == null || _last.Revision != p.Revision || _body != body || _last.Motion != p.Motion || _last.Theme != p.Theme))
                 {
@@ -644,16 +719,13 @@ internal sealed partial class PluginWorker
                 _front = false;
                 var drag = _drag;
                 if (drag?.Commit != null) _drag = null;
-                return new(p.Session, view?.Root.DesiredSize.Height ?? 0, false, front, drag, _shell.IsLoaded, _interactive == true);
+                return new(p.Session, view?.Root.DesiredSize.Height ?? 0, false, front, drag, _shell.IsLoaded, _interactive == true, _popup == null ? 0 : _popupId);
             }
             [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
-            [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
             [DllImport("gdi32.dll")] private static extern int CombineRgn(nint destination, nint first, nint second, int op);
             [DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint hwnd, int index);
             [DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint hwnd, int index, nint value);
-            [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, int command);
             [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-            [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, int flags);
         }
 
         private sealed class ClearBackdrop : SystemBackdrop
