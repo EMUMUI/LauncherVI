@@ -186,23 +186,52 @@ Check(Changes.SkipModVersion("rollback-test", "2") &&
 Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Notifications.Volume == 77 &&
     Store.Load(false).Notifications.Volume == 80, "commit does not flush an unrelated pending UI edit");
 
-Check(Changes.SetSlotNote(live, "slot", null, "note") && Changes.SetReservedSlots(live, "scope", 0, 5)
+foreach (bool reverse in new[] { false, true })
+{
+    var slotA = new LauncherSettings();
+    var slotB = new LauncherSettings();
+    var owner = reverse ? slotB : slotA;
+    var peer = reverse ? slotA : slotB;
+    var disk = new LauncherSettings();
+    var isolated = windowSettings with
+    {
+        Read = () => owner,
+        TryCommit = (edit, publish) =>
+        {
+            if (!edit(disk)) return false;
+            publish(owner, disk);
+            return true;
+        }
+    };
+    owner.Saves.LocalSlotNotes["pending"] = "unsaved";
+    owner.Saves.ReservedManualSlots["pending"] = 7;
+    Check(!isolated.SetSlotNote(peer, "slot", null, "wrong") && !isolated.SetReservedSlots(peer, "slot", 0, 4)
+        && isolated.SetSlotNote(owner, "slot", null, "ok") && isolated.SetReservedSlots(owner, "slot", 0, 3)
+        && owner.Saves.LocalSlotNotes["slot"] == "ok" && owner.Saves.ReservedManualSlots["slot"] == 3
+        && peer.Saves.LocalSlotNotes.Count == 0 && peer.Saves.ReservedManualSlots.Count == 0,
+        "isolated save preferences stay with their owner");
+    Check(owner.Saves.LocalSlotNotes["pending"] == "unsaved" && owner.Saves.ReservedManualSlots["pending"] == 7
+        && !disk.Saves.LocalSlotNotes.ContainsKey("pending") && !disk.Saves.ReservedManualSlots.ContainsKey("pending"),
+        "unrelated pending slot edits remain local");
+}
+
+Check(windowSettings.SetSlotNote(live, "slot", null, "note") && windowSettings.SetReservedSlots(live, "scope", 0, 5)
     && live.Notifications.Volume == 77 && Store.Load(false).Notifications.Volume == 80
     && Store.Load(false).Saves.LocalSlotNotes["slot"] == "note" && Store.Load(false).Saves.ReservedManualSlots["scope"] == 5,
     "slot edits persist just the selected preference");
-Check(!Changes.SetSlotNote(live, "slot", null, "stale") && !Changes.SetReservedSlots(live, "scope", 0, 6)
+Check(!windowSettings.SetSlotNote(live, "slot", null, "stale") && !windowSettings.SetReservedSlots(live, "scope", 0, 6)
     && live.Saves.LocalSlotNotes["slot"] == "note" && live.Saves.ReservedManualSlots["scope"] == 5,
     "stale slot editors cannot overwrite newer values");
 var detachedOwner = Store.Load(false);
-Check(!Changes.SetSlotNote(detachedOwner, "slot", "note", "") && !Changes.SetReservedSlots(detachedOwner, "scope", 5, 0),
+Check(!windowSettings.SetSlotNote(detachedOwner, "slot", "note", "") && !windowSettings.SetReservedSlots(detachedOwner, "scope", 5, 0),
     "detached slot editors are rejected even when the values match");
 LauncherPaths.Denied = true;
-Check(!Changes.SetSlotNote(live, "slot", "note", "") && !Changes.SetReservedSlots(live, "scope", 5, 0)
+Check(!windowSettings.SetSlotNote(live, "slot", "note", "") && !windowSettings.SetReservedSlots(live, "scope", 5, 0)
     && live.Saves.LocalSlotNotes["slot"] == "note" && live.Saves.ReservedManualSlots["scope"] == 5
     && Store.Load(false).Saves.LocalSlotNotes["slot"] == "note" && Store.Load(false).Saves.ReservedManualSlots["scope"] == 5,
     "failed slot preference writes leave disk and live settings unchanged");
 LauncherPaths.Denied = false;
-Check(Changes.SetSlotNote(live, "slot", "note", "") && Changes.SetReservedSlots(live, "scope", 5, 0)
+Check(windowSettings.SetSlotNote(live, "slot", "note", "") && windowSettings.SetReservedSlots(live, "scope", 5, 0)
     && !live.Saves.LocalSlotNotes.ContainsKey("slot") && !live.Saves.ReservedManualSlots.ContainsKey("scope")
     && !Store.Load(false).Saves.LocalSlotNotes.ContainsKey("slot") && !Store.Load(false).Saves.ReservedManualSlots.ContainsKey("scope")
     && live.Notifications.Volume == 77 && Store.Load(false).Notifications.Volume == 80,

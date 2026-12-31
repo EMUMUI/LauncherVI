@@ -10,9 +10,28 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Sa
     internal GameSettingsSession Game { get; } = new();
 
     internal bool SetSlotNote(LauncherSettings owner, string key, string? previous, string note) =>
-        LauncherSettingsChanges.SetSlotNote(owner, key, previous, note);
+        EditSlot(owner, key, settings => settings.Saves.LocalSlotNotes, previous, note, note.Length == 0);
+
     internal bool SetReservedSlots(LauncherSettings owner, string scope, int previous, int mask) =>
-        LauncherSettingsChanges.SetReservedSlots(owner, scope, previous, mask);
+        EditSlot(owner, scope, settings => settings.Saves.ReservedManualSlots, previous, mask, mask == 0);
+
+    private bool EditSlot<T>(LauncherSettings owner, string key, Func<LauncherSettings, Dictionary<string, T>> values,
+        T? previous, T value, bool clear)
+    {
+        bool Matches(LauncherSettings settings) =>
+            EqualityComparer<T>.Default.Equals(values(settings).GetValueOrDefault(key), previous);
+        void Apply(LauncherSettings settings)
+        {
+            if (clear) values(settings).Remove(key);
+            else values(settings)[key] = value;
+        }
+        return TryCommit(draft =>
+        {
+            if (!ReferenceEquals(owner, Current) || !Matches(owner) || !Matches(draft)) return false;
+            Apply(draft);
+            return true;
+        }, (live, _) => Apply(live));
+    }
 
     internal LaunchProfileChanges Profiles => new(TryCommit);
     internal LauncherSettings Current => Read();

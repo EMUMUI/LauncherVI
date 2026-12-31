@@ -447,6 +447,7 @@ var root = new DirectoryInfo(AppContext.BaseDirectory);
 while (root != null && !File.Exists(Path.Combine(root.FullName, "LauncherVI.csproj"))) root = root.Parent;
 if (root == null) throw new InvalidOperationException("Missing checkout");
 var src = Path.Combine(root.FullName, "src");
+Reject(Path.Combine(src, "App", "WindowSettings.cs"), @"\b(LauncherSettingsChanges|LauncherSettingsStore|Program)\.");
 void Reject(string path, string forbidden)
 {
     foreach (var line in File.ReadLines(path))
