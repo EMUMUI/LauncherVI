@@ -20,7 +20,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<ModContribution?>? Contribution = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
-    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool Released,
+    private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool? Released,
         ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native, SurfaceFrame? Surface = null);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
@@ -194,7 +194,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 _ = ForwardNetworkAsync();
                 var input = child.StandardOutput.BaseStream;
-                var replies = Channel.CreateBounded<Reply>(1);
+                var replies = Channel.CreateBounded<Reply>(2);
                 // A launched application can inherit stdout and keep the pipe open after
                 // the worker has died. Revoke all service waits on process exit as well.
                 void WorkerExited(object? sender, EventArgs args)
@@ -207,7 +207,14 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 async Task<Reply> Exchange(Request request)
                 {
                     await writer.Send(new(Request: request));
-                    return await replies.Reader.ReadAsync(_token);
+                    // A release has one acknowledgement followed by the usual view snapshot.
+                    if (request.Ack is { } ack)
+                    {
+                        var result = await replies.Reader.ReadAsync(_token);
+                        ack.TrySetResult(result.Released ?? throw new InvalidDataException());
+                    }
+                    var snapshot = await replies.Reader.ReadAsync(_token);
+                    return snapshot.Released is null ? snapshot : throw new InvalidDataException();
                 }
                 bool native = false;
                 async Task<Request?> NextAsync()
@@ -251,7 +258,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         if (request.Op != "probe" || reply.Cards.Length != 0 || reply.Overlay != null || reply.Surface != null)
                         {
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
-                            request.Ack?.TrySetResult(reply.Released);
                             request.Contribution?.TrySetResult(reply.Contribution);
                             bool clicked = request.Op == "surface.click";
                             pending.Enqueue(Publish(() =>
@@ -413,7 +419,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var instance = (ILauncherPlugin)Activator.CreateInstance(type)!;
             var writer = new Sender(output);
             var host = new WorkerHost(first, writer, results, network);
-            bool released = true;
             instance.Initialize(host);
             var mods = (instance as IModProvider)?.GetMods().Take(129).ToArray();
             if (mods is { Length: > 128 }) throw new InvalidDataException();
@@ -449,7 +454,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             w.PreferredHeight, w.BuiltInSurfaceOnly, w.HideHeader, w.Titles,
                             NeedsNative(w) ? native!.Render(w, host.WidgetContext(w)) : host.Render(w))).ToArray(),
                             commands.Select(c => new Command(c.Id, c.Title, c.Glyph, c.Description)).ToArray(), instance is ILaunchObserver, instance is ILaunchHandoffObserver,
-                            instance is IGameProcessObserver, released, mods, contribution,
+                            instance is IGameProcessObserver, null, mods, contribution,
                             overlay == null ? null : native!.RenderOverlay(overlay, host, area), native != null,
                             surface == null ? null : native!.RenderSurface(surface, host, inputFrame));
                     }
@@ -461,7 +466,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     {
                         var pong = native.Invoke(() =>
                         {
-                            if (!native.Dirty) return new Reply([], [], false, false, false, false, null, null, null, true);
+                            if (!native.Dirty) return new Reply([], [], false, false, false, null, null, null, null, true);
                             native.BeginSnapshot(repaint: true);
                             reply = reply with
                             {
@@ -520,8 +525,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             Execute(request.Id, request.Argument);
                         return true;
                     });
-                    if (request.Op == "release" && instance is ILaunchHandoffObserver handoff)
-                        released = handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    if (request.Op == "release")
+                    {
+                        bool released = instance is not ILaunchHandoffObserver handoff ||
+                            handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
+                        writer.Send(new(Reply: new Reply([], [], false, false, false, released,
+                            null, null, null, native != null))).GetAwaiter().GetResult();
+                    }
                     if (request.Mod is { } contextForMod && instance is IModProvider provider)
                     {
                         contextForMod.Settings = host.Settings;

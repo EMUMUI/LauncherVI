@@ -510,6 +510,21 @@ Check(File.ReadAllLines(Marker("probe.process.events")).SequenceEqual(new[] {
     $"{secondAttempt} Aborted 0 -", $"{firstAttempt} Exited 17 42" })
     && int.Parse(File.ReadAllText(Marker("probe.process"))) != Environment.ProcessId,
     "isolated process events preserve attempt pairing and reject duplicate or mismatched PID");
+var processHandoff = (ILaunchHandoffObserver)Observer(processPlugin, "Handoff")!;
+string gate = Marker("probe.process.holdRender");
+File.WriteAllText(gate, "hold");
+try
+{
+    var result = processHandoff.PrepareForGameLaunchAsync(default);
+    Check(Ready(gate + ".entered"), "post-release renderer suspended");
+    Check(result.GetAwaiter().GetResult(), "handoff completes before post-release render");
+}
+finally { File.Delete(gate); }
+File.WriteAllText(gate + ".deny", "deny");
+Check(!processHandoff.PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(), "handoff rejection preserved");
+File.Delete(gate + ".deny");
+Check(processHandoff.PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(), "handoff after rejection");
+
 const string quick = "probe.mod.quick", slow = "probe.mod.slow";
 void GrantMod(string id, bool granted) => Call(host, "SetPluginCapabilityWithResult", id, PluginCapabilities.ModsLaunch, granted);
 var planType = app.GetType("LauncherVI.Engine.LaunchPlan", true)!;
@@ -1283,12 +1298,27 @@ public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunc
                     _ => "transition"
                 } : "invalid context" } },
         new() { Id = "fixed", CreateView = () => throw new InvalidOperationException(),
-            Render = _ => throw new InvalidOperationException("render"), Body = new UiNode { Text = "fallback" } }
+            Render = _ =>
+            {
+                if (_holdRender)
+                {
+                    _holdRender = false;
+                    File.WriteAllText(Gate + ".entered", "ok");
+                    SpinWait.SpinUntil(() => !File.Exists(Gate), 4100);
+                }
+                throw new InvalidOperationException("render");
+            }, Body = new UiNode { Text = "fallback" } }
     ];
     public void OnGameProcessChanged(GameProcessEvent change) =>
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, "probe.process.events"),
             $"{change.AttemptId} {change.Stage} {change.ProcessId} {change.ExitCode?.ToString() ?? "-"}{Environment.NewLine}");
-    public Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation) => Task.FromResult(true);
+    private string Gate => _file + ".holdRender";
+    private volatile bool _holdRender;
+    public Task<bool> PrepareForGameLaunchAsync(CancellationToken cancellation)
+    {
+        _holdRender = File.Exists(Gate);
+        return Task.FromResult(!File.Exists(Gate + ".deny"));
+    }
 }
 
 public sealed class ModFixture : PluginFixture, IModProvider
