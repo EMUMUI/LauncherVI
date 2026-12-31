@@ -71,7 +71,7 @@ public sealed partial class MainWindow
         {
             var preview = _themePreviewCancellation;
             // Leave the media callback before closing any preview surface.
-            DispatcherQueue.TryEnqueue(async () =>
+            DispatcherQueue.TryEnqueue(() => _ = _modules.Theme.RunAsync("theme.playback.failure", async () =>
             {
                 if (_closed) return;
                 if (preview is not null && ReferenceEquals(preview, _themePreviewCancellation))
@@ -79,7 +79,7 @@ public sealed partial class MainWindow
                 if (_closed) return;
                 PreferencesPane.SetThemePackStatus(_text.Get(key), error: true);
                 ShowLauncherNotice("theme.playback", _text.Get("themePacksHeading"), _text.Get(key));
-            });
+            }));
         };
         ThemePlayback.ReturnRequested += (_, _) =>
         {
@@ -332,8 +332,7 @@ public sealed partial class MainWindow
         _launchLoadingScreenOpen = true;
         UpdateFocusTargets();
         LaunchButton.IsEnabled = false;
-        _themePreviewCancellation?.Cancel();
-        _themePreviewCancellation?.Dispose();
+        _ = _modules.Theme.CancelOwnedAsync("preview.stop", ref _themePreviewCancellation);
         _themePreviewCancellation = new CancellationTokenSource();
         CancellationToken cancellation = _themePreviewCancellation.Token;
         bool attached = await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, reduceMotion: false,
@@ -911,9 +910,7 @@ public sealed partial class MainWindow
         _returningFromLaunchLoading = true;
         TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _returningFromLaunchLoadingTask = completion.Task;
-        _themePreviewCancellation?.Cancel();
-        _themePreviewCancellation?.Dispose();
-        _themePreviewCancellation = null;
+        _ = _modules.Theme.CancelOwnedAsync("preview.stop", ref _themePreviewCancellation);
         try
         {
             await ThemePlayback.HideAsync();

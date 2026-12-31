@@ -324,6 +324,24 @@ foreach (bool reverse in new[] { false, true })
         "cancellation failure attributed to owner");
 }
 
+using (var preview = new ModuleManager(_ => { }))
+using (var release = new ManualResetEventSlim())
+{
+    CancellationTokenSource? source = new();
+    var old = source;
+    old.Token.Register(() => { release.Wait(TimeSpan.FromSeconds(5)); throw new IOException(); });
+    var stop = preview.Theme.CancelOwnedAsync("preview.stop", ref source);
+    try
+    {
+        Check(source == null && !stop.IsCompleted && preview.Theme.CancelOwnedAsync("again", ref source).IsCompleted,
+            "preview cancellation detaches before callbacks and tolerates repeated stop");
+    }
+    finally { release.Set(); }
+    await stop.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(preview.Theme.Health.Failures == 1 && preview.Plugin.Health.Failures == 0,
+        "preview cancellation failure stays in theme");
+}
+
 using (var estimates = new ModuleManager(_ => { }))
 {
     var state = new EstimateSession<string>(estimates.Account);
@@ -819,11 +837,12 @@ Directory.Delete(LauncherPaths.DataDir, true);
 
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow*.cs", SearchOption.AllDirectories))
 {
-    Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*(?:\w+\.)*(?!(?:Run|Observe|Complete)Async\b)\w+Async\s*\(");
+    Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*(?:\w+\.)*(?!(?:Run|Observe|Complete|CancelOwned)Async\b)\w+Async\s*\(");
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");
     Reject(path, @"\b(CustomGameRun\.StartAsync|CustomLaunch\.HandoffAsync|ResolveNestedGameDirectoryAsync)\s*\(");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
+    Reject(path, @"TryEnqueue\s*\(\s*async\b");
     Reject(path, @"\b_modules\.Token\b");
     Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");
     Reject(path, @"\b(File|Directory)\s*\.\s*\w+\s*\(|\b(Process\.(Start|Kill)|Task\.Run|TryCommit)\s*\(");

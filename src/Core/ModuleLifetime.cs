@@ -49,6 +49,18 @@ internal sealed class ModuleLifetime(ModuleManager manager, ModuleId? id, Cancel
         catch (Exception error) { Report(name, error); }
     }
 
+    internal Task CancelOwnedAsync(string name, ref CancellationTokenSource? source)
+    {
+        var previous = source;
+        source = null;
+        if (previous is null) return Task.CompletedTask;
+        return CompleteAsync(name, async () =>
+        {
+            try { await previous.CancelAsync().ConfigureAwait(false); }
+            finally { previous.Dispose(); }
+        });
+    }
+
     public Task ObserveAsync(string name, Task work) => CompleteAsync(name, () => work);
 
     internal bool TryRun(string name, Action action)

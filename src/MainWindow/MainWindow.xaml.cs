@@ -462,9 +462,8 @@ public sealed partial class MainWindow : Window
         _modules.Theme.OnClose("appearance", DisposeAppearance);
         _modules.Theme.OnClose("theme.preview", () =>
         {
-            var preview = _themePreviewCancellation;
-            _themePreviewCancellation = null;
-            preview?.Cancel();
+            _ = _modules.Theme.CancelOwnedAsync("preview.stop", ref _themePreviewCancellation);
+            StopWelcomeThemePicker();
         });
         _modules.Theme.OnClose("theme.sound", () => _themeSoundPlayer.Close(_modules.Theme));
         _modules.Theme.OnClose("theme.playback", ThemePlayback.DisposePlayback);
@@ -937,13 +936,13 @@ public sealed partial class MainWindow : Window
                 _greetingTimerEnabled = false;
                 _greetingTimer.Stop();
                 _accountTimer.Stop();
-                DispatcherQueue.TryEnqueue(async () =>
+                DispatcherQueue.TryEnqueue(() => _ = _modules.Core.RunAsync("graphics.probe", async () =>
                 {
                     if (Root.XamlRoot is { } root && LauncherPortProfiles.FindById("revictory") is { } profile)
                         await PortProfileFirstLaunchDialog.ShowAsync(_settingsSession, root, "ReVIctory", profile, _settingsSession.Current, _text,
                             LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11),
                             DispatcherQueue, _modules.Core.Token, build: "test", reduceMotion: _reduceMotion);
-                });
+                }));
                 return;
             }
             // Reuse the isolated test instance and data directory. No live requests,

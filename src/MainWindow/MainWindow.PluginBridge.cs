@@ -198,12 +198,13 @@ public sealed partial class MainWindow : IPluginHostBridge
             return await RepairPluginModOnUiAsync(modId, cancellation);
 
         var result = new TaskCompletionSource<ModBridgeActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!DispatcherQueue.TryEnqueue(async () =>
+        if (!DispatcherQueue.TryEnqueue(() => _ = _modules.Mod.CompleteAsync("mod.repair.dispatch", async () =>
             {
+                if (cancellation.IsCancellationRequested) { result.TrySetCanceled(cancellation); return; }
                 try { result.TrySetResult(await RepairPluginModOnUiAsync(modId, cancellation)); }
                 catch (OperationCanceledException) { result.TrySetCanceled(cancellation); }
                 catch (Exception error) { result.TrySetException(error); }
-            }))
+            })))
             result.TrySetResult(new(false, "Unavailable."));
         return await result.Task.WaitAsync(cancellation).ConfigureAwait(false);
     }

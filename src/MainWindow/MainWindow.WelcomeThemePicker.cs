@@ -30,9 +30,7 @@ public sealed partial class MainWindow
     private void StopWelcomeThemePicker()
     {
         _welcomeThemePickerGeneration++;
-        _welcomeThemePickerCancellation?.Cancel();
-        _welcomeThemePickerCancellation?.Dispose();
-        _welcomeThemePickerCancellation = null;
+        _ = _modules.Theme.CancelOwnedAsync("welcome.preview.stop", ref _welcomeThemePickerCancellation);
     }
 
     private FrameworkElement CreateWelcomeThemePicker(LauncherDialogTheme theme)
