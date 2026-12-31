@@ -4,6 +4,12 @@ using LauncherVI.Engine;
 using Store = LauncherVI.Engine.LauncherSettingsStore;
 using Changes = LauncherVI.Engine.LauncherSettingsChanges;
 
+static bool LiveBusy()
+{
+    try { Store.ReloadLive(); return false; }
+    catch (IOException) { return true; }
+}
+
 static void RunPeer(string operation)
 {
     var original = Store.Current;
@@ -15,6 +21,7 @@ static void RunPeer(string operation)
         "save" => Store.Save(original),
         "commit" => Store.TryRecordLaunch(),
         "restore" => Store.TryReplaceSettings(() => throw new Exception("entered stale replacement")),
+        "reloadLive" => LiveBusy(),
         "reload" => Store.Reload().Notifications.Volume != original.Notifications.Volume,
         "stop" => original.Telemetry.ConsentState == "accepted" && Store.Current.Telemetry.ConsentState == "declined",
         "grant" => Store.TrySetScoutConsent(true, false, 42),
@@ -45,6 +52,8 @@ static void WithPeer(string operation, Action<Action> run, bool expected, bool w
         {
             peer.StandardInput.WriteLine("go");
             if (Read() != "started") throw new Exception("peer handshake");
+            if (operation == "reloadLive" && !peer.WaitForExit(2000))
+                throw new Exception("live reload queued behind other process");
             if (waitForLock && peer.WaitForExit(250)) throw new Exception("peer crossed write barrier: " + operation);
         });
         if (Read() != (expected ? "yes" : "no") || !peer.WaitForExit(10000) || peer.ExitCode != 0)
@@ -127,7 +136,19 @@ var oldCheck = RepositoryDownloader.Fetch;
 var registration = new LauncherRepositoryRegistration(LauncherRuntime.UpdateCoordinator.AcquireRepoWriteLockAsync,
     () => Store.Current, Store.InstalledVersionsForUpdate, Store.TryCommit, LauncherRuntime.AdapterFor, LauncherRuntime.RegisterInstalledPort);
 var first = LauncherUpdates.CheckAsync(registration, default);
-live = Store.Reload();
+live = Store.ReloadLive();
+{
+    string originalText = File.ReadAllText(LauncherPaths.SettingsFile);
+    try
+    {
+        File.WriteAllText(LauncherPaths.SettingsFile, "{");
+        try { Store.ReloadLive(); throw new Exception("corrupt live settings accepted"); }
+        catch (System.Text.Json.JsonException) { }
+        Check(ReferenceEquals(Store.Current, live) && File.ReadAllText(LauncherPaths.SettingsFile) == "{",
+            "bad live reload preserves cached instance and source");
+    }
+    finally { File.WriteAllText(LauncherPaths.SettingsFile, originalText); }
+}
 live.Notifications.Volume = 80;
 Check(Store.Save(live), "volume saved during fetch");
 var catalog = new RepositoryCatalog([]);
@@ -538,6 +559,18 @@ Check(Changes.EditExtras(repo, values => values["extra.done"] = "installed") &&
     Store.Load(false).LaunchProfileFor(repo)["fps"] == "100", "component status preserves launch arguments");
 Check(!Store.TryCommit(draft => { draft.Installed[repo].PortDir = ""; return true; },
     (_, _) => throw new Exception("published invalid port")), "reject empty installation directory");
+WithPeer("reloadLive", release =>
+{
+    var owner = Store.Current;
+    LauncherPaths.BeforeReplace = () =>
+    {
+        release();
+        Check(Task.Run(LiveBusy).WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(),
+            "live reload never queues behind local save");
+    };
+    try { Check(Store.Save(owner), "external live reload returns busy while writer holds lease"); }
+    finally { LauncherPaths.BeforeReplace = null; }
+}, true, waitForLock: false);
 foreach (var (writer, reader) in new[] { ("save", "commit"), ("commit", "restore"), ("restore", "save"), ("save", "reload") })
 {
     var current = Store.Reload();

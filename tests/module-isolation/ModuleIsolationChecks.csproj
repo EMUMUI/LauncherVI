@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/App/SettingsReload.cs" />
     <Compile Include="../../src/Launch/GameDirectoryCommand.cs" />
     <Compile Include="../../src/Workshop/WorkshopRegistryWatch.cs" />
     <Compile Include="../../src/Theme/ThemeSoundSession.cs" />

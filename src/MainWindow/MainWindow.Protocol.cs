@@ -431,39 +431,23 @@ public sealed partial class MainWindow
 
     private bool ReloadSettingsFromDisk()
     {
-        if (_closed)
-            return false;
-        try
+        if (_closed || _exitRequested) return false;
+        string? language = null;
+        return SettingsReload.Run(_modules, () => language = _settingsSession.Reload().Ui.Language,
+            _network.ReloadRoutes, ReloadAppearance, () => _text.SetLanguage(language),
+            () => ThemePlayback.CaptionLanguage = _text.Language, () => InitializeLabels(),
+            () => ApplyConfiguration(_configuration), () => _pluginHost?.Events.RaiseLanguageChanged(_text.Language),
+            () => _widgetsSurface?.SetLanguage(_text.Language), () => ApplyAppearance(),
+            () => RefreshRepositoryList(deferPanelLoad: false, useSavedSelection: true), () => RefreshPortUpdatePanel());
+
+        void ReloadAppearance()
         {
-            var settings = _settingsSession.Reload();
-            _network.ReloadRoutes();
             PreferencesPane.InvalidatePendingWallpaperImport();
-            var loadedAppearance = _appearanceSession.Reload();
-            bool ratioChanged = loadedAppearance.WindowRatio != _appearance.WindowRatio;
-            _appearance = loadedAppearance;
+            var loaded = _appearanceSession.Reload();
+            bool ratioChanged = loaded.WindowRatio != _appearance.WindowRatio;
+            _appearance = loaded;
             PreferencesPane.SetAppearanceSaveFailed(false);
-            if (ratioChanged)
-                ApplyWindowRatio();
-
-            if (_text.SetLanguage(settings.Ui.Language))
-            {
-                ThemePlayback.CaptionLanguage = _text.Language;
-                InitializeLabels();
-                ApplyConfiguration(_configuration);
-                _pluginHost?.Events.RaiseLanguageChanged(_text.Language);
-                _widgetsSurface?.SetLanguage(_text.Language);
-            }
-
-            ApplyAppearance();
-            RefreshRepositoryList(deferPanelLoad: false, useSavedSelection: true);
-            RefreshPortUpdatePanel();
-            LauncherLog.Write("protocol", "已从磁盘热重载设置（MCP reload-settings）");
-            return true;
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            LauncherLog.Write("protocol", $"热重载设置失败：{error.Message}");
-            return false;
+            if (ratioChanged) ApplyWindowRatio();
         }
     }
 
