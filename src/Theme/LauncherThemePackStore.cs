@@ -1938,7 +1938,7 @@ internal sealed class LauncherThemePackStore
         Path.GetFullPath(rootPath),
         pack.GameLaunchLoopVideo,
         pack.Skin,
-        pack.MinLauncherVersion);
+        pack.MinLauncherVersion) { ManifestDigest = pack.ManifestDigest };
 
     private static bool TryGetAttributes(string path, out FileAttributes attributes)
     {

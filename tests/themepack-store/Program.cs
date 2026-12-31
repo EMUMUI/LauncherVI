@@ -240,6 +240,28 @@ internal static partial class Program
 
             var package = Path.Combine(testRoot, "small.vitheme");
             CreateSmallPackage(package);
+            foreach (string mode in new[] { "success", "caller", "closed", "stale" })
+            {
+                Environment.SetEnvironmentVariable("LAUNCHER_THEME_DIR", Path.Combine(testRoot, "import-" + mode));
+                var catalog = new ThemeCatalogSession();
+                using var lifetime = new CancellationTokenSource();
+                using var request = new CancellationTokenSource();
+                var result = await catalog.InstallAsync(package, id =>
+                {
+                    Assert(id == "store-space-test", "forget committed theme");
+                    if (mode == "caller") request.Cancel();
+                    if (mode == "closed") lifetime.Cancel();
+                }, async scan =>
+                {
+                    var snapshot = await scan;
+                    if (mode == "stale") await catalog.ScanAsync(default);
+                    return catalog.Publish(snapshot, lifetime.Token);
+                }, lifetime.Token, request.Token);
+                Assert((result != null) == (mode == "success"), "installation receipt " + mode);
+                Assert(catalog.Current.Packs.Count == (mode is "success" or "caller" ? 1 : 0),
+                    "catalog catch-up " + mode);
+            }
+            Console.WriteLine("PASS committed theme import, caller cancellation, close and stale scan");
             var storePath = Path.Combine(testRoot, "store");
             Environment.SetEnvironmentVariable("LAUNCHER_THEME_DIR", storePath);
             var store = new LauncherThemePackStore();

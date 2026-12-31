@@ -110,6 +110,11 @@ public sealed partial class MainWindow
     private void ThemePackInstallRequested(object? sender, EventArgs args) =>
         _ = _modules.Theme.RunAsync("ThemePackInstallRequested", ThemePackInstallRequestedAsync);
 
+    private Task<LauncherThemePack?> ImportThemeAsync(string path, CancellationToken request = default) =>
+        _themeCatalog.InstallAsync(path,
+            id => _modules.Workshop.TryRun("theme.forget", () => PreferencesPane.ForgetThemeInstall(id)),
+            scan => UpdateThemeInventoryAsync(scan), _modules.Theme.Token, request);
+
     private async Task ThemePackInstallRequestedAsync()
     {
         // The runtime is only needed when playing web media. Native XML themes
@@ -133,14 +138,14 @@ public sealed partial class MainWindow
 
             picking = false;
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
-            LauncherThemePack installed = await _themeCatalog.InstallAsync(selectedPath, _modules.Theme.Token);
+            var installed = await ImportThemeAsync(selectedPath);
             if (_closed || _modules.Stopping) return;
-            PreferencesPane.ForgetThemeInstall(installed.Id);
-
-            if (!await UpdateThemeInventoryAsync(BeginThemeScan())) return;
-            PlayThemeSound(_themeStoreUnavailable ? "error" : "success");
-            if (!_themeStoreUnavailable)
+            if (installed != null)
+            {
+                PlayThemeSound("success");
                 PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
+            }
+            else if (_themeStoreUnavailable) PlayThemeSound("error");
         }
         catch (OperationCanceledException) when (_modules.Theme.Token.IsCancellationRequested) { }
         catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException or InvalidOperationException or

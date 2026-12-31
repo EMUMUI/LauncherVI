@@ -25,11 +25,22 @@ internal sealed class ThemeCatalogSession
         return true;
     }
 
-    internal Task<LauncherThemePack> InstallAsync(string path, CancellationToken token)
+    internal async Task<LauncherThemePack?> InstallAsync(string path, Action<string> forget,
+        Func<Task<ThemeInventory>, Task<bool>> publish, CancellationToken lifetime, CancellationToken request = default)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, request);
+        var token = linked.Token;
         token.ThrowIfCancellationRequested();
         var store = EnsureStore();
-        return Task.Run(() => store.InstallArchiveAsync(path, token), token);
+        var installed = await Task.Run(() => store.InstallArchiveAsync(path, token), token);
+        // After a disk commit the catalog must catch up even if the caller has gone away.
+        if (lifetime.IsCancellationRequested) return null;
+        forget(installed.Id);
+        if (lifetime.IsCancellationRequested || !await publish(ScanAsync(lifetime)) ||
+            lifetime.IsCancellationRequested || request.IsCancellationRequested || !Current.Available ||
+            !IsCurrent(Current, lifetime)) return null;
+        return Current.Packs.FirstOrDefault(pack => pack.Id == installed.Id &&
+            pack.ManifestDigest == installed.ManifestDigest);
     }
 
     internal async Task<string?> RemovePluginThemeAsync(string id, Func<string, bool> busy, CancellationToken token)

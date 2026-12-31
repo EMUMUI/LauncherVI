@@ -33,12 +33,9 @@ public sealed partial class MainWindow
         try
         {
             if (_closed || _modules.Stopping) return null;
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.Theme.Token);
-            var installed = await _themeCatalog.InstallAsync(archivePath, lifetime.Token);
-            if (_closed || _modules.Stopping) return null;
-            PreferencesPane.ForgetThemeInstall(installed.Id);
-            if (!await UpdateThemeInventoryAsync(BeginThemeScan())) return null;
-            return ToThemePackInfo(installed);
+            var installed = await ImportThemeAsync(archivePath, token);
+            return installed == null || _closed || _modules.Stopping || token.IsCancellationRequested
+                ? null : ToThemePackInfo(installed);
         }
         catch (Exception error) when (error is LauncherThemePackStoreException or IOException
                                           or UnauthorizedAccessException or InvalidDataException
