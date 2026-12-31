@@ -139,8 +139,19 @@ Check(ReferenceEquals(live, Store.Current), "read-only queries leave cache intac
 await PreflightChecks.RunAsync(Check);
 live.Notifications.Volume = 77;
 var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
-    () => throw new Exception("unexpected full save"), Store.Reload, Store.TryCommit, Changes.PersistSaveSelection, () => Store.Load(false).DiskRevision);
+    Store.Reload, Store.TryCommit, Changes.PersistSaveSelection, () => Store.Load(false).DiskRevision);
 live.WelcomeSeen.Add("directory");
+bool SetVolume(LauncherVI.WindowSettings access, NotificationSettings owner, int previous, int value) =>
+    access.EditNotice(owner, n => n.Volume, (n, v) => n.Volume = v, previous, value);
+Check(!SetVolume(windowSettings, live.Notifications, 77, 32) && live.Notifications.Volume == 77,
+    "pending volume does not overwrite external edit");
+live.Notifications.Volume = 80;
+Check(!SetVolume(windowSettings, new NotificationSettings(), 80, 32) &&
+    !SetVolume(windowSettings with { TryCommit = (_, _) => false }, live.Notifications, 80, 32)
+    && live.Notifications.Volume == 80, "stale or denied volume leaves live settings intact");
+Check(SetVolume(windowSettings, live.Notifications, 80, 32) && Store.Load(false).Notifications.Volume == 32
+    && live.Notifications.Volume == 32 && SetVolume(windowSettings, live.Notifications, 32, 80), "volume round trip");
+live.Notifications.Volume = 77;
 Check(windowSettings.SaveWelcome() && Store.Load(false).WelcomeSeen.Contains("directory") &&
     Store.Load(false).Notifications.Volume == 80, "welcome persists independently");
 Check(windowSettings.Edit(value => value.Updates.IntervalMinutes = 37) &&

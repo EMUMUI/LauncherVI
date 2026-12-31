@@ -138,7 +138,7 @@ public partial class App : Application
     private static AiChatDrawerPane CreateDrawer(WorkshopReceivers receivers)
     {
         var runtime = Program.Runtime;
-        var settings = new WindowSettings(() => runtime.Settings, runtime.Save, LauncherSettingsStore.Reload,
+        var settings = new WindowSettings(() => runtime.Settings, LauncherSettingsStore.Reload,
             LauncherSettingsStore.TryCommit, LauncherSettingsChanges.PersistSaveSelection,
             () => LauncherSettingsStore.Load(persistMigration: false).DiskRevision);
         var game = new GameDirectoryAccess(runtime.GameExePath, path => LauncherSettingsChanges.SelectGameDirectory(runtime.Settings, path));

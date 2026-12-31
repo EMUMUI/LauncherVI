@@ -241,7 +241,7 @@ public partial class App : Application
                 () => { var site = LauncherConnectionRuntime.SiteRouteDecision; return (site.EffectiveSource, site.Automatic); },
                 LauncherAccountClient.GetPreferencesAsync, LauncherAccountClient.SavePreferencesAsync);
         var window = new MainWindow(
-            new(() => Program.Runtime.Settings, Program.Runtime.Save, Engine.LauncherSettingsStore.Reload,
+            new(() => Program.Runtime.Settings, Engine.LauncherSettingsStore.Reload,
                 Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
                 () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
             ManagedSettings.Create(), new LaunchRecovery(WorkshopRunInventory.Read),

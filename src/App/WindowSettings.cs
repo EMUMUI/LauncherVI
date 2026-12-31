@@ -3,7 +3,7 @@ using LauncherVI.Engine;
 namespace LauncherVI;
 
 // Read the current document on demand. A settings commit can replace the instance.
-internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Save, Func<LauncherSettings> Reload,
+internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<LauncherSettings> Reload,
     Func<Func<LauncherSettings, bool>, Action<LauncherSettings, LauncherSettings>, bool> TryCommit,
     Func<LauncherSettings, bool, bool> PersistSaveSelection, Func<string?> ReadDiskRevision)
 {
@@ -68,6 +68,17 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Sa
     // Apply only deterministic field edits. The live document changes after persistence.
     internal bool Edit(Action<LauncherSettings> apply) =>
         TryCommit(draft => { apply(draft); return true; }, (live, _) => apply(live));
+
+    internal bool EditNotice<T>(NotificationSettings owner, Func<NotificationSettings, T> read,
+        Action<NotificationSettings, T> write, T previous, T value) =>
+        TryCommit(draft =>
+        {
+            if (!ReferenceEquals(owner, Current.Notifications) ||
+                !EqualityComparer<T>.Default.Equals(read(owner), previous) ||
+                !EqualityComparer<T>.Default.Equals(read(draft.Notifications), previous)) return false;
+            write(draft.Notifications, value);
+            return true;
+        }, (live, _) => write(live.Notifications, value));
 
     internal bool SaveWelcome()
     {

@@ -943,7 +943,7 @@ public sealed partial class LauncherConsolePane : UserControl
         if (_windowSettings.Current.Ui.LogMode == enabled)
             return;
 
-        _windowSettings.Current.Ui.LogMode = enabled;
-        _windowSettings.Save();
+        if (!_windowSettings.Edit(settings => settings.Ui.LogMode = enabled))
+            LogModeCheck.IsChecked = _windowSettings.Current.Ui.LogMode;
     }
 }
