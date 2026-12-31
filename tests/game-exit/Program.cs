@@ -229,6 +229,26 @@ foreach (bool sent in new[] { true, false })
         sessions.PlanStop(closing, pending, false, generation, _ => true, 100);
     Check(Plan() is null && Plan(true, closing: true) is null, "ignore idle and closing stop clicks");
     Check(Plan(true) is { Target: null, Pending: true } && Plan(true) != Plan(true, 2), "cancel only the same deployment");
+    var first = sessions.Begin(new() { RepositoryId = "earlier" });
+    var earlier = new Process();
+    first.AttachGame(earlier, 21);
+    var originalStop = new LaunchSessions.TrayCommand(Plan(), true);
+    var last = sessions.Begin(new() { RepositoryId = "later" });
+    last.AttachGame(new Process(), 22);
+    var latestStop = new LaunchSessions.TrayCommand(Plan(), true);
+    Check(originalStop.Resolve(latestStop) == LaunchSessions.TrayAction.Show &&
+        latestStop.Resolve(latestStop) == LaunchSessions.TrayAction.Stop, "tray stop cannot follow a replacement");
+    bool Running(Process target) => target == earlier;
+    var occupied = new LaunchSessions.TrayCommand(sessions.PlanStop(false, false, false, 1, Running, 100),
+        sessions.AnyRunning(Running));
+    Check(occupied.Occupied && occupied.Plan == null && occupied.Action == LaunchSessions.TrayAction.Show,
+        "earlier game blocks start without redirecting stop");
+    last.Finish(0);
+    Check(latestStop.Resolve(new(Plan(), true)) == LaunchSessions.TrayAction.Show, "stale tray stop cannot target earlier game");
+    first.Finish(0);
+    var idle = new LaunchSessions.TrayCommand(Plan(), sessions.AnyRunning(Running));
+    Check(idle.Action == LaunchSessions.TrayAction.Start && idle.Resolve(occupied) == LaunchSessions.TrayAction.Show,
+        "tray launch requires unchanged idle state");
     var attempt = sessions.Begin(new() { RepositoryId = "fast-close" });
     var process = new Process();
     attempt.AttachGame(process, 42);

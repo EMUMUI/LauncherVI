@@ -18,6 +18,8 @@ public sealed partial class MainWindow
     private readonly TrayLifetime _trayLifetime = new();
     private LauncherTrayIcon? _tray;
     private LauncherTrayMenu? _trayMenu;
+    private LaunchSessions.TrayCommand _trayCommand;
+    private LaunchSessions.TrayCommand CurrentTrayCommand() => new(CurrentStopPlan(), AnyGameRunning);
     private string? _trayMenuLanguage;
     private DispatcherQueueTimer? _trayMemoryTimer;
     private bool _exitRequested;
@@ -427,9 +429,15 @@ public sealed partial class MainWindow
             _trayMenuLanguage = _text.Language;
 
             // 主项跟着启动状态变：运行中（含正在部署/等待游戏进程）显示「停止」。
-            bool running = _launchInFlight || _inlineLaunchLoading || Engine.LauncherProcess.IsRunningNoPump(_gameProcess);
-            _trayMenu.SetPrimary(running ? "\uE71A" : "\uE768",
-                running ? GameStopLabel : _text.Get("trayStart"));
+            _trayCommand = CurrentTrayCommand();
+            var action = _trayCommand.Action;
+            _trayMenu.SetPrimary(action == LaunchSessions.TrayAction.Stop ? "\uE71A" : "\uE768",
+                action switch
+                {
+                    LaunchSessions.TrayAction.Stop => GameStopLabel,
+                    LaunchSessions.TrayAction.Show => _text.Get("trayOpen"),
+                    _ => _text.Get("trayStart"),
+                });
             _trayMenu.Show();
         }
         catch (Exception error)
@@ -450,12 +458,14 @@ public sealed partial class MainWindow
         if (_closed)
             return;
 
-        bool running = _launchInFlight || _inlineLaunchLoading || Engine.LauncherProcess.IsRunningNoPump(_gameProcess);
+        var command = _trayCommand;
         ShowFromTray();
-        if (running)
+        switch (command.Resolve(CurrentTrayCommand()))
         {
-            ForceStopCurrentLaunch();
-            return;
+            case LaunchSessions.TrayAction.Show: return;
+            case LaunchSessions.TrayAction.Stop:
+                ForceStopCurrentLaunch();
+                return;
         }
 
         if (!TrayHomeReady || !LaunchButton.IsEnabled)

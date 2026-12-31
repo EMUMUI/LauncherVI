@@ -83,7 +83,7 @@ public sealed partial class MainWindow
     private void CancelBackgroundDownload() => _backgroundDownload.Stop();
 
     private bool GameOrLaunchActive =>
-        _launchInFlight || _settingsSession.Game.IsRunning || LauncherProcess.IsRunningNoPump(_gameProcess);
+        _launchInFlight || _settingsSession.Game.IsRunning || AnyGameRunning;
 
     private void OnUpdateGameStateChanged() =>
         _startupUpdate.GameChanged(() => _settingsSession.Game.IsRunning,

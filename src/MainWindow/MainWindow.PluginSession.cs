@@ -11,6 +11,7 @@ public sealed partial class MainWindow
     private LaunchSessions Sessions => LaunchCoordinator.Sessions;
 
     private Process? _gameProcess => Sessions.Current;
+    private bool AnyGameRunning => Sessions.AnyRunning(LauncherProcess.IsRunningNoPump);
     private LaunchSessionInfo? _pluginSession => Sessions.Plugin;
 
     // End every subscription before plugin shutdown. Running games keep their own exit owners.

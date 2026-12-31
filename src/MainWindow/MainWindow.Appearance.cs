@@ -79,7 +79,7 @@ public sealed partial class MainWindow
         PreferencesPane.BindStorageGuard(() => _closed || _clearingShaders ||
             _shaderMaintenance.Active || ShaderCacheInUse() ||
             Mcp.McpToolHelpers.DetectRunningGameProcesses(_settingsSession.Current).Running);
-        PreferencesPane.BindPortInUse(() => _closed || LauncherProcess.IsRunningNoPump(_gameProcess));
+        PreferencesPane.BindPortInUse(() => _closed || AnyGameRunning);
         PreferencesPane.SaveAppearance = CommitAppearance;
         WallpaperLayer.WallpaperColorExtracted += OnWallpaperColorExtracted;
         WallpaperLayer.CustomWallpaperFailed += OnCustomWallpaperFailed;

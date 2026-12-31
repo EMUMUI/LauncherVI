@@ -27,6 +27,14 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal readonly record struct StopPlan(Attempt? Owner, Process? Target, GameSettingsSession.StopAction? Action,
         int Generation, bool Pending);
 
+    internal enum TrayAction { Show, Start, Stop }
+
+    internal readonly record struct TrayCommand(StopPlan? Plan, bool Occupied)
+    {
+        internal TrayAction Action => Plan != null ? TrayAction.Stop : Occupied ? TrayAction.Show : TrayAction.Start;
+        internal TrayAction Resolve(TrayCommand current) => this == current ? Action : TrayAction.Show;
+    }
+
     internal bool CancellingDeployment(bool inFlight) => inFlight && Active is null or { Watching: true };
 
     internal StopPlan? PlanStop(bool closing, bool inFlight, bool loading, int generation,

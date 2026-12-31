@@ -353,7 +353,7 @@ public sealed partial class MainWindow
             _launchInFlight || SkinEditorOpen || RequiredUpdateBlocking;
         var result = await LaunchRequest.AdmitAsync(_admission, _portOperation, Selection, _settingsSession.Read,
             trial, Blocked, () => _clearingShaders, RefreshLaunchNoticesAsync,
-            () => LauncherProcess.IsRunningNoPump(_gameProcess), request => request.DispatchAsync(
+            () => AnyGameRunning, request => request.DispatchAsync(
                 CustomRepositoryId, _preparation.NewAttempt,
                 (generation, operation) => LaunchCustomRepositoryAsync(fromButton, operation, generation),
                 (generation, selected) => StartSelectedAsync(selected, fromButton, generation)),
@@ -1061,7 +1061,7 @@ public sealed partial class MainWindow
             return;
 
         UpdateGameStopLabel();
-        bool show = !_closed && (_launchInFlight || _inlineLaunchLoading || LauncherProcess.IsRunningNoPump(_gameProcess));
+        bool show = CurrentStopPlan() is not null;
         var target = show ? Visibility.Visible : Visibility.Collapsed;
         if (ForceStopButton.Visibility == target)
             return;

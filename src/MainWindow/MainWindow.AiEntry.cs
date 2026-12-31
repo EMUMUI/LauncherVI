@@ -41,7 +41,7 @@ public sealed partial class MainWindow
     private async Task RestartLauncherForDataMigrationAsync()
     {
         var result = await _migrationRestart.RunAsync(
-            () => LauncherProcess.IsRunningNoPump(_gameProcess) || _jobs.Active().Count > 0 ||
+            () => AnyGameRunning || _jobs.Active().Count > 0 ||
                 HasPendingTasks || _taskExitPromptOpen || _closePromptOpen || _updateHandoffInProgress,
             () => _closed || _exitRequested, _modules.AI.Token);
         if (_closed || _exitRequested || result == MigrationRestart.Result.Ignored) return;

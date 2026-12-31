@@ -131,7 +131,7 @@ public sealed partial class MainWindow : IPluginHostBridge
         bool onUi = DispatcherQueue.HasThreadAccess;
         return (((onUi ? SelectedRepository : null) ?? ui.SelectedRepo ?? string.Empty).Trim(),
             ((onUi ? RepositoryPickerPanel?.SelectedVersion : null) ?? ui.SelectedVersion ?? string.Empty).Trim(),
-            _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump),
+            _pluginSession is not null || AnyGameRunning,
             _portOperation.IsBusy, Sessions.VisibleGame);
     }
 
@@ -215,7 +215,7 @@ public sealed partial class MainWindow : IPluginHostBridge
         var ui = _settingsSession.Current.Ui;
         return ((SelectedRepository ?? ui.SelectedRepo ?? string.Empty).Trim(),
             (RepositoryPickerPanel?.SelectedVersion ?? ui.SelectedVersion ?? string.Empty).Trim(),
-            _portOperation.IsBusy || _pluginSession is not null || Sessions.AnyRunning(LauncherProcess.IsRunningNoPump));
+            _portOperation.IsBusy || _pluginSession is not null || AnyGameRunning);
     }
 
     private async Task<ModBridgeActionResult> RepairPluginModOnUiAsync(string modId, CancellationToken cancellation)

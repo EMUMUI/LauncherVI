@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private readonly ShaderMaintenance _shaderMaintenance = new(LauncherPrecompile.ManagedShaderCacheRoots,
         LauncherSaves.ResolveSavesDir);
     private bool ShaderCacheInUse() => _launchInFlight || _inlineLaunchLoading ||
-        LauncherProcess.IsRunningNoPump(_gameProcess) || _jobs.Active().Count != 0;
+        AnyGameRunning || _jobs.Active().Count != 0;
 
     /// <summary>
     /// 后台检查着色器缓存是否超过用户设定的 GB 上限；开启时按最久未修改优先自动清理旧着色器。
