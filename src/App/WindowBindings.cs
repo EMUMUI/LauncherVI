@@ -20,7 +20,7 @@ internal sealed record RepositoryAccess(PublishedSnapshot<RepositoryCatalog> Cat
 
 internal sealed record LaunchSettingsWrites(
     Func<LauncherSettings, string, string, string, bool> MarkPipelineWarmed,
-    Func<LauncherSettings, string, bool, bool> PersistPrecompile,
+    Func<LauncherSettings, string, string, bool, bool> SetPrecompileUnsupported,
     Func<bool> TryRecordLaunch,
     Action<string, string> RecordLaunchedDirectory,
     Func<CustomRepositoryBaseline, string, string, string?, string[], bool, Dictionary<string, string>, bool> SaveCustomRepository,

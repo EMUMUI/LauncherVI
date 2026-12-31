@@ -58,10 +58,10 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
                 // 启动按钮就永远停在「编译着色器」，点了也只跳过，进不去游戏。
                 if (version is not null && !version.ShaderCache.Supported)
                 {
-                    settings.MarkPrecompileUnsupported(repo, installed.Version);
-                    if (!writes.PersistPrecompile(settings, repo, false))
-                        job.Log("无法保存预编译支持状态", "warn");
-                    job.Log($"该版本声明不支持着色器缓存，已记为「无需预热」，后续启动直接进游戏");
+                    if (writes.SetPrecompileUnsupported(settings, repo, installed.Version, true))
+                        job.Log("该版本声明不支持着色器缓存，已记为「无需预热」，后续启动直接进游戏");
+                    else
+                        job.Log("无法保存预编译支持状态，下次启动将重新检查", "warn");
                 }
                 return null;
             }

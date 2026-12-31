@@ -62,25 +62,22 @@ internal static class LauncherSettingsChanges
             return true;
         }, (live, draft) => live.SetGameDirectory(draft.GameDir));
 
-    internal static bool PersistPrecompile(LauncherSettings expected, string repo, bool completion) =>
-        LauncherSettingsStore.TryCommit(draft =>
+    internal static bool SetPrecompileUnsupported(LauncherSettings expected, string repo, string version, bool unsupported)
+    {
+        void Apply(LauncherSettings settings)
         {
-            if (!ReferenceEquals(expected, LauncherSettingsStore.Current) || repo.Length == 0) return false;
-            if (!completion)
-            {
-                if (expected.Precompile.Unsupported.TryGetValue(repo, out string? unsupported))
-                    draft.Precompile.Unsupported[repo] = unsupported;
-                else
-                    draft.Precompile.Unsupported.Remove(repo);
-                return true;
-            }
-            if (!expected.Precompile.Compiled.TryGetValue(repo, out string? compiled)) return false;
-            draft.Precompile.Compiled[repo] = compiled;
-            if (expected.Precompile.PipelineWarm.TryGetValue(repo, out string? warm))
-                draft.Precompile.PipelineWarm[repo] = warm;
-            draft.Stats.LastPrecompileAt = expected.Stats.LastPrecompileAt;
+            if (unsupported) settings.MarkPrecompileUnsupported(repo, version);
+            else settings.Precompile.Unsupported.Remove(repo);
+        }
+        return LauncherSettingsStore.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(expected, LauncherSettingsStore.Current) || repo.Length == 0 || version.Length == 0 ||
+                expected.Precompile.Unsupported.GetValueOrDefault(repo) != draft.Precompile.Unsupported.GetValueOrDefault(repo) ||
+                (!unsupported && !draft.IsPrecompileUnsupported(repo, version))) return false;
+            Apply(draft);
             return true;
-        }, static (_, _) => { });
+        }, (live, _) => Apply(live));
+    }
 
     internal static bool MarkPipelineWarmed(LauncherSettings expected, string repo, string version, string directory) =>
         LauncherSettingsStore.TryCommit(draft =>

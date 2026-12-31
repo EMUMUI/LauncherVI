@@ -263,15 +263,28 @@ Check(Changes.MarkPipelineWarmed(live, repo, "test-version", Path.GetTempPath())
     Store.Load(false).Notifications.Volume == 80 && live.Notifications.Volume == 77,
     "pipeline record does not persist drafts");
 Check(!Changes.MarkPipelineWarmed(new LauncherSettings(), repo, "old", Path.GetTempPath()), "reject stale warmup record");
-live.MarkPrecompileUnsupported(repo, "v1");
+LauncherPaths.Denied = true;
+Check(!Changes.SetPrecompileUnsupported(live, repo, "v1", true) && !live.IsPrecompileUnsupported(repo, "v1"),
+    "failed support write stays unpublished");
+LauncherPaths.Denied = false;
 live.MarkShaderCompiled(repo, "v2");
 live.Stats.LastPrecompileAt = "2026-01-02T00:00:00Z";
-Check(Changes.PersistPrecompile(live, repo, false) && Store.Load(false).IsPrecompileUnsupported(repo, "v1")
+Check(Changes.SetPrecompileUnsupported(live, repo, "v1", true) && Store.Load(false).IsPrecompileUnsupported(repo, "v1")
     && !Store.Load(false).IsShaderCompiled(repo, "v2"), "support marker excludes pending completion");
-live.Precompile.Unsupported.Remove(repo);
-Check(Changes.PersistPrecompile(live, repo, false) && Changes.PersistPrecompile(live, repo, true)
-    && Store.Load(false).IsShaderCompiled(repo, "v2") && !Store.Load(false).IsPrecompileUnsupported(repo, "v1")
-    && Store.Load(false).Notifications.Volume == 80 && !Changes.PersistPrecompile(new LauncherSettings(), repo, false),
+Check(!Changes.SetPrecompileUnsupported(live, repo, "v2", false) && live.IsPrecompileUnsupported(repo, "v1"),
+    "cannot remove another version's support marker");
+LauncherPaths.Denied = true;
+Check(!Changes.SetPrecompileUnsupported(live, repo, "v1", false) && live.IsPrecompileUnsupported(repo, "v1"),
+    "failed support removal retains marker");
+LauncherPaths.Denied = false;
+var targetCommit = new LauncherVI.PrecompileCommit(windowSettings, live, live.FindInstalled(repo) ??
+    new InstalledPort { Repo = repo, Version = "v2" });
+Check(Changes.SetPrecompileUnsupported(live, repo, "v1", false) && targetCommit.Commit(draft =>
+    {
+        draft.MarkShaderCompiled(repo, "v2");
+        draft.Stats.LastPrecompileAt = live.Stats.LastPrecompileAt;
+    }) && Store.Load(false).IsShaderCompiled(repo, "v2") && !Store.Load(false).IsPrecompileUnsupported(repo, "v1")
+    && Store.Load(false).Notifications.Volume == 80 && !Changes.SetPrecompileUnsupported(new LauncherSettings(), repo, "v1", true),
     "persist only target precompile records and reject stale settings");
 int originalProfile = live.Saves.Profile;
 live.Saves.Profile = 2;

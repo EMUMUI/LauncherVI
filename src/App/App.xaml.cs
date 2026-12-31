@@ -257,7 +257,7 @@ public partial class App : Application
                 () => LauncherWorkshopRegistry.Default().ReadInventory(),
                 check => _ = module.RunAsync("mod.entry", () => Task.Run(check, module.Token)),
                 module.Token, () => module.TryRun("mod.changed", changed)),
-            new(Engine.LauncherSettingsChanges.MarkPipelineWarmed, Engine.LauncherSettingsChanges.PersistPrecompile,
+            new(Engine.LauncherSettingsChanges.MarkPipelineWarmed, Engine.LauncherSettingsChanges.SetPrecompileUnsupported,
                 Engine.LauncherSettingsStore.TryRecordLaunch,
                 Engine.LauncherSettingsStore.RecordLaunchedDirectory, Engine.LauncherSettingsChanges.SaveCustomRepository,
                 Engine.LauncherSettingsChanges.EditExtras),

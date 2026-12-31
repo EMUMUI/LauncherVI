@@ -23,8 +23,7 @@ internal sealed class ShaderPreflight(Func<string, string, RepositoryVersion?> v
         if (installedContract is { ShaderCache: { Supported: true, Precompile: not null } }
             && settings.IsPrecompileUnsupported(repo, installed.Version))
         {
-            settings.Precompile.Unsupported.Remove(repo);
-            if (!writes.PersistPrecompile(settings, repo, false))
+            if (!writes.SetPrecompileUnsupported(settings, repo, installed.Version, false))
                 job.Log("无法保存预编译支持状态", "warn");
         }
         bool canPrecompile = SupportsLaunchPrecompile(installedContract, adapter, settings, repo, installed.Version);
@@ -49,8 +48,7 @@ internal sealed class ShaderPreflight(Func<string, string, RepositoryVersion?> v
             needsCompile = false;
             if (!settings.IsPrecompileUnsupported(repo, installed.Version))
             {
-                settings.MarkPrecompileUnsupported(repo, installed.Version);
-                if (!writes.PersistPrecompile(settings, repo, false))
+                if (!writes.SetPrecompileUnsupported(settings, repo, installed.Version, true))
                     job.Log("无法保存预编译支持状态", "warn");
                 job.Log("云端契约声明该版本无需离线预编译，已跳过并直接启动游戏");
             }
