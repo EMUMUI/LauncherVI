@@ -6,6 +6,7 @@ internal static class StartupChecks
     {
         await CheckTaskCenterAsync(assert);
         await CheckPortLifecycleAsync(assert);
+        await CheckPortFlowAsync(assert);
         using (var schedule = new PortUpdateOperations())
         {
             var old = schedule.Rearm(true, 1);
@@ -178,6 +179,35 @@ internal static class StartupChecks
         stop.Cancel();
         await idle.WaitAsync(TimeSpan.FromSeconds(3));
         assert(!start.Waiting && failures == 1 && calls.Count == 2, "shutdown cancels idle check");
+    }
+
+    private static async Task CheckPortFlowAsync(Action<bool, string> assert)
+    {
+        int faults = 0, installed = 0, notices = 0, refreshed = 0, deferred = 0, checkedMods = 0;
+        using var modules = new ModuleManager(_ => faults++);
+        using var ports = new PortUpdateOperations();
+        var state = new PortCheckState(true, true, false, false, false);
+        var view = new PortCheckView<int>(() => { }, _ => { }, _ => { }, _ => { },
+            _ => notices++, _ => { }, _ => { }, () => refreshed++);
+        Task Run(bool automatic, Func<Task> mods, Func<CancellationToken, Task<int>> fetch, PortCheckView<int> display) =>
+            ports.RunCheckAsync(automatic, modules.Repository, modules.Workshop, () => state,
+                () => deferred++, () => { }, mods, fetch, (_, _) => Task.FromResult(++installed), display);
+        await Run(true, () => throw new IOException(), _ => Task.FromResult(1),
+            view with { Started = () => throw new Exception(), Chip = _ => throw new Exception() });
+        assert(faults == 3 && installed == 1 && refreshed == 1, "workshop and UI failures preserve automatic port update");
+        await Run(false, () => Task.FromResult(++checkedMods), _ => throw new IOException(),
+            view with { Log = _ => throw new Exception() });
+        assert(checkedMods == 1 && refreshed == 2 && !ports.Running, "repo and logger failures preserve workshop and cleanup");
+        await Run(false, () => Task.CompletedTask, _ => Task.FromResult(1),
+            view with { Result = _ => throw new Exception() });
+        assert(notices == 1 && installed == 1, "notification independent of result and no manual auto-install");
+        await Run(true, () => Task.CompletedTask, _ => Task.FromResult(1),
+            view with { Chip = _ => state = state with { Playing = true } });
+        await Run(true, () => throw new Exception(), _ => throw new Exception(), view);
+        assert(deferred == 1 && installed == 1 && refreshed == 4, "reentrant game start prevents installation and defers checks");
+        state = state with { Playing = false };
+        await Run(false, () => Task.CompletedTask, _ => Task.FromResult(1), view with { Result = _ => modules.Dispose() });
+        assert(notices == 1 && refreshed == 4 && !ports.Running, "close during result stops further presentation");
     }
 
     private static async Task CheckPortLifecycleAsync(Action<bool, string> assert)

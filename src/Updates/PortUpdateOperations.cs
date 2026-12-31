@@ -52,6 +52,58 @@ internal sealed class PortUpdateOperations : IDisposable
         return !automatic && offline ? PortCheckDecision.Offline : PortCheckDecision.Start;
     }
 
+    internal async Task RunCheckAsync<T>(bool automatic, ModuleLifetime repository, ModuleLifetime workshop,
+        Func<PortCheckState> state, Action defer, Action clear, Func<Task> checkWorkshop,
+        Func<CancellationToken, Task<T>> check, Func<T, CancellationToken, Task> apply,
+        PortCheckView<T> view)
+    {
+        if (_closed || repository.Token.IsCancellationRequested) return;
+        var initial = state();
+        var decision = Decide(automatic, initial.AutoCheck, initial.Playing, initial.DialogOpen, initial.Offline);
+        void Status(string key) => repository.TryRun("ports.status", () => view.Status(key));
+        if (decision == PortCheckDecision.Skip) return;
+        if (decision == PortCheckDecision.Defer) { defer(); return; }
+        if (decision != PortCheckDecision.Start)
+        {
+            Status(decision switch
+            {
+                PortCheckDecision.Checking => "contentChecking",
+                PortCheckDecision.Offline => "contentCheckOffline",
+                _ => "updatesInProgress"
+            });
+            return;
+        }
+
+        clear();
+        try
+        {
+            bool completed = await CheckAsync(automatic, repository.Token, token =>
+            {
+                repository.TryRun("ports.busy", view.Started);
+                if (!automatic) Status("contentChecking");
+                token.ThrowIfCancellationRequested();
+                _ = workshop.RunAsync("workshop.check", () => CheckWorkshopAsync(checkWorkshop));
+                token.ThrowIfCancellationRequested();
+                return check(token);
+            }, result =>
+            {
+                if (!automatic) repository.TryRun("ports.result", () => view.Result(result));
+                repository.TryRun("ports.chip", () => view.Chip(result));
+                if (!automatic) repository.TryRun("ports.notice", () => view.Notice(result));
+            }, () => !_closed && state() is { Playing: false, Offline: false, AutoCheck: true, AutoApply: true }, apply);
+            if (!completed && !automatic) Status("consoleStateCancelled");
+        }
+        catch (Exception error) when (error is System.Net.Http.HttpRequestException or System.IO.IOException
+            or System.IO.InvalidDataException or ArgumentException or System.Text.Json.JsonException
+            or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException
+            or System.Runtime.InteropServices.COMException)
+        {
+            repository.TryRun("ports.log", () => view.Log(error.Message));
+            if (!automatic) repository.TryRun("ports.failure", () => view.Failed(error.Message));
+        }
+        finally { repository.TryRun("ports.refresh", view.Refresh); }
+    }
+
     internal async Task<bool> CheckAsync<T>(bool automatic, CancellationToken lifetime,
         Func<CancellationToken, Task<T>> check, Action<T> publish,
         Func<bool> canApply, Func<T, CancellationToken, Task> apply)
@@ -125,3 +177,8 @@ internal sealed class PortUpdateOperations : IDisposable
             _ = UpdateOperation.CancelAsync(action);
     }
 }
+
+internal readonly record struct PortCheckState(bool AutoCheck, bool AutoApply, bool Playing, bool DialogOpen, bool Offline);
+
+internal sealed record PortCheckView<T>(Action Started, Action<string> Status, Action<T> Result, Action<T> Chip,
+    Action<T> Notice, Action<string> Log, Action<string> Failed, Action Refresh);
