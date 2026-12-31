@@ -47,7 +47,7 @@ internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifeti
         var observed = await flow.ObserveAsync(plan?.Exe, custom, exitedBeforeWindow, () => benchmarkFpsObserver?.EnteredWorld,
             run =>
             {
-                runVersion ??= settings().FindInstalled(repo)?.Version;
+                runVersion = flow.ResolveVersion(runVersion, () => settings().FindInstalled(repo)?.Version);
                 return record(run, runVersion);
             },
             run => LaunchRecovery.CompleteAsync(recoveryCapture, run.Evidence.Code, run.Evidence.Seconds,

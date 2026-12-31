@@ -284,6 +284,27 @@ foreach (bool custom in new[] { false, true })
     Check(run.Samples is [{ Code: 23, Summary: "observed" }], "detailed summary published exactly once");
 }
 
+foreach (bool custom in new[] { true, false })
+{
+    using var run = new Replay(42);
+    string? version = "captured";
+    bool recorded = false;
+    Check(run.Flow.ResolveVersion(version, () => throw new IOException()) == version && run.Faults.Count == 0,
+        "exit uses captured version without reading settings");
+    var observed = await run.ObserveAsync(custom: custom, record: () =>
+    {
+        version = run.Flow.ResolveVersion(null, () => throw new IOException());
+        recorded = true;
+        return Task.CompletedTask;
+    }, snapshot: () => throw new IOException(), worldProbe: () => throw new InvalidDataException());
+    Check(recorded && version is null && run.ReleasedOnce && !run.Sessions.Game.IsRunning &&
+        run.Faults.SequenceEqual(["game.world", "game.version", "game.snapshot"]),
+        "diagnostic failure and missing version still release and report");
+    Check(observed is { Crashed: true, Evidence.Code: 42 } && (!custom ||
+        observed.Value.Evidence is { PublicProcessId: null, Executable: null }),
+        "crash privacy survives diagnostic failure");
+}
+
 foreach (bool failReport in new[] { true, false })
 {
     using var run = new Replay(0);

@@ -22,6 +22,12 @@ internal sealed class GameExitFlow(LaunchSessions.Attempt attempt, ModuleLifetim
     private bool _retryAttempted;
     private bool _presented;
 
+    internal string? ResolveVersion(string? captured, Func<string?> lookup)
+    {
+        if (captured is null) lifetime.TryRun("game.version", () => captured = lookup());
+        return captured;
+    }
+
     internal bool CanPresent => _result.HasValue && !lifetime.Token.IsCancellationRequested &&
         windowAvailable() && attempt.CanPresentExit;
 
