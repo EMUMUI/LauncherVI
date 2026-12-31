@@ -148,24 +148,10 @@ public sealed partial class MainWindow
                 error => PreferencesPane.ShowContentCheckStatus(string.Format(_text.Get("portUpdateFailed"), error)),
                 RefreshPortUpdatePanel));
 
-    private void RefreshPortUpdateNotice(UpdateCheckResult result, bool pendingOnly = false)
-    {
-        const string id = "ports.available";
-        var unnotified = LauncherUpdates.FilterUnnotifiedUpdates(
-            result.Updates, _settingsSession.Current.Updates.NotifiedRepoVersions);
-        if (pendingOnly || unnotified.Count == 0)
-        {
-            // After installation only refresh an already deferred notice, never create a second one.
-            if (!_infoWindowClient.ClearPendingSnapshot(id) || unnotified.Count == 0) return;
-        }
-        var summary = new UpdateCheckResult { Updates = unnotified };
-        _infoWindowClient.Enqueue(id, _text.Get("portUpdateList"), summary.FormatSummary(_text.Get), () =>
-        {
-            _settingsSession.TryCommit(
-                draft => LauncherUpdates.MarkUpdatesNotified(draft.Updates.NotifiedRepoVersions, unnotified),
-                (live, _) => LauncherUpdates.MarkUpdatesNotified(live.Updates.NotifiedRepoVersions, unnotified));
-        });
-    }
+    private void RefreshPortUpdateNotice(UpdateCheckResult result, bool pendingOnly = false) =>
+        PortUpdateNotice.Refresh(_settingsSession, result, pendingOnly, _infoWindowClient.ClearPendingSnapshot,
+            (id, summary, visible) => _infoWindowClient.Enqueue(id, _text.Get("portUpdateList"),
+                summary.FormatSummary(_text.Get), visible), _modules.Update.Token);
 
     private void PortUpdateApplyAllRequested(object? sender, EventArgs args)
     {

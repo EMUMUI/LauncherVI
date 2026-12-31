@@ -9,6 +9,37 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private void ReplayUpdateNotice()
+    {
+        const string repo = "fixture/notice";
+        var candidate = new UpdateCandidate { Repo = repo, LatestVersion = "1" };
+        var result = new UpdateCheckResult { Updates = [candidate] };
+        Action? Capture(bool pending = false, CancellationToken token = default)
+        {
+            Action? visible = null;
+            PortUpdateNotice.Refresh(_settingsSession, result, pending, _ => false,
+                (_, _, callback) => visible = callback, token);
+            return visible;
+        }
+        string? Seen() => _settingsSession.Current.Updates.NotifiedRepoVersions.GetValueOrDefault(repo);
+        if (Capture(true) != null) throw new InvalidOperationException("Created duplicate notice");
+        var first = Capture()!;
+        candidate.LatestVersion = "2";
+        var second = Capture()!;
+        candidate.LatestVersion = "3";
+        using var stop = new CancellationTokenSource();
+        var closed = Capture(token: stop.Token)!;
+        stop.Cancel();
+        closed();
+        using (File.Open(LauncherPaths.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None)) second();
+        if (Seen() != null) throw new InvalidOperationException("Invalid notice commit");
+        second();
+        first();
+        if (Seen() != "2" || LauncherSettingsStore.Load(false).Updates.NotifiedRepoVersions.GetValueOrDefault(repo) != "2")
+            throw new InvalidOperationException("Stale notification changed saved version");
+        LauncherLog.Write("modules", "notice receipts verified");
+    }
+
     private async Task ReplayProtocolScanAsync(CancellationToken token)
     {
         var requests = new ProtocolRequests();
@@ -308,6 +339,7 @@ public sealed partial class MainWindow
 
         if (!File.Exists(LauncherPaths.SettingsFile) && !_settingsSession.TryCommit(_ => true, (_, _) => { }))
             throw new InvalidOperationException("Missing initial settings");
+        ReplayUpdateNotice();
         const string repo = "fixture/rdna4";
         const string control = "ApplyUpscalerFix";
         var crash = ShowGameCrashDialogAsync("fixture", 1, "fixture", decoys: false,
