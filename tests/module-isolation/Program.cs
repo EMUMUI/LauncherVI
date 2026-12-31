@@ -31,6 +31,28 @@ if (args is ["--observe-game-event"])
 }
 
 {
+    foreach (var fault in new[] { "surface", "overlays", "report", "none", "closed" })
+    {
+        var seen = new List<string>();
+        var rescanFailures = new List<string>();
+        using var owner = new ModuleManager(f => rescanFailures.Add(f.Operation));
+        void Visit(string name)
+        {
+            if (name == fault) throw new InvalidOperationException(name);
+            seen.Add(name);
+        }
+        if (fault == "closed") owner.Dispose();
+        PluginRescan.Run(owner, () => { Visit("scan"); return fault == "none" ? 0 : 1; },
+            () => Visit("surface"), () => Visit("overlays"), _ => Visit("report"));
+        string[] expected = fault switch
+        {
+            "closed" => [],
+            "none" => ["scan"],
+            _ => ["scan", "surface", "overlays", "report"]
+        };
+        Check(seen.SequenceEqual(expected.Where(name => name != fault)) &&
+            rescanFailures.Count == (expected.Length == 4 ? 1 : 0), "plugin rescan " + fault);
+    }
     await ThemeSoundSessionChecks.RunAsync(Check);
     await TrayLifetimeChecks.RunAsync(Check);
     await MigrationRestartChecks.RunAsync(Check);

@@ -18,6 +18,7 @@
     <Compile Include="../../LauncherVI.PluginApi/Mods.cs" />
     <Compile Include="../../LauncherVI.PluginApi/PluginSettings.cs" />
     <Compile Include="../../LauncherVI.PluginApi/ProcessObserverWorker.cs" />
+    <Compile Include="../../src/Plugins/PluginRescan.cs" />
     <Compile Include="../../src/Plugins/PluginLaunchNotifications.cs" />
     <Compile Include="../../src/Plugins/CallbackBudget.cs" />
     <Compile Include="../../src/Core/*.cs" />

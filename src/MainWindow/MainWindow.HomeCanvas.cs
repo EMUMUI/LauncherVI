@@ -209,7 +209,7 @@ public sealed partial class MainWindow
     {
         PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.home-surface", _ => ApplyPluginSurface());
         PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.home-shell", _ => ApplySurfaceShell());
-        PreferencesPane.PluginsChanged.Subscribe(_modules.Plugin, "plugins.overlays", _ => ApplyPluginOverlays());
+        PreferencesPane.PluginsChanged.Subscribe(_modules.Widgets, "plugins.overlays", _ => ApplyPluginOverlays());
         LogPluginSummary();
 #if MODULE_FAULT_TESTS
         LauncherLog.Write("modules", $"plugin host ready count={_pluginHost!.Plugins.Count}");
@@ -238,20 +238,15 @@ public sealed partial class MainWindow
     /// </summary>
     private void RescanPlugins()
     {
-        if (_pluginHost is null)
-            return;
-
-        var added = _pluginHost.ScanForNew();
-        if (added.Count == 0)
-            return;
-
-        LauncherLog.Write("plugins", $"热加载 {added.Count} 个插件");
-        ApplyPluginSurface();
-        ApplyPluginOverlays();
-        LogPluginSummary();
+        if (_pluginHost is not { } host) return;
+        PluginRescan.Run(_modules, () => host.ScanForNew().Count, ApplyPluginSurface, ApplyPluginOverlays, added =>
+        {
+            LauncherLog.Write("plugins", $"热加载 {added} 个插件");
+            LogPluginSummary();
 #if MODULE_FAULT_TESTS
-        LauncherLog.Write("modules", $"plugin host ready count={_pluginHost!.Plugins.Count}");
+            LauncherLog.Write("modules", $"plugin host ready count={host.Plugins.Count}");
 #endif
+        });
     }
 
     /// <summary>
