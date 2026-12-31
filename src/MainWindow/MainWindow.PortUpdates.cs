@@ -21,7 +21,6 @@ namespace LauncherVI;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private const int PortUpdateStartupDelayMs = 4000;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _portUpdateTimer;
     private readonly PortUpdateOperations _portUpdates = new();
     private bool _portUpdateDialogOpen;
@@ -55,17 +54,9 @@ public sealed partial class MainWindow
         PreferencesPane.PortPreferencesReset += ResetPortUpdates;
         ResetPortUpdates();
 
-        // The first automatic check waits so startup never competes with network I/O.
-        if (_settingsSession.Current.Updates.AutoCheck && LauncherUpdates.ShouldCheck(_settingsSession.Current))
-        {
-            _ = _modules.Repository.RunAsync("ports.startup", () => _portUpdates.ScheduleAsync(
-                TimeSpan.FromMilliseconds(PortUpdateStartupDelayMs), _modules.Token,
-                () => RunPortUpdateCheckAsync(automatic: true)));
-        }
-        else if (_settingsSession.Current.Updates.AutoCheck)
-            _ = _modules.Workshop.RunAsync("workshop.startup", () =>
-                _portUpdates.ScheduleWorkshopAsync(Task.Delay(TimeSpan.FromSeconds(10), _modules.Token),
-                    () => CheckWorkshopUpdatesAsync(startup: true)));
+        _portUpdates.ScheduleStartup(_settingsSession.Current.Updates.AutoCheck,
+            () => LauncherUpdates.ShouldCheck(_settingsSession.Current), _modules.Repository, _modules.Workshop,
+            () => RunPortUpdateCheckAsync(automatic: true), () => CheckWorkshopUpdatesAsync(startup: true));
     }
 
     private void ResetPortUpdates()
@@ -80,36 +71,31 @@ public sealed partial class MainWindow
         PreferencesPane.PortUpdateApplyAllRequested -= PortUpdateApplyAllRequested;
         PreferencesPane.PortUpdateApplyRequested -= PortUpdateApplyOne;
         PreferencesPane.PortPreferencesReset -= ResetPortUpdates;
-        if (_portUpdateTimer is not null)
-        {
-            _portUpdateTimer.Stop();
-            _portUpdateTimer = null;
-        }
-        _portUpdates.Dispose();
     }
 
-    /// <summary>Re-arm the periodic timer whenever the interval or the switch changes.</summary>
+    private void StopPortTimer() => Interlocked.Exchange(ref _portUpdateTimer, null)?.Stop();
+
     private void ArmPortUpdateTimer()
     {
-        _portUpdateTimer?.Stop();
-        _portUpdateTimer = null;
-
         var settings = _settingsSession.Current.Updates;
-        if (!settings.AutoCheck)
+        var schedule = _portUpdates.Rearm(settings.AutoCheck, settings.IntervalMinutes);
+        _modules.Repository.Cleanup("ports.timer.stop", StopPortTimer);
+        if (schedule.Interval == TimeSpan.Zero)
         {
             _gameBackground.Clear();
             return;
         }
 
-        int minutes = Math.Max(5, settings.IntervalMinutes > 0 ? settings.IntervalMinutes : 60);
         var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMinutes(minutes);
+        timer.Interval = schedule.Interval;
         timer.IsRepeating = true;
         timer.Tick += (_, _) =>
         {
-            if (_closed || _portUpdates.Running || !LauncherUpdates.ShouldCheck(_settingsSession.Current))
-                return;
-            _ = _modules.Repository.RunAsync("ports.check", () => RunPortUpdateCheckAsync(automatic: true));
+            _modules.Repository.TryRun("ports.tick", () =>
+            {
+                if (!_closed && _portUpdates.Due(schedule.Generation, () => LauncherUpdates.ShouldCheck(_settingsSession.Current)))
+                    _ = _modules.Repository.RunAsync("ports.check", () => RunPortUpdateCheckAsync(automatic: true));
+            });
         };
         timer.Start();
         _portUpdateTimer = timer;

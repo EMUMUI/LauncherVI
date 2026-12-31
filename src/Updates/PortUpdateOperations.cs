@@ -8,6 +8,30 @@ internal sealed class PortUpdateOperations : IDisposable
     private readonly List<CancellationTokenSource> _operations = [];
     private CancellationTokenSource? _check;
     private bool _closed;
+    private int _schedule;
+    private int _startup;
+
+    internal (int Generation, TimeSpan Interval) Rearm(bool enabled, int minutes)
+    {
+        if (!enabled) _startup++;
+        return (++_schedule, enabled ? TimeSpan.FromMinutes(minutes > 0 ? Math.Max(5, minutes) : 60) : TimeSpan.Zero);
+    }
+
+    internal bool Due(int generation, Func<bool> due) =>
+        !_closed && generation == _schedule && !Running && due();
+
+    internal void ScheduleStartup(bool enabled, Func<bool> due, ModuleLifetime repository, ModuleLifetime workshop,
+        Func<Task> checkPorts, Func<Task> checkWorkshop)
+    {
+        if (_closed || !enabled) return;
+        if (due())
+            _ = repository.RunAsync("ports.startup", () =>
+                ScheduleAsync(TimeSpan.FromSeconds(4), repository.Token, checkPorts));
+        else
+            _ = workshop.RunAsync("workshop.startup", () =>
+                ScheduleWorkshopAsync(Task.Delay(TimeSpan.FromSeconds(10), workshop.Token), checkWorkshop));
+    }
+
     private bool _checkingWorkshop;
     private bool _workshopStarted;
     internal bool Running => _operations.Count != 0;
@@ -53,14 +77,16 @@ internal sealed class PortUpdateOperations : IDisposable
 
     internal async Task ScheduleAsync(TimeSpan delay, CancellationToken token, Func<Task> check)
     {
+        int startup = _startup;
         await Task.Delay(delay, token);
-        if (!_closed && !Running && !token.IsCancellationRequested) await check();
+        if (startup == _startup && !_closed && !Running && !token.IsCancellationRequested) await check();
     }
 
     internal async Task ScheduleWorkshopAsync(Task delay, Func<Task> check)
     {
+        int startup = _startup;
         await delay;
-        if (!_workshopStarted) await CheckWorkshopAsync(check);
+        if (startup == _startup && !_workshopStarted) await CheckWorkshopAsync(check);
     }
 
     internal async Task CheckWorkshopAsync(Func<Task> check)

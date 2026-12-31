@@ -462,6 +462,8 @@ public sealed partial class MainWindow : Window
             _updateFeed = null;
             feed?.Dispose();
         });
+        _modules.Repository.OnClose("ports.cancel", _portUpdates.Dispose);
+        _modules.Repository.OnClose("ports.timer", StopPortTimer);
         _modules.Repository.OnClose("port.updates", DisposePortUpdates);
         _modules.Repository.OnClose("icons", DisposeIconPrefetch);
         _modules.Core.OnClose("info", () => _infoWindowClient.Dispose());

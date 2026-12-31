@@ -6,6 +6,24 @@ internal static class StartupChecks
     {
         await CheckTaskCenterAsync(assert);
         await CheckPortLifecycleAsync(assert);
+        using (var schedule = new PortUpdateOperations())
+        {
+            var old = schedule.Rearm(true, 1);
+            var pendingStartup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var startup = schedule.ScheduleWorkshopAsync(pendingStartup.Task, () => throw new Exception("stale startup"));
+            var disabled = schedule.Rearm(false, 10);
+            var active = schedule.Rearm(true, 0);
+            pendingStartup.SetResult();
+            await startup;
+            assert(old.Interval.TotalMinutes == 5 && disabled.Interval == TimeSpan.Zero && active.Interval.TotalMinutes == 60,
+                "repository interval minimum, disable and default");
+            assert(!schedule.Due(old.Generation, () => throw new Exception()) && schedule.Due(active.Generation, () => true),
+                "superseded port timers cannot poll after re-enable");
+            bool manual = false;
+            await schedule.CheckWorkshopAsync(() => Task.FromResult(manual = true));
+            schedule.Dispose();
+            assert(manual && !schedule.Due(active.Generation, () => true), "manual workshop survives reset and shutdown blocks timers");
+        }
         using var ports = new PortUpdateOperations();
         var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduled = ports.ScheduleWorkshopAsync(delay.Task, () => throw new Exception("duplicate startup check"));
