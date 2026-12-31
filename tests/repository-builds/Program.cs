@@ -705,6 +705,19 @@ File.WriteAllText(scriptPath, """
 string testGameExe = Path.Combine(removalRoot, "GTA6", "game.exe");
 bool parsedScript = LauncherLocalRepository.TryReadBatchScript(scriptPath, testGameExe,
     out string scriptLaunchExe, out string[] scriptLaunchArgs, out var scriptEnvironment, out string scriptError);
+var backgroundScript = await LauncherLocalRepository.ReadScriptAsync(scriptPath, testGameExe, default);
+Check(backgroundScript.Valid && backgroundScript.Path == scriptLaunchExe &&
+    backgroundScript.Arguments.SequenceEqual(scriptLaunchArgs) &&
+    backgroundScript.Environment.OrderBy(p => p.Key).SequenceEqual(scriptEnvironment.OrderBy(p => p.Key)),
+    "async script preserves executable arguments and environment");
+Check(await LauncherLocalRepository.DetectAsync(Path.Combine(removalRoot, "absent", "port.exe"), default) is null,
+    "missing local executable has no detected arguments");
+try
+{
+    await LauncherLocalRepository.ReadScriptAsync(scriptPath, testGameExe, new CancellationToken(true));
+    Check(false, "closed script read rejected");
+}
+catch (OperationCanceledException) { Check(true, "closed script read rejected"); }
 Check(parsedScript && scriptError.Length == 0 && scriptLaunchExe == scriptExe,
     "batch launcher resolves the repository EXE relative to the script");
 Check(scriptLaunchArgs.SequenceEqual(["run", testGameExe, "--console", "series-s", "--execute"]),

@@ -85,20 +85,6 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         AutomationProperties.SetAutomationId(detect, "CustomRepositoryDetectArguments");
-        detect.Click += (_, _) =>
-        {
-            if (busy)
-                return;
-            if (!LauncherLocalRepository.TryDetectArguments(path, out var detected, out var source))
-            {
-                ShowStatus("customRepositoryDetectMissing");
-                return;
-            }
-            arguments.Text = string.Join("\r\n", detected);
-            status.Message = string.Format(_text.Get("customRepositoryDetectDoneFormat"), Path.GetFileName(source));
-            status.Severity = InfoBarSeverity.Success;
-            status.IsOpen = true;
-        };
         var detectScript = new Button
         {
             Content = _text.Get("customRepositoryDetectScript"),
@@ -169,6 +155,27 @@ public sealed partial class MainWindow
             status.IsOpen = false;
             Refresh();
         };
+        var token = _modules.Repository.Token;
+        detect.Click += (_, _) => _ = _modules.Repository.RunAsync("repository.arguments", async () =>
+        {
+            if (busy || _closed) return;
+            var selected = path;
+            try
+            {
+                SetBusy(true);
+                var found = await LauncherLocalRepository.DetectAsync(selected, token);
+                if (_closed || token.IsCancellationRequested || path != selected) return;
+                if (found is not { } result)
+                {
+                    ShowStatus("customRepositoryDetectMissing");
+                    return;
+                }
+                arguments.Text = string.Join("\r\n", result.Arguments);
+                SetStatus(string.Format(_text.Get("customRepositoryDetectDoneFormat"),
+                    Path.GetFileName(result.Source)), InfoBarSeverity.Success);
+            }
+            finally { if (!_closed) SetBusy(false); }
+        });
         detectScript.Click += (_, _) => _ = _modules.Repository.RunAsync("repository.script", async () =>
         {
             if (busy) return;
@@ -183,20 +190,22 @@ public sealed partial class MainWindow
                 var script = await picker.PickSingleFileAsync();
                 if (_closed || script is null)
                     return;
-                if (!LauncherLocalRepository.TryReadBatchScript(script.Path, _gamePaths.GameExePath(),
-                        out var scriptExecutable, out var scriptArguments, out var scriptEnvironment, out var scriptError))
+                var game = _gamePaths.GameExePath();
+                var parsed = await LauncherLocalRepository.ReadScriptAsync(script.Path, game, token);
+                if (_closed || token.IsCancellationRequested || game != _gamePaths.GameExePath()) return;
+                if (!parsed.Valid)
                 {
-                    SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), scriptError), InfoBarSeverity.Warning);
+                    SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), parsed.Error), InfoBarSeverity.Warning);
                     return;
                 }
-                path = file.Text = scriptExecutable;
-                arguments.Text = string.Join("\r\n", scriptArguments);
-                environment = scriptEnvironment;
+                path = file.Text = parsed.Path;
+                arguments.Text = string.Join("\r\n", parsed.Arguments);
+                environment = parsed.Environment;
                 SetStatus(string.Format(_text.Get("customRepositoryDetectScriptDoneFormat"),
                     Path.GetFileName(script.Path), environment.Count), InfoBarSeverity.Success);
                 Refresh();
             }
-            finally { SetBusy(false); }
+            finally { if (!_closed) SetBusy(false); }
         });
 
         async Task PickLocalAsync()
