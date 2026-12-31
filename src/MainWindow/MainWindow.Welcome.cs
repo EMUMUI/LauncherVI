@@ -508,8 +508,7 @@ public sealed partial class MainWindow
         if (_closed || Root.XamlRoot is not { } root || _themePackStore is not { } store)
             return;
 
-        var batch = new WelcomeThemeBatch(new LauncherThemeCatalogClient(LauncherHttpAccess.Client), store,
-            Path.Combine(LauncherPaths.CacheDir, "theme-packs"), WelcomeThemeDownloads);
+        var batch = _welcomeSource.Downloads(store, WelcomeThemeDownloads);
         var applyId = WelcomeApplyThemeId;
         if (batch.Pending.Count > 0) PreserveKeySoundSource();
         var theme = LauncherDialogTheme.FromPalette(_palette,

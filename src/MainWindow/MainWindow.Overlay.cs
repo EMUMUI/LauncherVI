@@ -250,7 +250,7 @@ public sealed partial class MainWindow
                 services.Snapshot(),
                 _pluginHost.SettingsFor(plugin.Manifest.Id),
                 new PluginLogger(plugin.Manifest.Id),
-                LauncherPaths.DataDir,
+                _dataDirectory(),
                 new PluginWindowService(this, _hostWindowState, plugin.Notifications))
             {
                 HitTestRequested = wanted =>

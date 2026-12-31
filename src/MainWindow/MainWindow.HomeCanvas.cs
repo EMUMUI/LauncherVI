@@ -173,7 +173,7 @@ public sealed partial class MainWindow
         _modChanges = new(_modules.Mod, action => dispatcher.TryEnqueue(action.Invoke),
             () => _pluginHost?.NotifyModBridgeChanged());
         _ = _modules.Workshop.RunAsync("registry.watch", () =>
-            WorkshopRegistryWatch.StartAsync(_modules.Workshop, LauncherPaths.DataDir, QueueModBridgeChanged));
+            WorkshopRegistryWatch.StartAsync(_modules.Workshop, _dataDirectory(), QueueModBridgeChanged));
 
         _modules.Widgets.OnClose("surface.detach", DetachSurface);
         InitializePluginOverlays();
@@ -262,7 +262,7 @@ public sealed partial class MainWindow
                 services.Snapshot(),
                 _pluginHost.SettingsFor(provider.Manifest.Id),
                 new PluginLogger(provider.Manifest.Id),
-                LauncherPaths.DataDir,
+                _dataDirectory(),
                 CanvasStageWidth,
                 CanvasStageHeight,
                 () => CollectWidgetContributions(builtIn: false),

@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         _welcomeApplyThemeId = null;
         _welcomeUseThemeSounds = false;
         _welcomeThemePickerCancellation = CancellationTokenSource.CreateLinkedTokenSource(_modules.Theme.Token);
-        var previews = new WelcomeThemePreviews(() => LauncherHttpAccess.Client);
+        var previews = _welcomeSource.Previews();
         var cancellation = _welcomeThemePickerCancellation.Token;
         int generation = _welcomeThemePickerGeneration;
         bool Current() => !_closed && !cancellation.IsCancellationRequested && generation == _welcomeThemePickerGeneration;
@@ -247,7 +247,7 @@ public sealed partial class MainWindow
             status.Text = _text.Get("welcomeThemeLoading");
             try
             {
-                var client = new LauncherThemeCatalogClient(LauncherHttpAccess.Client);
+                var client = _welcomeSource.Catalog();
                 var catalog = await client.FetchAsync(cancellation);
                 if (!Current()) return;
                 loaded = true;

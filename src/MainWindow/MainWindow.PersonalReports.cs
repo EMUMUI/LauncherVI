@@ -12,7 +12,7 @@ public sealed partial class MainWindow
 {
     private PersonalReports<LaunchSessions.Attempt>? _personalReports;
     private PersonalReports<LaunchSessions.Attempt> Reports => _personalReports ??= new(
-        () => Path.Combine(LauncherPaths.DataDir, "run-history.json"), DisplayReports,
+        _reportHistoryPath, DisplayReports,
         error => LauncherLog.Write("reports", error.GetType().Name));
     private PersonalRunHistory _reports => Reports.History;
     private bool _reportsBusy => Reports.Busy;

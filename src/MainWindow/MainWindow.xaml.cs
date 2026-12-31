@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
         LauncherLog.Write("modules", $"{fault.Operation} failed ({fault.ExceptionType}, {fault.Module?.ToString() ?? "Core"})"));
 
     private readonly UpdateStaging _staging;
+    private readonly Func<string> _dataDirectory;
+    private readonly Func<string> _reportHistoryPath;
+    private readonly WelcomeThemeSource _welcomeSource;
     private readonly WindowSettings _settingsSession;
     private readonly GameDirectoryAccess _gamePaths;
     private readonly RepositoryAccess _repositories;
@@ -81,7 +84,8 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds?> _loadBounds;
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
-    internal MainWindow(WindowSettings settings, SkinEditorSession layouts, Updates.NoticeHistory history,
+    internal MainWindow(WindowSettings settings, Func<string> dataDirectory,
+        Func<string> reportHistoryPath, WelcomeThemeSource welcomeSource, SkinEditorSession layouts, Updates.NoticeHistory history,
         Func<LauncherWindowBounds?> loadBounds, Func<LauncherWindowBounds, bool> saveBounds, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
         Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
@@ -94,6 +98,9 @@ public sealed partial class MainWindow : Window
             token => UpdateHealth.ReportUpdateHealthIfRequestedAsync(token, App.RecoverWorkshop),
             (probe, token) => UpdateMaintenance.PromoteAsync(probe, () => App.HasUnhandledCrashOccurred, token));
         _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
+        _dataDirectory = dataDirectory;
+        _reportHistoryPath = reportHistoryPath;
+        _welcomeSource = welcomeSource;
         _settingsSession = settings;
         _skinLayoutStore = layouts;
         _noticeHistory = history;

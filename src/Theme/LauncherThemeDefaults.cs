@@ -137,6 +137,14 @@ internal sealed class WelcomeThemeDownloadProgress(IProgress<long> updates) : IP
     }
 }
 
+internal sealed class WelcomeThemeSource(Func<System.Net.Http.HttpClient> client, Func<string> cache)
+{
+    internal WelcomeThemePreviews Previews() => new(client);
+    internal LauncherThemeCatalogClient Catalog() => new(client());
+    internal WelcomeThemeBatch Downloads(LauncherThemePackStore store, IReadOnlyList<LauncherThemeCatalogEntry> selection) =>
+        new(Catalog(), store, cache(), selection);
+}
+
 internal sealed class WelcomeThemeBatch(LauncherThemeCatalogClient client, LauncherThemePackStore store,
     string cache, IReadOnlyList<LauncherThemeCatalogEntry> selection)
 {
