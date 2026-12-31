@@ -23,6 +23,23 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal bool AnyRunning(Func<Process, bool> running) => _live.Any(run => running(run.Process!));
     internal GameSettingsSession.StopRequests Stops { get; } = new();
 
+    internal readonly record struct StopPlan(Attempt? Owner, Process? Target, GameSettingsSession.StopAction? Action,
+        int Generation, bool Pending);
+
+    internal bool CancellingDeployment(bool inFlight) => inFlight && Active is null or { Watching: true };
+
+    internal StopPlan? PlanStop(bool closing, bool inFlight, bool loading, int generation,
+        Func<Process, bool> running, long now)
+    {
+        if (closing) return null;
+        var owner = Active;
+        var process = owner?.Process;
+        bool pending = inFlight || loading;
+        if (process is null || !running(process) || CancellingDeployment(inFlight))
+            return pending ? new StopPlan(owner, null, null, generation, true) : null;
+        return new StopPlan(owner, process, Stops.ActionFor(process, now), generation, pending);
+    }
+
     internal async Task<bool> RequestCloseAsync(Process target, CancellationToken token,
         Func<Process, bool>? send = null)
     {

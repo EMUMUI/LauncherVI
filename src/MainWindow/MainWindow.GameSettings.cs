@@ -50,13 +50,14 @@ public sealed partial class MainWindow
     }
 
     // Bind the second click to the exact Process instance, never a name or previously seen PID.
-    private GameSettingsSession.StopRequests _closeRequests => Sessions.Stops;
-    private bool CancellingDeployment => _launchInFlight && Sessions.Active is null or { Watching: true };
+    private bool CancellingDeployment => Sessions.CancellingDeployment(_launchInFlight);
+    private LaunchSessions.StopPlan? CurrentStopPlan() => Sessions.PlanStop(_closed || _exitRequested,
+        _launchInFlight, _inlineLaunchLoading || _launchLoadingScreenOpen, _preparation.Generation,
+        LauncherProcess.IsRunningNoPump, Environment.TickCount64);
     private string WaitingForGameExit => GameText("等待退出", "等待結束", "Closing…", "終了待ち");
-    private string GameStopLabel => CancellingDeployment || _gameProcess is not { } process || !LauncherProcess.IsRunningNoPump(process)
-        ? GameText("取消启动", "取消啟動", "Cancel launch", "起動を中止")
-        : _closeRequests.ActionFor(process, Environment.TickCount64) switch
+    private string GameStopLabel => CurrentStopPlan()?.Action switch
         {
+            null => GameText("取消启动", "取消啟動", "Cancel launch", "起動を中止"),
             GameSettingsSession.StopAction.Wait => WaitingForGameExit,
             GameSettingsSession.StopAction.Force => _text.Get("launchForceStop"),
             _ => GameText("停止游戏", "停止遊戲", "Stop game", "ゲームを終了"),

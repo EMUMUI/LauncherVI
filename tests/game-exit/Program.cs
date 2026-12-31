@@ -162,12 +162,23 @@ foreach (bool sent in new[] { true, false })
 
 {
     var sessions = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
+    LaunchSessions.StopPlan? Plan(bool pending = false, int generation = 1, bool closing = false) =>
+        sessions.PlanStop(closing, pending, false, generation, _ => true, 100);
+    Check(Plan() is null && Plan(true, closing: true) is null, "ignore idle and closing stop clicks");
+    Check(Plan(true) is { Target: null, Pending: true } && Plan(true) != Plan(true, 2), "cancel only the same deployment");
     var attempt = sessions.Begin(new() { RepositoryId = "fast-close" });
     var process = new Process();
     attempt.AttachGame(process, 42);
+    var firstPlan = Plan();
+    Check(firstPlan is { Action: GameSettingsSession.StopAction.Close } && firstPlan.Value.Target == process,
+        "normal stop belongs to exact process");
+    Check(attempt.TryWatch() && Plan(true) is { Target: null } && Plan() == firstPlan,
+        "deployment cancellation leaves existing watcher alone");
     using var release = new ManualResetEventSlim();
     var closing = sessions.RequestCloseAsync(process, default, _ => !release.Wait(TimeSpan.FromSeconds(5)));
+    Check(Plan() is { Action: GameSettingsSession.StopAction.Wait }, "pending close never escalates");
     attempt.Finish(1);
+    Check(Plan() != firstPlan, "expired stop plan after process exit");
     release.Set();
     bool sent = await closing;
     Check(!sent && !sessions.Stops.Requested(process) && sessions.Active is null,

@@ -1049,18 +1049,13 @@ public sealed partial class MainWindow
     /// <summary>取消部署或预编译。游戏已启动时先请求正常关闭，再由用户决定是否强停。</summary>
     private void ForceStopCurrentLaunch()
     {
-        if (_closed || _exitRequested)
-            return;
-        bool hadPending = _launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen;
-        bool hadProcess = LauncherProcess.IsRunningNoPump(_gameProcess);
-        if (!hadPending && !hadProcess)
-            return;
-
-        PlayThemeSound("back");
-        Process? target = hadProcess && !CancellingDeployment ? _gameProcess : null;
+        if (CurrentStopPlan() is not { } plan) return;
+        _modules.Theme.TryRun("launch.stop-sound", () => PlayThemeSound("back"));
+        if (CurrentStopPlan() != plan) return;
+        var target = plan.Target;
         if (target is not null)
         {
-            switch (_closeRequests.ActionFor(target, Environment.TickCount64))
+            switch (plan.Action)
             {
                 case GameSettingsSession.StopAction.Close:
                     _ = _modules.GameLaunch.RunAsync("game.close", () => RequestGameCloseAsync(target));
@@ -1075,7 +1070,7 @@ public sealed partial class MainWindow
         CancelLaunchPreparation();
         if (target is not null)
             _ = _modules.GameLaunch.RunAsync("launch.force-stop", () => KillTrackedPortProcesses(target, "强行停止"));
-        if (hadPending)
+        if (plan.Pending)
         {
             _ = _modules.GameLaunch.RunAsync("launch.stop-loading", () => ReturnFromLaunchLoadingAsync());
         }
