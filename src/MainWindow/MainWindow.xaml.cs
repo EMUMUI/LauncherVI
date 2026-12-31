@@ -1647,13 +1647,32 @@ public sealed partial class MainWindow : Window
     private void LaunchButton_Click(object sender, RoutedEventArgs args) =>
         _ = _modules.GameLaunch.RunAsync("LaunchButton_Click", LaunchButtonAsync);
 
+    private bool _localLaunchChecking;
+
     private async Task LaunchButtonAsync()
     {
         if (PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || _admission.Waiting)
             return;
         PlayThemeSound("selected");
         // 仅在当前动作真正需要游戏目录时才先引导选择目录；未部署端口（允许先下载）与契约明确无需游戏目录的端口不拦截。
-        if (LaunchButtonNeedsGameDirectory())
+        bool choose;
+        if (SelectedRepository == CustomRepositoryId)
+        {
+            if (_localLaunchChecking) return;
+            _localLaunchChecking = true;
+            try
+            {
+                var local = LaunchAvailability.Local.Capture(_settingsSession.Current);
+                var token = _modules.GameLaunch.Token;
+                choose = (await local.ProbeAsync(token)).ChooseDirectory;
+                if (_closed || _exitRequested || token.IsCancellationRequested || _launchInFlight || _admission.Waiting ||
+                    PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || SelectedRepository != CustomRepositoryId ||
+                    local != LaunchAvailability.Local.Capture(_settingsSession.Current)) return;
+            }
+            finally { _localLaunchChecking = false; }
+        }
+        else choose = LaunchButtonNeedsGameDirectory();
+        if (choose)
         {
             await ChooseGameDirectoryAsync();
             return;

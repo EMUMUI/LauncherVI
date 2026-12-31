@@ -1169,8 +1169,11 @@ public sealed partial class MainWindow
     private RepositoryVersion? BlockedLaunchVersion(string? repo, string requested) =>
         LaunchAvailability.BlockedVersion(_settingsSession.Current, ActiveRepositoryCatalog, repo, requested);
 
+    private int _availabilityRevision;
+
     private void UpdateLaunchAvailability()
     {
+        int revision = ++_availabilityRevision;
         if (LaunchLabel is null || RepositoryPickerPanel is null)
             return;
         RefreshContinueSaveCard();
@@ -1189,6 +1192,23 @@ public sealed partial class MainWindow
         }
 
         // 仅在当前动作需要游戏目录时把按钮切为「选择游戏目录」；无需游戏路径的端口或已配置独立仓库目录时的部署动作不被全局劫持。
+        if (SelectedRepository == CustomRepositoryId)
+        {
+            var snapshot = LaunchAvailability.Local.Capture(_settingsSession.Current);
+            _ = _modules.GameLaunch.RunAsync("launch.local.caption", async () =>
+            {
+                var token = _modules.GameLaunch.Token;
+                var (exists, choose) = await snapshot.ProbeAsync(token);
+                if (_closed || token.IsCancellationRequested || _launchInFlight || revision != _availabilityRevision ||
+                    SelectedRepository != CustomRepositoryId || snapshot != LaunchAvailability.Local.Capture(_settingsSession.Current)) return;
+                LaunchButton.IsEnabled = true;
+                LaunchLabel.Text = _text.Get(choose ? "launchChooseGameDir" : exists ? "launch" : "customRepositoryChoose");
+                bool active = _settingsSession.Game.IsRunning && _settingsSession.Game.Repo == CustomRepositoryId;
+                SetLaunchSymbol(choose || !exists ? FolderGlyph : active ? "\uE7FC" : null);
+                AutomationProperties.SetName(LaunchButton, LaunchLabel.Text);
+            });
+            return;
+        }
         if (LaunchButtonNeedsGameDirectory())
         {
             LaunchButton.IsEnabled = true;
@@ -1207,11 +1227,6 @@ public sealed partial class MainWindow
         {
             labelKey = "chooseRepository";
             glyph = "\uE8F1";
-        }
-        else if (repo == CustomRepositoryId)
-        {
-            labelKey = IsCustomExecutable(_settingsSession.Current.Ui.CustomRepositoryExecutable) ? "launch" : "customRepositoryChoose";
-            if (labelKey != "launch") glyph = FolderGlyph;
         }
         else
         {

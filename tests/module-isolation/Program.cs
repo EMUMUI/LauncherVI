@@ -856,7 +856,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
     Reject(path, @"\b(LauncherWidgetSettingsStore|LauncherDashboardCardsPreferences|LauncherTrayPreferences|LauncherAiSettingsStore\.Load)\b|LauncherUninstallRegistry\.SyncDisplayVersion\s*\(");
-    Reject(path, @"\bLauncherLocalRepository\.(TryReadBatchScript|TryDetectArguments)\b");
+    Reject(path, @"\bLauncherLocalRepository\.(TryReadBatchScript|TryDetectArguments|IsExecutable|IsStandaloneLmb)\b");
     Reject(path, @"LauncherData\.(RequestAsync|GetPublicAsync|ServiceOrigin)");
     Reject(path, @"TryEnqueue\s*\(\s*async\b");
     Reject(path, @"\b_modules\.Token\b");

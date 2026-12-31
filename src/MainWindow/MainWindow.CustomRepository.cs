@@ -14,7 +14,6 @@ public sealed partial class MainWindow
     private const string CustomRepositoryId = LauncherLocalRepository.Id;
     private bool _customRepositoryDialogOpen;
 
-    private static bool IsCustomExecutable(string path) => LauncherLocalRepository.IsExecutable(path);
 
     private async Task ConfigureCustomRepositoryAsync()
     {

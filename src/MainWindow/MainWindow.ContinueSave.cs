@@ -42,10 +42,8 @@ public sealed partial class MainWindow
     {
         if (_launchInFlight || _inlineLaunchLoading || _launchLoadingScreenOpen || _settingsSession.Game.IsRunning)
             return false;
-        if (LaunchButtonNeedsGameDirectory())
-            return false;
         string? repo = SelectedRepository;
-        if (string.IsNullOrWhiteSpace(repo) || repo == CustomRepositoryId)
+        if (string.IsNullOrWhiteSpace(repo) || repo == CustomRepositoryId || LaunchButtonNeedsGameDirectory())
             return false;
         var installed = _settingsSession.Current.FindInstalled(repo);
         string wanted = RepositoryPickerPanel.SelectedVersion;

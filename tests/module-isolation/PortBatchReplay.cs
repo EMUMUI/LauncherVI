@@ -792,6 +792,29 @@ public sealed partial class MainWindow
         var settings = new LauncherSettings();
         bool Needs(string? repo, string version = "", bool? required = null) =>
             LaunchAvailability.NeedsDirectory(settings, repo, version, (_, _) => required);
+        var probeDirectory = Directory.CreateTempSubdirectory();
+        try
+        {
+            settings.Ui.CustomRepositoryExecutable = System.IO.Path.Combine(probeDirectory.FullName, "larp.exe");
+            var local = LaunchAvailability.Local.Capture(settings);
+            if ((await local.ProbeAsync(default)).Exists) throw new InvalidOperationException("Missing local port");
+            File.WriteAllText(local.Path, "");
+            File.WriteAllText(System.IO.Path.Combine(probeDirectory.FullName, "shader_tune_table.json"), "{}");
+            if (await local.ProbeAsync(default) != (true, true)) throw new InvalidOperationException("Standalone detection");
+            settings.Ui.CustomRepositoryArguments = ["--help"];
+            var manual = LaunchAvailability.Local.Capture(settings);
+            if (manual == local || await manual.ProbeAsync(default) != (true, false))
+                throw new InvalidOperationException("Explicit local arguments");
+            settings.Ui.CustomRepositoryExecutable = "";
+            if (manual == LaunchAvailability.Local.Capture(settings)) throw new InvalidOperationException("Changed local path");
+            try
+            {
+                await manual.ProbeAsync(new CancellationToken(true));
+                throw new InvalidOperationException("Cancelled local probe");
+            }
+            catch (OperationCanceledException) { }
+        }
+        finally { probeDirectory.Delete(true); }
         settings.Ui.CustomRepositoryArguments = ["--help"];
         if (!Needs(null) || Needs(LauncherLocalRepository.Id))
             throw new InvalidOperationException("Custom launch directory policy");

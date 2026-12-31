@@ -18,7 +18,10 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
         if (!current() || preparation.Active) return;
         var settings = read();
         string path = settings.Ui.CustomRepositoryExecutable;
-        if (!LauncherLocalRepository.IsExecutable(path))
+        bool exists = await Task.Run(() => LauncherLocalRepository.IsExecutable(path), lifetime.Token).WaitAsync(lifetime.Token);
+        if (!current() || preparation.Active || !ReferenceEquals(settings, read()) ||
+            path != settings.Ui.CustomRepositoryExecutable || lifetime.Token.IsCancellationRequested) return;
+        if (!exists)
         {
             await configure();
             return;

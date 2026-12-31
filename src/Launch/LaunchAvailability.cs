@@ -4,6 +4,24 @@ namespace LauncherVI;
 
 internal static class LaunchAvailability
 {
+    internal readonly record struct Local(string Path, string GameDir, bool Generated)
+    {
+        internal static Local Capture(LauncherSettings settings) => new(settings.Ui.CustomRepositoryExecutable,
+            settings.GameDir, LauncherLocalRepository.NormalizeArguments(settings.Ui.CustomRepositoryArguments).Length == 0);
+
+        internal Task<(bool Exists, bool ChooseDirectory)> ProbeAsync(CancellationToken token)
+        {
+            var snapshot = this;
+            return Task.Run(() =>
+            {
+                bool exists = LauncherLocalRepository.IsExecutable(snapshot.Path);
+                bool choose = exists && string.IsNullOrWhiteSpace(snapshot.GameDir) && snapshot.Generated &&
+                    LauncherLocalRepository.IsStandaloneLmb(snapshot.Path);
+                return (exists, choose);
+            }, token).WaitAsync(token);
+        }
+    }
+
     internal static bool NeedsDirectory(LauncherSettings settings, string? repo, string wanted,
         Func<string, string, bool?> needsGamePath)
     {
