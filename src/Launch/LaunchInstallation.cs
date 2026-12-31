@@ -12,7 +12,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
 {
     internal async Task<InstalledPort?> EnsureAsync(LauncherJob job, string repo, string wanted,
         CancellationToken token, Action onDeployment, Func<bool> current,
-        (string Repo, string Version) selection, Func<string, RepositoryProgress> beginProgress,
+        LaunchSelectionGuard guard, Func<string, RepositoryProgress> beginProgress,
         Func<IDisposable> beginBatch, Action<string> onDownload, Action verifiedProgress, Action<InstalledPort> adopt,
         Func<InstalledPort, InstalledBuild?, Task<bool>> extras, InstallFailureReport report,
         Func<RepositoryInstallResult, string> describe, Func<string, (string Repo, string Version)?, Task> fail)
@@ -51,7 +51,7 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
         // A same-version repair also follows the deployment / one-click setting.
         onDeployment();
         var progress = beginProgress(_text.Get(LaunchRequest.Deployment(installed, wanted) ?? "launchDeployNow"));
-        var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, selection, _settingsSession,
+        var deployment = await LaunchDeployment.InstallAsync(job, repo, wanted, settings, guard.Saved, _settingsSession,
             _repositories, _updateCoordinator, _text, download, progress, accessToken,
             beginBatch, onDownload, async error =>
             {
@@ -101,6 +101,8 @@ internal sealed class LaunchInstallation(WindowSettings _settingsSession, Reposi
         token.ThrowIfCancellationRequested();
 
         // 装完立刻对齐选择并落盘：即使后续用户取消可选组件安装，主按钮与副标题也与磁盘实际装好的版本保持一致。
+        if (!current()) return null;
+        guard.Adopt(port.Version);
         adopt(port);
 
         // 部署登记已完成。取消补装只结束本次启动，保留已安装的端口供下次修复。

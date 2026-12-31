@@ -264,7 +264,9 @@ Assert(!trayCs.Contains("KillTrackedPortProcesses(") && !trayCs.Contains("TryReq
     File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameRelease.cs")).Contains("deferred.TryComplete()"),
     "closing the launcher must keep tracked games and their pipe readers alive until the last game exits");
 string preview = MethodBody(themesCs, "Task ShowGameLoadingPreviewAsync(");
-Assert(preview.Contains("ReturnFromLaunchLoadingAsync()") && !preview.Contains("CancelLaunchPreparation(") && !preview.Contains("KillTrackedPortProcesses(") &&
+string previewSession = MethodBody(File.ReadAllText(Path.Combine(repoRoot, "src", "Theme", "LauncherSceneSync.cs")), "Task PreviewAsync(");
+Assert(preview.Contains("LauncherSceneSync.PreviewAsync(") && preview.Contains("}, ReturnFromLaunchLoadingAsync,") &&
+    previewSession.Contains("if (!token.IsCancellationRequested && current()) await close();") && !preview.Contains("CancelLaunchPreparation(") && !preview.Contains("KillTrackedPortProcesses(") &&
     !preview.Contains("ForceStopCurrentLaunch("),
     "preview timeout must only dismiss playback");
 
@@ -311,7 +313,8 @@ string launchFlow = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "Ga
 string stages = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchStages.cs"));
 string prerequisiteCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "LaunchPrerequisites.cs"));
 Assert(launchCs.Contains("onDeployment => EnsureInstalledAsync(job, repo, requestedVersion, requiredExtras, token, onDeployment,") &&
-    launchCs.Contains("LaunchCurrent, guard)") && launchCs.Contains("guard.Adopt(port.Version)") &&
+    launchCs.Contains("LaunchCurrent, guard)") && !launchCs.Contains("guard.Adopt(") &&
+    installation.Contains("guard.Adopt(port.Version)") && installation.Contains("guard.Saved") &&
     launchCs.Contains("new LaunchStages(oneClick, trial is not null, installAction is not null") &&
     Regex.IsMatch(stages, @"await install\(\(\) =>\s*\{\s*if \(trial\) throw new InvalidOperationException\(trialError\);\s*deploy = true;") &&
     Regex.IsMatch(installation, @"InstallPolicy.For\([\s\S]*?installed\?\.IsAdopted == true[\s\S]*?VerifyCurrentAsync\([\s\S]*?if \(verified is not null\) return verified;[\s\S]*?if \(decision == InstallDecision.VerifyOnly\)[\s\S]*?return null;[\s\S]*?wanted = targetVersion;[\s\S]*?onDeployment\(\);[\s\S]*?beginProgress\(") &&

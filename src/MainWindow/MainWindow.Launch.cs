@@ -584,7 +584,7 @@ public sealed partial class MainWindow
     {
         var installation = new LaunchInstallation(_settingsSession, _repositories, _updateCoordinator,
             _shaderPreflight, _text, VersionFor, _identity.ForDownload());
-        return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, current, guard.Saved,
+        return await installation.EnsureAsync(job, repo, wanted, token, onDeployment, current, guard,
             action => BeginInstallProgress(job, action, token), BeginUnifiedDownloadBatch,
             id => { if (current()) _buttonDownloadId = id; },
             () =>
@@ -595,7 +595,6 @@ public sealed partial class MainWindow
             },
             port =>
             {
-                guard.Adopt(port.Version);
                 RepositoryPickerPanel.AdoptSelection(repo, port.Version);
                 _repositoryChanged.Publish(repo);
                 UpdateLaunchAvailability();
