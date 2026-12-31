@@ -165,6 +165,35 @@ var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
 {
     var owner = new LauncherSettings();
     var disk = new LauncherSettings();
+    owner.Notifications.Volume = 22;
+    disk.Notifications.Volume = 54;
+    var access = windowSettings with { Read = () => owner, TryCommit = (change, publish) =>
+    {
+        if (!change(disk)) return false;
+        publish(owner, disk);
+        return true;
+    }};
+    bool Select(LauncherVI.WindowSettings session) => session.SelectRepository(owner, "", "", "second", "v2");
+    var rejected = access with { TryCommit = (_, _) => false };
+    Check(!Select(rejected) && !rejected.DismissNvidiaPrompt(owner) && !owner.Launch.DismissNvidiaProfilePrompt &&
+        owner.Ui.SelectedRepo == "", "failed preferences stay unpublished");
+    var replaced = access with { Read = () => new LauncherSettings() };
+    Check(!Select(replaced) && !replaced.DismissNvidiaPrompt(owner), "old dialog cannot change replacement");
+    disk.Ui.SelectedVersion = "v1";
+    Check(!Select(access) && disk.Ui.SelectedVersion == "v1", "reject newer disk version");
+    disk.Ui.SelectedVersion = "";
+    owner.Ui.SelectedRepo = "other";
+    Check(!Select(access) && disk.Ui.SelectedRepo == "", "reject newer live selection");
+    owner.Ui.SelectedRepo = "";
+    Check(Select(access) && owner.Ui.SelectedRepo == "second" && owner.Ui.SelectedVersion == "v2" &&
+        disk.Ui.SelectedRepo == "second" && disk.Ui.SelectedVersion == "v2", "selection published together");
+    Check(access.DismissNvidiaPrompt(owner) && disk.Launch.DismissNvidiaProfilePrompt &&
+        owner.Launch.DismissNvidiaProfilePrompt && owner.Notifications.Volume == 22 &&
+        disk.Notifications.Volume == 54, "prompt keeps pending fields separate");
+}
+{
+    var owner = new LauncherSettings();
+    var disk = new LauncherSettings();
     int changes = 0, timers = 0, workers = 0, failures = 0;
     bool denied = false;
     var access = windowSettings with { Read = () => owner, TryCommit = (edit, publish) =>

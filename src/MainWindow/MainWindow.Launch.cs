@@ -534,7 +534,9 @@ public sealed partial class MainWindow
             var ui = _settingsSession.Current.Ui;
             return new(ui.SelectedRepo, ui.SelectedVersion);
         }
-        var navigation = new LaunchNavigation(destination, repo, ReadSelection());
+        var owner = _settingsSession.Current;
+        var saved = ReadSelection();
+        var navigation = new LaunchNavigation(destination, repo, saved);
         if (!await _preparation.RestoreAsync(generation, _modules.GameLaunch, _modules.Repository, _modules.Update,
             ResumeDeferredContentCheck, () => { if (_startupUpdate.ResumePending) ResumeSilentUpdate(); },
             () => !_closed && !_exitRequested, StopStage, () =>
@@ -548,7 +550,8 @@ public sealed partial class MainWindow
         _modules.GameLaunch.TryRun("launch.destination", () => OpenPreflightDestination(job));
         if (!CanContinueGameExit(generation)) return;
         var page = navigation.Resolve(() => CanContinueGameExit(generation) && guard?.Current() == true,
-            ReadSelection, id => _settingsSession.Edit(target => target.Ui.SelectedRepo = id), () => _identity.SignedIn);
+            ReadSelection, id => _settingsSession.SelectRepository(owner, saved.Repo, saved.Version, id, saved.Version),
+            () => _identity.SignedIn);
         switch (page)
         {
             case LaunchPage.Settings:

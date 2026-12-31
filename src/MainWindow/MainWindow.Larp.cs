@@ -88,6 +88,7 @@ public sealed partial class MainWindow
             }
         }
 
+        var owner = _settingsSession.Current;
         using var dismiss = token.Register(() =>
         {
             if (DispatcherQueue.HasThreadAccess)
@@ -141,9 +142,10 @@ public sealed partial class MainWindow
         }
         else if (result == ContentDialogResult.None)
         {
-            if (!_settingsSession.Edit(settings => settings.Launch.DismissNvidiaProfilePrompt = true))
+            if (!_settingsSession.DismissNvidiaPrompt(owner))
             {
                 LauncherLog.Write("launch", "无法保存 NVIDIA 提醒偏好");
+                ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
                 return;
             }
             LauncherLog.Write("launch", "用户选择不再提醒 NVIDIA 着色器缓存配置（仍可在设置→预编译中随时应用）");

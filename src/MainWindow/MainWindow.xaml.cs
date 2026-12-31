@@ -1620,15 +1620,12 @@ public sealed partial class MainWindow : Window
         if (repo.Length == 0)
             return;
         string version = RepositoryPickerPanel.SelectedVersion;
-        var ui = _settingsSession.Current.Ui;
+        var owner = _settingsSession.Current;
+        var ui = owner.Ui;
         if (string.Equals(ui.SelectedRepo, repo, StringComparison.Ordinal)
             && string.Equals(ui.SelectedVersion, version, StringComparison.Ordinal))
             return;
-        if (!_settingsSession.Edit(target =>
-            {
-                target.Ui.SelectedRepo = repo;
-                target.Ui.SelectedVersion = version;
-            }))
+        if (!_settingsSession.SelectRepository(owner, ui.SelectedRepo, ui.SelectedVersion, repo, version))
         {
             ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
             return;

@@ -35,6 +35,22 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<Launcher
         }, (live, _) => Clear(live));
     }
 
+    internal bool SelectRepository(LauncherSettings owner, string? previousRepo, string previousVersion,
+        string repo, string version) =>
+        EditIfCurrent(owner, s => s.Ui.SelectedRepo == previousRepo && s.Ui.SelectedVersion == previousVersion,
+            s => (s.Ui.SelectedRepo, s.Ui.SelectedVersion) = (repo, version));
+
+    internal bool DismissNvidiaPrompt(LauncherSettings owner) =>
+        EditIfCurrent(owner, s => !s.Launch.DismissNvidiaProfilePrompt, s => s.Launch.DismissNvidiaProfilePrompt = true);
+
+    private bool EditIfCurrent(LauncherSettings owner, Func<LauncherSettings, bool> matches, Action<LauncherSettings> apply) =>
+        TryCommit(draft =>
+        {
+            if (!ReferenceEquals(owner, Current) || !matches(owner) || !matches(draft)) return false;
+            apply(draft);
+            return true;
+        }, (live, _) => apply(live));
+
     internal bool SkipModVersion(string id, string version) =>
         Edit(settings => settings.Updates.SkippedModVersions[id] = version);
 
@@ -54,12 +70,7 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<Launcher
             if (clear) values(settings).Remove(key);
             else values(settings)[key] = value;
         }
-        return TryCommit(draft =>
-        {
-            if (!ReferenceEquals(owner, Current) || !Matches(owner) || !Matches(draft)) return false;
-            Apply(draft);
-            return true;
-        }, (live, _) => Apply(live));
+        return EditIfCurrent(owner, Matches, Apply);
     }
 
     internal LaunchProfileChanges Profiles => new(TryCommit);
