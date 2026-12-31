@@ -9,6 +9,38 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private void ReplayLaunchPlan()
+    {
+        const string repo = "fixture/planner";
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        var port = new InstalledPort { Repo = repo, Version = "1", PortDir = directory, Exe = "fixture.exe" };
+        var owner = new LauncherSettings { ShaderRoot = directory };
+        owner.Installed[repo] = port;
+        var access = _settingsSession with { Read = () => owner, TryCommit = (_, _) => throw new InvalidOperationException("Trial wrote settings") };
+        var job = new LauncherJob("launch", repo, repo);
+        var trial = new LaunchTrial(repo, "1", LaunchTrial.Classic, new Dictionary<string, string> { ["fps"] = "120" })
+            { ExpectedDirectory = directory };
+        var adapter = new LauncherAdapter { Launch = new() { Exe = port.Exe }, Params = [new() { Key = "fps", Type = "number", Max = 60 }] };
+        PlanFailure failure = default;
+        PreparedLaunch? Prepare(LauncherAdapter source, LaunchTrial? input) =>
+            GameLaunchPlanner.Prepare(job, port.Repo, owner, port, source, null, null, input, null, access, out failure, out _);
+        if (Prepare(new(), trial) != null || failure != PlanFailure.Contract ||
+            Prepare(adapter, trial with { Version = "2" }) != null || failure != PlanFailure.SelectionChanged ||
+            Prepare(adapter, trial) != null || failure != PlanFailure.Missing)
+            throw new InvalidOperationException("Launch failure classification " + failure);
+        var path = Path.Combine(directory, port.Exe);
+        File.WriteAllText(path, "fixture");
+        var initial = owner.Params.Fps;
+        var prepared = Prepare(adapter, trial);
+        if (prepared == null || prepared.Settings.EffectiveParamsFor(repo).Fps != 60 || owner.Params.Fps != initial)
+            throw new InvalidOperationException("Trial isolation " + failure);
+        port.Repo = "kodachromez/nerr-kodachrome";
+        port.Version = "7.1";
+        if (Prepare(new() { Launch = adapter.Launch }, null) != null || failure != PlanFailure.Contract)
+            throw new InvalidOperationException("Native launch accepted legacy fallback");
+        LauncherLog.Write("modules", "launch plan verified");
+    }
+
     private void ReplaySettingsWrites()
     {
         const string page = "fixture-page", repo = "fixture/selection", version = "v2";
@@ -765,6 +797,7 @@ public sealed partial class MainWindow
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);
             await ReplayWarmupAsync(token);
+            ReplayLaunchPlan();
             ReplaySettingsWrites();
         }
         catch (InvalidOperationException error)

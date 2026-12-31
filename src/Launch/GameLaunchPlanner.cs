@@ -138,7 +138,7 @@ internal static class GameLaunchPlanner
             return true;
         }, (live, _) => LauncherLaunch.ReconcileParams(adapter, live.EffectiveParamsFor(repo)));
 
-    private static PreparedLaunch? Prepare(LauncherJob job, string repo, LauncherSettings settings,
+    internal static PreparedLaunch? Prepare(LauncherJob job, string repo, LauncherSettings settings,
         InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contractVersion,
         PortLaunchProfile? portProfile, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
         out PlanFailure failure, out string contractError)
