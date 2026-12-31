@@ -14,7 +14,7 @@ internal static class SignInFlowChecks
             Console.WriteLine("PASS sign-in " + name);
         }
 
-        foreach (var phase in new[] { "load", "avatar", "close", "remember", "success" })
+        foreach (var phase in new[] { "load", "avatar", "close", "remember", "remember-replaced", "remember-relogin", "success" })
         {
             using var lifetime = new CancellationTokenSource();
             var session = new Snapshot(42, "test", null);
@@ -30,7 +30,10 @@ internal static class SignInFlowChecks
             var active = Restore();
             await Restore();
             Check(reads == 1 && flow.Restoring, phase + " one restore");
-            var result = new RestoredAccount(profile, phase == "remember" ? null : session);
+            if (phase.StartsWith("remember")) session = new Snapshot(0, null, null);
+            var result = new RestoredAccount(profile, session);
+            if (phase == "remember-replaced") session = new Snapshot(0, null, null);
+            if (phase == "remember-relogin") session = new Snapshot(42, "next", null);
             if (phase == "avatar") loaded.SetResult(result);
             if (phase == "close") lifetime.Cancel();
             if (phase is "load" or "avatar")

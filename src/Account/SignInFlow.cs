@@ -4,7 +4,7 @@ using Snapshot = LauncherVI.LauncherSessionState.Snapshot;
 
 namespace LauncherVI;
 
-internal sealed record RestoredAccount(LauncherAccount Profile, Snapshot? Session);
+internal sealed record RestoredAccount(LauncherAccount Profile, Snapshot Session);
 
 internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken> network,
     Func<bool> disabled, Func<LauncherSignInCallback, CancellationToken, Action<Uri>,
@@ -32,7 +32,10 @@ internal sealed class SignInFlow(Func<Snapshot> session, Func<CancellationToken>
         {
             var result = await restore(restoring, pending.Token);
             if (result == null || pending.IsCancellationRequested || Busy || !signedOut()) return;
-            if (result.Session == null) remember(result.Profile);
+            if (result.Session.Token == null)
+            {
+                if (ReferenceEquals(result.Session, session())) remember(result.Profile);
+            }
             else if (result.Session.SameLogin(session()))
                 await apply(result.Profile, result.Session, pending.Token);
         }
