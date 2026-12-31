@@ -104,6 +104,33 @@ internal sealed class PortUpdateOperations : IDisposable
         finally { repository.TryRun("ports.refresh", view.Refresh); }
     }
 
+    internal async Task RunManualAsync(ModuleLifetime repository, bool dialogOpen, int count,
+        Func<CancellationToken, Task> apply, Action refresh, Action<string> log, Action<string> failed)
+    {
+        if (_closed || dialogOpen || count == 0 || repository.Token.IsCancellationRequested) return;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(repository.Token);
+        Begin(action, checking: false);
+        try
+        {
+            repository.TryRun("ports.busy", refresh);
+            action.Token.ThrowIfCancellationRequested();
+            await apply(action.Token);
+        }
+        catch (OperationCanceledException) when (action.IsCancellationRequested) { }
+        catch (Exception error) when (error is System.Net.Http.HttpRequestException or System.IO.IOException
+            or System.IO.InvalidDataException or ArgumentException or System.Text.Json.JsonException
+            or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            repository.TryRun("ports.log", () => log(error.Message));
+            repository.TryRun("ports.failure", () => failed(error.Message));
+        }
+        finally
+        {
+            End(action);
+            repository.TryRun("ports.refresh", refresh);
+        }
+    }
+
     internal async Task<bool> CheckAsync<T>(bool automatic, CancellationToken lifetime,
         Func<CancellationToken, Task<T>> check, Action<T> publish,
         Func<bool> canApply, Func<T, CancellationToken, Task> apply)

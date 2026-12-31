@@ -7,6 +7,7 @@ internal static class StartupChecks
         await CheckTaskCenterAsync(assert);
         await CheckPortLifecycleAsync(assert);
         await CheckPortFlowAsync(assert);
+        await CheckManualUpdatesAsync(assert);
         using (var schedule = new PortUpdateOperations())
         {
             var old = schedule.Rearm(true, 1);
@@ -179,6 +180,30 @@ internal static class StartupChecks
         stop.Cancel();
         await idle.WaitAsync(TimeSpan.FromSeconds(3));
         assert(!start.Waiting && failures == 1 && calls.Count == 2, "shutdown cancels idle check");
+    }
+
+    private static async Task CheckManualUpdatesAsync(Action<bool, string> assert)
+    {
+        int faults = 0, notices = 0;
+        using var modules = new ModuleManager(_ => faults++);
+        using var ports = new PortUpdateOperations();
+        await ports.RunManualAsync(modules.Repository, false, 1, _ => throw new IOException(),
+            () => throw new Exception(), _ => throw new Exception(), _ => notices++);
+        assert(faults == 3 && notices == 1 && !ports.Running, "manual batch releases ownership despite UI and logger failures");
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Batch(Func<CancellationToken, Task> run) =>
+            ports.RunManualAsync(modules.Repository, false, 1, run, () => { }, _ => { }, _ => notices++);
+        var started = Batch(ct => first.Task.WaitAsync(ct));
+        var next = Batch(ct => Task.Delay(Timeout.Infinite, ct));
+        ports.CancelCurrent();
+        await next.WaitAsync(TimeSpan.FromSeconds(3));
+        assert(ports.Running && !started.IsCompleted && notices == 1, "cancel newest manual batch independently");
+        first.SetResult();
+        await started;
+        var closing = Batch(ct => Task.Delay(Timeout.Infinite, ct));
+        ports.Dispose();
+        await closing.WaitAsync(TimeSpan.FromSeconds(3));
+        assert(!ports.Running && notices == 1, "shutdown cancels last batch without failure notification");
     }
 
     private static async Task CheckPortFlowAsync(Action<bool, string> assert)

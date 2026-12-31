@@ -1,6 +1,3 @@
-using System.IO;
-using System.Net.Http;
-using System.Text.Json;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -176,44 +173,17 @@ public sealed partial class MainWindow
                       ?? [];
         if (pending.Count == 0)
             return;
-        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(pending, silent: false));
+        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(pending));
     }
 
-    private void PortUpdateApplyOne(string repo) => _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync([repo], silent: false));
+    private void PortUpdateApplyOne(string repo) => _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync([repo]));
 
-    // Multiple manual batches may overlap a check or other batches.
-
-    private async Task ApplyPortUpdatesAsync(IReadOnlyList<string> repos, bool silent,
-        UpdateCheckResult? checkedResult = null)
-    {
-        if (_closed || _portUpdateDialogOpen || repos.Count == 0)
-            return;
-
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-        _portUpdates.Begin(action, checking: false);
-        try
-        {
-            RefreshPortUpdatePanel();
-            await ApplyPortUpdatesCoreAsync(repos, silent, action.Token, checkedResult).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException) when (action.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
-                                          or ArgumentException or JsonException or InvalidOperationException
-                                          or UnauthorizedAccessException or OperationCanceledException)
-        {
-            LogPortUpdate($"更新失败：{error.Message}");
-            if (!silent && !_closed)
-                ShowLauncherNotice("ports.failure", _text.Get("portUpdateList"), string.Format(_text.Get("portUpdateFailed"), error.Message));
-        }
-        finally
-        {
-            _portUpdates.End(action);
-            if (!_closed)
-                RefreshPortUpdatePanel();
-        }
-    }
+    private Task ApplyPortUpdatesAsync(IReadOnlyList<string> repos, UpdateCheckResult? checkedResult = null) =>
+        _portUpdates.RunManualAsync(_modules.Repository, _portUpdateDialogOpen, repos.Count,
+            token => ApplyPortUpdatesCoreAsync(repos, silent: false, token, checkedResult),
+            RefreshPortUpdatePanel, error => LogPortUpdate($"更新失败：{error}"),
+            error => ShowLauncherNotice("ports.failure", _text.Get("portUpdateList"),
+                string.Format(_text.Get("portUpdateFailed"), error)));
 
     private async Task ApplyPortUpdatesCoreAsync(IReadOnlyList<string> repos, bool silent, CancellationToken cancellation,
         UpdateCheckResult? checkedResult = null)
@@ -371,6 +341,6 @@ public sealed partial class MainWindow
             ShowLauncherNotice("ports.changed", _text.Get("portUpdateList"), _text.Get("portUpdateChanged"));
             return;
         }
-        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(selected.Select(item => item.Repo).ToArray(), silent: false, checkedResult: current));
+        _ = _modules.Repository.RunAsync("ports.apply", () => ApplyPortUpdatesAsync(selected.Select(item => item.Repo).ToArray(), checkedResult: current));
     }
 }
