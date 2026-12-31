@@ -68,6 +68,26 @@ if (args is ["--observe-game-event"])
     Check(true, "icon concurrency and shutdown x100");
 }
 
+{
+    foreach (var (probe, successAt, expectedCalls) in new[] { (true, 1, 1), (false, 2, 1), (true, 2, 2), (true, 3, 2) })
+    {
+        int calls = 0;
+        bool promoted = await UpdatePromotion.TryAsync(probe, () => false, () => ++calls == successAt, default);
+        Check(promoted == (successAt <= expectedCalls) && calls == expectedCalls,
+            $"promotion probe {probe} success at {successAt} attempts {expectedCalls}");
+    }
+    int attempts = 0;
+    Check(!await UpdatePromotion.TryAsync(true, () => attempts > 0, () => ++attempts > 1, default)
+        && attempts == 1, "crash stops promotion retry");
+    using var stopPromotion = new CancellationTokenSource();
+    attempts = 0;
+    var pendingPromotion = UpdatePromotion.TryAsync(true, () => false, () => ++attempts > 1, stopPromotion.Token);
+    stopPromotion.Cancel();
+    try { await pendingPromotion; }
+    catch (OperationCanceledException) when (stopPromotion.IsCancellationRequested) { }
+    Check(pendingPromotion.IsCanceled && attempts == 1, "shutdown cancels promotion retry");
+}
+
 Check(InstallPolicy.For(false, false, false) == InstallDecision.Ready, "installed version reused");
 Check(InstallPolicy.For(true, false, true) == InstallDecision.Install, "switch before checking prior import");
 Check(InstallPolicy.For(false, true, true) == InstallDecision.VerifyOnly, "retired import cannot be repaired");

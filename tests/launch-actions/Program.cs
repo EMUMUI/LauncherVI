@@ -75,7 +75,7 @@ void Check(bool ok, string message)
 }
 
 static WindowSettings Access(Func<LauncherSettings> current, Func<LauncherSettings, bool, bool>? persist = null) =>
-    new(current, () => throw new NotSupportedException(), () => throw new NotSupportedException(),
+    new(current, () => throw new NotSupportedException(),
         (_, _) => throw new NotSupportedException(), persist ?? ((_, _) => throw new NotSupportedException()), () => null);
 
 static string Put(string path, string content = "fixture")

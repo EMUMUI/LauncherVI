@@ -13,21 +13,12 @@ internal static class UpdateMaintenance
             UpdateWatchdog.TryReadPendingUpdateForVersion(install, LauncherBuildInfo.Version) is null))
             return false;
 
-        // UpdateHelper may still be publishing the pending record at the first health check.
         await Task.Delay(UpdateWatchdog.GetPromotionDelay(), token).ConfigureAwait(false);
-        if (crashed()) return false;
-        if (!Promote())
-        {
-            if (!healthProbe) return false;
-            await Task.Delay(500, token).ConfigureAwait(false);
-            if (!Promote()) return false;
-        }
+        if (!await UpdatePromotion.TryAsync(healthProbe, crashed, () =>
+            UpdateWatchdog.TryPromotePendingUpdate(install, LauncherBuildInfo.Version,
+                message => LauncherLog.Warn("update", message)), token).ConfigureAwait(false)) return false;
         LauncherLog.Write("update", "新版本已稳定运行并通过启动观察期");
         return true;
-
-        bool Promote() => !token.IsCancellationRequested && !crashed() &&
-            UpdateWatchdog.TryPromotePendingUpdate(install, LauncherBuildInfo.Version,
-                message => LauncherLog.Warn("update", message));
     }
 
     internal static async Task ReclaimAsync(Func<string?> currentPackage, CancellationToken cancellationToken)
