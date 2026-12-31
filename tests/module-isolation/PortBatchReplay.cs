@@ -9,6 +9,41 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private static async Task ReplaySummaryAsync()
+    {
+        using var modules = new ModuleManager(_ => { });
+        static ScoutSnapshot Sample(int day, bool cached) =>
+            new(System.Text.Json.JsonSerializer.SerializeToElement(new { totals = new { updatedAt =
+                new DateTimeOffset(2026, 1, day, 0, 0, 0, TimeSpan.Zero) } }), cached);
+        int requests = 0, renders = 0;
+        bool closed = false;
+        var pending = new TaskCompletionSource<ScoutSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var summary = new ScoutSummarySession(modules.Account, _ => ++requests switch
+        {
+            1 => Task.FromResult<ScoutSnapshot?>(Sample(2, false)),
+            2 => Task.FromResult<ScoutSnapshot?>(Sample(1, true)),
+            3 => Task.FromResult<ScoutSnapshot?>(Sample(3, true)),
+            _ => pending.Task
+        }, () => closed, () => throw new IOException(), _ => renders++);
+        summary.Refresh();
+        summary.Refresh();
+        if (requests != 1 || summary.Loading || summary.Data?.UpdatedAt?.Day != 2)
+            throw new InvalidOperationException("Summary refresh throttle");
+        summary.Refresh(true);
+        if (!summary.Failed || summary.Data?.UpdatedAt?.Day != 2)
+            throw new InvalidOperationException("Stale cache won");
+        summary.Reconnected(true);
+        if (summary.Failed || summary.Data?.UpdatedAt?.Day != 3)
+            throw new InvalidOperationException("Reconnect retry");
+        summary.Refresh(true);
+        summary.Refresh(true);
+        closed = true;
+        pending.SetResult(Sample(4, false));
+        for (int i = 0; summary.Loading && i < 50; i++) await Task.Delay(20);
+        if (requests != 4 || renders != 3 || summary.Loading || summary.Data?.UpdatedAt?.Day != 3)
+            throw new InvalidOperationException("Late summary published");
+    }
+
     private static async Task ReplayServersAsync()
     {
         List<string> faults = [];
@@ -466,6 +501,7 @@ public sealed partial class MainWindow
                                : metrics is not { Presented: null, Fps: 60, Low: 48, Early: 58, Late: 62 }))
                     throw new InvalidOperationException("Invalid report conversion");
             }
+            await ReplaySummaryAsync();
             await ReplayServersAsync();
             await ReplayConsentAsync();
             await ReplayScoutSyncAsync();

@@ -116,10 +116,7 @@ public sealed partial class MainWindow
             if (!status.AccountsDisabled && !status.ManualOffline) AccountRenewalTick();
         }, () =>
         {
-            if (!_scoutFailed && _scoutData?.FromCache != true) return;
-            _nextScoutRefresh = 0;
-            if (OnLaunchPage && !PreferencesPane.IsOpen && UsesScoutSummary)
-                _ = _modules.Account.RunAsync("account.scout.refresh", RefreshDatabaseAsync);
+            _summary.Reconnected(OnLaunchPage && !PreferencesPane.IsOpen && UsesScoutSummary);
         }, () =>
         {
             if (offline) ShowGreetingPresence(null);

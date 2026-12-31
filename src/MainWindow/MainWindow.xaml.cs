@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         _reportClient = reportClient;
         _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
         _settingsSession = settings;
+        _summary = new(_modules.Account, ScoutDatabase.LoadAsync, () => _closed, UpdateDatabaseStatus, ShowSummary);
         _servers = new(_modules.Connection, () => !_hiddenInTray && !_hostWindowState.IsMinimized,
             UpdateDatabaseStatus, UpdateServerCards, ScoutServers.LoadAsync, ScoutServerMetrics.LoadAsync);
         _dumpMaintenance = dumpMaintenance;
