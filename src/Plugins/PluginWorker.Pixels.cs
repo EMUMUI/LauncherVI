@@ -22,6 +22,8 @@ internal sealed partial class PluginWorker
     private sealed record Submission(long Revision, long Edit, string Text, long Generation, bool Keyboard = false);
 
 #if MODULE_FAULT_TESTS
+    internal long ProbeComposition(Grid panel, bool active) =>
+        _overlay!.Composition(panel, (TextBox)panel.Children[2], active);
     internal void ProbeEnter(Grid panel) => _overlay!.EditorKey(panel, Windows.System.VirtualKey.Enter, false);
     internal void ProbeBlur(Grid panel) => _overlay!.Blur(panel);
     internal void ProbeInvalidSubmissions(TextBox editor)
@@ -272,6 +274,26 @@ internal sealed partial class PluginWorker
                 CancelSend();
         }
 
+        private void SubmitDraft(Grid panel, TextBox editor)
+        {
+            if (_syncingEditor || _composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
+                editor.Visibility != Visibility.Visible || !ReferenceEquals(_root?.Child, panel) ||
+                owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Caret == editor.SelectionStart && draft.Applied == _editSequence)) return;
+            _pendingSend = null;
+            owner.QueueDraft(++_editSequence, editor.Text, editor.SelectionStart);
+        }
+
+        internal long Composition(Grid panel, TextBox editor, bool active)
+        {
+            if (ReferenceEquals(_root?.Child, panel) && active != _composing)
+            {
+                _composing = active;
+                if (active) CancelSend();
+                else SubmitDraft(panel, editor);
+            }
+            return _editSequence;
+        }
+
         private TextBox CreateEditor(Grid panel)
         {
             var editor = new TextBox
@@ -279,32 +301,14 @@ internal sealed partial class PluginWorker
                 Visibility = Visibility.Collapsed, MinWidth = 0, MinHeight = 0,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
             };
-            void SubmitDraft()
-            {
-                if (_syncingEditor || _composing || editor.Tag is not Draft draft || editor.IsReadOnly || !editor.IsEnabled ||
-                    editor.Visibility != Visibility.Visible || !ReferenceEquals(_root?.Child, panel) ||
-                    owner.Lifetime.IsCancellationRequested || (draft.Text == editor.Text && draft.Caret == editor.SelectionStart && draft.Applied == _editSequence)) return;
-                _pendingSend = null;
-                owner.QueueDraft(++_editSequence, editor.Text, editor.SelectionStart);
-            }
             editor.LostFocus += (_, _) => Blur(panel);
             editor.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Length > MaxDraft;
-            editor.TextCompositionStarted += (_, _) =>
-            {
-                if (!ReferenceEquals(_root?.Child, panel)) return;
-                CancelSend();
-                _composing = true;
-            };
-            editor.TextCompositionEnded += (_, _) =>
-            {
-                if (!ReferenceEquals(_root?.Child, panel)) return;
-                _composing = false;
-                SubmitDraft();
-            };
-            editor.TextChanging += (_, _) => SubmitDraft();
+            editor.TextCompositionStarted += (_, _) => Composition(panel, editor, true);
+            editor.TextCompositionEnded += (_, _) => Composition(panel, editor, false);
+            editor.TextChanging += (_, _) => SubmitDraft(panel, editor);
             editor.SelectionChanged += (_, _) =>
             {
-                if (editor.Text.Contains('@') || editor.Text.Contains('＠')) SubmitDraft();
+                if (editor.Text.Contains('@') || editor.Text.Contains('＠')) SubmitDraft(panel, editor);
             };
             return editor;
         }

@@ -239,6 +239,26 @@ internal sealed class OverlayReplay(
                     throw new InvalidOperationException("Danmaku draft not confirmed");
                 if (!edited)
                 {
+                    long editBeforeComposition = worker.ProbeComposition(panel, true);
+                    editor.Text = "输入 @zhong";
+                    if (worker.ProbeMention(panel, Windows.System.VirtualKey.Enter) ||
+                        worker.ProbeMention(panel, Windows.System.VirtualKey.Down))
+                        throw new InvalidOperationException("Composition key consumed by overlay");
+                    int startFrame = worker.PresentedFrames;
+                    for (int i = 0; i < 40 && worker.PresentedFrames == startFrame; i++)
+                        await Task.Delay(100, token);
+                    if (worker.PresentedFrames == startFrame || editor.Text != "输入 @zhong" ||
+                        worker.ProbeComposition(panel, true) != editBeforeComposition)
+                        throw new InvalidOperationException("Intermediate text leaked or replaced");
+                    editor.Text = "输入中文";
+                    if (worker.ProbeComposition(panel, false) != editBeforeComposition + 1 ||
+                        worker.ProbeComposition(panel, false) != editBeforeComposition + 1)
+                        throw new InvalidOperationException("Composition commit count");
+                    for (int i = 0; i < 30 && !PluginWorker.DraftMatches(editor, "输入中文"); i++)
+                        await Task.Delay(100, token);
+                    if (!PluginWorker.DraftMatches(editor, "输入中文"))
+                        throw new InvalidOperationException("Composition commit missing");
+                    LauncherLog.Write("modules", "composition replay passed");
                     object? previousClose = null;
                     var choices = (ListBox)panel.Children[10];
                     editor.Text = "前 @Te 后";
