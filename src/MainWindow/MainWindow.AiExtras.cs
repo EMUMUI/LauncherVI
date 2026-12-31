@@ -32,21 +32,12 @@ public sealed partial class MainWindow
             return "cancelled";
         var settings = _settingsSession.Current;
         bool Current() => !_closed && !_exitRequested && settings == _settingsSession.Current && canProceed();
-        return await ManagedExtraRequest.RunAsync(_portOperation, repo, build, extraId,
-            ShaderCacheInUse, Current, SelectedAiExtra,
-            () => (settings.EffectivePortsDir, settings.FindInstalled(repo)?.Exe),
-            async () =>
-            {
-                var local = await LauncherRepositoryInstall.FindVerifiedLocalAsync(
-                    ActiveRepositoryCatalog, settings, repo, build, token);
-                return (local?.Directory, local?.FileName);
-            }, AskAiExtraAsync, ManagedExtraInstaller.InstallAsync,
-            plan =>
-            {
-                if (_extraChoices.ExtraState(settings, repo, extraId) != plan.InstalledState)
-                    _extraChoices.MarkExtraState(repo, extraId, plan.InstalledState);
-            }, () => ShowLauncherNotice("extras.quota", _text.Get("aiExtraInstallTitle"),
-                LauncherConnectionText.Get(_text.Language, "quotaRefused")), token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _modules.AI.Token,
+            _modules.Repository.Token, _modules.GameLaunch.Token);
+        return await _extraChoices.InstallManagedAsync(_portOperation, settings, ActiveRepositoryCatalog,
+            repo, build, extraId, ShaderCacheInUse, Current, SelectedAiExtra, AskAiExtraAsync,
+            () => ShowLauncherNotice("extras.quota", _text.Get("aiExtraInstallTitle"),
+                LauncherConnectionText.Get(_text.Language, "quotaRefused")), linked.Token);
     }
 
     private async Task<bool> AskAiExtraAsync(ManagedExtraPlan plan, Func<bool> current, CancellationToken token)
