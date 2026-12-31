@@ -164,6 +164,8 @@ public sealed partial class ModsPane
     {
         if (XamlRoot is not { } root)
             return;
+        int page = _configLifetime, scope = ScopeGeneration;
+        bool Current() => page == _configLifetime && scope == ScopeGeneration && IsLoaded && XamlRoot == root;
         string title = ModTitle(mod);
         string skipped = string.IsNullOrWhiteSpace(snapshot.UpdatedToVersion) ? mod.Version : snapshot.UpdatedToVersion;
         string body = string.Format(
@@ -178,13 +180,23 @@ public sealed partial class ModsPane
         if (await LauncherDialog.ShowSerializedAsync(dialog, "mods") != ContentDialogResult.Primary)
             return;
 
+        if (!Current()) return;
         using var operation = _deployment.TryEnter();
         if (operation is null)
         {
             StatusText.Text = T("repoAdoptBusy", "启动或安装操作正在进行，请稍后再试。");
             return;
         }
-        var result = await LauncherModRollback.RollbackAsync(mod);
+        using var stop = _rollback = new CancellationTokenSource();
+        ModRollbackResult result;
+        try
+        {
+            result = await LauncherModRollback.RollbackAsync(mod, _updateTracker.AcquireRepoWriteLockAsync,
+                _access.SkipModVersion, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        finally { _rollback = null; }
+        if (!Current()) return;
         if (result.Ok)
         {
             StatusText.Text = result.SkippedVersion is null

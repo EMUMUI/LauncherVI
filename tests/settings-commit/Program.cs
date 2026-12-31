@@ -178,7 +178,7 @@ Check(Changes.SetUpdateMode("manual") && Changes.SetUpdateSource(false, " cc ") 
     !Store.Load(false).Updates.AutoProbeSource && Store.Load(false).Updates.SkippedTag == "1.0.0" &&
     live.Updates.SkippedTag == "1.0.0" && Store.Load(false).Notifications.Volume == 80 &&
     live.Notifications.Volume == 77, "update preferences preserve pending notification changes");
-Check(Changes.SkipModVersion("rollback-test", "2") &&
+Check(windowSettings.SkipModVersion("rollback-test", "2") &&
     Store.Load(false).Updates.IsModVersionSkipped("rollback-test", "2") &&
     live.Updates.IsModVersionSkipped("rollback-test", "2") &&
     Store.Load(false).Notifications.Volume == 80 && live.Notifications.Volume == 77,

@@ -23,11 +23,13 @@ public sealed partial class ModsPane : UserControl
 {
     private Engine.LauncherPortOperation _deployment = null!;
     private readonly GameSettingsSession.Subscription _gameSubscription = new();
+    private CancellationTokenSource? _rollback;
     private WindowSettings _access = null!;
     private Engine.LauncherUpdateCoordinator _updateTracker = null!;
     internal void AttachServices(Engine.LauncherUpdateCoordinator updates, Engine.LauncherPortOperation deployment, WindowSettings access)
     {
         _configLifetime++;
+        _rollback?.Cancel();
         _deployment = deployment;
         _updateTracker = updates;
         _access = access;
@@ -67,6 +69,7 @@ public sealed partial class ModsPane : UserControl
         Unloaded += (_, _) =>
         {
             _configLifetime++;
+            _rollback?.Cancel();
             _gameSubscription.Clear();
             _refreshGeneration++;
             InventoryProgress.Visibility = Visibility.Collapsed;

@@ -9,6 +9,9 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Sa
 {
     internal GameSettingsSession Game { get; } = new();
 
+    internal bool SkipModVersion(string id, string version) =>
+        Edit(settings => settings.Updates.SkippedModVersions[id] = version);
+
     internal bool SetSlotNote(LauncherSettings owner, string key, string? previous, string note) =>
         EditSlot(owner, key, settings => settings.Saves.LocalSlotNotes, previous, note, note.Length == 0);
 

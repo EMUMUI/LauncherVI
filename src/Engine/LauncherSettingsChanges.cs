@@ -132,13 +132,6 @@ internal static class LauncherSettingsChanges
     internal static bool SkipLauncherVersion(string version) =>
         EditUpdatePreference(updates => updates.SkippedTag = version.Trim());
 
-    internal static bool SkipModVersion(string id, string version) =>
-        LauncherSettingsStore.TryCommit(draft =>
-        {
-            draft.Updates.SkippedModVersions[id] = version;
-            return true;
-        }, (live, _) => live.Updates.SkippedModVersions[id] = version);
-
     internal static bool SaveCustomRepository(CustomRepositoryBaseline baseline, string repo, string version, string? executable,
         string[] arguments, bool passThrough, Dictionary<string, string> environment) =>
         LauncherSettingsStore.TryCommit(draft =>
