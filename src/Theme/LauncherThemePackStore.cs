@@ -373,11 +373,19 @@ internal sealed class LauncherThemePackStore
     /// <exception cref="IOException">A filesystem operation failed.</exception>
     /// <exception cref="UnauthorizedAccessException">The store or package cannot be accessed.</exception>
     internal bool Uninstall(string id, LauncherThemePackIncompatibility? confirmedIncompatible = null, LauncherThemePack? confirmed = null)
+        => UninstallCore(id, confirmedIncompatible, confirmed, default);
+
+    internal Task<bool> UninstallAsync(LauncherThemePack confirmed, CancellationToken token) =>
+        Task.Run(() => UninstallCore(confirmed.Id, null, confirmed, token), token);
+
+    private bool UninstallCore(string id, LauncherThemePackIncompatibility? confirmedIncompatible,
+        LauncherThemePack? confirmed, CancellationToken token)
     {
         if (!IsAsciiSlug(id, maxLength: 64))
             throw new ArgumentException("The theme ID must be a lowercase ASCII slug.", nameof(id));
         lock (SyncRoot)
         {
+            token.ThrowIfCancellationRequested();
             if (!TryGetAttributes(_rootPath, out var rootAttributes))
                 return false;
             EnsureOrdinaryDirectory(_rootPath, rootAttributes, "The theme store root must be a normal directory.");
@@ -414,6 +422,7 @@ internal sealed class LauncherThemePackStore
                 // Only a matching, explicit confirmation bypasses the version guard.
             }
             EnsureNoReparsePointsRecursively(targetPath);
+            token.ThrowIfCancellationRequested();
             RemoveVerifiedBackups(id);
             // Move the intact package out of the live namespace before deleting any file.
             // Files still in use by a decoder can be reclaimed on the next inventory read.
@@ -421,6 +430,7 @@ internal sealed class LauncherThemePackStore
             string wrapper = Path.GetDirectoryName(lease.Name)!;
             try
             {
+                token.ThrowIfCancellationRequested();
                 Directory.Move(targetPath, Path.Combine(wrapper, StagingPayload));
                 return true;
             }

@@ -455,7 +455,41 @@ internal static partial class Program
                 }
                 Console.WriteLine("PASS batch uninstall, partial failure, stale inventory and shutdown");
             }
-            Assert(store.Uninstall(installed.Id, confirmed: replacement), "fresh confirmation removes replacement");
+            var session = new ThemeCatalogSession();
+            var earlier = session.ScanAsync(default);
+            var latest = await session.ScanAsync(default);
+            Assert(!session.IsCurrent(await earlier, default) && session.IsCurrent(latest, default),
+                "scan request order wins over observation order");
+            Assert(!session.IsCurrent(latest, new CancellationToken(true)) &&
+                !new ThemeInventory(0, false, [], []).Missing(installed.Id) &&
+                !new ThemeInventory(0, true, [], [new(installed.Id, "Blocked", "9")]).Missing(installed.Id) &&
+                new ThemeInventory(0, true, [], []).Missing(installed.Id), "only a complete scan proves removal");
+            try
+            {
+                await store.UninstallAsync(confirmed, default);
+                throw new Exception("worker removed replacement");
+            }
+            catch (LauncherThemePackStoreException) { }
+            using var cancelRemoval = new CancellationTokenSource();
+            var gate = typeof(LauncherThemePackStore).GetProperty("SyncRoot",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(store)!;
+            Task<bool> pendingRemoval;
+            lock (gate)
+            {
+                pendingRemoval = store.UninstallAsync(replacement, cancelRemoval.Token);
+                Assert(SpinWait.SpinUntil(() => pendingRemoval.Status == TaskStatus.Running, TimeSpan.FromSeconds(5)),
+                    "worker reaches busy theme store without blocking caller");
+                cancelRemoval.Cancel();
+            }
+            try
+            {
+                await pendingRemoval.WaitAsync(TimeSpan.FromSeconds(5));
+                throw new Exception("canceled removal completed");
+            }
+            catch (OperationCanceledException) when (cancelRemoval.IsCancellationRequested) { }
+            Console.WriteLine("PASS scan ordering, incompatible theme retention and cancellation during store contention");
+            Assert(Directory.Exists(replacement.RootPath), "replacement survives stale and canceled requests");
+            Assert(await store.UninstallAsync(replacement, default), "fresh confirmation removes replacement");
             Console.WriteLine("PASS exact HRESULT classification and transient move policy");
             Console.WriteLine("PASS capacity boundary and small-package install/reload/uninstall");
             Console.WriteLine("PASS transactional theme upgrade, ID/resource validation and swap recovery");

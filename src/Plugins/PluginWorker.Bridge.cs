@@ -125,7 +125,7 @@ internal sealed partial class PluginWorker
             case "packs": return _facade.Theme.Packs;
             case "activate": return _facade.Theme.ActivateThemePack(call.A);
             case "install": return await _facade.Theme.InstallThemePackAsync(call.A);
-            case "uninstall": return _facade.Theme.UninstallThemePack(call.A);
+            case "uninstall": return await _facade.ThemeService.UninstallThemePackAsync(call.A, _token);
             case "keys": return _facade.Theme.OverridableBrushKeys;
             case "brushes": return _facade.Theme.BrushOverrides;
             case "override": return call.B != null && LauncherPluginHost.TryParseColor(call.B, out var color)

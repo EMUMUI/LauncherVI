@@ -33,6 +33,7 @@ internal interface IPluginHostBridge
 
     /// <summary>Removes an installed theme pack. Returns false when it is unknown or in use.</summary>
     bool UninstallThemePack(string themePackId);
+    Task<bool> UninstallThemePackAsync(string themePackId, CancellationToken token);
 
     /// <summary>Native file / folder dialog; the window marshals it to the UI thread.</summary>
     Task<string?> PickPathAsync(PluginPathRequest request);
@@ -193,14 +194,24 @@ internal sealed class PluginThemeService : IThemeService
         }
     }
 
-    public bool UninstallThemePack(string themePackId)
+    public bool UninstallThemePack(string themePackId) =>
+        CanUninstall() && ReportRemoval(themePackId, _bridge.UninstallThemePack(themePackId));
+
+    internal async Task<bool> UninstallThemePackAsync(string id, CancellationToken token) =>
+        CanUninstall() && ReportRemoval(id, await _bridge.UninstallThemePackAsync(id, token));
+
+    private bool CanUninstall()
     {
         if (!_owner.CanThemeOverride(_manifest, _identity, _session, out string reason))
         {
             _owner.LogFor(_manifest.Id).Warn($"卸载主题包被拒绝：{reason}");
             return false;
         }
-        bool removed = _bridge.UninstallThemePack(themePackId);
+        return true;
+    }
+
+    private bool ReportRemoval(string themePackId, bool removed)
+    {
         _owner.LogFor(_manifest.Id).Info(removed
             ? $"主题包已卸载：{themePackId}"
             : $"主题包未卸载（不存在或被占用）：{themePackId}");

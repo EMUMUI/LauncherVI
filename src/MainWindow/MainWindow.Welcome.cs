@@ -554,7 +554,7 @@ public sealed partial class MainWindow
                             Path.Combine(LauncherPaths.CacheDir, "theme-packs"), progress, cancel.Token);
                     }
                     catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
-                    catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException or
+                    catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException or
                         InvalidOperationException or LauncherThemeCatalogException or LauncherThemeDownloadException)
                     {
                         errors.Add(entry);

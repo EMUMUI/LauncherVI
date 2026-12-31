@@ -42,6 +42,7 @@ internal sealed class DefaultHostBridge : IPluginHostBridge
         Task.FromResult<ThemePackInfo?>(null);
 
     public bool UninstallThemePack(string themePackId) => false;
+    public Task<bool> UninstallThemePackAsync(string themePackId, CancellationToken token) => Task.FromResult(false);
 
     public Task<string?> PickPathAsync(PluginPathRequest request) => Task.FromResult<string?>(null);
 

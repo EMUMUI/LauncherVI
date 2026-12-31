@@ -12,7 +12,8 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private LauncherThemePackStore? _themePackStore;
+    private readonly ThemeCatalogSession _themeCatalog = new();
+    private LauncherThemePackStore? _themePackStore => _themeCatalog.Store;
     private IReadOnlyList<LauncherThemePack> _installedThemePacks = Array.Empty<LauncherThemePack>();
     private IReadOnlyList<LauncherThemePackIncompatibility> _incompatibleThemes = [];
     private LauncherThemePack? _activeThemePack;
@@ -41,27 +42,8 @@ public sealed partial class MainWindow
     private bool _launcherRendererSyncPending;
     private bool _launcherRendererDeferred;
 
-    private sealed record ThemeInventory(bool Available, IReadOnlyList<LauncherThemePack> Packs,
-        IReadOnlyList<LauncherThemePackIncompatibility> Incompatible);
     private Task _initialThemeLoad = Task.CompletedTask;
-    private int _themeScanVersion;
-
-    private Task<ThemeInventory> BeginThemeScan()
-    {
-        try
-        {
-            var store = _themePackStore ??= new LauncherThemePackStore();
-            return Task.Run(() =>
-            {
-                bool available = store.TryLoadInstalled(out var packs, out var incompatible);
-                return new ThemeInventory(available, packs, incompatible);
-            });
-        }
-        catch (Exception error) when (IsThemeStoreError(error))
-        {
-            return Task.FromResult(new ThemeInventory(false, [], []));
-        }
-    }
+    private Task<ThemeInventory> BeginThemeScan() => _themeCatalog.ScanAsync(_modules.Token);
 
     private void InitializeThemeSystem(Task<ThemeInventory> initialScan)
     {
@@ -123,8 +105,6 @@ public sealed partial class MainWindow
         if (!_modules.Stopping) _modules.Theme.Start("PreloadThemeSoundPlayers", PreloadThemeSoundPlayers);
     }
 
-    private static bool IsThemeStoreError(Exception error) => error is LauncherThemePackStoreException or IOException or
-        UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException;
     private static LauncherAppearanceSettings WithoutThemePack(LauncherAppearanceSettings settings) =>
         LauncherAppearanceSession.WithoutThemePack(settings);
 
@@ -155,9 +135,8 @@ public sealed partial class MainWindow
             picking = false;
             PreferencesPane.SetThemePackStatus(_text.Get("themePackInstalling"));
             LauncherThemePack installed = await store.InstallArchiveAsync(selectedPath, _modules.Token);
+            if (_closed || _modules.Stopping) return;
             PreferencesPane.ForgetThemeInstall(installed.Id);
-            if (_closed)
-                return;
 
             if (!await UpdateThemeInventoryAsync(BeginThemeScan())) return;
             PlayThemeSound(_themeStoreUnavailable ? "error" : "success");
@@ -165,7 +144,7 @@ public sealed partial class MainWindow
                 PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
         }
         catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
-        catch (Exception error) when (IsThemeStoreError(error) || error is InvalidDataException or InvalidOperationException or
+        catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException or InvalidOperationException or
             System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
         {
             if (_closed)
@@ -390,10 +369,9 @@ public sealed partial class MainWindow
     /// </summary>
     private async Task<bool> UpdateThemeInventoryAsync(Task<ThemeInventory> scan, bool initial = false)
     {
-        int version = ++_themeScanVersion;
         int selectionVersion = _appearanceSession.ThemeSelectionVersion;
         var snapshot = await scan;
-        if (_closed || version != _themeScanVersion) return false;
+        if (_closed || !_themeCatalog.IsCurrent(snapshot, _modules.Token)) return false;
         if (!initial && selectionVersion == _appearanceSession.ThemeSelectionVersion) PreserveKeySoundSource();
         string? activeId = _appearance.ActiveThemePackId;
         _themeStoreUnavailable = !snapshot.Available;
@@ -410,9 +388,7 @@ public sealed partial class MainWindow
                 $"available={snapshot.Available} recovery={_skinRecovery}");
         }
         // A failed enumeration does not mean that an active theme was uninstalled.
-        if (!initial && !_themeStoreUnavailable && _themePackStore is not null && !string.IsNullOrEmpty(activeId) &&
-            !_incompatibleThemes.Any(pack => pack.Id == activeId) &&
-            !_installedThemePacks.Any(pack => string.Equals(pack.Id, activeId, StringComparison.Ordinal)) &&
+        if (!initial && snapshot.Missing(activeId) &&
             _appearanceSession.RemoveMissingTheme(selectionVersion) is { } result)
         {
             bool ratioChanged = _appearance.WindowRatio != result.Display.WindowRatio;
