@@ -1,7 +1,4 @@
 using System.Globalization;
-using System.Net.Http;
-using System.Net.Http.Json;
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -12,10 +9,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    // One random ID per launcher run; neither the account nor the machine identifies this session.
-    private readonly Guid _greetingTrafficPageId = Guid.NewGuid();
     private bool _greetingProfileHasIdentity;
-    private bool _greetingPresenceInFlight;
     private (int? Online, bool Loading) _lastGreetingPresence;
     private Storyboard? _greetingProfileTransition;
 
@@ -84,7 +78,6 @@ public sealed partial class MainWindow
         storyboard.Begin();
     }
 
-    private Uri? _preferredTrafficOrigin;
 
 #if DEBUG
     private void PublishStatusFixture(bool recovered)
@@ -102,89 +95,10 @@ public sealed partial class MainWindow
     }
 #endif
 
-    private async Task RefreshGreetingPresenceAsync(bool alreadyProbed = false)
-    {
-        if (_closed || _greetingPresenceInFlight || _network.Current.Mode == OnlineMode.Offline) return;
-        _ = _modules.Account.RunAsync("RefreshRankStyles", () => RefreshRankStylesAsync());
-        var network = _network.NetworkToken;
-        _greetingPresenceInFlight = true;
-        try
-        {
-            var probeAtStart = _network.Routes.Results;
-            if (!alreadyProbed)
-                _ = _modules.Connection.RunAsync("site-probe", () => _network.ProbeAsync(_modules.Connection.Token));
-            Uri primary = LauncherData.ServiceOrigin("LAUNCHER_TRAFFIC_ORIGIN", "https://vi.ramirinko.top");
-            var candidates = LauncherSiteRoutes.OrderedSiteOrigins(primary).ToList();
-            if (_preferredTrafficOrigin is { } preferred && _network.Routes.Results.Count == 0)
-            {
-                int idx = candidates.FindIndex(u => string.Equals(u.Host, preferred.Host, StringComparison.OrdinalIgnoreCase));
-                if (idx > 0)
-                {
-                    candidates.RemoveAt(idx);
-                    candidates.Insert(0, preferred);
-                }
-            }
-
-            foreach (Uri origin in candidates)
-            {
-                try
-                {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_modules.Connection.Token, network);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(6));
-                    using var heartbeat = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/traffic"))
-                    {
-                        // Reuse the site's existing heartbeat-only contract. The server's
-                        // page-ID retry window deduplicates this process without a cookie.
-                        Content = JsonContent.Create(new { pageId = _greetingTrafficPageId, visit = false }, options: LauncherData.Json),
-                    };
-                    heartbeat.Headers.Add("Origin", origin.GetLeftPart(UriPartial.Authority));
-                    heartbeat.Headers.TryAddWithoutValidation("X-Launcher-Version", LauncherBuildInfo.DisplayVersion);
-                    byte[] payload;
-                    try
-                    {
-                        // The public proxy allowlist rejects all request bodies. Keep this anonymous
-                        // heartbeat on the existing direct, cookie-free client instead.
-                        payload = await LauncherData.RequestAsync(heartbeat, 2048, timeout.Token);
-                    }
-                    catch (HttpRequestException error) when (error.StatusCode is not null && !timeout.IsCancellationRequested)
-                    {
-                        // The public count can still be available if this network rejects POST.
-                        payload = await LauncherData.GetPublicAsync(new Uri(origin, "/api/traffic?scope=combined"), 2048, timeout.Token);
-                    }
-                    var sample = JsonSerializer.Deserialize<LauncherTraffic>(payload, LauncherData.Json);
-                    if (sample?.Online is >= 0)
-                    {
-                        if (network.IsCancellationRequested) return;
-                        _network.Success(OnlineFeature.Presence, network);
-                        _preferredTrafficOrigin = origin;
-                        if (!_closed) ShowGreetingPresence(sample.Online);
-                        return;
-                    }
-                }
-                catch (Exception) when (_modules.Connection.Token.IsCancellationRequested || network.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException or
-                    InvalidOperationException or OperationCanceledException)
-                {
-                    // Try fallback mirror origin when primary is unreachable or times out.
-                }
-            }
-            if (!_closed && !network.IsCancellationRequested)
-            {
-                _network.Failure(OnlineFeature.Presence, network);
-                ShowGreetingPresence(null);
-                // A failed heartbeat alone cannot distinguish a site error from a lost route.
-                // Recheck once after all candidates failed, unless a newer round already finished.
-                if (!alreadyProbed && _network.Current.Mode == OnlineMode.Normal &&
-                    LauncherSiteRoutes.IsOfficialSiteHost(primary.Host) &&
-                    ReferenceEquals(probeAtStart, _network.Routes.Results))
-                    await _network.ProbeAsync(_modules.Connection.Token, force: true);
-            }
-        }
-        finally { _greetingPresenceInFlight = false; }
-    }
+    private Task RefreshGreetingPresenceAsync(bool alreadyProbed = false) =>
+        _closed ? Task.CompletedTask : _presence.RunAsync(_network, _modules.Connection, alreadyProbed,
+            () => _ = _modules.Account.RunAsync("RefreshRankStyles", RefreshRankStylesAsync),
+            count => { if (!_closed) ShowGreetingPresence(count); });
 
     private void ShowGreetingPresence(int? online, bool loading = false)
     {
@@ -214,5 +128,4 @@ public sealed partial class MainWindow
             AnimateEntrance(PresenceDot, TimeSpan.Zero, .45);
     }
 
-    private sealed record LauncherTraffic(int? Online);
 }

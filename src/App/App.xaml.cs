@@ -259,6 +259,8 @@ public partial class App : Application
             new(() => Program.Runtime.Settings, Engine.LauncherSettingsStore.ReloadLive,
                 Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
                 () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
+            new(() => LauncherData.ServiceOrigin("LAUNCHER_TRAFFIC_ORIGIN", "https://vi.ramirinko.top"),
+                LauncherBuildInfo.DisplayVersion, LauncherData.Json, LauncherData.RequestAsync, LauncherData.GetPublicAsync),
             owner => new(LauncherWidgetSettingsStore.Load, () => LauncherWidgetSettingsStore.ResetPositions(out _),
                 error => owner.Report("widgets.settings", error)),
             () => LauncherDashboardCardsPreferences.Load(),

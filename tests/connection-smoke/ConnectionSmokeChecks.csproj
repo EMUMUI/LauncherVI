@@ -19,6 +19,7 @@
     <Compile Include="../../src/Repository/RepositoryConfigurationRefresh.cs" />
     <Compile Include="../../src/Connection/LauncherConnectionHttp.cs" Link="LauncherConnectionHttp.cs" />
     <Compile Include="../../src/Connection/LauncherConnectionRoutes.cs" Link="LauncherConnectionRoutes.cs" />
+    <Compile Include="../../src/Connection/PresenceRefresh.cs" />
     <Compile Include="../../src/Core/*.cs;../../src/Connection/OnlineTransitions.cs" />
     <Compile Include="../../src/Connection/LauncherOnlineStatus.cs" Link="LauncherOnlineStatus.cs" />
     <Compile Include="../../src/Connection/NetworkSessionSubscription.cs" Link="NetworkSessionSubscription.cs" />

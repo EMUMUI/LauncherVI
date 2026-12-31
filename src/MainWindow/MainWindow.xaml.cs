@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window
     private readonly Func<string> _reportHistoryPath;
     private readonly WelcomeThemeSource _welcomeSource;
     private readonly Action _syncDisplayVersion;
+    private readonly PresenceRefresh _presence;
     private readonly WidgetPreferences _widgetPreferences;
     private readonly Func<LauncherDashboardCardOptions> _readCards;
     private readonly Func<LauncherCloseAction> _readCloseAction;
@@ -89,7 +90,7 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds?> _loadBounds;
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
-    internal MainWindow(WindowSettings settings,
+    internal MainWindow(WindowSettings settings, PresenceRefresh presence,
         Func<ModuleLifetime, WidgetPreferences> widgetPreferences, Func<LauncherDashboardCardOptions> readCards,
         Func<LauncherCloseAction> readCloseAction, Action<LauncherCloseAction> saveCloseAction,
         Func<bool> showAiButton, Action syncDisplayVersion, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
@@ -128,6 +129,7 @@ public sealed partial class MainWindow : Window
         _signIn = signIn;
         _recheck = recheck;
         _network = network;
+        _presence = presence;
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;

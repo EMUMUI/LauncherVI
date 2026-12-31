@@ -93,10 +93,44 @@ foreach (string outcome in new[] { "ok", "network", "close", "preferences", "pro
         updates == (outcome is "ok" or "preferences" ? 1 : 0), "reconnect completion " + outcome);
 }
 
+string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
+Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
+Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);
 {
     var shared = new OnlineStatusTracker(TimeProvider.System);
     var separate = new OnlineStatusTracker(TimeProvider.System);
     var left = new WindowNetwork(shared, () => shared.Current);
+    using var presenceHost = new ModuleManager(_ => { });
+    var response = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+    int posts = 0, ranks = 0;
+    var counts = new List<int?>();
+    var presence = new PresenceRefresh(() => new Uri("https://test.invalid"), "test",
+        new(System.Text.Json.JsonSerializerDefaults.Web), async (request, limit, token) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(token);
+            Check(request.Method == HttpMethod.Post && limit == 2048 &&
+                body.Contains("pageId") && body.Contains("false"), "anonymous bounded heartbeat");
+            return ++posts switch
+            {
+                1 => throw new HttpRequestException("denied", null, HttpStatusCode.Forbidden),
+                2 => """{"online":-1}"""u8.ToArray(),
+                _ => await response.Task
+            };
+        }, (uri, limit, _) =>
+        {
+            Check(limit == 2048 && uri.Query == "?scope=combined", "public presence fallback");
+            return Task.FromResult("""{"online":17}"""u8.ToArray());
+        });
+    Task Sample() => presence.RunAsync(left, presenceHost.Connection, true, () => ranks++, counts.Add);
+    await Sample();
+    await Sample();
+    Check(counts.SequenceEqual(new int?[] { 17, null }), "presence rejects negative count");
+    var pendingPresence = Sample();
+    await Sample();
+    presenceHost.RequestStop();
+    response.SetResult("""{"online":18}"""u8.ToArray());
+    await pendingPresence;
+    Check(posts == 3 && ranks == 3 && counts.Count == 2, "presence ignores reentry and late response");
     var right = new WindowNetwork(shared, () => shared.Current);
     var other = new WindowNetwork(separate, () => separate.Current);
     using var firstWindow = new ModuleManager(_ => { });
@@ -115,9 +149,7 @@ foreach (string outcome in new[] { "ok", "network", "close", "preferences", "pro
     Check(secondCalls == 2, "last window detached");
 }
 
-string data = Path.Combine(Path.GetTempPath(), $"connection-check-{Guid.NewGuid():N}");
-Environment.SetEnvironmentVariable("LAUNCHER_VI_DATA", data);
-Environment.SetEnvironmentVariable("LAUNCHER_CONNECTION_DIR", null);
+
 if (args is ["--settings-commit"])
 {
     try
