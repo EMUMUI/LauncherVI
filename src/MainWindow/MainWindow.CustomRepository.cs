@@ -340,8 +340,9 @@ public sealed partial class MainWindow
         }
     }
 
-    private Task LaunchCustomRepositoryAsync(bool fromButton)
+    private Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation)
     {
+        CloudBackupSession? cloud = null;
         int generation = _preparation.Generation;
         var dispatcher = DispatcherQueue;
         var launch = new CustomLaunchCoordinator(_preparation, _modules.GameLaunch, _gamePreflight,
@@ -376,8 +377,14 @@ public sealed partial class MainWindow
             text: _text.Get,
             report: failure => _operationReports.ReportLaunchFailure(failure.Stage, null, failure.Error, failure.Code,
                 CustomRepositoryId, failure.Stage == "launch-executable" ? "XboxTitle" : "Custom", failure.Seconds),
-            watch: (attempt, plan, output, gpu) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu),
+            watch: (attempt, plan, output, gpu) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu, cloud: cloud),
             ensureWatcher: attempt => EnsureStartupWatcher(attempt),
-            restore: () => FinishLaunchUiAsync(generation, CustomRepositoryId));
+            restore: () => FinishLaunchUiAsync(generation, CustomRepositoryId),
+            prepareCloud: async (plan, token) =>
+            {
+                var result = await PrepareCloudSaveAsync(CustomRepositoryId, plan, operation, token);
+                cloud = result.Backup;
+                return !result.Stop;
+            });
     }
 }

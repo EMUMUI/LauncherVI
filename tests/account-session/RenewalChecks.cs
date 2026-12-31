@@ -20,7 +20,7 @@ internal static class RenewalChecks
             (_, _, _) => ++requests == 1 ? delayed.Task : Task.FromResult(LauncherRenewalOutcome.TransientFailure),
             (_, _, _) => updates++, stop.Token, TimeProvider.System, () => default);
         var previous = coordinator.ForPluginAsync(session.Token!, default);
-        var queued = coordinator.ForAiAsync(session, default);
+        var queued = coordinator.ForRequestAsync(session, default);
         await coordinator.TickAsync().WaitAsync(TimeSpan.FromSeconds(1));
         Check(requests == 1 && !queued.IsCompleted, "timer skips overlapping work");
         session = new Snapshot(10, "local-placeholder", null);
@@ -53,14 +53,14 @@ internal static class RenewalChecks
         var request = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         var switching = new AccountRenewal(() => profile, () => session, () => false,
             (_, _, _) => request.Task, (_, _, _) => updates++, default, TimeProvider.System, () => network);
-        var before = switching.ForAiAsync(session, default);
+        var before = switching.ForRequestAsync(session, default);
         var waiting = switching.ForPluginAsync(session.Token!, default);
         network = default;
         connection.Cancel();
         Check(!await waiting.WaitAsync(TimeSpan.FromSeconds(2)), "disconnect releases queued plugin");
         request.SetResult(LauncherRenewalOutcome.Renewed);
         Check(!await before && updates == 0, "reconnect discards late response");
-        Check(await switching.ForAiAsync(session, default) && updates == 1, "renewal resumes on new network");
+        Check(await switching.ForRequestAsync(session, default) && updates == 1, "renewal resumes on new network");
         updates = 0;
 
         using var oldNetwork = new CancellationTokenSource();
@@ -82,7 +82,7 @@ internal static class RenewalChecks
         var busy = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         coordinator = new AccountRenewal(() => profile, () => session, () => false, (_, _, _) => busy.Task,
             (_, _, _) => updates++, stop.Token, TimeProvider.System, () => default);
-        var active = coordinator.ForAiAsync(session, default);
+        var active = coordinator.ForRequestAsync(session, default);
         queued = coordinator.ForPluginAsync(session.Token!, default);
         stop.Cancel();
         Check(!await queued.WaitAsync(TimeSpan.FromSeconds(1)), "shutdown releases queued work");

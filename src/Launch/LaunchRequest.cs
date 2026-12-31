@@ -6,6 +6,8 @@ internal enum LaunchRequestResult { Blocked, Clearing, Completed, Busy, SelectRe
 
 internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? Trial, bool OneClick, string? InstallAction)
 {
+    internal required IDisposable Operation { get; init; }
+
     internal static string? Deployment(InstalledPort? installed, string wanted) =>
         installed is null ? "launchDeployNow" :
         wanted.Length > 0 && !LauncherRepositoryInstall.Same(installed.Version, wanted) ? "launchSwitchVersion" : null;
@@ -43,7 +45,7 @@ internal sealed record LaunchRequest(string Repo, string Version, LaunchTrial? T
         }
         if (settings.Launch.SingleInstance && running()) return LaunchRequestResult.AlreadyRunning;
 
-        await launch(new(repo, version, trial, settings.Launch.OneClickLaunch, Deployment(installed, version)));
+        await launch(new(repo, version, trial, settings.Launch.OneClickLaunch, Deployment(installed, version)) { Operation = lease });
         return LaunchRequestResult.Completed;
     }
 }

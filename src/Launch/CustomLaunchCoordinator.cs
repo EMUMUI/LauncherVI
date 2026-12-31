@@ -13,7 +13,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
         Action<string> hint, Func<string, string, Task> error, Func<string, string> text,
         Action<CustomLaunchFailure> report,
         Func<LaunchSessions.Attempt, LaunchPlan, LauncherLarpLaunch.Output?, GpuAdapter?, Task> watch,
-        Action<LaunchSessions.Attempt?> ensureWatcher, Func<Task> restore)
+        Action<LaunchSessions.Attempt?> ensureWatcher, Func<Task> restore, Func<LaunchPlan, CancellationToken, Task<bool>> prepareCloud)
     {
         if (!current() || preparation.Active) return;
         var settings = read();
@@ -68,6 +68,14 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                 return;
             }
             if (token.IsCancellationRequested || !Current()) return;
+            if (!await prepareCloud(localPlan, token))
+            {
+                await dismiss();
+                if (Current()) await error("launchFailedTitle", text("savesCloudReplaceFailed"));
+                return;
+            }
+            token.ThrowIfCancellationRequested();
+            if (!Current()) return;
             if (menuSettings is not null)
                 LauncherLaunch.SyncRuntimeMenuSettings(localPlan, menuSettings, LauncherPaths.DataDir);
             var output = custom.IsLarp ? new LauncherLarpLaunch.Output() : null;

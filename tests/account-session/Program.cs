@@ -2,10 +2,17 @@ using System.Text.Json;
 using LauncherVI;
 using LauncherVI.Engine;
 
+if (args.Contains("--cloud-saves-only"))
+{
+    CloudSaveChecks.RunAsync().GetAwaiter().GetResult();
+    return 0;
+}
+
 AvatarChecks.RunAsync().GetAwaiter().GetResult();
 SignInFlowChecks.RunAsync().GetAwaiter().GetResult();
 PreferenceChecks.RunAsync().GetAwaiter().GetResult();
 if (args.Contains("--preferences-only")) return 0;
+CloudSaveChecks.RunAsync().GetAwaiter().GetResult();
 RenewalChecks.RunAsync().GetAwaiter().GetResult();
 int passed = 0;
 int failed = 0;

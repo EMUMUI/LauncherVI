@@ -29,7 +29,7 @@ internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifeti
         FallbackFpsCollector? benchmarkFpsObserver, bool exitedBeforeWindow, string? runVersion,
         RepositoryVersion? runContract, string? runPortDir,
         Task<KnownGoodRun?>? recoveryCapture, Func<GameExitResult, string?, Task> record,
-        Func<GameExitRetry, string?, Task<bool>> restart)
+        Func<GameExitRetry, string?, Task<bool>> restart, Func<Task>? backup = null)
     {
         void PublishSample(int? exitCode, bool forced, string? summary)
         {
@@ -66,6 +66,8 @@ internal sealed class GameExitCoordinator(OperationReports reports, ModuleLifeti
         {
             hintChanged(result.Forced ? text("launchForceStopped") : null);
             restore();
+            if (result.PreparationCompleted && !result.Forced && code == 0 && !exitedBeforeWindow && backup != null)
+                await backup();
             return;
         }
 

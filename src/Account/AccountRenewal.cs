@@ -17,10 +17,10 @@ internal sealed class AccountRenewal(
     }
 
     private readonly ConditionalWeakTable<object, Pending> _logins = new();
-    private enum Source { Timer, Ai, Plugin }
+    private enum Source { Timer, Request, Plugin }
 
-    internal Task<bool> ForAiAsync(Snapshot session, CancellationToken token) =>
-        RunAsync(Source.Ai, session, null, token);
+    internal Task<bool> ForRequestAsync(Snapshot session, CancellationToken token) =>
+        RunAsync(Source.Request, session, null, token);
 
     internal Task<bool> ForPluginAsync(string failedToken, CancellationToken token) =>
         RunAsync(Source.Plugin, current(), failedToken, token);
@@ -37,7 +37,7 @@ internal sealed class AccountRenewal(
         var wait = source switch
         {
             Source.Timer => TimeSpan.Zero,
-            Source.Ai => TimeSpan.FromSeconds(5),
+            Source.Request => TimeSpan.FromSeconds(5),
             _ => Timeout.InfiniteTimeSpan
         };
         try
@@ -49,7 +49,7 @@ internal sealed class AccountRenewal(
                 if (token.IsCancellationRequested || connection != network() || offline() || !expected.SameLogin(active) ||
                     active.Token is null || account() is not { } profile || profile.Uid != active.Uid)
                     return false;
-                if (source == Source.Ai && !ReferenceEquals(expected, active)) return true;
+                if (source == Source.Request && !ReferenceEquals(expected, active)) return true;
                 if (source == Source.Plugin)
                 {
                     if (!string.Equals(active.Token, failedToken, StringComparison.Ordinal)) return true;
@@ -65,7 +65,7 @@ internal sealed class AccountRenewal(
                     !active.SameLogin(live) || live.Token is null || account()?.Uid != live.Uid ||
                     (result == LauncherRenewalOutcome.Rejected && !ReferenceEquals(active, live))) return false;
                 if (result == LauncherRenewalOutcome.Renewed ||
-                    (source != Source.Ai && result == LauncherRenewalOutcome.Rejected))
+                    (source != Source.Request && result == LauncherRenewalOutcome.Rejected))
                     publish(profile, active, result);
                 return result == LauncherRenewalOutcome.Renewed;
             }

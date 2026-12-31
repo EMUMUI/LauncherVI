@@ -57,12 +57,18 @@ public sealed partial class MainWindow
             return;
         }
 
+        await SignInAccountAsync(_modules.Token);
+    }
+
+    private async Task SignInAccountAsync(CancellationToken lifetime)
+    {
+        if (_closed || _signIn.Busy || _account is not null || lifetime.IsCancellationRequested) return;
         var dispatcher = DispatcherQueue;
         var callback = new LauncherSignInCallback(_text.Language, _text.Get("accountReturn"),
             _text.Get("accountDenied"), _text.Get("accountUnavailable"));
         try
         {
-            await _signIn.RunAsync(callback, _modules.Token, work => dispatcher.TryEnqueue(() => work()),
+            await _signIn.RunAsync(callback, lifetime, work => dispatcher.TryEnqueue(() => work()),
                 () => SetSignInStatus("accountConnecting"), () =>
                 {
                     SetSignInStatus("accountWaiting");
@@ -182,8 +188,24 @@ public sealed partial class MainWindow
     private void NotifyAccountConsumers() =>
         _accountChanged.Publish(_identity.CanEdit ? _account?.Uid : null);
 
+    private void BindCloudSaves(LauncherRepositoryPane pane)
+    {
+        pane.SaveLifetime = _modules.Save.Token;
+        pane.CaptureCloudSaves = _captureCloud;
+        pane.ShowCloudBackup = _infoWindowClient.BeginCloudBackup;
+        pane.ReadCloudSavesEnabled = CloudSavesEnabled;
+        pane.SetCloudSavesEnabled = enabled => _ = _modules.Save.RunAsync("saves.preference",
+            () => SetCloudSavesAsync(enabled, _modules.Save.Token));
+        pane.RefreshCloudSaveAccess();
+    }
+
     private void BindAccountConsumers()
     {
+        _accountChanged.Subscribe(_modules.Save, "account.saves", _ =>
+        {
+            _checkCloudDialog?.Invoke();
+            PreferencesPane.RefreshCloudSaveAccess();
+        });
         _accountChanged.Subscribe(_modules.Plugin, "account.plugins", _ => _pluginHost?.NotifyAccountChanged());
         _accountChanged.Subscribe(_modules.AI, "account.preferences", _ => PreferencesPane.NotifyAccountStateChanged());
         _accountChanged.Subscribe(_modules.AI, "account.ai", uid =>

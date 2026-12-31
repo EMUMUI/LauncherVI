@@ -5,7 +5,7 @@ namespace LauncherVI;
 public sealed partial class MainWindow
 {
     private Task<bool> RestartGameAsync(GameExitRetry retry, string repo, GpuAdapter? gpu, string? runPortDir,
-        string? runVersion, RepositoryVersion? runContract)
+        string? runVersion, RepositoryVersion? runContract, CloudBackupSession? cloud)
     {
         int generation = _preparation.Generation;
         var lifetime = _modules.GameLaunch;
@@ -25,7 +25,7 @@ public sealed partial class MainWindow
                 SetLaunchHint(_text.Get(larp ? "launchLarpRecovery" : "launchSeriesSRetry"));
             },
             attempt => WatchGameExitAsync(attempt, plan, repo, output, larp ? gpu : null,
-                retried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir),
+                retried: true, runVersion: runVersion, runContract: runContract, runPortDir: runPortDir, cloud: cloud),
             larp ? null : () =>
             {
                 if (!_launchWrites.TryRecordLaunch())

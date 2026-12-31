@@ -6,6 +6,8 @@ namespace LauncherVI;
 internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings,
     bool NerrNative, bool LarpFamily, GpuAdapter? Gpu)
 {
+    internal bool EngineHook { get; init; }
+
     internal readonly record struct Review(LaunchPlan? Plan, LarpSafeMode.Choice Mode, string? Conflict);
 
     internal async Task<Review> ReviewAsync(LauncherJob job, string repo, PortLaunchProfile? profile,
@@ -32,7 +34,7 @@ internal sealed record PreparedLaunch(LaunchPlan Plan, LauncherSettings Settings
     private void SyncMenu(LauncherJob job, string repo, LaunchPlan plan, LaunchTrial? trial, PortLaunchProfile? portProfile)
     {
         var activeParams = Settings.EffectiveParamsFor(repo);
-        if (ReferenceEquals(plan, Plan) && trial is null && !NerrNative && portProfile is null && activeParams.OverrideGameSettings)
+        if (ReferenceEquals(plan, Plan) && trial is null && !NerrNative && !EngineHook && portProfile is null && activeParams.OverrideGameSettings)
         {
             var menuSynced = LauncherLaunch.SyncRuntimeMenuSettings(plan, activeParams, LauncherPaths.DataDir);
             if (menuSynced.Count > 0)
@@ -172,13 +174,14 @@ internal static class GameLaunchPlanner
             return null;
         }
         bool nerrNative = LauncherPortRegistry.IsNerrNative(repo, installed.Version);
-        bool isLarpFamily = !nerrNative && (LauncherLarpLaunch.IsPackage(plan.Exe) || LauncherPortRegistry.IsLarpFamily(repo));
+        bool engineHook = LauncherEngineHook.IsContract(contractVersion) || LauncherPortRegistry.IsEngineHook(repo);
+        bool isLarpFamily = !nerrNative && !engineHook && (LauncherLarpLaunch.IsPackage(plan.Exe) || LauncherPortRegistry.IsLarpFamily(repo));
         var larpGpu = isLarpFamily ? LauncherLarpLaunch.SelectGpu(LauncherGpuInventory.Detect()) : null;
-        if (!nerrNative)
+        if (!nerrNative && !engineHook)
         {
             plan = LauncherLarpLaunch.Prepare(plan, larpGpu, LauncherLaunch.GameExePath(planSettings), LauncherPaths.DataDir);
             plan = LauncherLarpLaunch.ApplyRdna4Workaround(plan, repo, settings.Launch.Rdna4DisableUpscalerRepos);
         }
-        return new(plan, planSettings, nerrNative, isLarpFamily, larpGpu);
+        return new(plan, planSettings, nerrNative, isLarpFamily, larpGpu) { EngineHook = engineHook };
     }
 }

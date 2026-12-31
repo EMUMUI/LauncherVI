@@ -36,8 +36,10 @@ internal static partial class LauncherBenchmarkCollector
         Task<GameRunExitOutcome>? exitOutcomeTask = null,
         Action<ScoutCaptureFeedback>? captureFeedback = null,
         Func<BenchmarkTelemetryPayload, Task>? localReport = null,
-        Func<StarScoutReportHost>? startScout = null)
+        Func<StarScoutReportHost>? startScout = null, StarScoutReportHost? pairedScout = null)
     {
+        // Even an ineligible run must settle the notification handoff on the dispatcher.
+        using var pendingScout = pairedScout;
         if (process is null || string.IsNullOrWhiteSpace(repo) || !isConsented())
             return;
 
@@ -229,7 +231,10 @@ internal static partial class LauncherBenchmarkCollector
             try { endedAt = tracked.ExitTime.ToUniversalTime(); }
             catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             int durationSec = ScoutCapture.SessionSeconds(startedAt, endedAt);
-            using var scoutToast = durationSec >= 10 ? startScout?.Invoke() : null;
+            bool showScout = durationSec >= 10;
+            if (!showScout) pendingScout?.FirstUpdate.TrySetResult();
+            using var standalone = showScout && pendingScout == null ? startScout?.Invoke() : null;
+            var scoutToast = showScout ? pendingScout ?? standalone : null;
             scoutToast?.SendProgress(15, "收集零碎的帧数碎片...");
 
             BenchmarkFrameStats? frameStats = null;
@@ -1109,6 +1114,8 @@ internal static partial class LauncherBenchmarkCollector
 /// </summary>
 internal sealed class StarScoutReportHost(LauncherInfoWindowClient client) : IDisposable
 {
+    internal bool WaitForBackup { get; set; }
+    internal readonly TaskCompletionSource FirstUpdate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal int Percent { get; private set; }
     internal bool Done { get; private set; }
     internal bool Success { get; private set; }

@@ -12,10 +12,10 @@ internal sealed record GameRunView(Action SafeMode, Action<string> Progress, Act
     Func<Task> Dismiss, Action Minimize);
 
 internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptureFeedback> Feedback,
-    Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout);
+    Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout, StarScoutReportHost? Paired);
 
 internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperationResult?, string> Describe,
-    Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting);
+    Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting, Func<LaunchPlan, Task<bool>> PrepareCloud);
 
 internal sealed record LaunchPlanView(Func<string, string> Text, Action<string, string?, string?> Report,
     Func<string, Task> Fail, LarpSafeMode.Prompt Choose,
@@ -60,7 +60,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
                 if (!token.IsCancellationRequested && selected.Current() && unchanged()) save.Starting();
             }, token);
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, request.Trial, recovery,
-            () => selected.Saves.ApplyAsync(ApplySaveAsync),
+            async () => await selected.Saves.ApplyAsync(ApplySaveAsync) && selected.Current() && await save.PrepareCloud(selected.Plan),
             () => memory.PrepareAsync("launch", viewPlan.Text("launchStarting"), token),
             version => begin(selected.Plan, version), owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
@@ -123,7 +123,7 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
             runStartedAt,
             run.Outcome,
             reporting.Feedback, payload => run.QueueMetricsAsync(reporting.Dispatch, () => reporting.Metrics(payload)),
-            reporting.StartScout);
+            reporting.StartScout, reporting.Paired);
         _ = run.ObserveSamplerAsync(sampler);
         lifetime.TryRun("launch.stop-button", view.RefreshStop);
         lifetime.TryRun("launch.statistics", () =>
