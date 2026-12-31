@@ -59,3 +59,46 @@ internal readonly record struct UpdateDiscovery(bool Automatic, bool AutoProbe, 
         return (blocked, null);
     }
 }
+
+// A restored package may be installed, but only an online check can satisfy an advisory.
+internal sealed class UpdateSelection
+{
+    private volatile VerifiedUpdatePackage? _package;
+    internal VerifiedUpdatePackage? Package => _package;
+    internal UpdateRelease? Release { get; private set; }
+    internal bool Blocked { get; private set; }
+    internal string? ConfirmedVersion { get; private set; }
+
+    internal void Restore(VerifiedUpdatePackage package)
+    {
+        Release = package.Release;
+        _package = package;
+        Blocked = false;
+        WithdrawConfirmation();
+    }
+
+    internal void WithdrawConfirmation() => ConfirmedVersion = null;
+
+    internal void Bind(UpdateRelease? release, bool blocked)
+    {
+        if (_package is { } package && (release == null || !package.Matches(release)))
+            throw new InvalidOperationException("Clear the stale update before selecting a different release.");
+        Release = release;
+        Blocked = blocked;
+        ConfirmedVersion = release?.Version;
+    }
+
+    internal bool Accept(UpdateRelease owner, VerifiedUpdatePackage package)
+    {
+        if (!ReferenceEquals(owner, Release) || !package.Matches(owner)) return false;
+        _package = package;
+        return true;
+    }
+
+    internal VerifiedUpdatePackage? Detach()
+    {
+        var previous = _package;
+        _package = null;
+        return previous;
+    }
+}

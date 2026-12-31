@@ -17,8 +17,9 @@ namespace LauncherVI;
 public sealed partial class MainWindow
 {
     private UpdateFeedClient? _updateFeed;
-    private UpdateRelease? _availableUpdate;
-    private volatile VerifiedUpdatePackage? _verifiedUpdatePackage;
+    private readonly UpdateSelection _updateSelection = new();
+    private UpdateRelease? _availableUpdate => _updateSelection.Release;
+    private VerifiedUpdatePackage? _verifiedUpdatePackage => _updateSelection.Package;
     private readonly SilentPreparation<UpdateHelperLauncher.PreparedUpdate> _preparingUpdate = new();
     private bool _updateHandoffInProgress;
     private bool _closingForExplicitUpdate;
@@ -31,7 +32,7 @@ public sealed partial class MainWindow
     private UpdateUiSnapshot _lastUpdateSnapshot = new(UpdateUiActivity.Idle);
     private readonly UpdateOperation _updateOperation = new();
     private bool _updateDialogOpen;
-    private bool _updateBlockedByRollback;
+    private bool _updateBlockedByRollback => _updateSelection.Blocked;
 
     private void InitializeUpdateSupport()
     {
@@ -71,10 +72,8 @@ public sealed partial class MainWindow
         var verified = await _staging.LoadAsync(_modules.Update.Token, () => (_availableUpdate, _verifiedUpdatePackage), Current);
         if (verified is null || !Current() || _modules.Update.Token.IsCancellationRequested) return false;
         var release = verified.Release;
-        _availableUpdate = release;
-        _verifiedUpdatePackage = verified;
+        _updateSelection.Restore(verified);
         _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(release.FeedUri);
-        _updateBlockedByRollback = false;
 
         PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.ReadyToInstall, release.Version,
             CanInstall: true, SourceConfigured: true));
@@ -83,8 +82,7 @@ public sealed partial class MainWindow
 
     private void ClearStagedUpdate()
     {
-        var package = _verifiedUpdatePackage;
-        _verifiedUpdatePackage = null;
+        var package = _updateSelection.Detach();
         InvalidatePreparedUpdate();
         if (package != null) _staging.Clear(package);
     }
@@ -230,7 +228,8 @@ public sealed partial class MainWindow
 
         void Accept(VerifiedUpdatePackage verified, Uri? source)
         {
-            _verifiedUpdatePackage = verified;
+            if (!_updateSelection.Accept(release, verified))
+                throw new InvalidOperationException("Update selection changed during download.");
             if (source is { } dlFeed)
             {
                 _activeUpdateSourceLabel = UpdateFeedClient.FormatSourceLabel(dlFeed);

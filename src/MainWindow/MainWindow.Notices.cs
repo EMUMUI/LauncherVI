@@ -22,7 +22,6 @@ public sealed partial class MainWindow
     private readonly LaunchAdmission _admission = new();
     private Func<string, bool>? RequiredReleaseFilter =>
         CurrentNotice(_notices.RequiredUpdate) is { } notice ? notice.AcceptsRelease : null;
-    private UpdateRelease? _lastVerifiedManifest;
     private LauncherNotice? _barNotice;
     private Storyboard? _barMotion;
     private ContentDialog? _announcementDialog;
@@ -35,7 +34,7 @@ public sealed partial class MainWindow
     // A notice can require an update but it cannot pick an installer, re-enable a rolled-back
     // release or promote an old staged download into a mandatory update.
     private bool RequiredUpdateBlocking => _noticeSession.Blocking(
-        ReferenceEquals(_lastVerifiedManifest, _availableUpdate) ? _availableUpdate?.Version : null,
+        _updateSelection.ConfirmedVersion,
         _updateBlockedByRollback);
 
     private void InitializeLauncherNotices()
@@ -159,7 +158,7 @@ public sealed partial class MainWindow
         token => LauncherNotices.FetchAsync(_network.CreateHandler(LauncherNetworkScope.PublicWebsite), token),
         NoticesOnline, (requiredChanged, announcementChanged) =>
         {
-            if (requiredChanged) _lastVerifiedManifest = null;
+            if (requiredChanged) _updateSelection.WithdrawConfirmation();
             if (announcementChanged && _announcementDialog?.IsLoaded == true) _announcementDialog.Hide();
             if (_requiredDialogId != null && !RequiredUpdateBlocking) _withdrawRequiredDialog?.Invoke();
         }, error => LauncherLog.Write("notices", $"公告读取失败：{error.GetType().Name}"), _modules.Update.Token);

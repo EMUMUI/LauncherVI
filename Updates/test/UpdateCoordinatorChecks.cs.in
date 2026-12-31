@@ -15,14 +15,17 @@ namespace LauncherVI
         private readonly Func<UpdateFeedClient> _create;
         private readonly UpdateOperation _updateOperation = new(), _backgroundDownload = new(), _preparingUpdate = new();
         private bool _closed, _exitRequested, _updateHandoffInProgress;
-        private bool _updateBlockedByRollback, _availableUpdateNotesFailed;
+        private bool _availableUpdateNotesFailed;
+        private bool _updateBlockedByRollback => _updateSelection.Blocked;
         private bool GameOrLaunchActive { get; set; }
-        private UpdateRelease? _availableUpdate, _lastVerifiedManifest;
+        private readonly UpdateSelection _updateSelection = new();
+        private UpdateRelease? _availableUpdate => _updateSelection.Release;
         private string? _requiredDialogId => null;
         private Func<string, bool>? RequiredReleaseFilter { get; set; }
-        private bool RequiredUpdateBlocking => ReferenceEquals(_availableUpdate, _lastVerifiedManifest) &&
+        private bool RequiredUpdateBlocking => _updateSelection.ConfirmedVersion != null &&
             _availableUpdate is not null && RequiredReleaseFilter?.Invoke(_availableUpdate.Version) == true;
-        private VerifiedUpdatePackage? _verifiedUpdatePackage;
+        private VerifiedUpdatePackage? _verifiedUpdatePackage => _updateSelection.Package;
+        private VerifiedUpdatePackage? _startupPackage;
         private object? _preparedUpdate;
         private bool PreparationReady => _preparedUpdate is not null;
         private string? _availableUpdateNotes, _activeUpdateSourceLabel;
@@ -107,7 +110,7 @@ namespace LauncherVI
         }
         private void ClearStagedUpdate()
         {
-            _verifiedUpdatePackage = null;
+            _updateSelection.Detach();
             _preparedUpdate = null;
         }
         private TaskCompletionSource? _restoreGate;
@@ -115,8 +118,8 @@ namespace LauncherVI
         {
             Check(_startupUpdate.Restoring, "restoration must own the startup gate");
             if (_restoreGate is not null) await _restoreGate.Task;
-            if (_verifiedUpdatePackage is not { } existing) return false;
-            _availableUpdate = existing.Release;
+            if (_startupPackage is not { } existing) return false;
+            _updateSelection.Restore(existing);
             PublishUpdateState(new(UpdateUiActivity.Available, existing.Release.Version, CanInstall: true));
             return true;
         }
@@ -159,11 +162,10 @@ namespace LauncherVI
                     }
                 }, key, "stable", feeds))
                 {
-                    _availableUpdate = staged.Release,
-                    _verifiedUpdatePackage = staged,
                     _availableUpdateNotes = "signed fallback",
                     _lastUpdateSnapshot = new(UpdateUiActivity.Available, staged.Release.Version, CanInstall: true),
                 };
+                window._updateSelection.Restore(staged);
                 using var modules = window._modules;
                 using var cancellation = new CancellationTokenSource();
                 if (change == "withdraw") window.RequiredReleaseFilter = _ => false;
@@ -225,7 +227,7 @@ namespace LauncherVI
                         if (fail) throw new HttpRequestException("fixture offline");
                         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(newer) };
                     }
-                }, key, "stable", feeds)) { _verifiedUpdatePackage = staged };
+                }, key, "stable", feeds)) { _startupPackage = staged };
                 window._settingsSession.Current.Updates.Mode = mode;
                 return window;
             }
@@ -420,7 +422,8 @@ namespace LauncherVI
             var first = window._availableUpdate!;
             foreach (var scenario in new[] { "offline", "reconnect", "replace", "normal" })
             {
-                var dialog = new MainWindow(() => throw new Exception("unexpected feed")) { _availableUpdate = first };
+                var dialog = new MainWindow(() => throw new Exception("unexpected feed"));
+                dialog._updateSelection.Bind(first, false);
                 try
                 {
                     LauncherOnlineStatus.ManualOffline = scenario == "offline";
@@ -434,7 +437,8 @@ namespace LauncherVI
                     if (scenario == "replace")
                     {
                         using var duplicate = window.CreateUpdateOperationClient();
-                        dialog._availableUpdate = await duplicate.CheckAsync(LauncherBuildInfo.Version, false, "", default);
+                        dialog._updateSelection.Bind(await duplicate.CheckAsync(LauncherBuildInfo.Version, false, "", default), false);
+                        Check(!dialog._updateSelection.Accept(first, new(first, "late")), "same version stale download");
                         Check(dialog._availableUpdate?.Version == first.Version, "replacement version changed");
                     }
                     dialog._notes.SetResult(new("ready", false));
@@ -447,8 +451,14 @@ namespace LauncherVI
             string source = Path.Combine(root, "coordinator-source.zip");
             File.WriteAllBytes(source, contents);
             await CheckStartupRefreshAsync(new(first, source), publicKey, feeds, sign([5, 8, 2], "1.2.0.0", "stable"));
-            window._verifiedUpdatePackage = new(first, source);
+            window._updateSelection.Restore(new(first, source));
             var package = window._verifiedUpdatePackage;
+            Check(window._updateSelection.ConfirmedVersion == null, "offline restore confirmed an advisory");
+            window._updateSelection.Bind(first, false);
+            Check(window._updateSelection.ConfirmedVersion == first.Version, "missing online confirmation");
+            window._updateSelection.WithdrawConfirmation();
+            Check(window._updateSelection.ConfirmedVersion == null && ReferenceEquals(package, window._verifiedUpdatePackage),
+                "withdrawal must preserve the package");
             Check(UpdateDiscovery.Failure(true, first, package) == UpdateUiActivity.Failed &&
                 UpdateDiscovery.Failure(false, first, package) == UpdateUiActivity.Available,
                 "background and interactive failures must differ for a verified package");
@@ -474,7 +484,7 @@ namespace LauncherVI
             await window.CheckForUpdatesAsync(false);
             settings.Mode = "manual";
             window._preparedUpdate = new object();
-            window._verifiedUpdatePackage = new(first, source);
+            window._updateSelection.Restore(new(first, source));
             Check(!window.ReadyForExit(first), "manual mode must not arm an already prepared package");
             var beforeManual = window._availableUpdate;
             await window.CheckForUpdatesAsync(false);

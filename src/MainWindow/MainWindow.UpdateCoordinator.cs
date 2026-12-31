@@ -83,11 +83,9 @@ public sealed partial class MainWindow
             if (decision.ClearPackage)
                 ClearStagedUpdate();
             _updateNotesRequest.Stop();
-            _availableUpdate = release;
-            _lastVerifiedManifest = release;
+            _updateSelection.Bind(release, decision.Blocked);
             _availableUpdateNotes = null;
             _availableUpdateNotesFailed = false;
-            _updateBlockedByRollback = decision.Blocked;
             if (release is null)
             {
                 LauncherLog.Write("update", $"检查更新：签名清单验签通过，本机 {LauncherBuildInfo.Version} 已是最新");
