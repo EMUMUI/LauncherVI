@@ -4,7 +4,6 @@ internal sealed class ShaderMaintenance(Func<LauncherSettings, IReadOnlyList<str
     Func<LauncherSettings, string> saves)
 {
     internal bool Clearing { get; private set; }
-    internal void SetClearing(bool value) => Clearing = value;
 
     internal readonly record struct Outcome(string Status, string? MessageKey = null,
         LauncherShaderCleanup.Result? Cleanup = null, bool Saved = false);

@@ -5,7 +5,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private bool _clearingShaders => _shaderMaintenance.Clearing;
+    private bool _clearingShaders => _shaderMaintenance.Clearing || _oldShaders.Active;
     private readonly ShaderMaintenance _shaderMaintenance = new(LauncherPrecompile.ManagedShaderCacheRoots,
         LauncherSaves.ResolveSavesDir);
     private bool ShaderCacheInUse() => _launchInFlight || _inlineLaunchLoading ||

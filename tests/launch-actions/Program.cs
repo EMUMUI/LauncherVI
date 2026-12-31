@@ -193,12 +193,16 @@ async Task CheckCleanupAsync()
     var text = new LauncherText();
     var state = Access(() => settings);
     bool allowed = true;
-    var request = new OldShaderRequest("session", repo, old, null, true, () => allowed, default);
+    var request = new OldShaderRequest("session", repo, old, null, true, () => allowed, () => true, default);
     var busy = new List<bool>();
     async Task<JsonObject> Run(OldShaderRequest input, Func<bool>? confirm = null, CancellationToken lifetime = default)
     {
         var (ok, json, _) = await service.RunAsync(input, state, gate, text, lifetime, () => true, () => false,
-            busy.Add, (id, version, snapshot, _) =>
+            value =>
+            {
+                if (service.Active != value) throw new InvalidOperationException("Busy view must reflect module state");
+                busy.Add(value);
+            }, (id, version, snapshot, _) =>
             {
                 if (id != repo || version != old || snapshot.Files != 1 || !gate.IsBusy || !busy.Last())
                     throw new InvalidOperationException("Confirmation must match the preview and hold the operation lease");
@@ -269,6 +273,24 @@ async Task CheckCleanupAsync()
     Preserved("Revocation releases gate and busy state");
     allowed = true;
     busy.Clear();
+    granted = await Preview();
+    int permissions = 0;
+    var revoked = await Run(granted with { WritePermission = () => ++permissions < 2 }, () => true);
+    Check(Status(revoked) == "target_changed" && permissions == 2, "Worker rechecks permission after inspecting files");
+    Preserved("Revocation during inspection leaves files intact");
+    busy.Clear();
+    granted = await Preview();
+    try
+    {
+        await service.RunAsync(granted, state, gate, text, default, () => true, () => false,
+            value => { if (value) throw new FormatException("view failed"); },
+            (_, _, _, _) => throw new InvalidOperationException("Unexpected confirmation"));
+        throw new InvalidOperationException("Expected busy notification failure");
+    }
+    catch (FormatException ex) when (ex.Message == "view failed")
+    {
+        Check(!service.Active && !gate.IsBusy && File.Exists(shader), "View failure releases maintenance and port lease");
+    }
     granted = await Preview();
     Check(Status(await Run(granted, () => { settings.Ui.SelectedVersion = "3.0"; return true; })) == "target_changed",
         "Version changed after preview");
