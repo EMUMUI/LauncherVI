@@ -1,6 +1,6 @@
 # MainWindow 分片职责清单
 
-按 28F 工作树复核。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
+按 28H 工作树复核。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
 
 |模块|视图职责|复查入口|分片|
 |---|---|---|---|
@@ -44,7 +44,7 @@
 
 MainWindow.Launch.cs 将选择交给 LaunchRequest.AdmitAsync。GameLaunchFlow 管理尝试，LaunchPrerequisites.RunAsync 决定检查顺序，LaunchInstallation.EnsureAsync 负责安装与部署，窗口更新下载按钮和进度。GameRunCoordinator.LaunchAsync 接收恢复确认、存档确认、插件启动和退出观察回调。GameExitCoordinator.WatchAsync 驱动退出流程，云备份通过 Save 生命周期执行。
 
-复核间接调用时，需追踪传给上述服务的委托。特别关注窗口捕获的版本、部署后选择更新和重启时云备份会话的归属。仅检查入口方法无法证明回调中没有业务写入。
+复核间接调用时，需追踪传给上述服务的委托。28G 中 LaunchInstallation 在通知选择器前更新 LaunchSelectionGuard，通知后再次校验。28H 中 GameExitRetry.Prepare 保留原备份会话，重启后的退出观察器接收该会话。仅检查入口方法无法证明回调中没有业务写入。
 
 ## 自动复核范围
 
