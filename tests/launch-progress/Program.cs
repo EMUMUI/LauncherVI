@@ -259,7 +259,8 @@ Assert(!trayCs.Contains("KillTrackedPortProcesses(") && !trayCs.Contains("TryReq
     trayExit.Contains("_deferredExit.Request()") && trayExit.Contains("MinimizeToTaskbarForGame()") &&
     trayExit.IndexOf("_modules.RequestStop()", StringComparison.Ordinal) > trayExit.IndexOf("_deferredExit.Request()", StringComparison.Ordinal) &&
     MethodBody(trayCs, "void ShowFromTray(").Contains("_deferredExit.Cancel()") &&
-    MethodBody(sessionCs, "void ReleaseGameProcess(").Contains("_deferredExit.TryComplete()"),
+    sessionCs.Contains("GameRelease.Complete(attempt, code, seconds, _modules.GameLaunch, _deferredExit") &&
+    File.ReadAllText(Path.Combine(repoRoot, "src", "Launch", "GameRelease.cs")).Contains("deferred.TryComplete()"),
     "closing the launcher must keep tracked games and their pipe readers alive until the last game exits");
 string preview = MethodBody(themesCs, "Task ShowGameLoadingPreviewAsync(");
 Assert(preview.Contains("ReturnFromLaunchLoadingAsync()") && !preview.Contains("CancelLaunchPreparation(") && !preview.Contains("KillTrackedPortProcesses(") &&

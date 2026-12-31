@@ -236,7 +236,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
         }
 
         // Only an observed foreground game exit may initiate maintenance or recovery.
-        internal bool Finish(int? code, double? seconds = null)
+        internal bool Finish(int? code, double? seconds = null, Action<string, Exception>? report = null)
         {
             if (_finished || Process is not { } process) return false;
             _finished = true;
@@ -246,9 +246,21 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             owner._live.Remove(this);
             owner.Stops.Clear(process);
             owner.Game.Ended(process);
-            Release(process);
-            Close(code ?? -1, seconds);
-            EndProcessObservation(code, seconds);
+            try
+            {
+                try { Release(process); }
+                catch (Exception error) when (report != null) { report("game.dispose", error); }
+            }
+            finally
+            {
+                try { Close(code ?? -1, seconds); }
+                catch (Exception error) when (report != null) { report("game.exit-notice", error); }
+                finally
+                {
+                    try { EndProcessObservation(code, seconds); }
+                    catch (Exception error) when (report != null) { report("game.observation", error); }
+                }
+            }
             return current;
         }
     }

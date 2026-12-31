@@ -16,6 +16,38 @@ void Check(bool condition, string reason)
 }
 
 {
+    foreach (string failure in new[] { "exit-notice", "observation", "shaders", "dumps", "deferred-exit", "availability", "stop-button", "close" })
+    {
+        var faults = new List<string>();
+        var calls = new List<string>();
+        using var modules = new ModuleManager(fault => faults.Add(fault.Operation));
+        bool closed = false;
+        void Step(string name)
+        {
+            calls.Add(name);
+            if (failure == "close" && name == "shaders") closed = true;
+            if (name == failure) throw new InvalidOperationException(name);
+        }
+        var releaseSessions = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => Step("exit-notice"),
+            change => { if (change.Stage == LauncherVI.Plugins.GameProcessStage.Exited) Step("observation"); });
+        var pendingExit = new GameSettingsSession.DeferredExit(releaseSessions.Game);
+        var active = releaseSessions.Begin(new() { RepositoryId = "release" });
+        active.AttachGame(new Process(), 17);
+        Check(pendingExit.Request(), "hold launcher exit until game release");
+        void Complete() => GameRelease.Complete(active, 0, 1, modules.GameLaunch, pendingExit,
+            () => closed, () => false, () => Step("shaders"), () => Step("dumps"),
+            () => Step("deferred-exit"), () => Step("availability"), () => Step("stop-button"));
+        Complete();
+        Check(!releaseSessions.Game.IsRunning && releaseSessions.Active == null, "session released after " + failure);
+        if (failure == "close")
+            Check(calls.SequenceEqual(["exit-notice", "observation", "shaders"]), "no work after close");
+        else
+            Check(calls.SequenceEqual(["exit-notice", "observation", "shaders", "dumps", "deferred-exit", "availability", "stop-button"])
+                && faults.SequenceEqual(["game." + failure]), "independent release after " + failure);
+        closed = true;
+        Complete();
+        Check(calls.Count == (failure == "close" ? 3 : 7), "repeat release after " + failure);
+    }
     var launches = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
     using var child = new Process();
     var first = launches.Begin(new() { RepositoryId = "original", Executable = "game.exe" });

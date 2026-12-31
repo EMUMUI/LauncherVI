@@ -97,19 +97,8 @@ public sealed partial class MainWindow
         _ = _modules.GameLaunch.CompleteAsync("game.interrupted", () =>
             GameRunSampling.EnsureWatcherAsync(_modules.GameLaunch, attempt, WatchInterruptedGameAsync));
 
-    private void ReleaseGameProcess(LaunchSessions.Attempt attempt, int? code, double? seconds = null)
-    {
-        if (attempt.Finish(code, seconds) && !_closed)
-        {
-            _modules.GameLaunch.TryRun("game.shaders", () => ScheduleAutoPruneShaders("game-exit"));
-            _modules.GameLaunch.TryRun("game.dumps", () => ScheduleAutoCleanCrashDumps("game-exit"));
-        }
-        if (!_closed && _deferredExit.TryComplete())
-            ExitFromTray();
-        if (!_closed && !_exitRequested)
-        {
-            _modules.GameLaunch.TryRun("game.availability", UpdateLaunchAvailability);
-            _modules.GameLaunch.TryRun("game.stop-button", UpdateForceStopButton);
-        }
-    }
+    private void ReleaseGameProcess(LaunchSessions.Attempt attempt, int? code, double? seconds = null) =>
+        GameRelease.Complete(attempt, code, seconds, _modules.GameLaunch, _deferredExit, () => _closed,
+            () => _exitRequested, () => ScheduleAutoPruneShaders("game-exit"),
+            () => ScheduleAutoCleanCrashDumps("game-exit"), ExitFromTray, UpdateLaunchAvailability, UpdateForceStopButton);
 }
