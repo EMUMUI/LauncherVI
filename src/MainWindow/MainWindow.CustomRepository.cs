@@ -357,7 +357,7 @@ public sealed partial class MainWindow
             },
             dismiss: () => ReturnFromLaunchLoadingAsync(),
             chooseMode: ChooseLarpModeAsync,
-            prepareHeap: (plan, gpu, token) => PrepareLarpShaderHeapAsync(plan, gpu, token),
+            prepareHeap: (plan, gpu, token) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, token),
             clean: token => CleanMemoryBeforeGameAsync(token),
             begin: (plan, token) => BeginPluginLaunchAsync(plan, CustomRepositoryId, string.Empty,
                 note => LauncherLog.Write("plugins", note), token: token),

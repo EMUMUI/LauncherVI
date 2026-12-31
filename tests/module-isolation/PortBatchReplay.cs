@@ -468,9 +468,42 @@ public sealed partial class MainWindow
 
         if (!File.Exists(LauncherPaths.SettingsFile) && !_settingsSession.TryCommit(_ => true, (_, _) => { }))
             throw new InvalidOperationException("Missing initial settings");
+        int applied = 0, notified = 0;
+        bool current = true;
+        async Task SimulateAsync(bool stale, bool cancel)
+        {
+            current = true;
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(token);
+            try
+            {
+                await NvidiaLaunchProfile.ReviewAsync(_ =>
+                {
+                    current = !stale;
+                    if (cancel) source.Cancel();
+                    return Task.FromResult(NvidiaLaunchProfile.Choice.Apply);
+                }, () => current, () =>
+                {
+                    applied++;
+                    return Task.FromResult(new NvidiaProfileApplyResult(true, false, ""));
+                }, () => throw new InvalidOperationException(), (notice, _) =>
+                {
+                    if (notice == NvidiaLaunchProfile.Notice.Applied) notified++;
+                }, null, source.Token);
+                if (cancel) throw new InvalidOperationException("Ignored cancellation");
+            }
+            catch (OperationCanceledException) when (cancel && !token.IsCancellationRequested) { }
+        }
+        await SimulateAsync(true, false);
+        await SimulateAsync(false, true);
+        if (applied != 0 || notified != 0) throw new InvalidOperationException("Obsolete driver request");
+        await SimulateAsync(false, false);
+        if (applied != 1 || notified != 1) throw new InvalidOperationException("Driver approval lost");
         async Task DismissAsync()
         {
-            var prompt = ShowNvidiaProfilePromptAsync(Root.XamlRoot!, "fixture/nvidia", "", "", default, null, token);
+            var settingsOwner = _settingsSession.Current;
+            var prompt = NvidiaLaunchProfile.ReviewAsync(ShowNvidiaProfilePromptAsync, () => !_closed,
+                () => throw new InvalidOperationException("Unexpected apply"),
+                () => _settingsSession.DismissNvidiaPrompt(settingsOwner), ShowNvidiaNotice, null, token);
             Press(await VisibleAsync("CloseButton"), "CloseButton");
             await prompt.WaitAsync(token);
         }

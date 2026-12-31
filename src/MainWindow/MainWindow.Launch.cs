@@ -458,7 +458,7 @@ public sealed partial class MainWindow
                     (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail), ChooseLarpModeAsync,
                     (candidate, choice, ct) => RunSmartPreflightAsync(job, repo, installed, candidate, choice, LaunchCurrent, ct),
-                    (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate, gpu, ct, repo, job, interactive: true),
+                    (candidate, gpu, ct) => PrepareLarpShaderHeapAsync(candidate.Exe, candidate.Args, candidate.Workdir, ct, repo, job, interactive: true),
                     (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
                         profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
                     () => SetLaunchHint(_text.Get("launchCancelled")));
@@ -656,7 +656,7 @@ public sealed partial class MainWindow
             _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
                 && !_preparation.ForceStopped && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
             caption => UpdateStageCaption(caption), PresentShaderProgress,
-            (plan, gpu, cancellation) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, gpu, cancellation),
+            (plan, gpu, cancellation) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, cancellation, interactive: false),
             async result =>
             {
                 ReportLaunchJobFailure(job, "precompile", result.Error, error: result.Cause,
