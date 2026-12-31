@@ -3,6 +3,30 @@ namespace LauncherVI;
 // Only settings consumers depend on a successful document read.
 internal static class SettingsReload
 {
+    internal static void ChangeLanguage(ModuleManager modules, Func<bool> save, Action rejected,
+        Func<bool> language, Action caption, Action labels, Action greeting, Action presence,
+        Action configuration, Action appearance, Action ports, Action dashboard, Action plugins, Action widgets)
+    {
+        bool saved = false;
+        if (!modules.Core.TryRun("language.commit", () => saved = save()) || !saved)
+        {
+            modules.Core.TryRun("language.rejected", rejected);
+            return;
+        }
+        bool changed = false;
+        if (!modules.Core.TryRun("language.apply", () => changed = language()) || !changed) return;
+        modules.Theme.TryRun("language.caption", caption);
+        modules.Core.TryRun("language.labels", labels);
+        modules.Account.TryRun("language.greeting", greeting);
+        modules.Account.TryRun("language.presence", presence);
+        modules.Core.TryRun("language.configuration", configuration);
+        modules.Theme.TryRun("language.appearance", appearance);
+        modules.Repository.TryRun("language.ports", ports);
+        modules.Widgets.TryRun("language.dashboard", dashboard);
+        modules.Plugin.TryRun("language.plugins", plugins);
+        modules.Widgets.TryRun("language.widgets", widgets);
+    }
+
     internal static bool Run(ModuleManager modules, Action load, Action routes, Action theme,
         Func<bool> language, Action caption, Action labels, Action configuration,
         Action plugins, Action widgets, Action appearance, Action repositories,

@@ -56,6 +56,33 @@ public sealed partial class UpdatePane
         modules.Dispose();
         pane.AutoProbeToggle.IsOn = false;
         if (writes != 3) throw new Exception("Preference write after close");
+        await SettingsPane.CheckLanguageAsync(host);
         Program.Record("PASS rejected mode/source, hint, active transfer, manual transition and shutdown");
+    }
+}
+
+public sealed partial class SettingsPane
+{
+    internal static async Task CheckLanguageAsync(Window host)
+    {
+        var text = new LauncherText(System.Globalization.CultureInfo.GetCultureInfo("en"), "en");
+        var pane = new SettingsPane { _launcherText = text, _text = text.Get };
+        host.Content = pane;
+        pane.UpdateLanguageControls();
+        await Task.Delay(100);
+        int count = 0;
+        pane.LanguageChangeRequested += code =>
+        {
+            if (++count == 2) text.SetLanguage(code);
+        };
+        pane.LanguageSelector.SelectedIndex = pane.IndexOfLanguage("ja");
+        await Task.Delay(50);
+        if (count != 1 || pane.LanguageSelector.SelectedIndex != pane.IndexOfLanguage("en"))
+            throw new InvalidOperationException("Language rejection not restored");
+        pane.LanguageSelector.SelectedIndex = pane.IndexOfLanguage("ja");
+        await Task.Delay(50);
+        if (count != 2 || text.LanguageOverride != "ja" || pane.LanguageSelector.SelectedIndex != pane.IndexOfLanguage("ja"))
+            throw new InvalidOperationException("Language change reentry");
+        Program.Record("PASS language rejection, rollback and retry");
     }
 }

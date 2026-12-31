@@ -88,6 +88,27 @@ if (args is ["--observe-game-event"])
     Check(pendingPromotion.IsCanceled && attempts == 1, "shutdown cancels promotion retry");
 }
 
+foreach (string broken in new[] { "plugins", "appearance", "greeting", "widgets", "denied", "stop" })
+{
+    var seen = new List<string>();
+    using var owner = new ModuleManager(_ => { });
+    Action Step(string name) => () =>
+    {
+        seen.Add(name);
+        if (name == broken) throw new IOException();
+    };
+    if (broken == "stop") owner.RequestStop();
+    SettingsReload.ChangeLanguage(owner, () => { seen.Add("commit"); return broken != "denied"; },
+        Step("rejected"), () => true, Step("caption"), Step("labels"), Step("greeting"), Step("presence"),
+        Step("configuration"), Step("appearance"), Step("ports"), Step("dashboard"), Step("plugins"), Step("widgets"));
+    Check(broken switch
+    {
+        "stop" => seen.Count == 0,
+        "denied" => seen.SequenceEqual(["commit", "rejected"]),
+        _ => seen.Count == 11 && seen.Last() == "widgets" && seen.Contains("plugins")
+    }, "language change isolates " + broken);
+}
+
 foreach (string broken in new[] { "", "routes", "theme", "plugins", "widgets", "settings", "stop",
     "repositories", "schedule", "concurrency", "updates" })
 {

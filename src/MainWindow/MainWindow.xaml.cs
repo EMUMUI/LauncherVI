@@ -288,6 +288,7 @@ public sealed partial class MainWindow : Window
             });
             // 设置 → 通用 → 语言：文案是各处现取 LauncherText 得来的，这里统一负责换词表与重刷。
             PreferencesPane.LanguageChangeRequested += LanguageChangeRequested;
+            _modules.Core.OnClose("language.unbind", () => PreferencesPane.LanguageChangeRequested -= LanguageChangeRequested);
             // 设置页「仓库」卸载 / 切换版本之后：先把首页面板的选择对齐到设置里真正的状态，
             // 再走同一套重算（RefreshRepositoryList → UpdateLaunchAvailability），
             // 卸载掉的仓库于是回到「一键部署」，切换过的版本不会再显示「切换版本」。
@@ -495,33 +496,18 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void LanguageChangeRequested(string language)
     {
-        var settings = _settingsSession.Current;
         string normalized = LauncherText.NormalizeLanguage(language);
-        if (!_settingsSession.Edit(target => target.Ui.Language = normalized))
-        {
-            ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed"));
-            return;
-        }
-        if (!_text.SetLanguage(settings.Ui.Language))
-            return;
-
-        // 标题栏的加载动画自带一份语言标记，不走 LauncherText.Get。
-        ThemePlayback.CaptionLanguage = _text.Language;
-        InitializeLabels();
-        // Reuse the presence sample when localized account text changes width.
-        UpdateGreetingProfile(_account is null ? null : NicknameText.Text, _account?.Uid);
-        ShowGreetingPresence(_lastGreetingPresence.Online, _lastGreetingPresence.Loading);
-        ApplyConfiguration(_configuration);
-        // 设置面板（含本次点开的那一页）、左侧快捷栏与各子页的文案都在这里面重设。
-        ApplyAppearance();
-        // 端口更新卡片的行是代码建出来的，不在 ApplyAppearance 的覆盖范围里。
-        RefreshPortUpdatePanel();
-        // 首页信息卡片的标题与内容是按上一次拉取时的语言算好的（内容还来自网站按语言出的数据），
-        // 换语言后重取一份；卡片全关时不必拉，省一次请求。
-        if (_dashboardCardOptions.AnyEnabled)
-            UpdateDashboardCards(_dashboardCardOptions);
-        _pluginHost?.Events.RaiseLanguageChanged(_text.Language);
-        _widgetsSurface?.SetLanguage(_text.Language);
+        SettingsReload.ChangeLanguage(_modules,
+            () => _settingsSession.Edit(target => target.Ui.Language = normalized),
+            () => ShowLauncherNotice("settings.save", _text.Get("settings"), _text.Get("updatePreferenceSaveFailed")),
+            () => _text.SetLanguage(normalized), () => ThemePlayback.CaptionLanguage = _text.Language,
+            () => InitializeLabels(),
+            () => UpdateGreetingProfile(_account is null ? null : NicknameText.Text, _account?.Uid),
+            () => ShowGreetingPresence(_lastGreetingPresence.Online, _lastGreetingPresence.Loading),
+            () => ApplyConfiguration(_configuration), () => ApplyAppearance(), RefreshPortUpdatePanel,
+            () => { if (_dashboardCardOptions.AnyEnabled) UpdateDashboardCards(_dashboardCardOptions); },
+            () => _pluginHost?.Events.RaiseLanguageChanged(_text.Language),
+            () => _widgetsSurface?.SetLanguage(_text.Language));
     }
 
     private void ConfigureNativeTitleBar()
