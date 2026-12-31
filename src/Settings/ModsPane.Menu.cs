@@ -197,20 +197,21 @@ public sealed partial class ModsPane
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
         finally { _rollback = null; }
         if (!Current()) return;
-        if (result.Ok)
+        ShowRollbackResult(result, snapshot.PreviousVersion);
+        if (!result.Ok) return;
+        Refresh();
+        ModsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ShowRollbackResult(ModRollbackResult result, string previousVersion)
+    {
+        string version = result.RestoredVersion ?? previousVersion;
+        StatusText.Text = result switch
         {
-            StatusText.Text = result.SkippedVersion is null
-                ? string.Format(T("modsRollbackSkipFailed", "已回滚到 {0}，但未能保存跳过更新的设置。"),
-                    result.RestoredVersion ?? snapshot.PreviousVersion)
-                : string.Format(T("modsRollbackSuccess", "已回滚到 {0}，并跳过版本 {1}。"),
-                    result.RestoredVersion ?? snapshot.PreviousVersion, result.SkippedVersion);
-            Refresh();
-            ModsChanged?.Invoke(this, EventArgs.Empty);
-        }
-        else
-        {
-            StatusText.Text = string.Format(T("modsRollbackFailed", "回滚失败：{0}"), result.Message);
-        }
+            { Ok: false } => string.Format(T("modsRollbackFailed", "回滚失败：{0}"), result.Message),
+            { SkippedVersion: null } => string.Format(T("modsRollbackSkipFailed", "已回滚到 {0}，但未能保存跳过更新的设置。"), version),
+            _ => string.Format(T("modsRollbackSuccess", "已回滚到 {0}，并跳过版本 {1}。"), version, result.SkippedVersion)
+        };
     }
 
     private async Task RedeployModAsync(WorkshopInstalledRecord mod)

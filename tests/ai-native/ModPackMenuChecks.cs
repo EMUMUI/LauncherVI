@@ -45,10 +45,13 @@ public sealed partial class ModsPane
         var pane = new ModsPane
         {
             DialogTheme = LauncherDialogTheme.FromPalette(palette, true),
-            _deployment = new(),
             _configurableRows = ModConfigSession.ConfigurableRows([mod]),
             ManagePackAsync = (_, _) => throw new InvalidOperationException("Unexpected component action.")
         };
+        var runtime = Program.Runtime;
+        pane.AttachServices(runtime.UpdateCoordinator, runtime.PortOperation,
+            new(() => runtime.Settings, LauncherSettingsStore.ReloadLive, LauncherSettingsStore.TryCommit,
+                LauncherSettingsChanges.PersistSaveSelection, () => runtime.Settings.DiskRevision));
         var text = new LauncherText(CultureInfo.GetCultureInfo("en"), "en");
         pane.ApplyLocalization(text);
         pane._folders.Add(new("Test", Path.Combine(root, "mods"), build));
@@ -78,5 +81,22 @@ public sealed partial class ModsPane
         await AiChatDrawerPane.Until(() => !pane._modActionBusy && Dialog() is null, "pack menu released its action");
         if (File.ReadAllText(Path.Combine(root, config)) != "flag=on")
             throw new InvalidOperationException("Cancel changed the configuration.");
+        foreach (string language in new[] { "zh-CN", "zh-Hant", "en", "ja" })
+        {
+            var locale = new LauncherText(CultureInfo.GetCultureInfo(language), language);
+            pane.ApplyLocalization(locale);
+            void Show(ModRollbackResult result, string expected)
+            {
+                pane.ShowRollbackResult(result, "1.0");
+                pane.UpdateLayout();
+                if (pane.StatusText.Text != expected || pane.StatusText.Visibility != Visibility.Visible ||
+                    !pane.StatusText.IsLoaded || pane.StatusText.ActualHeight <= 0)
+                    throw new InvalidOperationException($"Rollback status {language} {pane.StatusText.Text}");
+            }
+            Show(new(false, "locked"), string.Format(locale.Get("modsRollbackFailed"), "locked"));
+            Show(new(true, "", "1.1", "2.0"), string.Format(locale.Get("modsRollbackSuccess"), "1.1", "2.0"));
+            Show(new(true, ""), string.Format(locale.Get("modsRollbackSkipFailed"), "1.0"));
+            Program.Record($"PASS {language} rollback failure, skipped version and rejected preference");
+        }
     }
 }
