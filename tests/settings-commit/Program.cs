@@ -187,6 +187,19 @@ Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Not
     Store.Load(false).Notifications.Volume == 80, "commit does not flush an unrelated pending UI edit");
 
 {
+    var portForCompile = new InstalledPort { Repo = "manual-test", Version = "1", PortDir = "test" };
+    var completion = new LauncherVI.ManualPrecompile(windowSettings, live, portForCompile);
+    void RecordCompile(LauncherSettings draft) => draft.MarkShaderCompiled("manual-test", "1");
+    portForCompile.Version = "2";
+    Check(!completion.Commit(_ => throw new Exception("stale compile")), "reject replaced manual compilation target");
+    portForCompile.Version = "1";
+    LauncherPaths.Denied = true;
+    Check(!completion.Commit(RecordCompile) && !live.Precompile.Compiled.ContainsKey("manual-test"),
+        "failed manual compile commit preserves live settings");
+    LauncherPaths.Denied = false;
+    Check(completion.Commit(RecordCompile) && live.Precompile.Compiled["manual-test"] ==
+        Store.Load(false).Precompile.Compiled["manual-test"] && Store.Load(false).Notifications.Volume == 80,
+        "build-only target records completion without flushing pending volume");
     bool original = live.Launch.OneClickLaunch;
     LauncherPaths.Denied = true;
     Check(!windowSettings.Edit(s => s.Launch.OneClickLaunch = !original) && live.Launch.OneClickLaunch == original,

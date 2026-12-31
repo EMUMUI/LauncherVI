@@ -468,6 +468,7 @@ public sealed partial class PrecompilePane : UserControl
         if (installed is null)
             return;
 
+        var completion = new ManualPrecompile(_access, settings, installed);
         PrecompilePlan? contractPlan = null;
         string contractError = string.Empty;
         if (contractVersion is { ShaderCache: { Supported: true, Precompile: not null } })
@@ -569,11 +570,10 @@ public sealed partial class PrecompilePane : UserControl
             }
             if (ok)
             {
-                LauncherPrecompile.RecordCompletion(precompileResult, settings, installed,
+                completed = completion.Commit(draft => LauncherPrecompile.RecordCompletion(precompileResult, draft, installed,
                     cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
-                    (line, level) => job.Log(line, level), contractPlan);
-                _access.Save();
-                completed = true;
+                    (line, level) => job.Log(line, level), contractPlan));
+                if (!completed) RunStatus.Text = _loc("updatePreferenceSaveFailed");
             }
         }
         catch (OperationCanceledException)
@@ -720,6 +720,9 @@ public sealed partial class PrecompilePane : UserControl
             || string.IsNullOrWhiteSpace(_lastNvidiaExe))
             return;
 
+        var probe = _nvidiaProbeCts;
+        if (probe == null || probe.IsCancellationRequested) return;
+        var owner = _access.Current;
         _nvidiaApplying = true;
         NvidiaProfileApplyButton.IsEnabled = false;
         NvidiaProfileRecheckButton.IsEnabled = false;
@@ -730,14 +733,14 @@ public sealed partial class PrecompilePane : UserControl
                 _lastNvidiaRepo, _lastNvidiaExe, _lastNvidiaWorkdir,
                 _lastNvidiaProbe.Protocol, _lastNvidiaProbe.TargetMiB, CancellationToken.None)
                 .ConfigureAwait(true);
+            if (probe.IsCancellationRequested || probe != _nvidiaProbeCts || !ReferenceEquals(owner, _access.Current)) return;
             if (outcome.Applied)
             {
-                if (_access.Current.Launch.DismissNvidiaProfilePrompt)
-                {
-                    _access.Current.Launch.DismissNvidiaProfilePrompt = false;
-                    _access.Save();
-                }
-                SetNvidiaStatus(_loc("nvidiaProfileAppliedNotice"), "PaneSuccessStyle");
+                bool saved = !owner.Launch.DismissNvidiaProfilePrompt ||
+                    _access.Edit(settings => settings.Launch.DismissNvidiaProfilePrompt = false);
+                string message = _loc("nvidiaProfileAppliedNotice");
+                if (!saved) message += Environment.NewLine + _loc("updatePreferenceSaveFailed");
+                SetNvidiaStatus(message, saved ? "PaneSuccessStyle" : "PaneCautionStyle");
                 _lastNvidiaProbe = _lastNvidiaProbe with { Status = Engine.NvidiaProfileStatus.Applied };
             }
             else if (outcome.Canceled)
