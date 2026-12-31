@@ -342,7 +342,6 @@ public sealed partial class MainWindow
 
     private Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation, int generation)
     {
-        CloudBackupSession? cloud = null;
         var dispatcher = DispatcherQueue;
         var launch = new CustomLaunchCoordinator(_preparation, _modules.GameLaunch, _gamePreflight,
             () => _settingsSession.Current, _gamePaths.GameExePath,
@@ -376,14 +375,9 @@ public sealed partial class MainWindow
             text: _text.Get,
             report: failure => _operationReports.ReportLaunchFailure(failure.Stage, null, failure.Error, failure.Code,
                 CustomRepositoryId, failure.Stage == "launch-executable" ? "XboxTitle" : "Custom", failure.Seconds),
-            watch: (attempt, plan, output, gpu) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu, cloud: cloud),
+            watch: (attempt, plan, output, gpu, cloud) => WatchGameExitAsync(attempt, plan, CustomRepositoryId, output, gpu, cloud: cloud),
             ensureWatcher: attempt => EnsureStartupWatcher(attempt),
             restore: () => FinishLaunchUiAsync(generation, CustomRepositoryId),
-            prepareCloud: async (plan, token) =>
-            {
-                var result = await _cloud.PrepareAsync(CustomRepositoryId, plan, operation, token);
-                cloud = result.Backup;
-                return !result.Stop;
-            });
+            repo: CustomRepositoryId, operation: operation, prepareCloud: _cloud.PrepareAsync);
     }
 }

@@ -12,8 +12,8 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
         Action<GameSettingsSession.Run> safeMode, Action updateStop, Action<LaunchSessions.Attempt, int?> release,
         Action<string> hint, Func<string, string, Task> error, Func<string, string> text,
         Action<CustomLaunchFailure> report,
-        Func<LaunchSessions.Attempt, LaunchPlan, LauncherLarpLaunch.Output?, GpuAdapter?, Task> watch,
-        Action<LaunchSessions.Attempt?> ensureWatcher, Func<Task> restore, Func<LaunchPlan, CancellationToken, Task<bool>> prepareCloud)
+        Func<LaunchSessions.Attempt, LaunchPlan, LauncherLarpLaunch.Output?, GpuAdapter?, CloudBackupSession?, Task> watch,
+        Action<LaunchSessions.Attempt?> ensureWatcher, Func<Task> restore, string repo, IDisposable operation, PrepareCloudSave prepareCloud)
     {
         if (!current() || preparation.Active) return;
         var settings = read();
@@ -68,7 +68,9 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                 return;
             }
             if (token.IsCancellationRequested || !Current()) return;
-            if (!await prepareCloud(localPlan, token))
+            var cloud = await prepareCloud(repo, localPlan, operation, Current, token);
+            token.ThrowIfCancellationRequested();
+            if (cloud.Stop)
             {
                 await dismiss();
                 if (Current()) await error("launchFailedTitle", text("savesCloudReplaceFailed"));
@@ -111,7 +113,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
             {
                 hint("customRepositoryRunning");
             }
-            _ = lifetime.CompleteAsync("game.exit", () => watch(attempt, localPlan, output, gpu));
+            _ = lifetime.CompleteAsync("game.exit", () => watch(attempt, localPlan, output, gpu, cloud.Backup));
         }
     }
 }

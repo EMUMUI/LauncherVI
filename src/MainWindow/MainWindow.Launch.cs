@@ -462,8 +462,6 @@ public sealed partial class MainWindow
                     (profile, conflict) => string.Format(_text.Get("recoveryTrialConflict"),
                         profile?.FindOption(conflict)?.Label(_text.Language) ?? RecoveryLabel(conflict)),
                     () => SetLaunchHint(_text.Get("launchCancelled")));
-                CloudBackupSession? cloud = null;
-                StarScoutReportHost? pairedScout = null;
                 var saves = new LaunchSaveView(
                     operation => ReportLaunchJobFailure(job, "launch-save", operation: operation),
                     failure => failure == null ? _text.Get("savesProfileUnavailable")
@@ -471,20 +469,13 @@ public sealed partial class MainWindow
                     (detail, current) => AskSkipSaveAsync(repo, detail, current, token),
                     detail => FailAsync(_text.Get("launchFailedTitle"), detail),
                     () => BeginGameLaunchLoadingAsync(), () => StartStage(_text.Get("launchStarting")),
-                    async plan =>
-                    {
-                        var result = await _cloud.PrepareAsync(repo, plan, request.Operation, token);
-                        token.ThrowIfCancellationRequested();
-                        if (result.Stop) await FailAsync(_text.Get("launchFailedTitle"), _text.Get("savesCloudReplaceFailed"));
-                        cloud = result.Backup;
-                        return !result.Stop;
-                    });
+                    _cloud.PrepareAsync);
 
                 await coordinator.LaunchAsync(flow, stages, job, request, installed, adapter, contractVersion,
                     _repositories.Current, LaunchCurrent, review, _recovery, saves, memory,
                     (plan, version) => BeginPluginLaunchAsync(plan, repo, version, note => job.Log(note), token: token),
                     Bind,
-                    (run, gpu, owner, fps, early, capture) => WatchGameExitAsync(run.Attempt, run.Plan, run.Repo, run.LarpOutput,
+                    (run, gpu, owner, fps, early, capture, cloud, pairedScout) => WatchGameExitAsync(run.Attempt, run.Plan, run.Repo, run.LarpOutput,
                         gpu, sampling: owner, benchmarkFpsObserver: fps, exitedBeforeWindow: early,
                         runVersion: run.Version, runContract: contractVersion, runPortDir: run.PortDirectory,
                         recoveryCapture: capture, cloud: cloud, pairedScout: pairedScout),
@@ -496,7 +487,7 @@ public sealed partial class MainWindow
                         _ => "未检测到游戏窗口，请检查 Nerr 的准备日志后重试。"
                     }, token);
 
-                (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt)
+                (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt, CloudBackupSession? cloud)
                 {
                     int scoutEpoch = Volatile.Read(ref _scoutEpoch);
                     int gameGeneration = _stageGeneration;
@@ -512,7 +503,7 @@ public sealed partial class MainWindow
                             SetLaunchHint(_text.Get("launchRunning"));
                             MinimizeToTaskbarForGame();
                         });
-                    if (cloud != null && CanSampleRun()) pairedScout = new(_infoWindowClient) { WaitForBackup = true };
+                    var pairedScout = cloud != null && CanSampleRun() ? new StarScoutReportHost(_infoWindowClient) { WaitForBackup = true } : null;
                     var reporting = new GameRunReporting(CanSampleRun,
                         feedback => dispatcher.TryEnqueue(() => ShowScoutCaptureFeedback(feedback, launchGeneration, scoutEpoch)),
                         action => dispatcher.TryEnqueue(action.Invoke),

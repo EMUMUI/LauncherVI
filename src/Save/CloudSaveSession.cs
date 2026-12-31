@@ -2,6 +2,9 @@ using LauncherVI.Engine;
 
 namespace LauncherVI;
 
+internal delegate Task<(CloudBackupSession? Backup, bool Stop)> PrepareCloudSave(
+    string repo, LaunchPlan plan, IDisposable operation, Func<bool> launchCurrent, CancellationToken token);
+
 internal sealed class CloudSaveSession(WindowSettings settings, SaveAccess access, ModuleLifetime lifetime,
     Func<LauncherCloudSaveClient?> capture, Func<CancellationToken, Task<long?>> signIn,
     Func<CancellationToken, Task> ask, Func<CloudSaveConflict, Func<bool>, CancellationToken, Task<bool>> confirm,
@@ -50,30 +53,31 @@ internal sealed class CloudSaveSession(WindowSettings settings, SaveAccess acces
     }
 
     internal async Task<(CloudBackupSession? Backup, bool Stop)> PrepareAsync(
-        string repo, LaunchPlan plan, IDisposable operation, CancellationToken token)
+        string repo, LaunchPlan plan, IDisposable operation, Func<bool> launchCurrent, CancellationToken token)
     {
         CloudBackupSession? backup = null;
         bool stop = false;
         await lifetime.RunAsync("saves.prepare", async () =>
         {
+            if (!launchCurrent()) return;
             if (ShouldAsk) await ask(token);
-            if (token.IsCancellationRequested || !Enabled() ||
+            if (token.IsCancellationRequested || !launchCurrent() || !Enabled() ||
                 capture() is not { } client) return;
             int revision = _revision;
             bool Current() => !token.IsCancellationRequested && !lifetime.Token.IsCancellationRequested &&
                 revision == Volatile.Read(ref _revision) && client.IsCurrent;
             async Task<bool> Confirm(CloudSaveConflict conflict)
             {
-                bool CanShow() => Current() && client.Online && Enabled();
+                bool CanShow() => launchCurrent() && Current() && client.Online && Enabled();
                 // Module isolation can absorb unexpected exceptions. Once confirmed,
                 // require an explicit successful return before launching the game.
                 stop = await confirm(conflict, CanShow, token);
                 return stop;
             }
             var result = await CloudSaveLaunch.PrepareAsync(access,
-                operation, repo, plan, client, Current, Confirm, token);
+                operation, repo, plan, client, Current, Confirm, token, launchCurrent);
             stop = result.Stop;
-            if (stop || !Current()) return;
+            if (stop || !launchCurrent() || !Current()) return;
             if (result.Run is { } run) backup = new(run, client, revision);
             if (result.Notice is { } key)
                 notice("saves.compare", key);

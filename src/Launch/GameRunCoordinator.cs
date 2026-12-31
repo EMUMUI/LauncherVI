@@ -15,7 +15,7 @@ internal sealed record GameRunReporting(Func<bool> Consented, Action<ScoutCaptur
     Func<Action, bool> Dispatch, Func<BenchmarkTelemetryPayload, Task> Metrics, Func<StarScoutReportHost> StartScout, StarScoutReportHost? Paired);
 
 internal sealed record LaunchSaveView(Action<string?> Report, Func<SaveOperationResult?, string> Describe,
-    Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting, Func<LaunchPlan, Task<bool>> PrepareCloud);
+    Func<string, Func<bool>, Task<bool>> Ask, Func<string, Task> Fail, Func<Task> Resume, Action Starting, PrepareCloudSave PrepareCloud);
 
 internal sealed record LaunchPlanView(Func<string, string> Text, Action<string, string?, string?> Report,
     Func<string, Task> Fail, LarpSafeMode.Prompt Choose,
@@ -37,8 +37,8 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
         LaunchRequest request, InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contract,
         RepositoryCatalog? catalog, Func<bool> current, LaunchPlanView viewPlan, LaunchRecovery recovery,
         LaunchSaveView save, LaunchMemory memory, Func<LaunchPlan, string, Task<LaunchSessions.Attempt>> begin,
-        Func<LaunchSessions.Attempt, (GameRunView View, GameRunReporting Reporting)> bind,
-        Func<GameRunRequest, GpuAdapter?, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, Task> watch,
+        Func<LaunchSessions.Attempt, CloudBackupSession?, (GameRunView View, GameRunReporting Reporting)> bind,
+        Func<GameRunRequest, GpuAdapter?, GameRunSampling, FallbackFpsCollector, bool, Task<KnownGoodRun?>?, CloudBackupSession?, StarScoutReportHost?, Task> watch,
         Func<string> missingWindow, CancellationToken token)
     {
         string repo = request.Repo;
@@ -59,17 +59,33 @@ internal sealed class GameRunCoordinator(ModuleLifetime lifetime, LaunchSettings
                 await save.Resume();
                 if (!token.IsCancellationRequested && selected.Current() && unchanged()) save.Starting();
             }, token);
+        CloudBackupSession? backup = null;
+        async Task<bool> PrepareSavesAsync()
+        {
+            if (!await selected.Saves.ApplyAsync(ApplySaveAsync) || !selected.Current()) return false;
+            token.ThrowIfCancellationRequested();
+            var result = await save.PrepareCloud(repo, selected.Plan, request.Operation, selected.Current, token);
+            token.ThrowIfCancellationRequested();
+            if (!selected.Current()) return false;
+            if (result.Stop)
+            {
+                await save.Fail(viewPlan.Text("savesCloudReplaceFailed"));
+                return false;
+            }
+            backup = result.Backup;
+            return true;
+        }
         var handoff = await selected.HandoffAsync(stages, job, repo, installed, request.Trial, recovery,
-            async () => await selected.Saves.ApplyAsync(ApplySaveAsync) && selected.Current() && await save.PrepareCloud(selected.Plan),
+            PrepareSavesAsync,
             () => memory.PrepareAsync("launch", viewPlan.Text("launchStarting"), token),
             version => begin(selected.Plan, version), owner => _attempt = owner, token);
         if (handoff is not { } ready) return;
         var run = ready.Run;
-        var (view, reporting) = bind(run.Attempt);
+        var (view, reporting) = bind(run.Attempt, backup);
         bool started = await StartAsync(run, selected.Current, view, reporting,
             (owner, fps, observation) => watch(run, selected.Prepared.Gpu, owner, fps,
                 observation == StartupWindowObservation.ExitedBeforeWindow,
-                observation == StartupWindowObservation.Seen ? ready.Capture : null), token);
+                observation == StartupWindowObservation.Seen ? ready.Capture : null, backup, reporting.Paired), token);
         if (!started) throw new System.IO.IOException(missingWindow());
     }
 

@@ -199,12 +199,12 @@ public sealed partial class LauncherRepositoryPane
         var older = item with { Id = new string('b', 32), CreatedAt = item.CreatedAt.AddHours(-1) };
         var list = JsonSerializer.SerializeToUtf8Bytes(new { ok = true, items = new[] { older, item } }, LauncherData.Json);
         int prompts = 0;
-        async Task<CloudLaunchResult> Prepare(Func<CloudSaveConflict, Task<bool>>? choose = null, byte[]? payload = null)
+        async Task<CloudLaunchResult> Prepare(Func<CloudSaveConflict, Task<bool>>? choose = null, byte[]? payload = null, Func<bool>? current = null)
         {
             using var operation = _saveAccess.Operations.TryEnter() ?? throw new InvalidOperationException("Launch lease unavailable.");
             var client = CaptureCloudSaves!() ?? throw new InvalidOperationException("Expected synthetic login.");
             var pending = CloudSaveLaunch.PrepareAsync(_saveAccess, operation, "fixture", plan, client, () => true,
-                conflict => { prompts++; return choose?.Invoke(conflict) ?? Task.FromResult(false); }, ct);
+                conflict => { prompts++; return choose?.Invoke(conflict) ?? Task.FromResult(false); }, ct, current ?? (() => true));
             await SendCloudFixtureAsync(server, "", list, ct);
             await SendCloudFixtureAsync(server, "/" + item.Id, payload ?? archive, ct);
             return await pending;
@@ -217,7 +217,7 @@ public sealed partial class LauncherRepositoryPane
             try
             {
                 var offline = await CloudSaveLaunch.PrepareAsync(_saveAccess, operation, "fixture", plan, client, () => true,
-                    _ => { prompts++; return Task.FromResult(false); }, ct);
+                    _ => { prompts++; return Task.FromResult(false); }, ct, () => true);
                 if (offline.Stop || prompts != 0 || server.Pending()) throw new InvalidOperationException("Unexpected offline comparison.");
             }
             finally { LauncherOnlineStatus.SetManualOffline(false); }
@@ -291,12 +291,21 @@ public sealed partial class LauncherRepositoryPane
         });
         if (prompts != 5 || !changed.Stop || changed.Notice is null || File.ReadAllText(latest) != "ASAV revised")
             throw new InvalidOperationException("A changed local payload must invalidate the confirmation even with identical size and time.");
+        bool selected = true;
+        var stale = await Prepare(_ =>
+        {
+            selected = false;
+            return Task.FromResult(true);
+        }, current: () => DispatcherQueue.HasThreadAccess && selected);
+        if (prompts != 6 || !stale.Stop || stale.Run != null || File.ReadAllText(latest) != "ASAV revised")
+            throw new InvalidOperationException("Stale launch selection must invalidate cloud replacement.");
+        Program.Record("PASS changed launch selection rejects cloud replacement");
         var switched = await Prepare(_ =>
         {
             LauncherAccountClient.ResumeStoredToken(LauncherAccountClient.CurrentSession, new("other", account with { Uid = 2 }));
             return Task.FromResult(true);
         });
-        if (prompts != 6 || !switched.Stop || File.ReadAllText(latest) != "ASAV revised" || server.Pending())
+        if (prompts != 7 || !switched.Stop || File.ReadAllText(latest) != "ASAV revised" || server.Pending())
             throw new InvalidOperationException("An account change must invalidate the open confirmation.");
         Program.Record("PASS changed progress and changed account invalidate a cloud confirmation");
     }
