@@ -134,6 +134,7 @@ internal sealed class PortWatchClient
             else
                 await liveTask.ConfigureAwait(false);
 
+            ct.ThrowIfCancellationRequested();
             if (liveTask.Result is { Length: > 2 } liveJson)
             {
                 try
@@ -155,7 +156,7 @@ internal sealed class PortWatchClient
                 next.LabSamplesFromCache = next.LabSamples is not null;
                 if (commTask.Result is { Length: > 2 } comm)
                 {
-                    try { PortWatchParser.ParseCommunity(comm, next); SaveCache(CommunityFile, comm); okCount++; }
+                    try { PortWatchParser.ParseCommunity(comm, next); SaveCache(CommunityFile, comm, ct); okCount++; }
                     catch (Exception error) { LogParseFailure("community", error); }
                 }
                 if (smpTask.Result is { Length: > 2 } smp)
@@ -164,7 +165,7 @@ internal sealed class PortWatchClient
                     {
                         PortWatchParser.ParseSamples(smp, next);
                         next.LabSamplesFromCache = false;
-                        SaveCache(SamplesFile, smp);
+                        SaveCache(SamplesFile, smp, ct);
                         okCount++;
                     }
                     catch (Exception error) { LogParseFailure("samples", error); }
@@ -178,7 +179,7 @@ internal sealed class PortWatchClient
                         {
                             next.SiteStats = parsed;
                             next.SiteStatsFromCache = false;
-                            SaveCache(SiteStatsFile, siteStatsJson);
+                            SaveCache(SiteStatsFile, siteStatsJson, ct);
                             okCount++;
                         }
                     }
@@ -251,8 +252,9 @@ internal sealed class PortWatchClient
         }
     }
 
-    private static void SaveCache(string fileName, string content)
+    private static void SaveCache(string fileName, string content, CancellationToken token)
     {
+        if (token.IsCancellationRequested) return;
         string? tempPath = null;
         try
         {
@@ -261,6 +263,7 @@ internal sealed class PortWatchClient
             string path = Path.Combine(dir, fileName);
             tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(tempPath, content);
+            if (token.IsCancellationRequested) return;
             File.Move(tempPath, path, overwrite: true);
             tempPath = null;
         }
