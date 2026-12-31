@@ -4,7 +4,7 @@ using LauncherVI.Engine;
 namespace LauncherVI;
 
 internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<CancellationToken, string?, Task> clean,
-    Action<string> warn)
+    Action<string> warn, Func<SystemMemoryHeadroom?> readMemory)
 {
     internal static async Task CleanAsync(bool enabled, CancellationToken token, Action starting, Action resume)
     {
@@ -20,10 +20,22 @@ internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<Canc
         resume();
     }
 
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _cleaned;
     private bool _warned;
 
     internal async Task PrepareAsync(string stageLabel, string nextStageText, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await _gate.WaitAsync(token).ConfigureAwait(true);
+        try
+        {
+            await PrepareCoreAsync(stageLabel, nextStageText, token).ConfigureAwait(true);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task PrepareCoreAsync(string stageLabel, string nextStageText, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!_cleaned)
@@ -33,7 +45,8 @@ internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<Canc
             _cleaned = true;
         }
         if (_warned) return;
-        var sample = LauncherMemoryCleanup.ReadMemoryHeadroom();
+        var sample = readMemory();
+        token.ThrowIfCancellationRequested();
         var level = LauncherMemoryCleanup.EvaluateMemoryHeadroom(sample);
         if (level == MemoryHeadroomLevel.Healthy || sample is not { } mem)
             return;
@@ -47,6 +60,7 @@ internal sealed class LaunchMemory(LauncherJob job, LauncherText text, Func<Canc
         job.Log($"[{stageLabel}] {detail}（总物理内存 {totalPhys} GiB）", "warn");
         LauncherLog.Write("launch",
             $"Low memory headroom ({level}) before {stageLabel}: availPhys={availPhys} GiB, availCommit={availCommit} GiB, totalPhys={totalPhys} GiB");
+        token.ThrowIfCancellationRequested();
         _warned = true;
         warn(detail);
     }

@@ -410,7 +410,8 @@ public sealed partial class MainWindow
         async Task LaunchAsync(CancellationToken token)
         {
             var memory = new LaunchMemory(job, _text, CleanMemoryBeforeGameAsync, detail =>
-                _modules.GameLaunch.TryRun("launch.memory.notice", () => ShowLauncherNotice("memory.low", _text.Get("memoryLowNoticeTitle"), detail)));
+                _modules.GameLaunch.TryRun("launch.memory.notice", () => ShowLauncherNotice("memory.low", _text.Get("memoryLowNoticeTitle"), detail)),
+                LauncherMemoryCleanup.ReadMemoryHeadroom);
             RefreshContinueSaveCard();
             // Measure before the stop action takes part of the button's width.
             if (fromButton && installAction is null) ExpandLaunchButton();

@@ -9,6 +9,45 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayMemoryAsync(CancellationToken token)
+    {
+        var job = new LauncherJob("launch", "fixture", "fixture");
+        const ulong gb = 1UL << 30;
+        var healthy = new SystemMemoryHeadroom(16 * gb, 8 * gb, 32 * gb, 9 * gb);
+        var low = healthy with { AvailablePhysicalBytes = LauncherMemoryCleanup.LowPhysicalBytes - 1 };
+        var critical = healthy with { AvailablePageFileBytes = LauncherMemoryCleanup.CriticalCommitBytes - 1 };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int cleaned = 0, reads = 0, warnings = 0;
+        var memory = new LaunchMemory(job, _text, (ct, _) => { cleaned++; return release.Task.WaitAsync(ct); },
+            _ => warnings++, () => ++reads == 1 ? healthy : low);
+        var first = memory.PrepareAsync("precompile", "", token);
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pending = memory.PrepareAsync("launch", "", cancelled.Token);
+        cancelled.Cancel();
+        try { await pending; throw new InvalidOperationException("Cancelled waiter continued"); }
+        catch (OperationCanceledException) when (pending.IsCanceled) { }
+        var next = memory.PrepareAsync("launch", "", token);
+        release.SetResult();
+        await Task.WhenAll(first, next);
+        await memory.PrepareAsync("launch", "", token);
+        if (cleaned != 1 || reads != 2 || warnings != 1)
+            throw new InvalidOperationException("Duplicate memory preparation");
+
+        foreach (bool inCleanup in new[] { true, false })
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var session = new LaunchMemory(job, _text,
+                (_, _) => { if (inCleanup) stop.Cancel(); return Task.CompletedTask; },
+                _ => warnings++, () => { if (!inCleanup) stop.Cancel(); return critical; });
+            int before = warnings;
+            try { await session.PrepareAsync("launch", "", stop.Token); throw new InvalidOperationException("Late warning"); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            if (warnings != before) throw new InvalidOperationException("Warning after cancellation");
+            await session.PrepareAsync("launch", "", token);
+            if (warnings != before + 1) throw new InvalidOperationException("Lost recovery warning");
+        }
+    }
+
     private async Task ReplayTransferAsync(CancellationToken token)
     {
         const string repo = "fixture/transfer";
@@ -294,6 +333,7 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Installed launch policy");
         try
         {
+            await ReplayMemoryAsync(token);
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);
             await ReplayWarmupAsync(token);
