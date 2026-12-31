@@ -120,6 +120,17 @@ if (Environment.GetEnvironmentVariable("GTAVI_TMP") is { Length: > 0 } scratch)
     {
         Check(store.Load(file) && store.Saved.Count == 0, "Start without creating preferences");
         Check(!File.Exists(file), "No automatic write");
+        string current = file;
+        int writes = 0;
+        var session = new SkinEditorSession(() => current, (_, _) => { writes++; throw new IOException(); });
+        session.Load();
+        var empty = session.Begin()!;
+        Check(session.Commit(empty) && writes == 0, "Unchanged layout needs no write");
+        current = file + ".moved";
+        Check(!session.Commit(model) && writes == 0, "Moved root rejects pending edits");
+        current = file;
+        Check(!session.Commit(model) && writes == 1 && session.Saved.Count == 0,
+            "Failed layout write preserves snapshot");
         Check(!store.Save(file, model, (_, _) => throw new IOException()) && store.Saved.Count == 0,
             "Write failure leaves saved state unchanged");
         Check(store.Save(file, model, File.WriteAllText) && store.Saved.Count == model.Count, "Save");

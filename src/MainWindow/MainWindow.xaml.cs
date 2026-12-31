@@ -78,7 +78,11 @@ public sealed partial class MainWindow : Window
     private readonly UpdateStartup _updateStartup;
     private readonly CrashDumpMaintenance _dumpMaintenance;
 
-    internal MainWindow(WindowSettings settings, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
+    private readonly Func<LauncherWindowBounds?> _loadBounds;
+    private readonly Func<LauncherWindowBounds, bool> _saveBounds;
+
+    internal MainWindow(WindowSettings settings, SkinEditorSession layouts, Updates.NoticeHistory history,
+        Func<LauncherWindowBounds?> loadBounds, Func<LauncherWindowBounds, bool> saveBounds, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
         Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
         LaunchSettingsWrites launchWrites, UpdateSettingsWrites updateWrites, ScoutSettingsWrites scoutWrites,
         GameDirectoryAccess gamePaths, RepositoryAccess repositories,
@@ -91,6 +95,10 @@ public sealed partial class MainWindow : Window
             (probe, token) => UpdateMaintenance.PromoteAsync(probe, () => App.HasUnhandledCrashOccurred, token));
         _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
         _settingsSession = settings;
+        _skinLayoutStore = layouts;
+        _noticeHistory = history;
+        _loadBounds = loadBounds;
+        _saveBounds = saveBounds;
         _summary = new(_modules.Account, ScoutDatabase.LoadAsync, () => _closed, UpdateDatabaseStatus, ShowSummary);
         _servers = new(_modules.Connection, () => !_hiddenInTray && !_hostWindowState.IsMinimized,
             UpdateDatabaseStatus, UpdateServerCards, ScoutServers.LoadAsync, ScoutServerMetrics.LoadAsync);

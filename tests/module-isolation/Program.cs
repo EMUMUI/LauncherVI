@@ -750,13 +750,15 @@ using (var replacement = new ProcessObserverWorker(Environment.ProcessPath!, Tim
 
 Directory.Delete(LauncherPaths.DataDir, true);
 
-foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow.*.cs"))
+foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "MainWindow*.cs", SearchOption.AllDirectories))
 {
     Reject(path, @"\basync\s+void\b|\+=\s*async\b|\b_\s*=\s*(?:\w+\.)*(?!(?:Run|Observe|Complete)Async\b)\w+Async\s*\(");
     Reject(path, @"\b(LauncherRuntime|LauncherSettingsStore|LauncherSettingsChanges|LauncherAuth)\b");
     Reject(path, @"\b(CustomGameRun\.StartAsync|CustomLaunch\.HandoffAsync|ResolveNestedGameDirectoryAsync)\s*\(");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
+    Reject(path, @"\b(LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");
+    Reject(path, @"\b(File|Directory)\s*\.\s*\w+\s*\(|\b(Process\.(Start|Kill)|Task\.Run|TryCommit)\s*\(");
     if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");
 }
 foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "Launch"), "*.cs"))

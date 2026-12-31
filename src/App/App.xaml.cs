@@ -4,6 +4,14 @@ namespace LauncherVI;
 
 public partial class App : Application
 {
+    private static string SkinEditorPath()
+    {
+        string? directory = Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR");
+        const string name = "skin-layouts.json";
+        return !string.IsNullOrEmpty(directory) && Path.IsPathFullyQualified(directory)
+            ? Path.Combine(directory, name) : Engine.LauncherSettingsPaths.Current(name);
+    }
+
     internal static void RecoverWorkshop()
     {
         LauncherWorkshopRegistry.Default().AdoptLegacyExtras();
@@ -251,6 +259,10 @@ public partial class App : Application
             new(() => Program.Runtime.Settings, Engine.LauncherSettingsStore.ReloadLive,
                 Engine.LauncherSettingsStore.TryCommit, Engine.LauncherSettingsChanges.PersistSaveSelection,
                 () => Engine.LauncherSettingsStore.Load(persistMigration: false).DiskRevision),
+            new(SkinEditorPath, Engine.LauncherPaths.WriteAllTextAtomic),
+            new(Path.Combine(Engine.LauncherPaths.DataDir, "launcher-notices.seen"),
+                Engine.LauncherPaths.WriteAllTextAtomic, error => Engine.LauncherLog.Write("notices", $"公告历史读写失败：{error.GetType().Name}")),
+            LauncherWindowBoundsStore.Load, LauncherWindowBoundsStore.Save,
             ManagedSettings.Create(), new LaunchRecovery(WorkshopRunInventory.Read),
             new Engine.CrashDumpMaintenance(() => Engine.LauncherInstalledBuilds.Load().Select(b => b.FileName)),
             (module, changed) => new ModStatusQuery(LauncherWorkshopStore.LoadDeployedBuilds,

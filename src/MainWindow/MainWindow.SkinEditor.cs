@@ -11,7 +11,7 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private readonly SkinEditorStore _skinLayoutStore = new();
+    private readonly SkinEditorSession _skinLayoutStore;
     private SkinEditorModel? _skinEditorDraft;
     private SkinEditorPage? _skinEditorPage;
     private string? _skinEditorSelection;
@@ -19,14 +19,6 @@ public sealed partial class MainWindow
     private bool _skinEditorAnchorQueued;
     private SkinEditorOverlay? _skinEditorOverlay;
     private bool SkinEditorOpen => _skinEditorOverlay is not null;
-
-    private static string SkinEditorPath()
-    {
-        string? directory = Environment.GetEnvironmentVariable("LAUNCHER_APPEARANCE_DIR");
-        const string name = "skin-layouts.json";
-        return !string.IsNullOrEmpty(directory) && Path.IsPathFullyQualified(directory)
-            ? Path.Combine(directory, name) : LauncherSettingsPaths.Current(name);
-    }
 
     private sealed class SkinEditorPage(SkinEditorScope scope, FrameworkElement root, List<SkinEditorSlot> slots)
     {
@@ -190,7 +182,7 @@ public sealed partial class MainWindow
                 targets.Add(new SkinEditorSlot(string.Empty, item, editable: false));
         }
         _skinEditorPage = new SkinEditorPage(scope, pageRoot, targets) { FocusOnReady = SkinEditorOpen };
-        _skinLayoutStore.Load(SkinEditorPath());
+        _skinLayoutStore.Load();
         ContentViewport.SizeChanged += SkinEditorSizeChanged;
         pageRoot.SizeChanged += SkinEditorSizeChanged;
         pageRoot.Loaded += SkinEditorElementReady;
@@ -374,12 +366,12 @@ public sealed partial class MainWindow
             ShowLauncherNotice("skin-layout", _text.Get("skinEditTitle"), _text.Get("skinEditUnavailable"));
             return;
         }
-        if (!_skinLayoutStore.Load(SkinEditorPath(), refresh: true))
+        if (_skinLayoutStore.Begin() is not { } draft)
         {
             ShowLauncherNotice("skin-layout", _text.Get("skinEditTitle"), _text.Get("skinEditReadFailed"));
             return;
         }
-        _skinEditorDraft = _skinLayoutStore.Saved.Fork();
+        _skinEditorDraft = draft;
         _skinEditorOverlay = CreateSkinEditorOverlay(page.Scope);
         Root.Children.Add(_skinEditorOverlay.Layer);
         QueueSkinEditorMeasure();
@@ -390,8 +382,7 @@ public sealed partial class MainWindow
     {
         if (_skinEditorDraft is not { } draft || _skinEditorOverlay is not { } overlay) return;
         CancelSkinGesture(remeasure: false);
-        if (!draft.Equivalent(_skinLayoutStore.Saved) &&
-            !_skinLayoutStore.Save(SkinEditorPath(), draft, LauncherPaths.WriteAllTextAtomic))
+        if (!_skinLayoutStore.Commit(draft))
         {
             overlay.Hint.Text = _text.Get("skinEditSaveFailed");
             return;

@@ -62,3 +62,12 @@ internal sealed class SkinEditorStore
     private static bool StorageError(Exception error) => error is IOException or UnauthorizedAccessException or
         NotSupportedException or ArgumentException or JsonException or InvalidDataException or System.Security.SecurityException;
 }
+
+internal sealed class SkinEditorSession(Func<string> file, Action<string, string> write)
+{
+    private readonly SkinEditorStore _store = new();
+    internal SkinEditorModel Saved => _store.Saved;
+    internal void Load() => _store.Load(file());
+    internal SkinEditorModel? Begin() => _store.Load(file(), refresh: true) ? Saved.Fork() : null;
+    internal bool Commit(SkinEditorModel draft) => draft.Equivalent(Saved) || _store.Save(file(), draft, write);
+}
