@@ -845,6 +845,28 @@ Check(!preparation.TryReportFailure(firstJob) && !nextToken.IsCancellationReques
     preparation.TryReportFailure(nextJob), "stale callback cannot affect next launch");
 preparation.End();
 Check(!preparation.Active && preparation.Job == null, "preparation released");
+{
+    int generation = preparation.NewAttempt();
+    var stopped = jobs.Start("launch", "forced");
+    preparation.Begin(default, stopped);
+    Check(preparation.Owns(generation, stopped) && !preparation.Owns(generation - 1, stopped)
+        && !preparation.Owns(generation, firstJob), "preparation binds generation and job");
+    preparation.MarkForceStopped();
+    var updateJob = jobs.Start("update", "independent");
+    Check(preparation.CanProcessExtras(generation, updateJob, true) &&
+        !preparation.CanProcessExtras(generation, stopped, false) &&
+        !preparation.CanProcessExtras(generation - 1, updateJob, true), "port update independent of launch force stop");
+    Check(!preparation.Owns(generation, stopped) && !preparation.TryReportFailure(stopped),
+        "force stop invalidates progress and report before cancellation");
+    preparation.End();
+    generation = preparation.NewAttempt();
+    var failed = jobs.Start("launch", "failed");
+    preparation.Begin(default, failed);
+    failed.Finish(LauncherJobState.Failed);
+    Check(preparation.Owns(generation, failed) && preparation.TryReportFailure(failed, out var elapsedSeconds)
+        && elapsedSeconds >= 0 && !preparation.TryReportFailure(failed), "failed job retains one report only");
+    preparation.End();
+}
 
 int activity = 0;
 void Broken() => throw new InvalidOperationException();

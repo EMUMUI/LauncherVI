@@ -23,9 +23,9 @@ public sealed partial class MainWindow
     private void ReportLaunchJobFailure(LauncherJob job, string stage, string? detail = null,
         Exception? error = null, int? exitCode = null, string? operation = null, RepositoryDownloadTrace? download = null)
     {
-        if (_closed || _preparation.ForceStopped || !_preparation.TryReportFailure(job)) return;
+        if (_closed || !_preparation.TryReportFailure(job, out double elapsed)) return;
         _operationReports.ReportLaunchFailure(stage, detail, error, exitCode, job.Repo, operation,
-            (DateTime.UtcNow - (_preparation.StartedAt ?? job.StartedAt)).TotalSeconds, download: download);
+            elapsed, download: download);
     }
 
     private bool _minimizedForGame;
@@ -394,8 +394,8 @@ public sealed partial class MainWindow
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
         _launchHintOverride = null;
         var job = _jobs.Start("launch", repo, repo);
-        bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && !_preparation.ForceStopped &&
-            !RequiredUpdateBlocking && ReferenceEquals(_preparation.Job, job) &&
+        bool LaunchCurrent() => CanContinueGameExit(launchGeneration) && _preparation.Owns(launchGeneration, job) &&
+            !RequiredUpdateBlocking &&
             guard.Current();
         var stages = new LaunchStages(oneClick, trial is not null, installAction is not null,
             _text.Get("recoverySelectionChanged"), LaunchCurrent);
@@ -654,7 +654,7 @@ public sealed partial class MainWindow
         return await ShaderCompilation.RunAsync(job, _operationReports, adapter, settings, installed, _settingsSession,
             VersionFor(installed.Repo, installed.Version), _repositories.Current, _gamePaths, _launchWrites,
             _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
-                && !_preparation.ForceStopped && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
+                && _preparation.Owns(generation, job) && job.IsRunning,
             caption => UpdateStageCaption(caption), PresentShaderProgress,
             (plan, gpu, cancellation) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, cancellation, interactive: false),
             async result =>
@@ -717,7 +717,7 @@ public sealed partial class MainWindow
     private readonly LaunchExtraChoices _extraChoices;
 
     private async Task<bool> EnsureExtrasAsync(LauncherJob job, InstalledPort installed, string repo,
-        RequiredExtraPolicy requiredExtras, CancellationToken token, InstalledBuild? deployment = null)
+        RequiredExtraPolicy requiredExtras, CancellationToken token, InstalledBuild? deployment = null, bool portUpdate = false)
     {
         if (VersionFor(repo, installed.Version) is not { } version)
             return true;
@@ -726,15 +726,17 @@ public sealed partial class MainWindow
         var context = BuildContractContext(installed, version);
         int generation = _preparation.Generation;
         var unchanged = LaunchTarget.Watch(installed, () => _settingsSession.Current);
-        bool Current() => CanContinueGameExit(generation) && !_preparation.ForceStopped && unchanged();
-        var optional = new LaunchOptionalExtras(_updateCoordinator, _extraChoices, _settingsSession.Read,
+        var choices = portUpdate ? new LaunchExtraChoices(_launchWrites.EditExtras) : _extraChoices;
+        bool Current() => CanContinueGameExit(generation) && !token.IsCancellationRequested &&
+            _preparation.CanProcessExtras(generation, job, portUpdate) && unchanged();
+        var optional = new LaunchOptionalExtras(_updateCoordinator, choices, _settingsSession.Read,
             _text, Localized, Current, ChooseExtrasAsync, BeginUnifiedDownloadBatch, hint => SetLaunchHint(hint),
             message => { StartStage(message); SetGameLaunchLoadingStatus(message, null); }, StopStage,
             async warnings =>
             {
                 using (EnterPreLaunchDialogScope()) await ShowErrorDialogAsync(_text.Get("settingsWorkshop"), warnings);
             }, transfers => ReportModTransfers(job, repo, transfers));
-        var required = new LaunchRequiredExtras(_updateCoordinator, _extraChoices, _settingsSession.Read,
+        var required = new LaunchRequiredExtras(_updateCoordinator, choices, _settingsSession.Read,
             _text, Localized, () => !Current(), async (title, detail) =>
             {
                 using (EnterPreLaunchDialogScope()) await ShowErrorDialogAsync(title, detail);

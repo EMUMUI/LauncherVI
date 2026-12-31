@@ -181,7 +181,7 @@ public sealed partial class MainWindow
         var outcome = await batch.ApplyAsync(repos, checkedResult ?? _settingsSession.Current.Updates.LastResult,
             silent, cancellation, PreferencesPane.SetPortUpdateProgress,
             (job, repo, summary) => ReportModTransfers(job, repo, [summary], silent),
-            (job, port, repo, token, build) => EnsureExtrasAsync(job, port, repo, new RequiredExtraPolicy(), token, build));
+            (job, port, repo, token, build) => EnsureExtrasAsync(job, port, repo, new RequiredExtraPolicy(), token, build, portUpdate: true));
         if (_closed || _exitRequested || _updateHandoffInProgress || cancellation.IsCancellationRequested) return;
         if (outcome.Busy && !silent)
             ShowLauncherNotice("ports.failure", _text.Get("portUpdateList"), _text.Get("shaderCleanupBusy"));

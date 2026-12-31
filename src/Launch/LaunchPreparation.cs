@@ -34,10 +34,21 @@ internal sealed class LaunchPreparation
         return _source.Token;
     }
 
-    internal bool TryReportFailure(LauncherJob job)
+    internal bool Owns(int generation, LauncherJob job) =>
+        Generation == generation && !ForceStopped && ReferenceEquals(Job, job) &&
+        _source?.IsCancellationRequested == false && job.State != LauncherJobState.Cancelled;
+
+    internal bool CanProcessExtras(int generation, LauncherJob job, bool portUpdate) =>
+        Generation == generation && job.IsRunning && (portUpdate || Owns(generation, job));
+
+    internal bool TryReportFailure(LauncherJob job) => TryReportFailure(job, out _);
+
+    internal bool TryReportFailure(LauncherJob job, out double seconds)
     {
-        if (!ReferenceEquals(Job, job) || _reported || _source?.IsCancellationRequested != false ||
+        seconds = 0;
+        if (ForceStopped || !ReferenceEquals(Job, job) || _reported || _source?.IsCancellationRequested != false ||
             job.State == LauncherJobState.Cancelled) return false;
+        seconds = Math.Max(0, (DateTime.UtcNow - job.StartedAt).TotalSeconds);
         _reported = true;
         return true;
     }
