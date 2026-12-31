@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         async Task CheckDeferredAsync()
         {
             await Task.Delay(300, token);
-            LauncherLog.Write("modules", $"defer pending={_deferredExit.Pending} visible={AppWindow.IsVisible} minimized={IsWindowMinimized()}");
+            LauncherLog.Write("modules", $"defer attached={_tray?.IsAttached == true} pending={_deferredExit.Pending} visible={AppWindow.IsVisible} minimized={IsWindowMinimized()}");
             if (!_deferredExit.Pending || _exitRequested || _closed ||
                 (_tray?.IsAttached == true ? !_hiddenInTray || AppWindow.IsVisible : !IsWindowMinimized()))
                 throw new InvalidOperationException("Window did not defer exit");

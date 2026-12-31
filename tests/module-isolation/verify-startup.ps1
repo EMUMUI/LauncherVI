@@ -5,6 +5,7 @@ param(
     [Parameter(ParameterSetName='Overlay')][switch]$RemoteOverlay,
     [Parameter(ParameterSetName='Overlay')][switch]$WorkerDanmaku,
     [Parameter(ParameterSetName='TrayExit', Mandatory)][switch]$TrayExit,
+    [Parameter(ParameterSetName='TrayExit')][switch]$RequireTray,
     [Parameter(ParameterSetName='PortBatch', Mandatory)][switch]$PortBatch,
     [Parameter(ParameterSetName='Account')][switch]$AccountsOnly,
     [Parameter(ParameterSetName='Startup')][switch]$StartupOnly,
@@ -108,7 +109,12 @@ foreach ($module in $modules) {
                 $events -notmatch '(?s)tray restored attached=(True|False).*tray waiting for last child.*tray exit requested.*tray closed') {
                 throw "Incomplete tray shutdown. See $log"
             }
-            Write-Output "PASS deferred exit, restore and final child shutdown (tray attached=$($Matches[1]))"
+            $attached = $Matches[1] -eq 'True'
+            $checks = [regex]::Matches($events, 'defer attached=(True|False) pending=True')
+            if ($checks.Count -ne 3) { throw "Missing deferred exit observations. See $log" }
+            $attached = $attached -and $events -notmatch 'defer attached=False'
+            if ($RequireTray -and !$attached) { throw "Tray attachment required for 4X. See $log" }
+            Write-Output "PASS deferred exit, restore and final child shutdown (tray attached=$attached)"
             continue
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
