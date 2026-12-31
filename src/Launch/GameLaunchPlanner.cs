@@ -130,6 +130,14 @@ internal static class GameLaunchPlanner
         return null;
     }
 
+    internal static bool SaveCorrections(WindowSettings access, LauncherSettings settings, LauncherAdapter adapter, string repo) =>
+        access.TryCommit(draft =>
+        {
+            if (!ReferenceEquals(settings, access.Current)) return false;
+            LauncherLaunch.ReconcileParams(adapter, draft.EffectiveParamsFor(repo));
+            return true;
+        }, (live, _) => LauncherLaunch.ReconcileParams(adapter, live.EffectiveParamsFor(repo)));
+
     private static PreparedLaunch? Prepare(LauncherJob job, string repo, LauncherSettings settings,
         InstalledPort installed, LauncherAdapter? adapter, RepositoryVersion? contractVersion,
         PortLaunchProfile? portProfile, LaunchTrial? trial, RepositoryCatalog? catalog, WindowSettings access,
@@ -147,12 +155,7 @@ internal static class GameLaunchPlanner
         if (corrected.Count > 0 && adapter is not null)
         {
             job.Log($"参数已按 {adapter.Repo} 的取值修正：{string.Join("；", corrected)}", "warn");
-            if (trial is null && !access.TryCommit(draft =>
-                {
-                    if (!ReferenceEquals(settings, access.Current)) return false;
-                    LauncherLaunch.ReconcileParams(adapter, draft.EffectiveParamsFor(repo));
-                    return true;
-                }, (live, _) => LauncherLaunch.ReconcileParams(adapter, live.EffectiveParamsFor(repo))))
+            if (trial is null && !SaveCorrections(access, settings, adapter, repo))
                 job.Log("无法保存参数修正，本次启动仍使用修正值", "warn");
         }
 

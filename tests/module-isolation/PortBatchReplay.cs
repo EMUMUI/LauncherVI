@@ -9,6 +9,38 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private void ReplaySettingsWrites()
+    {
+        const string page = "fixture-page", repo = "fixture/selection", version = "v2";
+        var live = _settingsSession.Current;
+        var before = (live.Ui.SelectedRepo, live.Ui.SelectedVersion, live.Ui.Language, _text.Language);
+        string language = _text.Language == "en" ? "ja" : "en";
+        RepositoryPickerPanel.AdoptSelection(repo, version);
+        using (File.Open(LauncherPaths.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            MarkWelcomePageSeen(page);
+            PersistSelectedRepository();
+            LanguageChangeRequested(language);
+        }
+        if (live.WelcomeSeen.Contains(page) ||
+            before != (live.Ui.SelectedRepo, live.Ui.SelectedVersion, live.Ui.Language, _text.Language))
+            throw new InvalidOperationException("Rejected settings were published");
+        MarkWelcomePageSeen(page);
+        PersistSelectedRepository();
+        LanguageChangeRequested(language);
+        var disk = LauncherSettingsStore.Load(false);
+        if (!live.WelcomeSeen.Contains(page) || !disk.WelcomeSeen.Contains(page) ||
+            (live.Ui.SelectedRepo, live.Ui.SelectedVersion, live.Ui.Language, _text.Language) != (repo, version, language, language) ||
+            (disk.Ui.SelectedRepo, disk.Ui.SelectedVersion, disk.Ui.Language) != (repo, version, language))
+            throw new InvalidOperationException("Window settings retry failed");
+        const string profile = "fixture/profile";
+        if (live.LaunchProfileFor(profile).GetValueOrDefault("draft") != "pending" ||
+            disk.LaunchProfileFor(profile).ContainsKey("draft") ||
+            disk.LaunchProfileFor(profile).GetValueOrDefault(LauncherLarpLaunch.DisableUpscalerProfileKey) != "true")
+            throw new InvalidOperationException("Window writes leaked draft or lost preference");
+        LauncherLog.Write("modules", "window settings lock and retry verified");
+    }
+
     private async Task ReplayInfoHostAsync(CancellationToken token)
     {
         const string repo = "fixture/info-host";
@@ -377,6 +409,34 @@ public sealed partial class MainWindow
 
         if (!File.Exists(LauncherPaths.SettingsFile) && !_settingsSession.TryCommit(_ => true, (_, _) => { }))
             throw new InvalidOperationException("Missing initial settings");
+        async Task DismissAsync()
+        {
+            var prompt = ShowNvidiaProfilePromptAsync(Root.XamlRoot!, "fixture/nvidia", "", "", default, null, token);
+            Press(await VisibleAsync("CloseButton"), "CloseButton");
+            await prompt.WaitAsync(token);
+        }
+        var owner = _settingsSession.Current;
+        const string target = "fixture/correction";
+        var adapter = new LauncherAdapter { Params = [new() { Key = "fps", Type = "number", Max = 60 }] };
+        var projected = owner.WithIsolatedParameters(target);
+        var original = owner.EffectiveParamsFor(target).Fps;
+        LauncherLaunch.ReconcileParams(adapter, projected.EffectiveParamsFor(target));
+        using (File.Open(LauncherPaths.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await DismissAsync();
+            if (GameLaunchPlanner.SaveCorrections(_settingsSession, owner, adapter, target) ||
+                projected.EffectiveParamsFor(target).Fps != 60 || original <= 60 ||
+                owner.EffectiveParamsFor(target).Fps != original || owner.Launch.DismissNvidiaProfilePrompt)
+                throw new InvalidOperationException("Failed launch settings published");
+        }
+        await DismissAsync();
+        if (!GameLaunchPlanner.SaveCorrections(_settingsSession, owner, adapter, target))
+            throw new InvalidOperationException("Launch corrections retry failed");
+        var stored = LauncherSettingsStore.Load(false);
+        if (!stored.Launch.DismissNvidiaProfilePrompt || !owner.Launch.DismissNvidiaProfilePrompt ||
+            stored.EffectiveParamsFor(target).Fps != 60 || owner.EffectiveParamsFor(target).Fps != 60)
+            throw new InvalidOperationException("Missing launch preferences");
+        LauncherLog.Write("modules", "launch preferences verified");
         ReplayUpdateNotice();
         await ReplayInfoHostAsync(token);
         const string repo = "fixture/rdna4";
@@ -663,6 +723,7 @@ public sealed partial class MainWindow
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);
             await ReplayWarmupAsync(token);
+            ReplaySettingsWrites();
         }
         catch (InvalidOperationException error)
         {

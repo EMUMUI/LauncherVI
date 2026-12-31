@@ -145,6 +145,9 @@ foreach ($module in $modules) {
             if (!(Select-String -LiteralPath $log -Pattern 'InfoHost receipt verified pid=[0-9]+')) {
                 throw "Missing independent InfoHost receipt. See $log"
             }
+            foreach ($marker in 'window settings lock and retry verified', 'launch preferences verified', 'upscaler profile isolation verified') {
+                if (!(Select-String -LiteralPath $log -SimpleMatch $marker)) { throw "Missing $marker. See $log" }
+            }
             Write-Output 'PASS port batch queue, offline cancellation, lease recovery and InfoHost receipt'
             continue
         }
