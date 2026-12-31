@@ -49,6 +49,19 @@ if (args is ["--observe-game-event"])
     stoppedIcons.Cancel();
     var stopped = new RepositoryIcons((_, _, _) => throw new Exception(), stoppedIcons.Token);
     Check(stopped.SelectedAsync("closed", "", () => true, () => true).IsCanceled, "closed selection cancels lookup");
+    using var iconOwner = new ModuleManager(_ => { });
+    var queued = new List<Action>();
+    var publishedIcons = new List<string>();
+    var prefetch = new RepositoryIcons((_, logo, _) => Task.FromResult(logo), iconOwner.Repository.Token);
+    Task QueueIcon(string name) => prefetch.RefreshAsync(iconOwner.Repository, [("same", name)], "same",
+        queued.Add, publishedIcons.Add, () => { });
+    await QueueIcon("old");
+    await QueueIcon("new");
+    foreach (var action in queued) action();
+    Check(publishedIcons.SequenceEqual(["new"]), "queued icon rejects superseded batch");
+    prefetch.Stop(iconOwner.Repository);
+    queued.Last()();
+    Check(publishedIcons.Count == 1, "stopped icon batch rejects delayed publication");
     int loads = 0;
     var icons = new RepositoryIcons((_, _, ct) =>
     {
