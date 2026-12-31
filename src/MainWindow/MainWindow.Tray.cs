@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     private LauncherTrayIcon? _tray;
     private LauncherTrayMenu? _trayMenu;
     private LaunchSessions.TrayCommand _trayCommand;
-    private LaunchSessions.TrayCommand CurrentTrayCommand() => new(CurrentStopPlan(), AnyGameRunning);
+    private LaunchSessions.TrayCommand CurrentTrayCommand() => new(CurrentStopPlan(), LoadingInteractionBlocked || AnyGameRunning);
     private string? _trayMenuLanguage;
     private DispatcherQueueTimer? _trayMemoryTimer;
     private bool _exitRequested;

@@ -142,6 +142,21 @@ internal static partial class Program
 
     private static async Task CheckSceneSyncAsync()
     {
+        int closes = 0;
+        Task Close() { closes++; return Task.CompletedTask; }
+        await AssertThrowsAsync<IOException>(() => LauncherSceneSync.PreviewAsync(
+            () => throw new IOException(), Close, () => true, default), "preview attachment failure");
+        Assert(closes == 1, "failed preview returns to launcher");
+        using var cancel = new CancellationTokenSource();
+        var playing = LauncherSceneSync.PreviewAsync(() => Task.FromResult(true), Close, () => true, cancel.Token);
+        cancel.Cancel();
+        await playing;
+        bool current = true;
+        await LauncherSceneSync.PreviewAsync(() => { current = false; return Task.FromResult(false); },
+            Close, () => current, default);
+        Assert(closes == 1, "cancelled or superseded preview never closes another scene");
+        await LauncherSceneSync.PreviewAsync(() => Task.FromResult(false), Close, () => true, default);
+        Assert(closes == 2, "unavailable preview returns once");
         var sync = new LauncherSceneSync();
         var view = new LauncherSceneSync.Selection("a", true, true);
         int errors = 0, calls = 0;

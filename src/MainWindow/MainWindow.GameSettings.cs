@@ -51,7 +51,8 @@ public sealed partial class MainWindow
 
     // Bind the second click to the exact Process instance, never a name or previously seen PID.
     private bool CancellingDeployment => Sessions.CancellingDeployment(_launchInFlight);
-    private LaunchSessions.StopPlan? CurrentStopPlan() => Sessions.PlanStop(_closed || _exitRequested,
+    private bool LoadingInteractionBlocked => _themePreviewCancellation != null || _returningFromLaunchLoading;
+    private LaunchSessions.StopPlan? CurrentStopPlan() => Sessions.PlanStop(_closed || _exitRequested || LoadingInteractionBlocked,
         _launchInFlight, _inlineLaunchLoading || _launchLoadingScreenOpen, _preparation.Generation,
         LauncherProcess.IsRunningNoPump, Environment.TickCount64);
     private string WaitingForGameExit => GameText("等待退出", "等待結束", "Closing…", "終了待ち");

@@ -333,28 +333,17 @@ public sealed partial class MainWindow
             ActiveSkinPack is not { } theme)
             return;
 
-        _launchLoadingScreenOpen = true;
-        UpdateFocusTargets();
-        LaunchButton.IsEnabled = false;
         _ = _modules.Theme.CancelOwnedAsync("preview.stop", ref _themePreviewCancellation);
-        _themePreviewCancellation = new CancellationTokenSource();
-        CancellationToken cancellation = _themePreviewCancellation.Token;
-        bool attached = await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, reduceMotion: false,
-            _appearance.LoadingStatusBarScalePercent, isPreview: true);
-        if (_closed || cancellation.IsCancellationRequested)
-            return;
-        if (!attached)
+        var preview = _themePreviewCancellation = new CancellationTokenSource();
+        await LauncherSceneSync.PreviewAsync(() =>
         {
-            await ReturnFromLaunchLoadingAsync();
-            return;
-        }
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(12), cancellation);
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        if (!cancellation.IsCancellationRequested && !_closed)
-            await ReturnFromLaunchLoadingAsync();
+            _launchLoadingScreenOpen = true;
+            UpdateFocusTargets();
+            LaunchButton.IsEnabled = false;
+            return ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, reduceMotion: false,
+                _appearance.LoadingStatusBarScalePercent, isPreview: true);
+        }, ReturnFromLaunchLoadingAsync, () => !_closed && ReferenceEquals(preview, _themePreviewCancellation),
+            preview.Token);
     }
 
     /// <summary>在线主题包已下载并通过校验安装：重新读目录，让已安装列表与当前主题立刻生效。</summary>
@@ -925,7 +914,7 @@ public sealed partial class MainWindow
         _ = _modules.Theme.CancelOwnedAsync("preview.stop", ref _themePreviewCancellation);
         try
         {
-            await ThemePlayback.HideAsync();
+            await _modules.Theme.CompleteAsync("loading.hide", () => ThemePlayback.HideAsync());
         }
         finally
         {
@@ -934,7 +923,7 @@ public sealed partial class MainWindow
             _returningFromLaunchLoading = false;
             _returningFromLaunchLoadingTask = null;
             completion.TrySetResult(true);
-            UpdateSkinPlaybackState();
+            if (!_closed) _modules.Theme.TryRun("loading.state", UpdateSkinPlaybackState);
         }
         if (_closed)
             return;

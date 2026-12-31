@@ -8,6 +8,22 @@ internal sealed class LauncherSceneSync
     internal bool Deferred { get; private set; }
     private bool _running, _requested;
 
+    internal static async Task PreviewAsync(Func<Task<bool>> show, Func<Task> close,
+        Func<bool> current, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !current()) return;
+        try
+        {
+            if (await show() && current())
+                await Task.Delay(TimeSpan.FromSeconds(12), token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            if (!token.IsCancellationRequested && current()) await close();
+        }
+    }
+
     internal static string? Signature(LauncherThemePack? pack) =>
         pack is null ? null : $"{pack.Id}@{pack.RootPath}";
 

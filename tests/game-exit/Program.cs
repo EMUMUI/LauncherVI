@@ -233,6 +233,9 @@ foreach (bool sent in new[] { true, false })
     var earlier = new Process();
     first.AttachGame(earlier, 21);
     var originalStop = new LaunchSessions.TrayCommand(Plan(), true);
+    var preview = new LaunchSessions.TrayCommand(Plan(pending: true, closing: true), true);
+    Check(preview.Action == LaunchSessions.TrayAction.Show && originalStop.Resolve(preview) == LaunchSessions.TrayAction.Show &&
+        preview.Resolve(originalStop) == LaunchSessions.TrayAction.Show, "loading preview suppresses stale tray actions");
     var last = sessions.Begin(new() { RepositoryId = "later" });
     last.AttachGame(new Process(), 22);
     var latestStop = new LaunchSessions.TrayCommand(Plan(), true);
