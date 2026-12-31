@@ -168,6 +168,21 @@ foreach (var fixture in new[] { new Fixture(HttpStatusCode.Found, "{}"), new Fix
     int changes = 0, failures = 0, checksRun = 0;
     Task<bool> Read(Func<CancellationToken, Task<LauncherNotices>> fetch) =>
         session.ReadAsync(fetch, () => online, (required, _) => { if (required) changes++; }, _ => failures++, default);
+    Task<bool>? nestedRead = null;
+    var outerRead = Read(_ =>
+    {
+        nestedRead = Read(_ => Task.FromResult(feed));
+        return Task.FromResult(new LauncherNotices(null, null));
+    });
+    Check(ReferenceEquals(outerRead, nestedRead) && await outerRead && changes == 0, "synchronous fetch joins owner");
+    Task? nestedCheck = null;
+    var outerCheck = session.CheckAsync(true, () =>
+    {
+        nestedCheck = Policy(false);
+        return Task.FromResult(false);
+    }, () => default, () => { }, Verify, default);
+    await outerCheck;
+    Check(ReferenceEquals(outerCheck, nestedCheck), "synchronous policy joins owner");
     var source = new TaskCompletionSource<LauncherNotices>();
     var first = Read(_ => source.Task);
     Check(ReferenceEquals(first, Read(_ => throw new Exception())), "shared fetch");
@@ -198,6 +213,26 @@ foreach (var fixture in new[] { new Fixture(HttpStatusCode.Found, "{}"), new Fix
     await Read(_ => Task.FromResult(feed with { RequiredUpdate = update with { Id = "replacement" } }));
     await Policy(false);
     Check(changes == 2 && checksRun == 2, "replacement requires verification");
+
+    int presented = 0;
+    Task Tick(bool playing, bool hidden, Func<bool, Task> check, CancellationToken token = default) =>
+        session.TickAsync(false, playing, hidden, false, _ => false, check, () => presented++, token);
+    await Tick(false, true, _ => throw new Exception());
+    session.RefreshDue(true);
+    await Tick(true, false, _ => throw new Exception());
+    Check(presented == 0, "hidden idle and active game skip policy");
+    using var closing = new CancellationTokenSource();
+    await Tick(false, true, async refresh =>
+    {
+        Check(refresh, "hidden refresh when due");
+        await Tick(false, false, _ => throw new Exception());
+        closing.Cancel();
+    }, closing.Token);
+    Check(presented == 0, "shutdown suppresses late presentation and nested tick");
+    try { await Tick(false, false, _ => throw new IOException()); }
+    catch (IOException) { }
+    await Tick(false, false, _ => Task.CompletedTask);
+    Check(presented == 1, "retry after policy failure");
 }
 Console.WriteLine($"Launcher notice checks passed: {checks}.");
 

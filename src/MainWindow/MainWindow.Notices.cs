@@ -16,7 +16,6 @@ public sealed partial class MainWindow
     private LauncherNotices _notices => _noticeSession.Feed;
     private readonly NoticeHistory _noticeHistory;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
-    private bool _noticeTickBusy;
     private DateTimeOffset _noticeDisplayAt;
     private readonly LaunchAdmission _admission = new();
     private Func<string, bool>? RequiredReleaseFilter =>
@@ -90,17 +89,11 @@ public sealed partial class MainWindow
             _announcementDialog.Hide();
         if (_barNotice is not null && (CurrentNotice(_notices.Announcement)?.Id != _barNotice.Id || RequiredUpdateBlocking))
             SetAnnouncementBar(null);
-        if (_noticeTickBusy) return;
-        bool refresh = _noticeSession.RefreshDue(_network.ManualOffline);
-        if (!refresh && _notices.RequiredUpdate is null &&
-            (_notices.Announcement is null || _barNotice is not null || _announcementDialog is not null ||
-                _noticeHistory.Contains(_notices.Announcement.Id))) return;
-        if (GameOrLaunchActive || _launchLoadingScreenOpen ||
-            (!refresh && (_hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized())))
-            return;
-
-        _noticeTickBusy = true;
-        _ = _modules.Update.RunAsync("launcher-notices", () => AdvanceNoticesAsync(refresh));
+        _ = _modules.Update.RunAsync("launcher-notices", () => _noticeSession.TickAsync(
+            _network.ManualOffline, GameOrLaunchActive || _launchLoadingScreenOpen,
+            _hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized(),
+            _barNotice is not null || _announcementDialog is not null, _noticeHistory.Contains,
+            CheckNoticePolicyAsync, PresentNotices, _modules.Update.Token));
     }
 
     // A launch from the tray can beat the first visible page. Share the in-flight check with the
@@ -118,34 +111,29 @@ public sealed partial class MainWindow
     private Task RefreshLaunchNoticesAsync() => NoticesOnline()
         ? CheckNoticePolicyAsync(_noticeSession.RefreshDue(false)) : Task.CompletedTask;
 
-    private async Task AdvanceNoticesAsync(bool refresh)
+    private void PresentNotices()
     {
-        try
+        if (_closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive || _admission.Waiting ||
+            _hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized() ||
+            _launchLoadingScreenOpen) return;
+        if (CurrentNotice(_notices.RequiredUpdate) is { } required)
         {
-            await CheckNoticePolicyAsync(refresh);
-            if (_closed || _exitRequested || _updateHandoffInProgress || GameOrLaunchActive || _admission.Waiting ||
-                _hiddenInTray || _startupHomePending || _themePlaybackHidesCaption || IsWindowMinimized() ||
-                _launchLoadingScreenOpen) return;
-            if (CurrentNotice(_notices.RequiredUpdate) is { } required)
+            if (RequiredUpdateBlocking)
             {
-                if (RequiredUpdateBlocking)
-                {
-                    SetAnnouncementBar(null);
-                    if (_announcementDialog?.IsLoaded == true) _announcementDialog.Hide();
-                    if (!_updateOperation.Busy && !_updateDialogOpen && CanPresentNotice())
-                        _ = _modules.Update.RunAsync("required-update", () => ShowRequiredUpdateAsync(required));
-                    return;
-                }
+                SetAnnouncementBar(null);
+                if (_announcementDialog?.IsLoaded == true) _announcementDialog.Hide();
+                if (!_updateOperation.Busy && !_updateDialogOpen && CanPresentNotice())
+                    _ = _modules.Update.RunAsync("required-update", () => ShowRequiredUpdateAsync(required));
+                return;
             }
-            var announcement = CurrentNotice(_notices.Announcement);
-            if (announcement is null || !_noticeHistory.Loaded || _noticeHistory.Contains(announcement.Id)) return;
-            if (announcement.Kind == LauncherNoticeKind.Home)
-                SetAnnouncementBar(announcement);
-            else if (_visiblePage == ShellPage.Home && !MainInteractionBlocked && _announcementDialog is null
-                && !_updateDialogOpen && CanPresentNotice())
-                _ = _modules.Update.RunAsync("announcement", () => ShowAnnouncementAsync(announcement));
         }
-        finally { _noticeTickBusy = false; }
+        var announcement = CurrentNotice(_notices.Announcement);
+        if (announcement is null || !_noticeHistory.Loaded || _noticeHistory.Contains(announcement.Id)) return;
+        if (announcement.Kind == LauncherNoticeKind.Home)
+            SetAnnouncementBar(announcement);
+        else if (_visiblePage == ShellPage.Home && !MainInteractionBlocked && _announcementDialog is null
+            && !_updateDialogOpen && CanPresentNotice())
+            _ = _modules.Update.RunAsync("announcement", () => ShowAnnouncementAsync(announcement));
     }
 
     private bool CanPresentNotice(bool manual = false) =>
