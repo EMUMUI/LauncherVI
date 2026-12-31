@@ -573,7 +573,7 @@ public sealed partial class PrecompilePane : UserControl
             }
             if (ok)
             {
-                completed = completion.Commit(draft => LauncherPrecompile.RecordCompletion(precompileResult, draft, installed,
+                completed = completion.CommitWithMarkers(draft => LauncherPrecompile.RecordCompletion(precompileResult, draft, installed,
                     cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
                     (line, level) => job.Log(line, level), contractPlan));
                 if (!completed) RunStatus.Text = _loc("updatePreferenceSaveFailed");

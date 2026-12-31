@@ -312,13 +312,24 @@ Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Not
     portForCompile.Version = "2";
     Check(!completion.Commit(_ => throw new Exception("stale compile")), "reject replaced manual compilation target");
     portForCompile.Version = "1";
+    string cache = Path.Combine(LauncherPaths.DataDir, "interrupted");
+    LauncherPipelineWarmup.MarkIncomplete(cache, true, true);
+    Action RecordWithMarkers(LauncherSettings draft)
+    {
+        RecordCompile(draft);
+        return () => LauncherPipelineWarmup.ClearIncomplete(cache);
+    }
     LauncherPaths.Denied = true;
-    Check(!completion.Commit(RecordCompile) && !live.Precompile.Compiled.ContainsKey("manual-test"),
+    Check(!completion.CommitWithMarkers(RecordWithMarkers) && !live.Precompile.Compiled.ContainsKey("manual-test"),
         "failed manual compile commit preserves live settings");
+    Check(LauncherPipelineWarmup.HasShaderIncompleteMarker(cache) &&
+        LauncherPipelineWarmup.HasPipelineIncompleteMarker(cache), "rejected commit preserves both retry markers");
     LauncherPaths.Denied = false;
-    Check(completion.Commit(RecordCompile) && live.Precompile.Compiled["manual-test"] ==
+    Check(completion.CommitWithMarkers(RecordWithMarkers) && live.Precompile.Compiled["manual-test"] ==
         Store.Load(false).Precompile.Compiled["manual-test"] && Store.Load(false).Notifications.Volume == 80,
         "build-only target records completion without flushing pending volume");
+    Check(!LauncherPipelineWarmup.HasShaderIncompleteMarker(cache) &&
+        !LauncherPipelineWarmup.HasPipelineIncompleteMarker(cache), "committed retry clears both markers");
     void SwitchCache(LauncherSettings s)
     {
         s.Precompile.CacheMode = "perPort";

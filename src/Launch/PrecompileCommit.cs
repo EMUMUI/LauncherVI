@@ -17,6 +17,14 @@ internal sealed class PrecompileCommit(WindowSettings access, LauncherSettings o
 
     internal bool Current => ReferenceEquals(owner, access.Current) && _target.Matches(port) && Matches(owner);
 
+    internal bool CommitWithMarkers(Func<LauncherSettings, Action> record)
+    {
+        Action? publish = null;
+        if (!Commit(draft => publish = record(draft))) return false;
+        publish?.Invoke();
+        return true;
+    }
+
     internal bool Commit(Action<LauncherSettings> record)
     {
         string repo = _target.Repo;
