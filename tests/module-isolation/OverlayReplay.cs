@@ -545,6 +545,28 @@ internal sealed class OverlayReplay(
                         LauncherLog.Write("modules", $"Danmaku scale {scale}, received {observed?.PixelWidth}x{observed?.PixelHeight}");
                         throw new InvalidOperationException("Danmaku raster scale");
                     }
+                    bool KeepsViewportBounds()
+                    {
+                        if (image.Source is not Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame)
+                            return false;
+                        var bytes = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(frame.PixelBuffer);
+                        int width = frame.PixelWidth, height = frame.PixelHeight;
+                        int minX = width, minY = height;
+                        for (int y = 0; y < height; y++)
+                        for (int x = 0; x < width; x++)
+                            if (bytes[(y * width + x) * 4 + 3] > 8)
+                            {
+                                minX = Math.Min(minX, x);
+                                minY = Math.Min(minY, y);
+                            }
+                        // RenderTargetBitmap must preserve the transparent overlay area.
+                        // Cropping to the dock/card bounds stretches them across the window.
+                        return minX >= width / 2 && minY >= height / 3;
+                    }
+                    for (int i = 0; i < 40 && !KeepsViewportBounds(); i++)
+                        await Task.Delay(100, token);
+                    if (!KeepsViewportBounds())
+                        throw new InvalidOperationException("Danmaku frame cropped to content bounds");
                 }
             }
             finally

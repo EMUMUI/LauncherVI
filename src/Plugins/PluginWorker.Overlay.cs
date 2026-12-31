@@ -192,6 +192,11 @@ internal sealed partial class PluginWorker
                     if (_renderWindow == null)
                     {
                         _root.Resources["LauncherVI.Danmaku.Offscreen"] = true;
+                        // RenderTargetBitmap otherwise shrinks the capture to the active
+                        // child bounds when the transparent root has no background. That
+                        // stretches a single card or the dock across the whole overlay.
+                        if (_root is Panel { Background: null } stage)
+                            stage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                         _renderWindow = new Window { Content = new Grid { Children = { _root } } };
                         _renderWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
                         _renderWindow.AppWindow.Show(false);
