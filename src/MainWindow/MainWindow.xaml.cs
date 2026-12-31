@@ -90,7 +90,7 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds?> _loadBounds;
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
-    internal MainWindow(WindowSettings settings, PresenceRefresh presence,
+    internal MainWindow(WindowSettings settings, PresenceRefresh presence, RepositoryConfigurationRefresh refreshConfiguration,
         Func<ModuleLifetime, WidgetPreferences> widgetPreferences, Func<LauncherDashboardCardOptions> readCards,
         Func<LauncherCloseAction> readCloseAction, Action<LauncherCloseAction> saveCloseAction,
         Func<bool> showAiButton, Action syncDisplayVersion, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
         _recheck = recheck;
         _network = network;
         _presence = presence;
+        _configurationRefresh = refreshConfiguration;
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
@@ -997,7 +998,7 @@ public sealed partial class MainWindow : Window
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
             _ = _modules.Repository.RunAsync("configuration", RefreshConfigurationAsync);
-            _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Account.Token));
+            _ = _modules.Account.RunAsync("telemetry-install", _scout.ReportInstallAsync);
             _ = _modules.Widgets.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
             if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));
             _modules.GameLaunch.Start("ScheduleAutoPruneShaders", () => ScheduleAutoPruneShaders("startup"));

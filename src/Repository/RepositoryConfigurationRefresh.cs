@@ -3,12 +3,12 @@ using System.Text.Json;
 
 namespace LauncherVI;
 
-internal sealed class RepositoryConfigurationRefresh
+internal sealed class RepositoryConfigurationRefresh(Func<CancellationToken, Task<LauncherConfiguration?>> fetch,
+    Func<Uri, int, CancellationToken, Task<byte[]>> read)
 {
     private int _generation;
 
-    internal async Task RunAsync<T>(Func<CancellationToken, Task<LauncherConfiguration?>> fetch,
-        Func<Uri, int, CancellationToken, Task<byte[]>> read, Func<bool> open,
+    internal async Task RunAsync<T>(Func<bool> open,
         Action<LauncherConfiguration> publish, Func<byte[], Task<T?>> decode, Action<T> display,
         CancellationToken token) where T : class
     {

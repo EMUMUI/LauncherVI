@@ -29,14 +29,17 @@ internal static class RefreshChecks
         check(!await new AccountRankStyles().RefreshAsync(() => invalid, default, default) &&
             LauncherRankStyles.Find("fixture") != null, "invalid styles preserve previous snapshot");
 
-        var refresh = new RepositoryConfigurationRefresh();
+        Task<LauncherConfiguration?> next = Task.FromResult<LauncherConfiguration?>(null);
+        var refresh = new RepositoryConfigurationRefresh(_ => next, (_, max, _) => max == 8388608
+            ? Task.FromResult(new byte[1]) : throw new Exception("image limit"));
         var images = new List<string>();
         var published = new List<string>();
         const string url = "https://example.invalid/image";
-        Task Run(Task<LauncherConfiguration?> config, Task<string?> decoded, CancellationToken token = default) =>
-            refresh.RunAsync(_ => config, (_, max, _) => max == 8388608
-                ? Task.FromResult(new byte[1]) : throw new Exception("image limit"),
-                () => true, value => published.Add(value.Background.ImageUrl), _ => decoded, images.Add, token);
+        Task Run(Task<LauncherConfiguration?> config, Task<string?> decoded, CancellationToken token = default)
+        {
+            next = config;
+            return refresh.RunAsync(() => true, value => published.Add(value.Background.ImageUrl), _ => decoded, images.Add, token);
+        }
         var first = new TaskCompletionSource<LauncherConfiguration?>();
         var late = Run(first.Task, Task.FromResult<string?>("late"));
         var ready = Task.FromResult<LauncherConfiguration?>(new(new(url)));

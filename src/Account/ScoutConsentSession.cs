@@ -13,6 +13,16 @@ internal sealed class ScoutConsentSession(ModuleLifetime lifetime, ScoutSettings
     private bool Closed => lifetime.Token.IsCancellationRequested || closed();
     internal int Epoch => Volatile.Read(ref _scoutEpoch);
 
+    internal Task ReportInstallAsync() =>
+        LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, lifetime.Token);
+
+    internal async Task<LauncherTelemetryClient.ScoutTotals?> ReadTotalsAsync()
+    {
+        if (Closed) return null;
+        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(lifetime.Token);
+        return Closed ? null : totals;
+    }
+
     internal void Initialize()
     {
         lifetime.OnClose("telemetry.withdrawal", () => writes.RetryScoutWithdrawal());

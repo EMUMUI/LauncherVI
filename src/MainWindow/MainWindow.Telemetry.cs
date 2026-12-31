@@ -19,12 +19,15 @@ public sealed partial class MainWindow
         var telemetry = _settingsSession.Current.Telemetry;
         PreferencesPane.SetStarScoutConsent(string.Equals(telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase));
         PreferencesPane.StarScoutConsentChanged += StarScoutConsentChanged;
-        PreferencesPane.StarScoutAdviceRequested += (_, _) => _ = _modules.Account.RunAsync("scout.advice", async () =>
+        _modules.Account.OnClose("scout.consent.detach", () => PreferencesPane.StarScoutConsentChanged -= StarScoutConsentChanged);
+        PreferencesPane.StarScoutAdviceRequested += Advice;
+        _modules.Account.OnClose("scout.advice.detach", () => PreferencesPane.StarScoutAdviceRequested -= Advice);
+        void Advice(object? sender, EventArgs args) => _ = _modules.Account.RunAsync("scout.advice", async () =>
         {
             string? selected = SelectedRepository;
             string? repo = selected is { Length: > 0 } && selected != CustomRepositoryId
                 ? ActiveRepositoryCatalog?.Find(selected)?.Repo : null;
-            if (await _scout.AdviceAsync(repo) is { } url && selected == SelectedRepository)
+            if (await _scout.AdviceAsync(repo) is { } url && !_closed && !_modules.Account.Token.IsCancellationRequested && selected == SelectedRepository)
                 SettingsPane.OpenExternalUrl(url);
         });
     }
@@ -47,8 +50,7 @@ public sealed partial class MainWindow
 
     private async Task RefreshStarScoutCountAsync()
     {
-        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(_modules.Account.Token).ConfigureAwait(true);
-        if (_closed) return;
+        if (await _scout.ReadTotalsAsync() is not { } totals || _closed) return;
         _scoutTotals = totals;
         if (totals.Devices > 0)
             PreferencesPane.SetStarScoutCount(totals.Devices);

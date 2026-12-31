@@ -857,7 +857,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"\bTryClearRollbackState\s*\(");
     Reject(path, @"\b(LauncherWidgetSettingsStore|LauncherDashboardCardsPreferences|LauncherTrayPreferences|LauncherAiSettingsStore\.Load)\b|LauncherUninstallRegistry\.SyncDisplayVersion\s*\(");
     Reject(path, @"\bLauncherLocalRepository\.(TryReadBatchScript|TryDetectArguments|IsExecutable|IsStandaloneLmb)\b");
-    Reject(path, @"LauncherData\.(RequestAsync|GetPublicAsync|ServiceOrigin)");
+    Reject(path, @"LauncherData\.|LauncherConfiguration\.FetchAsync|LauncherTelemetryClient\.(ReportInstallAsync|FetchStarScoutTotalsAsync)");
     Reject(path, @"TryEnqueue\s*\(\s*async\b");
     Reject(path, @"\b_modules\.Token\b");
     Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");

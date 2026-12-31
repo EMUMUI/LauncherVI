@@ -91,7 +91,7 @@ public sealed partial class MainWindow
     }
 
     private bool _repositoryRefreshPending;
-    private readonly RepositoryConfigurationRefresh _configurationRefresh = new();
+    private readonly RepositoryConfigurationRefresh _configurationRefresh;
 
     // Both sources can finish during a selection. Coalesce their list rebuilds until
     // the panel actually closes, including Escape or closing without changing a build.
@@ -119,7 +119,7 @@ public sealed partial class MainWindow
     }
 
     private Task RefreshConfigurationAsync() =>
-        _configurationRefresh.RunAsync(LauncherConfiguration.FetchAsync, LauncherData.GetAsync,
+        _configurationRefresh.RunAsync(
             () => !_closed, config =>
             {
                 if (config.Background.ImageUrl != _configuration.Background.ImageUrl)
