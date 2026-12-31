@@ -33,11 +33,19 @@ internal sealed class CallbackBudget(TimeSpan execution, TimeSpan total)
         }
     }
 
-    internal void Post(SynchronizationContext ui, SendOrPostCallback dispatch)
+    internal static void Post(SynchronizationContext ui, SendOrPostCallback dispatch, CallbackBudget? budget)
     {
-        Pause();
-        try { ui.Post(state => { Resume(); dispatch(state); }, null); }
-        catch { Resume(); throw; }
+        // A dispatcher can invoke inline or reject a callback after queuing it.
+        int claimed = 0;
+        budget?.Pause();
+        bool Claim()
+        {
+            if (Interlocked.Exchange(ref claimed, 1) != 0) return false;
+            budget?.Resume();
+            return true;
+        }
+        try { ui.Post(state => { if (Claim()) dispatch(state); }, null); }
+        catch { Claim(); throw; }
     }
 
     internal async Task<T> DialogAsync<T>(Func<Task<T>> show)

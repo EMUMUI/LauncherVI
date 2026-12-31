@@ -361,6 +361,22 @@ foreach (string failing in new[] { "network", "notices", "appearance", "render",
 
 {
     var budget = new CallbackBudget(TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(4));
+    int dispatched = 0;
+    var rejected = new DispatchReplay(true);
+    try { CallbackBudget.Post(rejected, _ => dispatched++, budget); }
+    catch (InvalidOperationException) { }
+    rejected.Replay();
+    Check(dispatched == 0, "rejected plugin dispatch cannot run late");
+    var inline = new DispatchReplay(false);
+    CallbackBudget.Post(inline, _ => dispatched++, budget);
+    inline.Replay();
+    Check(dispatched == 1, "plugin service executes once");
+    try { CallbackBudget.Post(inline, _ => throw new InvalidOperationException("receiver"), budget); }
+    catch (InvalidOperationException e) when (e.Message == "receiver") { dispatched++; }
+    Check(dispatched == 2, "inline plugin exception preserved");
+    CallbackBudget.Post(inline, _ => dispatched++, null);
+    inline.Replay();
+    Check(dispatched == 3, "background plugin service executes once");
     var outer = new TaskCompletionSource<bool>();
     var inner = new TaskCompletionSource<bool>();
     var reply = new TaskCompletionSource<int>();
@@ -839,4 +855,16 @@ sealed class LegacyProbe(bool fail) : ILaunchObserver
     }
     public void OnGameStarted(LaunchSessionInfo session) => Record();
     public void OnGameExited(GameExitInfo session) => Record();
+}
+
+sealed class DispatchReplay(bool reject) : SynchronizationContext
+{
+    private Action? _pending;
+    public override void Post(SendOrPostCallback callback, object? state)
+    {
+        _pending = () => callback(state);
+        if (reject) throw new InvalidOperationException("reject");
+        Replay();
+    }
+    internal void Replay() => _pending?.Invoke();
 }
