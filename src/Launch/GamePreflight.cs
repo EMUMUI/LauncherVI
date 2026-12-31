@@ -18,12 +18,12 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
 
         string nested = await Task.Run(() => LauncherGameAssets.FindNestedGameDirectory(root), token).WaitAsync(token).ConfigureAwait(true);
         token.ThrowIfCancellationRequested();
-        if (nested.Length == 0 || !ReferenceEquals(settings, read()) || settings.GameDir != root || settings.GameExe != gameExe)
+        if (nested.Length == 0 || current?.Invoke() == false)
             return null;
 
         // Keep the existing deployment and shader cache roots and leave both game copies untouched.
-        if (current?.Invoke() == false) return null;
         token.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(settings, read()) || settings.GameDir != root || settings.GameExe != gameExe) return null;
         if (!selectGameDirectory(nested)) throw new IOException(localize("updatePreferenceSaveFailed"));
         job?.Log($"启动前预检：已定位到含游戏程序和完整归档的子目录 {nested}");
         return nested;
@@ -31,6 +31,7 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
 
     internal async Task<LaunchPreflightFailure?> CheckAsync(LauncherJob job, bool needsPath, CancellationToken token, Func<bool>? current = null)
     {
+        token.ThrowIfCancellationRequested();
         var settings = read();
         if (!needsPath)
         {
@@ -43,9 +44,16 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
             await ResolveNestedGameDirectoryAsync(token, job, current).ConfigureAwait(true);
         if (current?.Invoke() == false) throw new OperationCanceledException(token);
         settings = read();
-        if (gameExePath().Length > 0)
+        var directory = settings.GameDir;
+        var executable = gameExePath();
+        if (executable.Length > 0)
         {
-            if (await DescribeArchiveProblemAsync(job, token).ConfigureAwait(true) is { } problem)
+            var result = await DescribeArchiveProblemAsync(job, settings, executable, token).ConfigureAwait(true);
+            if (current?.Invoke() == false || !ReferenceEquals(settings, read()) ||
+                settings.GameDir != directory || gameExePath() != executable)
+                throw new OperationCanceledException(token);
+            token.ThrowIfCancellationRequested();
+            if (result is { } problem)
             {
                 return new(problem.Operation, problem.Message, null);
             }
@@ -76,13 +84,9 @@ internal sealed class GamePreflight(Func<LauncherSettings> read, Func<string> ga
     /// 时不拦：那是给知道自己目录结构的用户留的口子，端口本身也认这个开关。
     /// </para>
     /// </summary>
-    private async Task<(string Operation, string Message)?> DescribeArchiveProblemAsync(LauncherJob job, CancellationToken token)
+    private async Task<(string Operation, string Message)?> DescribeArchiveProblemAsync(
+        LauncherJob job, LauncherSettings settings, string gameExe, CancellationToken token)
     {
-        var settings = read();
-        string gameExe = gameExePath();
-        if (gameExe.Length == 0)
-            return null;
-
         if (ArchiveCheckDisabled(settings.Params))
         {
             job.Log("启动前预检：已用 --set DARNER_ARCHIVE_CHECK=0 关掉端口归档检查，跳过归档预检");
