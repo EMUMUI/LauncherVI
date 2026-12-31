@@ -16,6 +16,48 @@ internal static partial class RepositoryDownloadRoutes
 
 internal static partial class Program
 {
+    private static async Task CheckWelcomePreviewsAsync()
+    {
+        int calls = 0, shown = 0;
+        using var client = new HttpClient(new RouteHandler(request =>
+        {
+            calls++;
+            var path = request.RequestUri!.AbsolutePath;
+            return new()
+            {
+                RequestMessage = path == "/redirect" ? new(HttpMethod.Get, "https://other.invalid/art") : request,
+                Content = new ByteArrayContent(new byte[path == "/large" ? 2097153 : 12])
+            };
+        }));
+        var previews = new WelcomeThemePreviews(() => client);
+        Task Show(Stream stream)
+        {
+            Assert(stream.Length == 12, "preview size");
+            shown++;
+            return Task.CompletedTask;
+        }
+        Task Load(string path, CancellationToken token = default) =>
+            previews.ShowAsync("test-art", "1", "https://example.invalid/" + path, Show, token);
+        await Load("redirect");
+        await Load("large");
+        await Load("cover");
+        await Load("cover");
+        Assert(calls == 3 && shown == 2, "preview origin, bounds and cache");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var busy = Enumerable.Range(0, 3).Select(_ => previews.ShowAsync("test-art", "1",
+            "https://example.invalid/cover", _ => gate.Task, default)).ToArray();
+        using var stop = new CancellationTokenSource();
+        var waiting = Load("pending", stop.Token);
+        Assert(!waiting.IsCompleted && calls == 3, "three concurrent decodes");
+        stop.Cancel();
+        await AssertThrowsAsync<OperationCanceledException>(() => waiting, "cancel queued preview");
+        gate.SetResult();
+        await Task.WhenAll(busy);
+        await Load("pending");
+        Assert(calls == 4 && shown == 3, "preview slots recovered");
+        Console.WriteLine("PASS welcome preview origin, limits, cache and cancellation");
+    }
+
     private static void CheckWelcomeCovers()
     {
         const string prefix = "LauncherVI.ThemePreview.";
@@ -122,6 +164,7 @@ internal static partial class Program
                 return 0;
             CheckWelcomePlan();
             CheckWelcomeCovers();
+            await CheckWelcomePreviewsAsync();
             await CheckWelcomeThemeAsync(testRoot);
             if (args.Contains("--welcome"))
                 return 0;
