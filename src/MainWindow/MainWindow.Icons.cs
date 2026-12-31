@@ -11,7 +11,7 @@ public sealed partial class MainWindow
         if (_closed || _network.ManualOffline) return;
         try
         {
-            string path = await _icons.LoadAsync(repo, logo, _modules.Token);
+            string path = await _icons.LoadAsync(repo, logo, _modules.Repository.Token);
             if (!_closed && path.Length > 0) RepositoryPicker.UpdateSelectionIcon(repo, path);
         }
         catch (OperationCanceledException) when (_closed) { }
@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private async Task PrefetchAsync()
     {
         DisposeIconPrefetch();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Repository.Token);
         _iconPrefetchAction = request;
         try
         {

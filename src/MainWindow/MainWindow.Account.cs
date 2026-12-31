@@ -57,7 +57,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        await SignInAccountAsync(_modules.Token);
+        await SignInAccountAsync(_modules.Account.Token);
     }
 
     private async Task SignInAccountAsync(CancellationToken lifetime)
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
     private Task OpenPersonalCenterAsync() => _modules.Account.RunAsync("account.center", async () =>
     {
         var result = await _personalCenter.OpenAsync(_text.Language,
-            () => _closed || _exitRequested ? null : _identity.DisplayedUid(_account), _modules.Token);
+            () => _closed || _exitRequested ? null : _identity.DisplayedUid(_account), _modules.Account.Token);
         if (result == PersonalCenter.Result.Failed)
             ShowLauncherNotice("account.center", _text.Get("noticeAccount"), _text.Get("noticeCenter"));
     });
@@ -322,7 +322,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            await _signIn.RestoreAsync(_modules.Token, () => !_closed && _account is null,
+            await _signIn.RestoreAsync(_modules.Account.Token, () => !_closed && _account is null,
                 () => GreetingSignedOutText.Text = _text.Get("greetingRestoring"), profile =>
                 {
                     _rememberedAccount = profile;

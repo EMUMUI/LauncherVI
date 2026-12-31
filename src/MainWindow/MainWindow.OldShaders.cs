@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private readonly OldShaderCleanup _oldShaders = new();
 
     private Task<(bool, string, string)> ManageAiOldShaderCacheAsync(OldShaderRequest request) =>
-        _oldShaders.RunAsync(request, _settingsSession, _portOperation, _text, _modules.Token,
+        _oldShaders.RunAsync(request, _settingsSession, _portOperation, _text, _modules.GameLaunch.Token,
             () => !_closed && !ShaderCacheInUse() && !_shaderMaintenance.Active,
             () => _clearingShaders, SetOldShaderBusy, ConfirmOldShaderCleanupAsync);
 

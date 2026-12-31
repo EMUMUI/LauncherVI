@@ -290,7 +290,7 @@ public sealed partial class MainWindow
                 _gameBackground.Defer(ContentCheck.Workshop);
                 return;
             }
-            await PreferencesPane.CheckModUpdatesAsync(_modules.Token);
+            await PreferencesPane.CheckModUpdatesAsync(_modules.Workshop.Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
@@ -320,7 +320,7 @@ public sealed partial class MainWindow
                         PreferencesPane.SelectUpdatesCategory();
                         break;
                     }
-                    using (var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token))
+                    using (var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Update.Token))
                     {
                         if (!_updateOperation.TryBegin(action)) return;
                         try { await ShowUpdateDialogAsync(version, action, _availableUpdateNotes, _availableUpdateNotesFailed); }

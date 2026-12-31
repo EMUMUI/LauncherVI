@@ -987,7 +987,7 @@ public sealed partial class MainWindow
     }
 
     private bool CanContinueGameExit(int generation) => !_closed && !_exitRequested && !_updateHandoffInProgress &&
-        !_closingForExplicitUpdate && !_modules.Token.IsCancellationRequested && generation == _preparation.Generation;
+        !_closingForExplicitUpdate && !_modules.GameLaunch.Token.IsCancellationRequested && generation == _preparation.Generation;
 
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
     private async Task WatchGameExitAsync(LaunchSessions.Attempt attempt, LaunchPlan? plan, string repo,

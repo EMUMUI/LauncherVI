@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         _infoWindowClient.Enqueue(id, title, detail);
 
     private bool CanPresentError(Func<bool>? canShow) =>
-        !_closed && !_exitRequested && !_modules.Token.IsCancellationRequested && canShow?.Invoke() != false;
+        !_closed && !_exitRequested && !_modules.Core.Token.IsCancellationRequested && canShow?.Invoke() != false;
 
     private NoticeAppearance NoticeStyle()
     {
@@ -165,7 +165,7 @@ public sealed partial class MainWindow
                 if (!Current()) return;
                 fixButton.IsEnabled = false;
                 var outcome = await LauncherNvidiaProfile
-                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _modules.Token)
+                    .ApplyAsync(fix.Repo, fix.Exe, fix.Workdir, fix.Protocol, fix.TargetMiB, _modules.GameLaunch.Token)
                     .ConfigureAwait(true);
                 if (!Current() || !fixButton.IsLoaded) return;
                 fixStatus.Visibility = Visibility.Visible;

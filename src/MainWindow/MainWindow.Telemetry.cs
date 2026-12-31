@@ -47,7 +47,7 @@ public sealed partial class MainWindow
 
     private async Task RefreshStarScoutCountAsync()
     {
-        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(_modules.Token).ConfigureAwait(true);
+        var totals = await LauncherTelemetryClient.FetchStarScoutTotalsAsync(_modules.Account.Token).ConfigureAwait(true);
         if (_closed) return;
         _scoutTotals = totals;
         if (totals.Devices > 0)

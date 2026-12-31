@@ -346,7 +346,7 @@ public sealed partial class MainWindow
         if (motion)
             AnimateEntrance(content, TimeSpan.Zero);
         bool confirmed;
-        try { confirmed = await completion.Task.WaitAsync(_modules.Token); }
+        try { confirmed = await completion.Task.WaitAsync(_modules.Core.Token); }
         finally { StopWelcomeThemePicker(); }
         transition?.Stop();
         if (_closed)
@@ -378,7 +378,7 @@ public sealed partial class MainWindow
             Storyboard.SetTargetProperty(fade, "Opacity");
             var exit = new Storyboard { Children = { fade } };
             exit.Begin();
-            await Task.Delay(180, _modules.Token);
+            await Task.Delay(180, _modules.Core.Token);
         }
     }
 

@@ -215,7 +215,7 @@ public sealed partial class MainWindow
             bool detailsPending = !accountRestore.IsCompleted || !_selectedIconLoad.IsCompleted ||
                 RepositoryPicker.IsSelectionIconLoading || (_wordmarkSkip is not null && !_skinIconLoad.IsCompleted);
             if (!wallpaperPending && (!detailsPending || elapsed.ElapsedMilliseconds >= 1800)) break;
-            await Task.Delay(40, _modules.Token);
+            await Task.Delay(40, _modules.Core.Token);
         }
 
         if (!_closed && !IsWindowMinimized() && _wordmarkSkip?.IsCancellationRequested != true)

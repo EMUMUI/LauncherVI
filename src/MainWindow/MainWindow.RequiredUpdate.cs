@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         AutomationProperties.SetAutomationId(dialog, "LauncherRequiredUpdateDialog");
         AttachDialogBackSound(dialog);
 
-        var session = new RequiredUpdateSession(_updateOperation, _modules.Token,
+        var session = new RequiredUpdateSession(_updateOperation, _modules.Update.Token,
             () => !_closed && !_exitRequested && RequiredUpdateBlocking && _notices.RequiredUpdate?.Id == notice.Id,
             () => _availableUpdate);
         void Withdraw()

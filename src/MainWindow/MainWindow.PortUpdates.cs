@@ -312,7 +312,7 @@ public sealed partial class MainWindow
         {
             _portUpdateDialogOpen = false;
         }
-        if (_closed || _launchLoadingScreenOpen || _modules.Token.IsCancellationRequested)
+        if (_closed || _launchLoadingScreenOpen || _modules.Repository.Token.IsCancellationRequested)
             return;
 
         var selected = choices.Where(item => item.Box.IsChecked == true).ToArray();

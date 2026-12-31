@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 
     private Task ScheduleStartupUpdateCheckAsync(TimeSpan delay) =>
         _modules.Update.RunAsync("startup-update", () => _startupUpdate.RunAsync(
-            delay, _modules.Token, LoadStagedUpdateOnStartupAsync, ReadUpdateState,
+            delay, _modules.Update.Token, LoadStagedUpdateOnStartupAsync, ReadUpdateState,
             interactive => CheckForUpdatesAsync(interactive), ResumeSilentUpdate, _startupUpdate.Defer));
 
     /// <summary>
@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     private async Task CheckForUpdatesAsync(bool interactive, bool verifyRequiredUpdate = false,
         CancellationToken cancellation = default)
     {
-        if (cancellation.IsCancellationRequested || _modules.Token.IsCancellationRequested) return;
+        if (cancellation.IsCancellationRequested || _modules.Update.Token.IsCancellationRequested) return;
         if (_startupUpdate.DeferDuringRestore(interactive)) return;
         var network = _network.NetworkToken;
         switch (UpdateDiscovery.Admit(interactive, verifyRequiredUpdate,
@@ -63,8 +63,8 @@ public sealed partial class MainWindow
                 if (!_closed && interactive)
                     ShowLauncherNotice("launcher.check", _text.Get("updates"), _text.Get("updateFailed"));
             }, ResumeSilentUpdate,
-            release => _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(release, _modules.Token)),
-            _modules.Token, cancellation, network);
+            release => _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(release, _modules.Update.Token)),
+            _modules.Update.Token, cancellation, network);
 
         void Bind(UpdateCheck.Result result)
         {

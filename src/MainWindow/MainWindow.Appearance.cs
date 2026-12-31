@@ -683,7 +683,7 @@ public sealed partial class MainWindow
         int version = ++_wallpaperSourceVersion;
         _wallpaperResolving = _wallpaperSourceKey.Length > 0;
         if (_wallpaperResolving)
-            _ = _modules.Theme.RunAsync("ResolveStageWallpaper", () => ResolveStageWallpaperAsync(_appearance, version, _modules.Token));
+            _ = _modules.Theme.RunAsync("ResolveStageWallpaper", () => ResolveStageWallpaperAsync(_appearance, version, _modules.Theme.Token));
     }
 
     private async Task ResolveStageWallpaperAsync(LauncherAppearanceSettings settings, int version, CancellationToken token)

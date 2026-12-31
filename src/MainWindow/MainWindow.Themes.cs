@@ -43,7 +43,7 @@ public sealed partial class MainWindow
     private bool _launcherRendererDeferred;
 
     private Task _initialThemeLoad = Task.CompletedTask;
-    private Task<ThemeInventory> BeginThemeScan() => _themeCatalog.ScanAsync(_modules.Token);
+    private Task<ThemeInventory> BeginThemeScan() => _themeCatalog.ScanAsync(_modules.Theme.Token);
 
     private void InitializeThemeSystem(Task<ThemeInventory> initialScan)
     {
@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         PreferencesPane.RemoveThemesAsync = RemoveThemesAsync;
         PreferencesPane.ThemePackStoreInstalled.Subscribe(_modules.Theme, "workshop.theme-inventory",
             args => ThemePackStoreInstalled(PreferencesPane, args));
-        PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Token);
+        PreferencesPane.InitializeThemeStore(_themePackStore, _modules.Theme.Token);
         // 换包（下拉框「设为当前」/在线列表）最终都落成 AppearanceChanged。
         // 设置页在窗口完成提交和 ApplyAppearance 后才发布通知。
         PreferencesPane.AppearanceChanged.Subscribe(_modules.Theme, "appearance.renderer", _ => RequestLauncherThemeRendererSync("外观变更"));
@@ -143,7 +143,7 @@ public sealed partial class MainWindow
             if (!_themeStoreUnavailable)
                 PreferencesPane.SetThemePackStatus(string.Format(_text.Get("themePackInstalledFormat"), installed.DisplayName));
         }
-        catch (OperationCanceledException) when (_modules.Token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_modules.Theme.Token.IsCancellationRequested) { }
         catch (Exception error) when (ThemeCatalogSession.IsStoreError(error) || error is InvalidDataException or InvalidOperationException or
             System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
         {
@@ -194,7 +194,7 @@ public sealed partial class MainWindow
             () => PreferencesPane.SetWallpaperStatus(_text.Get("wallpaperImporting")),
             PreferencesPane.ApplyImportedWallpaper,
             error => PreferencesPane.SetWallpaperStatus(
-                string.Format(_text.Get("wallpaperImportFailedFormat"), error.Message), error: true), _modules.Token);
+                string.Format(_text.Get("wallpaperImportFailedFormat"), error.Message), error: true), _modules.Theme.Token);
     }
 
     private void ThemePreviewRequested(LauncherThemePreviewKind kind) =>
@@ -371,7 +371,7 @@ public sealed partial class MainWindow
     {
         int selectionVersion = _appearanceSession.ThemeSelectionVersion;
         var snapshot = await scan;
-        if (_closed || !_themeCatalog.IsCurrent(snapshot, _modules.Token)) return false;
+        if (_closed || !_themeCatalog.IsCurrent(snapshot, _modules.Theme.Token)) return false;
         if (!initial && selectionVersion == _appearanceSession.ThemeSelectionVersion) PreserveKeySoundSource();
         string? activeId = _appearance.ActiveThemePackId;
         if (!_themeCatalog.Publish(snapshot, _modules.Theme.Token)) return false;

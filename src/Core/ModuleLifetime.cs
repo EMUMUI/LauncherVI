@@ -1,14 +1,23 @@
 namespace LauncherVI;
 
 // Registration and dispatch belong to the UI thread. Completions can report from any thread.
-internal sealed class ModuleLifetime(ModuleManager manager, ModuleId? id) : IModuleCompletion
+internal sealed class ModuleLifetime(ModuleManager manager, ModuleId? id, CancellationTokenSource stop) : IModuleCompletion
 {
+    internal ModuleLifetime(ModuleManager manager, ModuleId? id) : this(manager, id, new()) { }
+
     private readonly HashSet<string> _starts = new(StringComparer.Ordinal);
     private readonly object _healthLock = new();
     private ModuleHealth _health = new(id, 0, 0, null);
 
     internal ModuleHealth Health { get { lock (_healthLock) return _health; } }
-    internal CancellationToken Token => manager.Token;
+    internal CancellationToken Token { get; } = stop.Token;
+
+    internal async Task CancelAsync()
+    {
+        try { await stop.CancelAsync().ConfigureAwait(false); }
+        catch (Exception error) { Report("lifetime.cancel", error); }
+        finally { stop.Dispose(); }
+    }
 
     internal bool Start(string name, Action start)
     {

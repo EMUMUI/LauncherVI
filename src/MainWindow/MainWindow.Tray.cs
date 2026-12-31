@@ -159,7 +159,7 @@ public sealed partial class MainWindow
                 _text.Get("trayCloseCancel"));
 
             var result = await LauncherDialog.TryShowSerializedAsync(dialog, "tray",
-                () => !_closed && !_exitRequested, _modules.Token);
+                () => !_closed && !_exitRequested, _modules.Core.Token);
             if (_closed || _exitRequested || (result == ContentDialogResult.Primary && _tray?.IsAttached != true))
                 return;
 
@@ -547,7 +547,7 @@ public sealed partial class MainWindow
         BackdropLayer.Visibility = Visibility.Collapsed;
         ReleaseIdleVisuals();
 
-        _ = _modules.Core.RunAsync("tray.release", () => _trayLifetime.ReleaseAsync(_modules.Token));
+        _ = _modules.Core.RunAsync("tray.release", () => _trayLifetime.ReleaseAsync(_modules.Core.Token));
     }
 
     private void RestoreUiMemory()

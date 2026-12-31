@@ -35,7 +35,7 @@ public sealed partial class MainWindow
             {
                 ContinueSaveCard.Visibility = Visibility.Collapsed;
                 _spatialCentersValid = false;
-            }, UpdateContinueSaveVisuals, _modules.Token));
+            }, UpdateContinueSaveVisuals, _modules.Save.Token));
     }
 
     private bool CanShowContinueSaveNow()

@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void StartActivationListener()
     {
-        _ = _modules.Core.RunAsync("protocol.listener", () => LauncherSingleInstance.RunServerAsync(DispatchProtocolRequest, _modules.Token));
+        _ = _modules.Core.RunAsync("protocol.listener", () => LauncherSingleInstance.RunServerAsync(DispatchProtocolRequest, _modules.Core.Token));
     }
 
     private bool DispatchProtocolRequest(LauncherProtocolRequest request)
@@ -96,7 +96,7 @@ public sealed partial class MainWindow
 
     private void StartProtocolRequest(LauncherProtocolRequest request)
     {
-        _ = _modules.Core.RunAsync("protocol.request", () => _protocol.RunAsync(_modules.Token, generation =>
+        _ = _modules.Core.RunAsync("protocol.request", () => _protocol.RunAsync(_modules.Core.Token, generation =>
         {
             if (request.Activation is LauncherProtocolActivation.OpenPage or LauncherProtocolActivation.DownloadRepo
                 or LauncherProtocolActivation.DeleteRepo or LauncherProtocolActivation.ReloadSettings)

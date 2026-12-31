@@ -295,6 +295,35 @@ using (var next = new SignInAttempt(default, network.Token))
 }
 
 var exitFailures = new List<string>();
+foreach (bool reverse in new[] { false, true })
+{
+    using var isolation = new ModuleManager(_ => { });
+    var slow = reverse ? isolation.Account : isolation.Plugin;
+    var peer = reverse ? isolation.Plugin : isolation.Account;
+    using var unblock = new ManualResetEventSlim();
+    var began = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var receiver = peer.Token.Register(() => notified.TrySetResult());
+    using var blocker = slow.Token.Register(() =>
+    {
+        began.TrySetResult();
+        unblock.Wait(TimeSpan.FromSeconds(12));
+        throw new IOException();
+    });
+    isolation.RequestStop();
+    isolation.RequestStop();
+    try
+    {
+        await began.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Check(await Task.WhenAny(notified.Task, Task.Delay(2500)) == notified.Task && !isolation.Cancellation.IsCompleted,
+            $"blocked module cannot delay peer cancellation reverse={reverse}");
+    }
+    finally { unblock.Set(); }
+    await isolation.Cancellation.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(slow.Health.Failures == 1 && peer.Health.Failures == 0 && slow.Token.IsCancellationRequested,
+        "cancellation failure attributed to owner");
+}
+
 using (var estimates = new ModuleManager(_ => { }))
 {
     var state = new EstimateSession<string>(estimates.Account);
@@ -309,6 +338,11 @@ using (var estimates = new ModuleManager(_ => { }))
         state.Status == "EstimateFailed" && !state.Busy, "estimate failure releases request");
     Check(await state.SubmitAsync(_ => Task.FromResult<string?>(null), () => { }) &&
         state.Status == "EstimateEmpty", "estimate distinguishes empty result");
+    Check(await state.SubmitAsync(_ => throw new ArithmeticException(), () => { }) &&
+        state.Status == "EstimateFailed" && !state.Busy, "unexpected estimate failure allows retry");
+    int started = 0;
+    Check(!await state.SubmitAsync(_ => { started++; return delayed.Task; }, () => state.Clear()) &&
+        started == 0 && !state.Busy, "estimate reset during notification skips network");
     estimates.RequestStop();
     Check(!await state.SubmitAsync(_ => delayed.Task, () => { }), "estimate rejects work on shutdown");
 }
@@ -790,6 +824,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"\b(CustomGameRun\.StartAsync|CustomLaunch\.HandoffAsync|ResolveNestedGameDirectoryAsync)\s*\(");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
+    Reject(path, @"\b_modules\.Token\b");
     Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");
     Reject(path, @"\b(File|Directory)\s*\.\s*\w+\s*\(|\b(Process\.(Start|Kill)|Task\.Run|TryCommit)\s*\(");
     if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");

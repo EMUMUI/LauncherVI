@@ -46,8 +46,8 @@ public sealed partial class MainWindow
                 if (selection is null) PreferencesPane.SetAccountPreferences(null, status);
                 else PreferencesPane.SetAccountPreferencesSaving(false, status);
             },
-            failed => _modules.Account.RunAsync("account.preferences.renew", () => HandlePluginAuthRejectedAsync(failed, _modules.Token)),
-            () => RefreshAccountPreferences(force: true), _modules.Token));
+            failed => _modules.Account.RunAsync("account.preferences.renew", () => HandlePluginAuthRejectedAsync(failed, _modules.Account.Token)),
+            () => RefreshAccountPreferences(force: true), _modules.Account.Token));
     }
 
     /// <summary>

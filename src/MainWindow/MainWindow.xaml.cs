@@ -124,11 +124,11 @@ public sealed partial class MainWindow : Window
             ScoutSyncSaveFailed, AskScoutRetryAsync);
         _recovery = recovery;
         _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
-            settings.Current.Cloud.DashboardUrl, token), _modules.Token);
+            settings.Current.Cloud.DashboardUrl, token), _modules.Repository.Token);
         _identity = identity;
         _renewal = identity.Renewal(() => _account,
             () => _closed || _network.AccountsDisabled || _network.ManualOffline,
-            () => _network.NetworkToken, PublishRenewal, _modules.Token);
+            () => _network.NetworkToken, PublishRenewal, _modules.Account.Token);
         _captureCloud = () => LauncherCloudSaveClient.Capture(preferences, _renewal.ForRequestAsync);
         _launchWrites = launchWrites;
         _extraChoices = new(launchWrites.EditExtras);
@@ -905,7 +905,7 @@ public sealed partial class MainWindow : Window
         if (!_initialThemeLoad.IsCompleted && !_skinRecovery && !_hasProtocolActivation && !LauncherSingleInstance.NotificationProbe)
         {
             _startupHomePending = true;
-            await Task.WhenAny(_initialThemeLoad, Task.Delay(1800, _modules.Token));
+            await Task.WhenAny(_initialThemeLoad, Task.Delay(1800, _modules.Core.Token));
             if (_closed) return;
         }
         BeginHomeStartup();
@@ -942,7 +942,7 @@ public sealed partial class MainWindow : Window
                     if (Root.XamlRoot is { } root && LauncherPortProfiles.FindById("revictory") is { } profile)
                         await PortProfileFirstLaunchDialog.ShowAsync(_settingsSession, root, "ReVIctory", profile, _settingsSession.Current, _text,
                             LauncherDialogTheme.FromPalette(GetShellPalette(), _appearance.WindowStyle == AppearanceWindowStyle.Windows11),
-                            DispatcherQueue, _modules.Token, build: "test", reduceMotion: _reduceMotion);
+                            DispatcherQueue, _modules.Core.Token, build: "test", reduceMotion: _reduceMotion);
                 });
                 return;
             }
@@ -983,7 +983,7 @@ public sealed partial class MainWindow : Window
             var accountRestore = _modules.Account.RunAsync("account-session", () => RestoreAccountAsync());
             _ = _modules.Repository.RunAsync("catalog", () => RefreshCloudArchiveAsync(force: false));
             _ = _modules.Repository.RunAsync("configuration", RefreshConfigurationAsync);
-            _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Token));
+            _ = _modules.Account.RunAsync("telemetry-install", () => LauncherTelemetryClient.ReportInstallAsync(LauncherBuildInfo.DisplayVersion, _modules.Account.Token));
             _ = _modules.Widgets.RunAsync("dashboard-cards", () => RefreshDashboardCardsAsync());
             if (!startIntro) _ = _modules.Core.RunAsync("home", () => CompleteHomeStartupAsync(accountRestore));
             _modules.GameLaunch.Start("ScheduleAutoPruneShaders", () => ScheduleAutoPruneShaders("startup"));
@@ -1044,7 +1044,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3), _modules.Token).ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromSeconds(3), _modules.Core.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -1066,7 +1066,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), _modules.Token).ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromSeconds(2), _modules.Core.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {

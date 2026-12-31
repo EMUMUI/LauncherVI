@@ -112,7 +112,7 @@ public sealed partial class MainWindow
         {
             var probeAtStart = _network.Routes.Results;
             if (!alreadyProbed)
-                _ = _modules.Connection.RunAsync("site-probe", () => _network.ProbeAsync(_modules.Token));
+                _ = _modules.Connection.RunAsync("site-probe", () => _network.ProbeAsync(_modules.Connection.Token));
             Uri primary = LauncherData.ServiceOrigin("LAUNCHER_TRAFFIC_ORIGIN", "https://vi.ramirinko.top");
             var candidates = LauncherSiteRoutes.OrderedSiteOrigins(primary).ToList();
             if (_preferredTrafficOrigin is { } preferred && _network.Routes.Results.Count == 0)
@@ -129,7 +129,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token, network);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_modules.Connection.Token, network);
                     timeout.CancelAfter(TimeSpan.FromSeconds(6));
                     using var heartbeat = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/api/traffic"))
                     {
@@ -161,7 +161,7 @@ public sealed partial class MainWindow
                         return;
                     }
                 }
-                catch (Exception) when (_modules.Token.IsCancellationRequested || network.IsCancellationRequested)
+                catch (Exception) when (_modules.Connection.Token.IsCancellationRequested || network.IsCancellationRequested)
                 {
                     return;
                 }
@@ -180,7 +180,7 @@ public sealed partial class MainWindow
                 if (!alreadyProbed && _network.Current.Mode == OnlineMode.Normal &&
                     LauncherSiteRoutes.IsOfficialSiteHost(primary.Host) &&
                     ReferenceEquals(probeAtStart, _network.Routes.Results))
-                    await _network.ProbeAsync(_modules.Token, force: true);
+                    await _network.ProbeAsync(_modules.Connection.Token, force: true);
             }
         }
         finally { _greetingPresenceInFlight = false; }

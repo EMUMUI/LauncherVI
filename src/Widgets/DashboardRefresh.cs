@@ -45,6 +45,11 @@ internal sealed class DashboardRefresh
                 {
                     result = null;
                 }
+                catch (Exception error)
+                {
+                    _owner.Report("dashboard.refresh", error);
+                    result = null;
+                }
                 if (_current == current && !_owner.Token.IsCancellationRequested) publish(result);
             }
             finally
@@ -83,6 +88,7 @@ internal sealed class EstimateSession<T>(ModuleLifetime owner) where T : class
         await _refresh.RunAsync(async token =>
         {
             changed();
+            token.ThrowIfCancellationRequested();
             return new Response(await load(token));
         }, response =>
         {

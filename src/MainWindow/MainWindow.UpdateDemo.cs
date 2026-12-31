@@ -24,7 +24,7 @@ public sealed partial class MainWindow
         if (mode is not ("1" or "panel" or "latest" or "failed" or "ignored" or "checking" or "downloading"))
             return;
 
-        await Task.Delay(TimeSpan.FromSeconds(4), _modules.Token).ConfigureAwait(true);
+        await Task.Delay(TimeSpan.FromSeconds(4), _modules.Update.Token).ConfigureAwait(true);
         if (_closed)
             return;
 
@@ -58,7 +58,7 @@ public sealed partial class MainWindow
 
         // 不构造 UpdateRelease（它的构造函数在 Updates 程序集里是 internal）：
         // 演示只验证弹窗与「稍后」写入，安装路径由真实检查流程覆盖。
-        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(_modules.Update.Token);
         await ShowUpdateDialogAsync(demoVersion, action, _demoUpdateNotes, preview: true).ConfigureAwait(true);
     }
 

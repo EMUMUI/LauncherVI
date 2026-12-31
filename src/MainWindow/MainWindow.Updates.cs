@@ -105,7 +105,7 @@ public sealed partial class MainWindow
         try
         {
             await _preparingUpdate.PrepareAsync(package, LauncherBuildInfo.Version,
-                _staging.EnsureUpdateDataOutsideInstallation, _modules.Token,
+                _staging.EnsureUpdateDataOutsideInstallation, _modules.Update.Token,
                 () => Current() && _availableUpdate is { } release && package.Matches(release)
                 && EligibleForSilentUpdate(release), () =>
             {
@@ -191,7 +191,7 @@ public sealed partial class MainWindow
         bool Eligible() => !_updateOperation.Busy && !_network.ManualOffline &&
             !_updateHandoffInProgress && EligibleForSilentUpdate(release) && !GameOrLaunchActive;
 
-        return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Token, () => _network.NetworkToken, Current, Eligible,
+        return BackgroundUpdate.RunAsync(_backgroundDownload, release, _modules.Update.Token, () => _network.NetworkToken, Current, Eligible,
             DownloadAsync, PublishUpdateState, Accept,
             error => LauncherLog.Write("update", $"后台静默下载失败（回落为手动提示）：{error.GetType().Name}"),
             () =>
@@ -479,7 +479,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        await UpdateInstall.RunExplicitAsync(_updateOperation, release, _modules.Token,
+        await UpdateInstall.RunExplicitAsync(_updateOperation, release, _modules.Update.Token,
             () => !_closed && !_exitRequested && ReferenceEquals(release, _availableUpdate),
             () => !string.Equals(_settingsSession.Current.Updates.SkippedTag, release.Version, StringComparison.OrdinalIgnoreCase)
                 || UpdatePreferenceSaved(_updateWrites.SkipVersion(string.Empty)),
