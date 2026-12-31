@@ -928,105 +928,25 @@ internal sealed class LauncherPluginHost
         if (EntryBlocked()) return;
         try
         {
-            if (loaded.NativeWidget || _pluginSettingsReadFailed || !_legacy.Allowed(loaded.Identity))
-            {
-                if (loaded.NativeWidget)
-                    loaded.DanmakuHttp = new DanmakuHttpAccess();
-                loaded.Enabled = true;
-                var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
-                _capabilitySessions.Activate(loaded, loaded.Identity);
-                loaded.Theme = bridge.ThemeService;
-                loaded.Worker = new PluginWorker(loaded, bridge, _services.Language, () =>
-                {
-                    if (!loaded.Enabled)
-                    {
-                        _capabilitySessions.Deactivate(loaded);
-                        if (_plugins.Contains(loaded)) DropRuntimeBrushes(manifest.Id);
-                    }
-                    RefreshWidget(manifest.Id);
-                });
-                loaded.CommandProviderV10 = loaded.Worker;
-                _plugins.Add(loaded);
-                _ = StartWorkerAsync(loaded, loaded.Worker);
-                return;
-            }
-            var context = new PluginLoadContext(assemblyPath, hotReplace ? IsPluginFile : null);
-            loaded.Context = context;
-            var assembly = context.LoadManaged(assemblyPath);
-            string typeName = manifest.EntryType.Length > 0
-                ? manifest.EntryType
-                : assembly.GetTypes().FirstOrDefault(t => typeof(ILauncherPlugin).IsAssignableFrom(t))?.FullName
-                  ?? string.Empty;
-            if (typeName.Length == 0)
-                throw new InvalidOperationException("没有找到实现 ILauncherPlugin 的类型");
-
-            if (assembly.GetType(typeName) is not { } type)
-                throw new InvalidOperationException($"找不到类型 {typeName}");
-
-            // The plugin compiled against its own copy of the contract; if the load
-            // context handed it a different Assembly, the instance fails this cast and
-            // the mismatch is worth naming exactly.
-            if (Activator.CreateInstance(type) is not ILauncherPlugin instance)
-            {
-                string contract = typeof(ILauncherPlugin).Assembly.GetName().Version?.ToString() ?? "?";
-                throw new InvalidOperationException(
-                    $"{typeName} 未实现本启动器加载的插件契约（契约程序集 v{contract}）。" +
-                    "插件应当只引用 LauncherVI.PluginApi，且不要自带它的副本。");
-            }
-
-            loaded.Instance = instance;
+            loaded.Compatibility = !loaded.NativeWidget && !_pluginSettingsReadFailed && _legacy.Allowed(loaded.Identity);
+            if (loaded.NativeWidget)
+                loaded.DanmakuHttp = new DanmakuHttpAccess();
             loaded.Enabled = true;
-
-            var widgetProvider = instance as IWidgetProvider;
-            if (widgetProvider is not null)
-            {
-                foreach (var descriptor in widgetProvider.GetWidgets())
-                    loaded.CodeWidgets.Add(descriptor);
-            }
-            if (instance is ICommandProvider commandProvider)
-                loaded.Commands.AddRange(commandProvider.GetCommands());
-            if (instance is ICommandProviderV10 commandProviderV10)
-                loaded.CommandProviderV10 = commandProviderV10;
-            if (instance is ISurfaceProvider surfaceProvider)
-                loaded.SurfaceProvider = surfaceProvider;
-            if (instance is IOverlaySurfaceProvider overlayProvider)
-                loaded.OverlayProvider = overlayProvider;
-            if (manifest.Overlay && loaded.OverlayProvider is null)
-                LauncherLog.Write("plugins",
-                    $"{manifest.Id}：清单写着 overlay=true，但入口类型没有实现 IOverlaySurfaceProvider");
-            if (instance is IModProvider modProvider)
-            {
-                loaded.ModProvider = modProvider;
-                CrossCheckMods(manifest, modProvider.GetMods);
-            }
-            if (instance is ILaunchObserver or IGameProcessObserver)
-                loaded.LaunchNotifications = new(instance, (callback, error) =>
-                    LauncherLog.Write("plugins", $"{manifest.Id}：{callback} 失败 —— {error.Message}"));
-
-            var facade = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
-            facade.RefreshRequested += (_, id) => RefreshWidget(id);
-            loaded.Theme = facade.ThemeService;
-
+            var bridge = new PluginHostFacade(manifest, _services, _settings, this, loaded.Identity, loaded);
             _capabilitySessions.Activate(loaded, loaded.Identity);
-            try
+            loaded.Theme = bridge.ThemeService;
+            loaded.Worker = new PluginWorker(loaded, bridge, _services.Language, () =>
             {
-                instance.Initialize(facade);
-                _plugins.Add(loaded);
-            }
-            catch
-            {
-                _capabilitySessions.Deactivate(loaded);
-                throw;
-            }
-
-            // A theme plugin's brushes must be back in place before the next paint, and the
-            // values live in its settings, so restoring never needs the plugin to be asked.
-            RestoreBrushOverrides(manifest, SettingsFor(manifest.Id), loaded);
-
-            LauncherLog.Write("plugins",
-                $"{name}：已加载（{loaded.CodeWidgets.Count} 个组件，{loaded.Commands.Count} 个命令）");
-            foreach (string unknown in manifest.UnknownCapabilities())
-                LauncherLog.Write("plugins", $"{name}：未知能力 {unknown}，已按拒绝处理");
+                if (!loaded.Enabled)
+                {
+                    _capabilitySessions.Deactivate(loaded);
+                    if (_plugins.Contains(loaded)) DropRuntimeBrushes(manifest.Id);
+                }
+                RefreshWidget(manifest.Id);
+            });
+            loaded.CommandProviderV10 = loaded.Worker;
+            _plugins.Add(loaded);
+            _ = StartWorkerAsync(loaded, loaded.Worker);
         }
         catch (Exception error)
         {
@@ -1035,8 +955,6 @@ internal sealed class LauncherPluginHost
             _capabilitySessions.Deactivate(loaded);
             PluginCallbacks.Run(loaded.ReleaseReferences, ReportCallbackFailure);
             PluginCallbacks.Run(() => DropRuntimeBrushes(manifest.Id), ReportCallbackFailure);
-            // 加载中途抛错（Initialize / RestoreBrushOverrides）时实例可能已经登记过，
-            // 再 Add 一份会让按 id 查找拿到错误条目。
             if (!_plugins.Contains(loaded))
                 _plugins.Add(loaded);
             LauncherLog.Write("plugins", $"{name}：加载失败 —— {error}");
@@ -1949,6 +1867,7 @@ internal sealed class LoadedPlugin
     internal void RevokeMods() => Interlocked.Increment(ref _modVersion);
 
     internal long LoadOrder { get; init; }
+    internal bool Compatibility { get; set; }
     internal PluginWorker? Worker { get; set; }
     internal bool NativeWidget => IsDanmakuWidget;
     internal bool IsDanmakuWidget =>

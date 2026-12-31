@@ -946,9 +946,11 @@ Check(pending.Wait(1200) && !pending.Result, "stop rejects queued handoff withou
 Call(host, "Shutdown");
 Check(SpinWait.SpinUntil(() => Gone(nextPid), 4000), "shutdown reclaims worker");
 host = Start();
-Check(PluginFixture.Starts == 1, "only selected DLL uses compatibility");
+bool Compatible(object owner, string id) => PluginFlag(owner, id, "Compatibility");
+Check(PluginFixture.Starts == 0 && Compatible(host, Main) && !Compatible(host, quick) && Worker(Main) != null,
+    "only selected DLL uses isolated compatibility");
 var other = Start();
-Check(PluginFixture.Starts == 2, "another session uses its own approved instance");
+Check(PluginFixture.Starts == 0 && Compatible(other, Main) && WorkerFrom(other) != null, "another session uses its own approved instance");
 object Catalog(object owner) => hostType.GetProperty("NotificationCatalog", Members)!.GetValue(owner)!;
 IPluginNotifications Channels(object owner)
 {
@@ -964,7 +966,7 @@ Channels(host).Register("test", "primary");
 previousChannels.Register("test", "secondary", "", false);
 Check(DefaultOn(host) && !DefaultOn(other) && notices == 1, "notification defaults and failing subscriber isolated by host");
 Call(host, "RequestLegacy", Find(Main), false);
-Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null && PluginFixture.Starts == 2,
+Check((bool)Call(other, "Reload", Main) && WorkerFrom(other) != null && !Compatible(other, Main) && PluginFixture.Starts == 0,
     "other session observes revoked grant");
 Check(DefaultOn(host) && notices == 2, "unloading duplicate ID preserves other host");
 Channels(other).Register("test", "new", "", false);
@@ -1013,11 +1015,11 @@ foreach (var owner in new[] { host, other })
     Check(((System.Collections.IDictionary)registry.GetType().GetField("_active", Members)!.GetValue(registry)!).Count == 0,
         "shutdown retires all capability sessions");
 }
-Check(PluginFixture.Stops == 2, "each legacy instance stopped exactly once");
+Check(PluginFixture.Stops == 0, "no compatibility lifecycle callbacks in host");
 var consent = Directory.GetFiles(Path.Combine(data, "plugin-compatibility"), "plugins-dll-consent.v1", SearchOption.AllDirectories).Single();
 File.WriteAllBytes(consent, [1, 1]);
 var damaged = Start();
-Check(WorkerFrom(damaged) != null && PluginFixture.Starts == 2, "damaged consent does not load DLL in process");
+Check(!Compatible(damaged, Main) && WorkerFrom(damaged) != null && PluginFixture.Starts == 0, "damaged consent does not load DLL in process");
 Check((bool)Call(damaged, "RequestLegacy", Call(damaged, "FindPlugin", quick), true), "grant mixed Mod fixture");
 Call(damaged, "Shutdown");
 host = Start();
@@ -1033,9 +1035,9 @@ try
         return $"{id} enabled={Flag(item, "Enabled")} worker={Worker(id) != null} " +
             $"error={item.GetType().GetProperty("Error", Members)!.GetValue(item)}";
     }
-    Check(Worker(quick) == null && Flag(legacy, "Enabled") &&
-        legacy.GetType().GetProperty("ModProvider", Members)!.GetValue(legacy) is IModProvider,
-        "mixed legacy provider " + Describe(quick));
+    Check(Compatible(host, quick) && Worker(quick) != null && Flag(legacy, "Enabled") &&
+        SpinWait.SpinUntil(() => ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", quick)).Count == 2, 8000)
+        && Ready(quick + ".dispatcher"), "mixed isolated WinUI provider " + Describe(quick));
     int declarations = 0;
     bool isolated = SpinWait.SpinUntil(() =>
         (declarations = ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", slow)).Count) == 2, 5000);
@@ -1045,12 +1047,11 @@ try
     GrantMod(slow, true);
     Check(Observer(legacy, "Legacy") != null && Observer(Find(slow), "Legacy") != null, "mixed launch subscriptions");
     Call(host, "NotifyLaunching", new LaunchSessionInfo { RepositoryId = "fixture/mixed-launch" });
-    Check(File.ReadAllText(Marker(quick + ".peer")) == "ready", "worker receives launch before legacy callback returns");
+    Check(Ready(quick + ".peer") && File.ReadAllText(Marker(quick + ".peer")) == "ready", "worker receives launch before legacy callback returns");
     var mixedPlan = Plan();
-    int thread = Environment.CurrentManagedThreadId;
     ((Task<List<string>>)Call(host, "ApplyModsAsync", mixedPlan, "mixed", "Repo", "1", CancellationToken.None))
         .GetAwaiter().GetResult();
-    Check(File.ReadAllText(Marker("mixed.callback")) == thread.ToString(), "isolated Mod dispatched before legacy UI callback");
+    Check(File.ReadAllText(Marker("mixed.callback")) == File.ReadAllText(Marker(quick + ".dispatcher")), "isolated Mod reached peer during compatibility callback");
     Check(ArgsFor(mixedPlan).SequenceEqual(["--legacy", "--isolated"]), "mixed Mod merge keeps declaration order");
     foreach (string target in new[] { quick, slow, "global" })
     {
@@ -1080,18 +1081,32 @@ try
     ((Task<List<string>>)Call(host, "ApplyModsAsync", freshPlan, "mixed", "Repo", "1", CancellationToken.None))
         .GetAwaiter().GetResult();
     Check(ArgsFor(freshPlan).SequenceEqual(["--legacy", "--isolated"]), "fresh mixed launch after regrant");
-    int stoppedBefore = PluginFixture.Stops;
-    AppContext.SetData("VI.FailInitialize", true);
-    try { Check(!(bool)Call(host, "Reload", quick), "failed legacy reload rejected"); }
-    finally { AppContext.SetData("VI.FailInitialize", null); }
-    var failedPlugin = Find(quick);
-    object? ReadFailed(string property) => failedPlugin.GetType().GetProperty(property, Members)!.GetValue(failedPlugin);
-    Check(Equals(ReadFailed("Error"), "fixture initialize failed") &&
-        ReadFailed("Instance") is null && ReadFailed("Context") is null && ReadFailed("ModProvider") is null &&
-        ReadFailed("Commands") is System.Collections.IList { Count: 0 } &&
-        PluginFixture.Stops == stoppedBefore + 2, "partial initialization releases plugin references exactly once");
+    File.WriteAllText(Marker(quick + ".fail"), "fail");
+    try
+    {
+        Call(host, "Reload", quick);
+        Check(Ready(quick + ".cleanup") && SpinWait.SpinUntil(() => !PluginFlag(host, quick, "Enabled"), 8000),
+            "failed compatibility initialization rejected");
+    }
+    finally { File.Delete(Marker(quick + ".fail")); }
+    Check(File.ReadAllText(Marker(quick + ".cleanup")) == "stop" && PluginFixture.Stops == 0,
+        "failed compatibility instance cleaned exactly once in worker");
     Check(PluginFlag(host, slow, "Enabled") && (bool)Call(host, "SetEnabled", quick, true) &&
-        PluginFixture.Stops == stoppedBefore + 2, "peer survives failed initialization and re-enable works");
+        SpinWait.SpinUntil(() => ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", quick)).Count == 2, 8000),
+        "peer survives failed initialization and re-enable works");
+    foreach (var fault in new[] { "hang", "crash-compat" })
+    {
+        Check(Compatible(host, quick) && CommandsReady(quick) && CommandsReady(slow), "compatibility workers ready");
+        int pid = int.Parse(File.ReadAllText(Marker(quick)));
+        Check(pid != Environment.ProcessId && !Gone(pid), "compatibility process is separate");
+        File.Delete(Marker(slow + ".reply"));
+        if (fault == "hang") Hang(quick); else Send(quick, fault);
+        Send(slow, "ping");
+        Check(Ready(slow + ".reply") && PluginFlag(host, slow, "Enabled"), "peer survives compatibility " + fault);
+        Check(SpinWait.SpinUntil(() => Gone(pid) && !PluginFlag(host, quick, "Enabled"), 10000),
+            "compatibility worker reclaimed after " + fault);
+        if (fault == "hang") Check((bool)Call(host, "SetEnabled", quick, true), "compatibility restart");
+    }
 }
 finally { Call(host, "Shutdown"); }
 File.WriteAllText(list, "null");
@@ -1125,8 +1140,16 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         AppContext.SetData(Counter, Starts + 1);
         string id = host.Manifest.Id;
         if (id == "probe.uiwait") _waitBus = host.Services.Get<IPluginBus>();
-        if (id == "probe.mod.quick" && AppContext.GetData("VI.FailInitialize") is true)
-            throw new InvalidOperationException("fixture initialize failed");
+        if (id == "probe.mod.quick" && SynchronizationContext.Current != null)
+        {
+            _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, id);
+            File.WriteAllText(_file + ".dispatcher", Environment.ProcessId.ToString());
+            if (File.Exists(_file + ".fail"))
+            {
+                _failed = true;
+                throw new InvalidOperationException("fixture initialize failed");
+            }
+        }
         if (id == "probe.command")
         {
             _bridge = host;
@@ -1197,6 +1220,8 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     }
     public IEnumerable<PluginCommand> GetCommands()
     {
+        if (_file.EndsWith("probe.mod.quick") && Environment.ProcessPath!.EndsWith("LauncherVI.exe"))
+            yield return new() { Id = "crash-compat", Execute = () => Environment.Exit(72) };
         yield return new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } };
         var ping = new PluginCommand { Id = "ping" };
         int calls = 0;
@@ -1294,7 +1319,12 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
         }
     }
     internal static int Stops => AppContext.GetData(Counter + ".stops") as int? ?? 0;
-    public void Shutdown() => AppContext.SetData(Counter + ".stops", Stops + 1);
+    private bool _failed;
+    public void Shutdown()
+    {
+        if (_failed) File.AppendAllText(_file + ".cleanup", "stop");
+        AppContext.SetData(Counter + ".stops", Stops + 1);
+    }
 }
 
 public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunchHandoffObserver, IWidgetProvider
@@ -1360,7 +1390,7 @@ public sealed class ModFixture : PluginFixture, IModProvider
             if (legacy)
             {
                 bool sent = SpinWait.SpinUntil(() => File.Exists(signal), 1500);
-                File.WriteAllText(Path.Combine(directory, "mixed.callback"), sent ? Environment.CurrentManagedThreadId.ToString() : "late");
+                File.WriteAllText(Path.Combine(directory, "mixed.callback"), sent ? Environment.ProcessId.ToString() : "late");
             }
             else File.WriteAllText(signal, "ready");
             return new ModContribution { Arguments = { legacy ? "--legacy" : "--isolated" } };

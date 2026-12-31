@@ -13,7 +13,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 {
     internal const string Switch = "--plugin-worker";
     private sealed record Request(string Op, string Id = "", string? Argument = null,
-        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false, bool Danmaku = false,
+        PluginManifest? Manifest = null, string? Folder = null, bool Active = false, bool Minimized = false, bool Mentions = false, bool Danmaku = false, bool Compatibility = false,
         LaunchSessionInfo? Launch = null, GameExitInfo? Exit = null, GameProcessEvent? ProcessEvent = null,
         [property: System.Text.Json.Serialization.JsonIgnore] TaskCompletionSource<bool>? Ack = null,
         ModLaunchContext? Mod = null, int ModVersion = 0, int Subscription = 0, Area? Geometry = null, SurfaceInput? Surface = null, Submission? Submit = null, PanelAction? Panel = null, int Caret = -1, MentionPick? Pick = null,
@@ -37,7 +37,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         _facade = facade;
         _first = new("start", language, Manifest: plugin.Manifest, Folder: plugin.Folder,
             Active: facade.Window.IsActive,
-            Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null, Danmaku: plugin.NativeWidget);
+            Minimized: facade.Window.IsMinimized, Mentions: facade.DanmakuNotifications != null, Danmaku: plugin.NativeWidget, Compatibility: plugin.Compatibility);
         _changed = changed;
         _token = _stop.Token;
         try { Subscribe(); }
@@ -427,36 +427,62 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var manifest = first.Manifest!;
             string folder = first.Folder!;
             if (!LauncherPaths.TryResolveFileInside(folder, manifest.EntryAssembly, out var path)) return 3;
-            var context = new PluginLoadContext(path, file => LauncherPaths.TryResolveFileInside(folder, file, out _));
-            var assembly = context.LoadManaged(path);
-            var type = manifest.EntryType.Length > 0 ? assembly.GetType(manifest.EntryType, true)! :
-                assembly.GetTypes().First(t => !t.IsAbstract && typeof(ILauncherPlugin).IsAssignableFrom(t));
-            var instance = (ILauncherPlugin)Activator.CreateInstance(type)!;
+            ILauncherPlugin instance = null!;
             var writer = new Sender(output);
             var host = new WorkerHost(first, writer, results, network);
-            instance.Initialize(host);
-            var mods = (instance as IModProvider)?.GetMods().Take(129).ToArray();
-            if (mods is { Length: > 128 }) throw new InvalidDataException();
             ModContribution? contribution = null;
-            var widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
-            var commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
-            if (widgets.Length > 64 || commands.Length > 128)
-                throw new NotSupportedException();
+            ModDefinition[]? mods = null;
+            WidgetDescriptor[] widgets = [];
+            PluginCommand[] commands = [];
+            NativeViews? native = null;
+
+            bool Initialize()
+            {
+                var context = new PluginLoadContext(path, file => LauncherPaths.TryResolveFileInside(folder, file, out _));
+                var assembly = context.LoadManaged(path);
+                var type = manifest.EntryType.Length > 0 ? assembly.GetType(manifest.EntryType, true)! :
+                    assembly.GetTypes().First(t => !t.IsAbstract && typeof(ILauncherPlugin).IsAssignableFrom(t));
+                instance = (ILauncherPlugin)Activator.CreateInstance(type)!;
+                try
+                {
+                    instance.Initialize(host);
+                    mods = (instance as IModProvider)?.GetMods().Take(129).ToArray();
+                    widgets = (instance as IWidgetProvider)?.GetWidgets().Take(65).ToArray() ?? [];
+                    commands = (instance as ICommandProvider)?.GetCommands().Take(129).ToArray() ?? [];
+                    if (mods is { Length: > 128 } || widgets.Length > 64 || commands.Length > 128)
+                        throw new NotSupportedException();
+                    return true;
+                }
+                catch
+                {
+                    try { instance.Shutdown(); }
+                    catch (Exception error) { Console.Error.WriteLine(error); }
+                    throw;
+                }
+            }
+
             void Execute(string id, string? argument)
             {
                 if ((instance as ICommandProviderV10)?.TryExecuteCommand(id, argument) != true)
                     commands.FirstOrDefault(c => c.Id == id)?.Execute?.Invoke();
             }
 
-            var overlay = instance as IOverlaySurfaceProvider;
-            var surface = instance as ISurfaceProvider;
-            var native = widgets.Any(NeedsNative) || overlay != null || surface != null ? new NativeViews(Execute) : null;
+            if (first.Compatibility)
+            {
+                native = new NativeViews(Execute);
+                return native.Run(() => { native.Invoke(Initialize); return Exchange(); });
+            }
+            Initialize();
+            if (widgets.Any(NeedsNative) || instance is IOverlaySurfaceProvider or ISurfaceProvider)
+                native = new NativeViews(Execute);
             return native is null ? Exchange() : native.Run(Exchange);
 
             T OnViewThread<T>(Func<T> work) => native == null ? work() : native.Invoke(work);
 
             int Exchange()
             {
+                var overlay = instance as IOverlaySurfaceProvider;
+                var surface = instance as ISurfaceProvider;
                 Area? area = null;
                 SurfaceInput? inputFrame = null;
                 while (true)
