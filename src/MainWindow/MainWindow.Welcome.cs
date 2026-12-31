@@ -362,7 +362,7 @@ public sealed partial class MainWindow
             bool consent = scoutChoice.Accepted(confirmed);
             PreferencesPane.SetStarScoutConsent(consent);
             // This persists the welcome decision synchronously, before network requests start.
-            _ = _modules.Core.RunAsync("scout-choice", () => SetStarScoutChoiceAsync(consent, initialPrompt: true));
+            _ = _modules.Account.RunAsync("scout-choice", () => _scout.ChooseAsync(consent, initialPrompt: true));
         }
         if (confirmed && visited.Contains("theme") && LauncherThemeSupport.IsSupported && !_themeStoreUnavailable)
             await InstallWelcomeThemesAsync();

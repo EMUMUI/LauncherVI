@@ -306,7 +306,7 @@ public sealed partial class MainWindow
         _accountStatus = _identity.CanEdit ? null : "accountPreferencesReadOnly";
         PublishAccountTransition(previous);
         _modules.Account.TryRun("account.refresh", () => RefreshAccountPreferences(force: true));
-        _ = _modules.Account.RunAsync("account.scout", () => SyncStarScoutAsync());
+        _ = _modules.Account.RunAsync("account.scout", () => _scout.SyncAsync());
         return true;
     }
 

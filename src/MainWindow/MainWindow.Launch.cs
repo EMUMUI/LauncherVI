@@ -489,7 +489,7 @@ public sealed partial class MainWindow
 
                 (GameRunView, GameRunReporting) Bind(LaunchSessions.Attempt reportAttempt)
                 {
-                    var consent = new RunConsent(() => _identity.LoginIdentity, () => Volatile.Read(ref _scoutEpoch),
+                    var consent = new RunConsent(() => _identity.LoginIdentity, () => _scout.Epoch,
                         () => string.Equals(_settingsSession.Current.Telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase),
                         _modules.GameLaunch.Token);
                     int gameGeneration = _stageGeneration;

@@ -72,7 +72,6 @@ public sealed partial class MainWindow : Window
     private readonly ShaderPreflight _shaderPreflight;
     private readonly LaunchSettingsWrites _launchWrites;
     private readonly UpdateSettingsWrites _updateWrites;
-    private readonly ScoutSettingsWrites _scoutWrites;
 
     private readonly ModStatusQuery _modStatus;
     private readonly OperationReports _operationReports;
@@ -100,8 +99,10 @@ public sealed partial class MainWindow : Window
         _deferredExit = new(settings.Game);
         _infoWindowClient = new(() => settings.Current.Notifications, key => _pluginHost?.NotificationCatalog.DefaultFor(key) == true);
         _updateWrites = updateWrites;
-        _scoutWrites = scoutWrites;
-        _scoutReceipt = new(scoutWrites.EditScoutSync);
+        _scout = new(_modules.Account, scoutWrites, identity, () => settings.Current.Telemetry,
+            () => _account?.Uid ?? 0, () => _closed, value => PreferencesPane.SetStarScoutConsent(value),
+            () => { RefreshAccountPreferences(force: true); UpdateAccountDisplay(); },
+            ScoutSyncSaveFailed, AskScoutRetryAsync);
         _recovery = recovery;
         _icons = new((repo, logo, token) => Engine.LauncherIcons.EnsureAsync(repo, logo,
             settings.Current.Cloud.DashboardUrl, token), _modules.Token);

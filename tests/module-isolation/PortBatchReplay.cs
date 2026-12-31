@@ -9,6 +9,26 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayConsentAsync()
+    {
+        using var modules = new ModuleManager(_ => { });
+        var telemetry = new TelemetrySettings { ConsentState = "declined" };
+        int commits = 0, prompts = 0;
+        var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = new ScoutSettingsWrites(() => ScoutChoiceSave.Saved,
+            (accept, _, _) => { commits++; return accept ? ScoutChoiceSave.Failed : ScoutChoiceSave.Saved; },
+            (_, _) => throw new InvalidOperationException());
+        var session = new ScoutConsentSession(modules.Account, writes, _identity, () => telemetry, () => 0,
+            () => false, _ => throw new InvalidOperationException("Display probe"), () => { }, () => { },
+            (_, _, _) => { prompts++; return waiting.Task; });
+        var grant = session.ChooseAsync(true, false);
+        await session.ChooseAsync(false, false);
+        waiting.SetResult(true);
+        await grant;
+        if (commits != 2 || prompts != 1 || session.Epoch != 2)
+            throw new InvalidOperationException("Stale consent retry");
+    }
+
     private async Task ReplayMemoryAsync(CancellationToken token)
     {
         var job = new LauncherJob("launch", "fixture", "fixture");
@@ -346,6 +366,7 @@ public sealed partial class MainWindow
                                : metrics is not { Presented: null, Fps: 60, Low: 48, Early: 58, Late: 62 }))
                     throw new InvalidOperationException("Invalid report conversion");
             }
+            await ReplayConsentAsync();
             await ReplayMemoryAsync(token);
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);
