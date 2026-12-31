@@ -98,8 +98,7 @@ public sealed partial class MainWindow
     {
         _ = _modules.Core.RunAsync("protocol.request", () => _protocol.RunAsync(_modules.Core.Token, generation =>
         {
-            if (request.Activation is LauncherProtocolActivation.OpenPage or LauncherProtocolActivation.DownloadRepo
-                or LauncherProtocolActivation.DeleteRepo or LauncherProtocolActivation.ReloadSettings)
+            if (ProtocolRequests.Tracks(request.Activation))
                 RecordUiAction(request, generation, "pending");
             else _lastUiAction = null;
             TryHideActiveProtocolDialog();
@@ -110,46 +109,13 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (RequiredUpdateBlocking)
-            {
-                if (_lastUiAction is not null) RecordUiAction(request, generation, "failed");
-                return;
-            }
-
-            switch (request.Activation)
-            {
-                case LauncherProtocolActivation.Account:
-                    OpenAccountSettings();
-                    return;
-                case LauncherProtocolActivation.Repo:
-                    await HandleRepoProtocolAsync(request, generation);
-                    return;
-                case LauncherProtocolActivation.Theme:
-                    OpenWorkshopProtocolTarget("theme", request.Target ?? string.Empty);
-                    return;
-                case LauncherProtocolActivation.Plugin:
-                    OpenWorkshopProtocolTarget("plugin", request.Target ?? string.Empty);
-                    return;
-                case LauncherProtocolActivation.Mod:
-                    OpenWorkshopProtocolTarget("mod", request.Target ?? string.Empty);
-                    return;
-                case LauncherProtocolActivation.OpenPage:
-                    await HandleOpenPageProtocolAsync(request.Target ?? "home");
-                    RecordUiAction(request, generation, ProtocolRequests.PageResult(request.Target, CaptureAiLauncherContext()?.Page));
-                    return;
-                case LauncherProtocolActivation.DownloadRepo:
-                    await HandleDownloadRepoProtocolAsync(request);
-                    RecordUiAction(request, generation, ProtocolRequests.PickerResult(request.Target,
-                        RepositoryPicker.IsOpen, RepositoryPickerPanel.AiViewingRepository));
-                    return;
-                case LauncherProtocolActivation.DeleteRepo:
-                    string outcome = await HandleDeleteRepoProtocolAsync(request, generation);
-                    RecordUiAction(request, generation, outcome);
-                    return;
-                case LauncherProtocolActivation.ReloadSettings:
-                    RecordUiAction(request, generation, ReloadSettingsFromDisk() ? "reloaded" : "failed");
-                    return;
-            }
+            await _protocol.DispatchAsync(request, generation, RequiredUpdateBlocking,
+                new(() => OpenAccountSettings(), () => HandleRepoProtocolAsync(request, generation),
+                    OpenWorkshopProtocolTarget, HandleOpenPageProtocolAsync, () => CaptureAiLauncherContext()?.Page,
+                    () => HandleDownloadRepoProtocolAsync(request),
+                    () => (RepositoryPicker.IsOpen, RepositoryPickerPanel.AiViewingRepository),
+                    () => HandleDeleteRepoProtocolAsync(request, generation), ReloadSettingsFromDisk),
+                outcome => RecordUiAction(request, generation, outcome));
         }
         catch (OperationCanceledException)
         {

@@ -16,6 +16,25 @@ if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is null)
     if (!queue.Accept(open, 0) || queue.Accept(open with { Target = "SETTINGS" }, 1199) ||
         !queue.Accept(open, 1200) || !queue.Accept(reload, 1201) || !queue.Accept(reload, 1202))
         throw new Exception("protocol deduplication");
+    var route = new ProtocolRequests();
+    var history = new List<string>();
+    var navigation = new ProtocolRequests.Navigation(() => throw new Exception(), () => throw new Exception(),
+        (kind, target) => history.Add(kind + target), _ => Task.CompletedTask, () => "settings/general",
+        () => Task.CompletedTask, () => (true, "test"), () => Task.FromResult("deleted"), () => true);
+    Task Dispatch(LauncherProtocolRequest request, bool blocked = false) => route.RunAsync(default, _ => { },
+        n => route.DispatchAsync(request, n, blocked, navigation, history.Add));
+    await Dispatch(open);
+    await Dispatch(reload, true);
+    await Dispatch(new(LauncherProtocolActivation.Mod, "1"));
+    var pause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    navigation = navigation with { Page = _ => pause.Task, CurrentPage = () => throw new Exception("stale read") };
+    var late = Dispatch(open);
+    var replacement = Dispatch(reload);
+    pause.SetResult();
+    await Task.WhenAll(late, replacement).WaitAsync(TimeSpan.FromSeconds(3));
+    if (!history.SequenceEqual(["page_opened", "failed", "mod1", "reloaded"]))
+        throw new Exception("protocol outcome after supersession");
+    Console.WriteLine("PASS protocol routing, required updates and stale responses");
     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var seen = new List<int>();
     Task Send() => queue.RunAsync(default, _ => { }, n =>
