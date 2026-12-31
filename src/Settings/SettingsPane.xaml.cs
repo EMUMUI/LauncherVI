@@ -1277,8 +1277,13 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_appearanceReady || MemoryCleanupToggle.IsOn == _access.Current.Launch.CleanMemoryBeforeGame)
             return;
-        _access.Current.Launch.CleanMemoryBeforeGame = MemoryCleanupToggle.IsOn;
-        _access.Save();
+        bool enabled = MemoryCleanupToggle.IsOn;
+        if (!_access.Edit(settings => settings.Launch.CleanMemoryBeforeGame = enabled))
+        {
+            MemoryCleanupToggle.IsOn = _access.Current.Launch.CleanMemoryBeforeGame;
+            SetAppearanceSaveFailed(true);
+            return;
+        }
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
@@ -1286,8 +1291,13 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_appearanceReady || OneClickLaunchToggle.IsOn == _access.Current.Launch.OneClickLaunch)
             return;
-        _access.Current.Launch.OneClickLaunch = OneClickLaunchToggle.IsOn;
-        _access.Save();
+        bool enabled = OneClickLaunchToggle.IsOn;
+        if (!_access.Edit(settings => settings.Launch.OneClickLaunch = enabled))
+        {
+            OneClickLaunchToggle.IsOn = _access.Current.Launch.OneClickLaunch;
+            SetAppearanceSaveFailed(true);
+            return;
+        }
         NotificationSoundRequested?.Invoke(this, "toggle");
     }
 
@@ -2019,8 +2029,9 @@ public sealed partial class SettingsPane : UserControl
         _selectedIndex = _lastCategoryIndex = index;
         SyncNavigationSection();
         if (_categories[index] == PersonalizationButton &&
-            _access.Current.WelcomeSeen.Add("theme"))
-            _access.Save();
+            !_access.Current.WelcomeSeen.Contains("theme") &&
+            !_access.Edit(settings => settings.WelcomeSeen.Add("theme")))
+            SetAppearanceSaveFailed(true);
         if (focusDetail)
             EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         CategoryHeading.Text = NavigationLabel(index);

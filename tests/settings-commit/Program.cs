@@ -187,6 +187,16 @@ Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Not
     Store.Load(false).Notifications.Volume == 80, "commit does not flush an unrelated pending UI edit");
 
 {
+    bool original = live.Launch.OneClickLaunch;
+    LauncherPaths.Denied = true;
+    Check(!windowSettings.Edit(s => s.Launch.OneClickLaunch = !original) && live.Launch.OneClickLaunch == original,
+        "failed launch preference leaves state untouched");
+    LauncherPaths.Denied = false;
+    Check(windowSettings.Edit(s => s.Precompile.ExtraArgs = ["--example"]) &&
+        windowSettings.Edit(s => s.WelcomeSeen.Add("theme")) && Store.Load(false).WelcomeSeen.Contains("theme") &&
+        Store.Load(false).Precompile.ExtraArgs.SequenceEqual(["--example"]) &&
+        live.Notifications.Volume == 77 && Store.Load(false).Notifications.Volume == 80,
+        "precompile and welcome edits preserve pending volume");
     const string resetRepo = "extras/reset";
     Check(Changes.EditExtras(resetRepo, values =>
     {

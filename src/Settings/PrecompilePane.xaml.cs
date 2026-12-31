@@ -399,39 +399,42 @@ public sealed partial class PrecompilePane : UserControl
         RunButton.IsEnabled = _job is null && !CleaningShaders;
     }
 
+    private void EditPrecompile(Action<PrecompileSettings> edit, Action<PrecompileSettings> restore)
+    {
+        if (_access.Edit(settings => edit(settings.Precompile))) return;
+        _loading = true;
+        try { restore(_access.Current.Precompile); }
+        finally { _loading = false; }
+        SupportStatus.Style = (Style)Resources["PaneCautionStyle"];
+        SupportStatus.Text = _loc("updatePreferenceSaveFailed");
+    }
+
     private void OnLaunch_Toggled(object sender, RoutedEventArgs args)
     {
-        if (_loading)
-            return;
-        _access.Current.Precompile.OnLaunch = OnLaunchToggle.IsOn;
-        _access.Save();
+        if (_loading) return;
+        bool enabled = OnLaunchToggle.IsOn;
+        EditPrecompile(p => p.OnLaunch = enabled, p => OnLaunchToggle.IsOn = p.OnLaunch);
     }
 
     private void Mode_Changed(object sender, SelectionChangedEventArgs args)
     {
-        if (_loading)
-            return;
-        if (ModeSelector.SelectedItem is ComboBoxItem { Tag: string tag })
-            _access.Current.Precompile.Mode = tag;
-        _access.Save();
+        if (_loading || ModeSelector.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        EditPrecompile(p => p.Mode = tag, p => SelectByValue(ModeSelector, p.Mode));
     }
 
     private void Jobs_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_loading || double.IsNaN(args.NewValue))
-            return;
-        _access.Current.Precompile.Jobs = (int)Math.Clamp(args.NewValue, 0, 128);
-        _access.Save();
+        if (_loading || double.IsNaN(args.NewValue)) return;
+        int jobs = (int)Math.Clamp(args.NewValue, 0, 128);
+        EditPrecompile(p => p.Jobs = jobs, p => JobsBox.Value = p.Jobs);
     }
 
     private void Args_LostFocus(object sender, RoutedEventArgs args)
     {
-        if (_loading)
-            return;
-        _access.Current.Precompile.ExtraArgs = (ArgsBox.Text ?? string.Empty)
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
-        _access.Save();
+        if (_loading) return;
+        var values = (ArgsBox.Text ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        EditPrecompile(p => p.ExtraArgs = [.. values], p => ArgsBox.Text = string.Join(Environment.NewLine, p.ExtraArgs));
     }
 
     private async void Run_Click(object sender, RoutedEventArgs args)
