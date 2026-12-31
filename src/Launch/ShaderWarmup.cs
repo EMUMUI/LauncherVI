@@ -79,7 +79,7 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
 
     internal async Task<LauncherPrecompile.PrecompileRunResult> RunAsync(LauncherJob job, LauncherAdapter? adapter,
         LauncherSettings settings, InstalledPort installed, DateTime stageStartedAt, GameDirectoryAccess gamePaths,
-        LaunchSettingsWrites writes, IProgress<PrecompileProgress> progress, ShaderSession session, CancellationToken token)
+        PrecompileCommit completion, IProgress<PrecompileProgress> progress, ShaderSession session, CancellationToken token)
     {
         string repo = installed.Repo;
         var contract = Contract;
@@ -107,11 +107,13 @@ internal sealed record ShaderWarmup(PrecompilePlan? Contract)
         job.Log($"预编译进程退出码 {exitText}（缓存 {cacheDir}）", "info");
         if (!precompileResult.Ok) return precompileResult;
         session.Check();
-        LauncherPrecompile.RecordCompletion(precompileResult, settings, installed,
-            cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
-            (line, level) => job.Log(line, level), contract);
-        session.Check();
-        if (!writes.PersistPrecompile(settings, repo, true))
+        if (!completion.Commit(draft =>
+        {
+            LauncherPrecompile.RecordCompletion(precompileResult, draft, installed,
+                cacheDir.Length > 0 ? cacheDir : targetCacheDir, stageStartedAt,
+                (line, level) => job.Log(line, level), contract);
+            session.Check();
+        }))
             job.Log("无法保存预编译完成记录", "warn");
         return precompileResult;
     }

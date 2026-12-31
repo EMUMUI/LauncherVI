@@ -470,7 +470,7 @@ public sealed partial class PrecompilePane : UserControl
         if (installed is null)
             return;
 
-        var completion = new ManualPrecompile(_access, settings, installed);
+        var completion = new PrecompileCommit(_access, settings, installed);
         PrecompilePlan? contractPlan = null;
         string contractError = string.Empty;
         if (contractVersion is { ShaderCache: { Supported: true, Precompile: not null } })

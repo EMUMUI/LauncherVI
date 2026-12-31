@@ -300,8 +300,15 @@ Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Not
 
 {
     var portForCompile = new InstalledPort { Repo = "manual-test", Version = "1", PortDir = "test" };
-    var completion = new LauncherVI.ManualPrecompile(windowSettings, live, portForCompile);
+    var completion = new LauncherVI.PrecompileCommit(windowSettings, live, portForCompile);
     void RecordCompile(LauncherSettings draft) => draft.MarkShaderCompiled("manual-test", "1");
+    string cacheRoot = live.ShaderRoot, mode = live.Precompile.CacheMode;
+    live.ShaderRoot = Path.Combine(Path.GetTempPath(), "other-cache");
+    Check(!completion.Commit(RecordCompile), "reject stale shader directory");
+    live.ShaderRoot = cacheRoot;
+    live.Precompile.CacheMode = "different";
+    Check(!completion.Commit(RecordCompile), "reject stale shader cache mode");
+    live.Precompile.CacheMode = mode;
     portForCompile.Version = "2";
     Check(!completion.Commit(_ => throw new Exception("stale compile")), "reject replaced manual compilation target");
     portForCompile.Version = "1";

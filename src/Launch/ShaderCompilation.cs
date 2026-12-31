@@ -9,13 +9,15 @@ internal static class ShaderCompilation
     internal const double ShaderBandEnd = 95;
 
     internal static async Task<PrecompileOutcome> RunAsync(LauncherJob job, OperationReports reports, LauncherAdapter? adapter,
-        LauncherSettings settings, InstalledPort installed, RepositoryVersion? version, RepositoryCatalog? catalog,
+        LauncherSettings settings, InstalledPort installed, WindowSettings access, RepositoryVersion? version, RepositoryCatalog? catalog,
         GameDirectoryAccess gamePaths, LaunchSettingsWrites writes, LauncherUpdateCoordinator updates,
-        string title, Func<bool> current, Action<string> captionChanged, Func<PrecompileProgress, string> present,
+        string title, Func<bool> visible, Action<string> captionChanged, Func<PrecompileProgress, string> present,
         Func<PrecompilePlan, GpuAdapter?, CancellationToken, Task> prepareHeap,
         Func<LauncherPrecompile.PrecompileRunResult, Task> fail, CancellationToken token)
     {
         string repo = installed.Repo;
+        var completion = new PrecompileCommit(access, settings, installed);
+        bool current() => visible() && completion.Current;
         token.ThrowIfCancellationRequested();
         if (!current()) return PrecompileOutcome.Aborted;
         job.SetProgress(VerifyBandEnd, "编译着色器");
@@ -56,7 +58,7 @@ internal static class ShaderCompilation
 
         // 日志模式：预编译进程自己开命令行窗口，输出直接给它，不再拉到启动器面板里。
         var precompileResult = await warmup.RunAsync(job, adapter, settings, installed, stageStartedAt,
-            gamePaths, writes, progress, session, token).ConfigureAwait(true);
+            gamePaths, completion, progress, session, token).ConfigureAwait(true);
         session.Check();
         var outcome = ShaderOutcome.Resolve(precompileResult.Ok, contract?.RequireBeforeLaunch == true, token);
         if (!precompileResult.Ok)

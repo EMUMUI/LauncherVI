@@ -663,7 +663,7 @@ public sealed partial class MainWindow
         StartStage(title);
         int stage = _stageGeneration;
         int generation = _preparation.Generation;
-        return await ShaderCompilation.RunAsync(job, _operationReports, adapter, settings, installed,
+        return await ShaderCompilation.RunAsync(job, _operationReports, adapter, settings, installed, _settingsSession,
             VersionFor(installed.Repo, installed.Version), _repositories.Current, _gamePaths, _launchWrites,
             _updateCoordinator, title, () => stage == _stageGeneration && CanContinueGameExit(generation)
                 && !_preparation.ForceStopped && ReferenceEquals(_preparation.Job, job) && job.State == LauncherJobState.Running,
