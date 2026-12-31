@@ -6,6 +6,57 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayTransferAsync(CancellationToken token)
+    {
+        const string repo = "fixture/transfer";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        var folder = Directory.CreateTempSubdirectory();
+        var port = new InstalledPort { Repo = repo, Version = "1", PortDir = folder.FullName };
+        var settings = new LauncherSettings();
+        var values = new Dictionary<string, string>();
+        var choices = new LaunchExtraChoices((_, edit) => { edit(values); return true; });
+        var updates = new LauncherUpdateCoordinator(() => 1);
+        var downloads = new LaunchExtraDownloads(updates, choices, _text, () => settings, () => true);
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        foreach (bool cancel in new[] { true, false })
+        {
+            string id = cancel ? "first" : "second";
+            byte[] payload = Guid.NewGuid().ToByteArray();
+            var file = new RepositoryExtraFile
+            {
+                Url = $"http://{server.LocalEndpoint}/{id}.bin",
+                Name = id + ".bin",
+                Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload))
+            };
+            var extra = new RepositoryExtra { Id = id, Source = new RepositoryExtraSource { Kind = "files", Files = [file] } };
+            var transfer = downloads.InstallAsync(new LauncherJob("launch", repo, repo), repo, port, "",
+                [(extra, port.PortDir, id)], new Dictionary<string, string>(), ct);
+            using var client = await server.AcceptTcpClientAsync(ct);
+            var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            while (await reader.ReadLineAsync(ct) is { Length: > 0 }) { }
+            if (cancel)
+            {
+                if (!updates.Cancel(updates.GetSnapshots().Single(item => item.IsActive).Id))
+                    throw new InvalidOperationException("Transfer cancellation rejected");
+            }
+            else
+            {
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n"u8.ToArray(), ct);
+                await stream.WriteAsync(payload, ct);
+            }
+            string path = Path.Combine(port.PortDir, file.Name);
+            if (await transfer.WaitAsync(ct) != null || updates.GetSnapshots().Any(item => item.IsActive) ||
+                values.ContainsKey(choices.ExtraStateKey(id)) == cancel ||
+                (cancel ? File.Exists(path) : !File.ReadAllBytes(path).SequenceEqual(payload)))
+                throw new InvalidOperationException($"Transfer mismatch {id}");
+        }
+        folder.Delete(true);
+    }
+
     private async Task ReplayExtrasAsync(CancellationToken token)
     {
         const string repo = "fixture/extras";
@@ -159,7 +210,12 @@ public sealed partial class MainWindow
         settings.Installed["probe"] = new InstalledPort { Repo = "probe", Version = "old" };
         if (Blocked("") != blocked || Blocked("new") != null || !Needs("probe") || Needs("probe", "", false))
             throw new InvalidOperationException("Installed launch policy");
-        try { await ReplayExtrasAsync(token); await ReplayWarmupAsync(token); }
+        try
+        {
+            await ReplayExtrasAsync(token);
+            await ReplayTransferAsync(token);
+            await ReplayWarmupAsync(token);
+        }
         catch (InvalidOperationException error)
         {
             LauncherLog.Write("modules", $"Warmup replay failed: {error.Message}");
