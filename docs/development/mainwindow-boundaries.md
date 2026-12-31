@@ -1,6 +1,6 @@
 # MainWindow 分片职责清单
 
-按 28A 工作树整理。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
+按 28F 工作树复核。每个文件名省略 MainWindow. 前缀和 .cs 后缀。首列为主要协作模块，跨模块操作仍由各自的写入方处理。表中列出复查入口，不能据此推断每个分支均已通过运行验证。
 
 |模块|视图职责|复查入口|分片|
 |---|---|---|---|
@@ -12,12 +12,39 @@
 |Save|云存档和继续游戏卡片|CloudSaveSession、存档选择与备份服务|[CloudSaves](../../src/MainWindow/MainWindow.CloudSaves.cs)、[ContinueSave](../../src/MainWindow/MainWindow.ContinueSave.cs)|
 |Repository|仓库选择、图标、目录和端口更新|RepositoryIcons、CustomRepositoryLookup、RepositoryConfigurationRefresh、PortUpdateBatch|[Content](../../src/MainWindow/MainWindow.Content.cs)、[CustomRepository](../../src/MainWindow/MainWindow.CustomRepository.cs)、[Icons](../../src/MainWindow/MainWindow.Icons.cs)、[PortUpdates](../../src/MainWindow/MainWindow.PortUpdates.cs)|
 |Plugin|插件会话、扩展和桥接确认|PluginLaunchCoordinator、ModStatusQuery 与宿主工作进程|[PluginSession](../../src/MainWindow/MainWindow.PluginSession.cs)、[PluginExtras](../../src/MainWindow/MainWindow.PluginExtras.cs)、[PluginBridge](../../src/MainWindow/MainWindow.PluginBridge.cs)|
-|Widgets|首页布局、组件和覆盖层|Plugin、Widgets、Mod 和 Workshop 各自启动，DashboardRefresh 管理刷新|[HomeCanvas](../../src/MainWindow/MainWindow.HomeCanvas.cs)、[DashboardCards](../../src/MainWindow/MainWindow.DashboardCards.cs)、[DashboardCards.Offline](../../src/MainWindow/MainWindow.DashboardCards.Offline.cs)、[Overlay](../../src/MainWindow/MainWindow.Overlay.cs)、[FramePreview](../../src/MainWindow/MainWindow.FramePreview.cs)|
+|Widgets|首页布局、组件和覆盖层|PluginRescan 隔离热加载通知，Plugin、Widgets、Mod 和 Workshop 各自启动，DashboardRefresh 管理刷新|[HomeCanvas](../../src/MainWindow/MainWindow.HomeCanvas.cs)、[DashboardCards](../../src/MainWindow/MainWindow.DashboardCards.cs)、[DashboardCards.Offline](../../src/MainWindow/MainWindow.DashboardCards.Offline.cs)、[Overlay](../../src/MainWindow/MainWindow.Overlay.cs)、[FramePreview](../../src/MainWindow/MainWindow.FramePreview.cs)|
 |Widgets|数据库、估算和建议视图|ScoutSummarySession、ScoutServerSession、EstimateSession 与 Account 生命周期|[Database](../../src/MainWindow/MainWindow.Database.cs)、[DatabaseFps](../../src/MainWindow/MainWindow.DatabaseFps.cs)、[DatabaseServers](../../src/MainWindow/MainWindow.DatabaseServers.cs)、[PersonalReports](../../src/MainWindow/MainWindow.PersonalReports.cs)、[Recommendations](../../src/MainWindow/MainWindow.Recommendations.cs)、[RecommendedGraphics](../../src/MainWindow/MainWindow.RecommendedGraphics.cs)|
 |Theme|主题、皮肤和编辑器交互|SkinEditorSession、ThemeCatalogSession、LauncherSceneSync、外观会话|[Appearance](../../src/MainWindow/MainWindow.Appearance.cs)、[Themes](../../src/MainWindow/MainWindow.Themes.cs)、[SkinEditor](../../src/MainWindow/MainWindow.SkinEditor.cs)、[SkinEditor.Input](../../src/MainWindow/MainWindow.SkinEditor.Input.cs)、[SkinEditor.Tools](../../src/MainWindow/MainWindow.SkinEditor.Tools.cs)、[SkinHome](../../src/MainWindow/MainWindow.SkinHome.cs)、[SkinIcon](../../src/MainWindow/MainWindow.SkinIcon.cs)、[SkinLayout](../../src/MainWindow/MainWindow.SkinLayout.cs)、[SkinMotion](../../src/MainWindow/MainWindow.SkinMotion.cs)、[SkinPresentation](../../src/MainWindow/MainWindow.SkinPresentation.cs)、[SkinSurfaces](../../src/MainWindow/MainWindow.SkinSurfaces.cs)|
 |Core|首次启动与主题选择|目录草稿、WelcomeThemeBatch 与偏好提交|[Welcome](../../src/MainWindow/MainWindow.Welcome.cs)、[WelcomeDirectory](../../src/MainWindow/MainWindow.WelcomeDirectory.cs)、[WelcomeThemePicker](../../src/MainWindow/MainWindow.WelcomeThemePicker.cs)|
 |Update|公告、任务列表、版本与更新对话|NoticeSession、UpdateSelection、StartupUpdateCheck 与 UpdateInstall|[Notices](../../src/MainWindow/MainWindow.Notices.cs)、[RequiredUpdate](../../src/MainWindow/MainWindow.RequiredUpdate.cs)、[Tasks](../../src/MainWindow/MainWindow.Tasks.cs)、[TitleUpdates](../../src/MainWindow/MainWindow.TitleUpdates.cs)、[UpdateCoordinator](../../src/MainWindow/MainWindow.UpdateCoordinator.cs)、[UpdateDemo](../../src/MainWindow/MainWindow.UpdateDemo.cs)、[Updates](../../src/MainWindow/MainWindow.Updates.cs)|
 |AI|助手入口和上下文展示|助手会话、工具操作与用户确认|[AiContext](../../src/MainWindow/MainWindow.AiContext.cs)、[AiEntry](../../src/MainWindow/MainWindow.AiEntry.cs)、[AiExtras](../../src/MainWindow/MainWindow.AiExtras.cs)、[AiIssueFollowUps](../../src/MainWindow/MainWindow.AiIssueFollowUps.cs)|
+
+## 窗口职责与回归入口
+
+以下目录相对 tests。专项检查验证对应模块，完整游戏路径另列在计划表 3C。
+
+|窗口分组|检查重点|回归入口|
+|---|---|---|
+|布局、导航和快捷键|协议路由和过期请求|launch-actions、module-isolation|
+|窗口装配和托盘|重复退出、托盘释放、清理出错|module-isolation、verify-startup.ps1 的 TrayExit|
+|账号|续期、同 UID 重登、偏好与退出|account-session、scout-telemetry|
+|联网状态|离线取消、迟到响应|module-isolation、connection-smoke|
+|启动和退出|准入、前置条件、部署、退出与恢复|launch-preflight、launch-actions、game-exit、launch-recovery|
+|存档|继续游戏资格、云备份、恢复|engine-operations、game-exit|
+|仓库|图标迟到、批量更新和目录切换|module-isolation、repository-builds|
+|插件|工作进程超时、崩溃和回收|plugin-manifest/host|
+|首页和覆盖层|切换期间刷新、异常接收方和关闭|module-isolation、verify-startup.ps1 的 RemoteOverlay|
+|统计和建议|估算重入、迟到响应和报告|module-isolation、personal-reports|
+|主题和编辑器|预览取消、编辑冲突和动效|skin-editor、skin-motion、skin-layout|
+|首次启动|目录与偏好提交|settings-commit、settings-upgrade|
+|公告和更新|更新所有权、对话释放和公告状态|module-isolation、launcher-notices、update-notes|
+|助手|会话上下文、旧缓存审批与撤权|ai-v2-context、launch-actions|
+
+### 启动链复查
+
+MainWindow.Launch.cs 将选择交给 LaunchRequest.AdmitAsync。GameLaunchFlow 管理尝试，LaunchPrerequisites.RunAsync 决定检查顺序，LaunchInstallation.EnsureAsync 负责安装与部署，窗口更新下载按钮和进度。GameRunCoordinator.LaunchAsync 接收恢复确认、存档确认、插件启动和退出观察回调。GameExitCoordinator.WatchAsync 驱动退出流程，云备份通过 Save 生命周期执行。
+
+复核间接调用时，需追踪传给上述服务的委托。特别关注窗口捕获的版本、部署后选择更新和重启时云备份会话的归属。仅检查入口方法无法证明回调中没有业务写入。
 
 ## 自动复核范围
 
