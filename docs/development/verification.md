@@ -131,3 +131,9 @@ if ($LASTEXITCODE) { throw "Publish failed" }
 ```
 
 严格检查要求三次延迟退出均有托盘图标且窗口隐藏，恢复取消待退出状态，最后一个受控子进程退出后关闭窗口。若日志显示 Low 且注册错误为 5，单独运行不带 `-RequireTray` 的命令可验证任务栏回退。回退不计入真实托盘验收。完成后恢复普通 Debug 构建。
+
+### 桌面启动入口
+
+框架依赖 Debug 使用 `pwsh -NoProfile -File tests/module-isolation/verify-debug-hosts.ps1`，可用 `-Dotnet` 指定匹配的 dotnet.exe，分别验证 DLL 和 EXE。
+
+自包含 win-x64 发布后，使用 `pwsh -NoProfile -File tests/module-isolation/verify-debug-hosts.ps1 -Published -Bin $publishDir`。脚本检查运行时配置和原生探针回执，再启动发布包中的 LauncherVI.exe，验证窗口响应、退出码和日志。发布入口由原生宿主加载同目录运行时。此检查不覆盖系统 dotnet 直接加载发布 DLL 或游戏内读档。
