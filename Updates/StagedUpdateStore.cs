@@ -46,6 +46,7 @@ public sealed record StagedUpdateRecord(
 /// </summary>
 public static class StagedUpdateStore
 {
+    private static readonly object Publication = new();
     public const string FileName = "staged-update.json";
 
     public static string GetMetadataPath(string stagingDirectory) =>
@@ -93,7 +94,7 @@ public static class StagedUpdateStore
                 stream.Write(json);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(tempPath, path, overwrite: true);
+            lock (Publication) File.Move(tempPath, path, overwrite: true);
         }
         catch
         {
@@ -111,27 +112,38 @@ public static class StagedUpdateStore
         return bytes;
     }
 
-    public static void Clear(string stagingDirectory, string? knownPackagePath = null)
+    public static void Clear(string stagingDirectory, string? knownPackagePath = null) =>
+        ClearCore(stagingDirectory, knownPackagePath, null, null);
+
+    public static void ClearVerified(string stagingDirectory, VerifiedUpdatePackage package) =>
+        ClearCore(stagingDirectory, package.FilePath, package.Release, null);
+
+    private static void ClearCore(string directory, string? package, UpdateRelease? release, Func<byte[]?, bool>? matches)
     {
         try
         {
-            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stagingDirectory));
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
             string path = GetMetadataPath(root);
-            string? recordedPackage = knownPackagePath;
-            if (File.Exists(path))
+            lock (Publication)
             {
-                UpdateInstallTransaction.EnsureNoReparsePoints(path);
-                // A rejected oversized file must not be read again without the same limit.
-                try
+                if (File.Exists(path))
                 {
-                    if (recordedPackage is null && ReadBoundedMetadata(path) is { } bytes)
-                        recordedPackage = JsonSerializer.Deserialize<StagedUpdateRecord>(bytes)?.PackagePath;
+                    UpdateInstallTransaction.EnsureNoReparsePoints(path);
+                    var bytes = ReadBoundedMetadata(path);
+                    if (matches != null && !matches(bytes)) return;
+                    StagedUpdateRecord? record = null;
+                    try { if (bytes != null) record = JsonSerializer.Deserialize<StagedUpdateRecord>(bytes); }
+                    catch (JsonException) { }
+                    if (package != null && matches == null &&
+                        (record == null || !StringComparer.OrdinalIgnoreCase.Equals(record.PackagePath, package))) return;
+                    if (release != null && (record?.TargetVersion != UpdateVersion.Comparable(release.Version) ||
+                        !StringComparer.OrdinalIgnoreCase.Equals(record?.Sha256, release.Sha256))) return;
+                    package ??= record?.PackagePath;
+                    File.Delete(path);
                 }
-                catch (JsonException) { }
-                File.Delete(path);
+                else if (matches != null) return;
+                if (!string.IsNullOrWhiteSpace(package)) UpdatePackageCleanup.Release(root, package);
             }
-            if (!string.IsNullOrWhiteSpace(recordedPackage))
-                UpdatePackageCleanup.Release(root, recordedPackage);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or System.Security.SecurityException)
@@ -161,14 +173,25 @@ public static class StagedUpdateStore
         if (!File.Exists(path))
             return false;
 
+        byte[]? snapshot = null;
+        bool read = false;
+        bool Same(byte[]? bytes) => snapshot == null ? bytes == null :
+            bytes != null && snapshot.AsSpan().SequenceEqual(bytes);
+        void Discard(string? package = null)
+        {
+            if (read) ClearCore(root, package, null, Same);
+        }
+
         try
         {
             UpdateInstallTransaction.EnsureNoReparsePoints(root);
             UpdateInstallTransaction.EnsureNoReparsePoints(path);
-            if (ReadBoundedMetadata(path) is not { } metadata)
+            snapshot = ReadBoundedMetadata(path);
+            read = true;
+            if (snapshot is not { } metadata)
             {
                 reason = "invalid-metadata-size";
-                Clear(root);
+                Discard();
                 return false;
             }
 
@@ -179,7 +202,7 @@ public static class StagedUpdateStore
                 || string.IsNullOrWhiteSpace(record.PackagePath))
             {
                 reason = "invalid-metadata";
-                Clear(root);
+                Discard();
                 return false;
             }
 
@@ -188,7 +211,7 @@ public static class StagedUpdateStore
                 || !File.Exists(fullPackage))
             {
                 reason = "missing-package";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
@@ -217,21 +240,21 @@ public static class StagedUpdateStore
                 || verified.SizeBytes != record.SizeBytes)
             {
                 reason = "manifest-mismatch";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
             if (UpdateVersion.Compare(comparable, installedVersion) <= 0)
             {
                 reason = "already-up-to-date";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
             if (installedRuntime is not null && !UpdateRuntimeIdentity.Matches(installedRuntime, verified.Runtime))
             {
                 reason = "runtime-mismatch";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
@@ -239,7 +262,7 @@ public static class StagedUpdateStore
             if (pkgInfo.Length != verified.SizeBytes)
             {
                 reason = "package-size-mismatch";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
@@ -249,10 +272,15 @@ public static class StagedUpdateStore
             if (!CryptographicOperations.FixedTimeEquals(actualHash, Convert.FromHexString(verified.Sha256)))
             {
                 reason = "package-hash-mismatch";
-                Clear(root, fullPackage);
+                Discard(fullPackage);
                 return false;
             }
 
+            if (!Same(ReadBoundedMetadata(path)))
+            {
+                reason = "staging-changed";
+                return false;
+            }
             release = verified;
             packagePath = fullPackage;
             return true;
@@ -262,7 +290,7 @@ public static class StagedUpdateStore
             or CryptographicException or System.Security.SecurityException)
         {
             reason = error.GetType().Name;
-            Clear(root);
+            Discard();
             return false;
         }
     }

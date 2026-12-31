@@ -7,7 +7,12 @@ namespace LauncherVI;
 
 internal sealed class UpdateStaging(Func<LauncherSettings> readSettings)
 {
-    internal string? ExistingDirectory() =>
+    internal void Clear(VerifiedUpdatePackage package)
+    {
+        if (ExistingDirectory() is { } staging) StagedUpdateStore.ClearVerified(staging, package);
+    }
+
+    private string? ExistingDirectory() =>
         HasCustomUpdateRoot() ? UpdateStagingDirectorySafe() : DefaultUpdateStagingDirectory();
 
     internal async Task<VerifiedUpdatePackage?> LoadAsync(CancellationToken token)
@@ -63,7 +68,7 @@ internal sealed class UpdateStaging(Func<LauncherSettings> readSettings)
         if (skipped || blockedByRollback)
         {
             LauncherLog.Write("update", $"暂存更新包 {release.Version} 命中跳过/回退保护，已忽略并清理");
-            StagedUpdateStore.Clear(staging, package);
+            StagedUpdateStore.ClearVerified(staging, new(release, package));
             return null;
         }
 

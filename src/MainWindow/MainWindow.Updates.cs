@@ -82,13 +82,10 @@ public sealed partial class MainWindow
 
     private void ClearStagedUpdate()
     {
-        InvalidatePreparedUpdate();
-        string? pkg = _verifiedUpdatePackage?.FilePath;
+        var package = _verifiedUpdatePackage;
         _verifiedUpdatePackage = null;
-        if (pkg is null) return;
-        string? staging = _staging.ExistingDirectory();
-        if (staging is not null)
-            StagedUpdateStore.Clear(staging, pkg);
+        InvalidatePreparedUpdate();
+        if (package != null) _staging.Clear(package);
     }
 
     private void CancelBackgroundDownload() => _backgroundDownload.Stop();
