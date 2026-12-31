@@ -88,7 +88,8 @@ if (args is ["--observe-game-event"])
     Check(pendingPromotion.IsCanceled && attempts == 1, "shutdown cancels promotion retry");
 }
 
-foreach (string broken in new[] { "", "routes", "theme", "plugins", "widgets", "settings", "stop" })
+foreach (string broken in new[] { "", "routes", "theme", "plugins", "widgets", "settings", "stop",
+    "repositories", "schedule", "concurrency", "updates" })
 {
     var calls = new List<string>();
     var reloadFailures = new List<string>();
@@ -101,13 +102,14 @@ foreach (string broken in new[] { "", "routes", "theme", "plugins", "widgets", "
     };
     bool success = SettingsReload.Run(reload, Step("settings"), Step("routes"), Step("theme"), () => true,
         Step("caption"), Step("labels"), Step("configuration"), Step("plugins"), Step("widgets"),
-        Step("appearance"), Step("repositories"), Step("updates"));
+        Step("appearance"), Step("repositories"), Step("schedule"), Step("concurrency"), Step("updates"));
     Check(success == (broken == "") && (broken switch
     {
         "stop" => calls.SequenceEqual(["settings"]),
         "settings" => calls.SequenceEqual(["settings", "routes", "theme", "appearance"]),
         _ => calls.Contains("plugins") && calls.Contains("widgets") && calls.Contains("repositories")
-            && calls.Contains("updates") && calls.Contains("appearance") == (broken != "theme")
+            && calls.Contains("schedule") && calls.Contains("concurrency") && calls.Contains("updates")
+            && calls.Contains("appearance") == (broken != "theme")
     }) && (broken is "" or "stop" ? reloadFailures.Count == 0 : reloadFailures.SequenceEqual(["reload." + broken])),
         "settings reload continues independent consumers " + broken);
 }

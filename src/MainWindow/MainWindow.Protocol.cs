@@ -438,7 +438,8 @@ public sealed partial class MainWindow
             () => ThemePlayback.CaptionLanguage = _text.Language, () => InitializeLabels(),
             () => ApplyConfiguration(_configuration), () => _pluginHost?.Events.RaiseLanguageChanged(_text.Language),
             () => _widgetsSurface?.SetLanguage(_text.Language), () => ApplyAppearance(),
-            () => RefreshRepositoryList(deferPanelLoad: false, useSavedSelection: true), () => RefreshPortUpdatePanel());
+            () => RefreshRepositoryList(deferPanelLoad: false, useSavedSelection: true),
+            ArmPortUpdateTimer, _updateCoordinator.NotifyConcurrencyChanged, RefreshPortUpdatePanel);
 
         void ReloadAppearance()
         {

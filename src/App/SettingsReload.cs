@@ -5,7 +5,8 @@ internal static class SettingsReload
 {
     internal static bool Run(ModuleManager modules, Action load, Action routes, Action theme,
         Func<bool> language, Action caption, Action labels, Action configuration,
-        Action plugins, Action widgets, Action appearance, Action repositories, Action updates)
+        Action plugins, Action widgets, Action appearance, Action repositories,
+        Action schedule, Action concurrency, Action updates)
     {
         bool loaded = modules.Core.TryRun("reload.settings", load);
         bool ok = modules.Connection.TryRun("reload.routes", routes);
@@ -28,6 +29,8 @@ internal static class SettingsReload
         }
         if (themed) ok &= modules.Theme.TryRun("reload.appearance", appearance);
         ok &= modules.Repository.TryRun("reload.repositories", repositories);
+        ok &= modules.Repository.TryRun("reload.schedule", schedule);
+        ok &= modules.Update.TryRun("reload.concurrency", concurrency);
         ok &= modules.Update.TryRun("reload.updates", updates);
         return themed && ok && !modules.Stopping;
     }
