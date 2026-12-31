@@ -9,6 +9,30 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayProtocolScanAsync(CancellationToken token)
+    {
+        var requests = new ProtocolRequests();
+        bool replaced = false, advanced = false;
+        var old = requests.RunAsync(token, _ => { }, async generation =>
+        {
+            var scan = PreferencesPane.RequestRepositoryUninstallAsync("fixture/" + Guid.NewGuid().ToString("N"),
+                requests.TokenFor(generation));
+            if (scan.IsCompleted) throw new InvalidOperationException("Missing scan wait");
+            try { await scan; }
+            catch (OperationCanceledException) when (requests.TokenFor(generation).IsCancellationRequested)
+            {
+                replaced = true;
+            }
+        });
+        var next = requests.RunAsync(token, _ => { }, _ =>
+        {
+            advanced = replaced;
+            return Task.CompletedTask;
+        });
+        await Task.WhenAll(old, next).WaitAsync(TimeSpan.FromSeconds(3), token);
+        if (!advanced) throw new InvalidOperationException("Superseded scan delayed navigation");
+    }
+
     private static async Task ReplaySummaryAsync()
     {
         using var modules = new ModuleManager(_ => { });
@@ -501,6 +525,7 @@ public sealed partial class MainWindow
                                : metrics is not { Presented: null, Fps: 60, Low: 48, Early: 58, Late: 62 }))
                     throw new InvalidOperationException("Invalid report conversion");
             }
+            await ReplayProtocolScanAsync(token);
             await ReplaySummaryAsync();
             await ReplayServersAsync();
             await ReplayConsentAsync();

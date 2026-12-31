@@ -12,6 +12,14 @@ internal sealed class ProtocolRequests
     internal CancellationToken TokenFor(int generation) =>
         generation == Generation && _current != null ? _current.Token : new CancellationToken(true);
 
+    internal static string PageResult(string? target, string? page) =>
+        page != null && (page == (target ?? "home") || page == "settings/" + target ||
+            (target == "settings" && page == "settings/general")) ? "page_opened" : "unverified";
+
+    internal static string PickerResult(string? target, bool open, string? displayed) =>
+        open && !string.IsNullOrWhiteSpace(target) && string.Equals(displayed, target, StringComparison.OrdinalIgnoreCase)
+            ? "picker_opened" : "unverified";
+
     internal bool Accept(LauncherProtocolRequest request, long now)
     {
         if (request.Activation != LauncherProtocolActivation.ReloadSettings &&

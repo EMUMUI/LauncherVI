@@ -135,16 +135,12 @@ public sealed partial class MainWindow
                     return;
                 case LauncherProtocolActivation.OpenPage:
                     await HandleOpenPageProtocolAsync(request.Target ?? "home");
-                    string? page = CaptureAiLauncherContext()?.Page;
-                    bool opened = page == request.Target || page == "settings/" + request.Target ||
-                        (request.Target == "settings" && page == "settings/general");
-                    RecordUiAction(request, generation, opened ? "page_opened" : "unverified");
+                    RecordUiAction(request, generation, ProtocolRequests.PageResult(request.Target, CaptureAiLauncherContext()?.Page));
                     return;
                 case LauncherProtocolActivation.DownloadRepo:
                     await HandleDownloadRepoProtocolAsync(request);
-                    bool displayed = RepositoryPicker.IsOpen && string.Equals(RepositoryPickerPanel.AiViewingRepository,
-                        request.Target, StringComparison.OrdinalIgnoreCase);
-                    RecordUiAction(request, generation, displayed ? "picker_opened" : "unverified");
+                    RecordUiAction(request, generation, ProtocolRequests.PickerResult(request.Target,
+                        RepositoryPicker.IsOpen, RepositoryPickerPanel.AiViewingRepository));
                     return;
                 case LauncherProtocolActivation.DeleteRepo:
                     string outcome = await HandleDeleteRepoProtocolAsync(request, generation);
@@ -429,7 +425,7 @@ public sealed partial class MainWindow
         if (string.IsNullOrWhiteSpace(repoId))
             return "invalid_repo_id";
         OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, initialCategory: "repositorySection");
-        return await PreferencesPane.RequestRepositoryUninstallAsync(repoId);
+        return await PreferencesPane.RequestRepositoryUninstallAsync(repoId, _protocol.TokenFor(generation));
     }
 
     private bool ReloadSettingsFromDisk()

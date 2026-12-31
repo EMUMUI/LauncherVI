@@ -3,6 +3,13 @@ using LauncherVI;
 
 if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is null)
 {
+    if (ProtocolRequests.PageResult("settings", "settings/general") != "page_opened" ||
+        ProtocolRequests.PageResult("plugins", "settings/plugins") != "page_opened" ||
+        ProtocolRequests.PageResult(null, null) != "unverified" ||
+        ProtocolRequests.PickerResult("abc", true, "ABC") != "picker_opened" ||
+        ProtocolRequests.PickerResult("abc", false, "abc") != "unverified" ||
+        ProtocolRequests.PickerResult(null, true, null) != "unverified")
+        throw new Exception("Protocol route outcome mismatch");
     var queue = new ProtocolRequests();
     var open = new LauncherProtocolRequest(LauncherProtocolActivation.OpenPage, "settings");
     var reload = new LauncherProtocolRequest(LauncherProtocolActivation.ReloadSettings);
