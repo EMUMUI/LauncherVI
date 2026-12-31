@@ -769,6 +769,19 @@ foreach (var observer in new[] { new LegacyProbe(true), healthy })
 Check(loggingFaults == 3 && healthy.Calls == 3 && original.Arguments[0] == "first",
     "legacy notifications survive simultaneous observer and log faults");
 
+{
+    int reads = 0, widgetFailures = 0;
+    var preferences = new WidgetPreferences(() => ++reads switch
+    {
+        1 => throw new IOException(),
+        2 => new() { RefreshMinutes = 1 },
+        _ => new() { RefreshMinutes = 100 }
+    }, () => false, _ => widgetFailures++);
+    Check(preferences.Read().RefreshMinutes == 10 && widgetFailures == 1, "widget preference fallback");
+    Check(preferences.Interval().TotalMinutes == 2 && preferences.Interval().TotalMinutes == 60,
+        "widget refresh reads current bounded interval");
+    Check(!preferences.ResetLayout(), "widget layout failure retained");
+}
 var widgetPath = LauncherWidgetSettingsStore.FilePath;
 Check(LauncherWidgetSettingsStore.Update(w => w.EnableFps = false, out var baselineWidgets),
     "widget settings create first snapshot");
@@ -842,6 +855,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"\b(CustomGameRun\.StartAsync|CustomLaunch\.HandoffAsync|ResolveNestedGameDirectoryAsync)\s*\(");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
+    Reject(path, @"\b(LauncherWidgetSettingsStore|LauncherDashboardCardsPreferences|LauncherTrayPreferences|LauncherAiSettingsStore\.Load)\b|LauncherUninstallRegistry\.SyncDisplayVersion\s*\(");
     Reject(path, @"TryEnqueue\s*\(\s*async\b");
     Reject(path, @"\b_modules\.Token\b");
     Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");

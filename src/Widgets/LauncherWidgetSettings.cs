@@ -159,3 +159,16 @@ internal static class LauncherWidgetSettingsStore
     private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException
         or ArgumentException or NotSupportedException or System.Security.SecurityException;
 }
+
+internal sealed class WidgetPreferences(Func<LauncherWidgetSettings> load, Func<bool> reset,
+    Action<Exception> report)
+{
+    internal LauncherWidgetSettings Read()
+    {
+        try { return load(); }
+        catch (Exception error) { report(error); return new(); }
+    }
+
+    internal TimeSpan Interval() => TimeSpan.FromMinutes(Math.Clamp(Read().RefreshMinutes, 2, 60));
+    internal bool ResetLayout() => reset();
+}

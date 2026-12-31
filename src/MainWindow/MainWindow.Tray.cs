@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         try
         {
             // 用户记住过动作就直接执行，不再问。
-            switch (LauncherTrayPreferences.CloseAction())
+            switch (_readCloseAction())
             {
                 case LauncherCloseAction.Tray:
                     Engine.LauncherLog.Write("tray", "关闭动作已记住：收进托盘");
@@ -167,9 +167,9 @@ public sealed partial class MainWindow
             if (remember.IsChecked == true)
             {
                 if (result == ContentDialogResult.Primary)
-                    LauncherTrayPreferences.SaveCloseAction(LauncherCloseAction.Tray);
+                    _saveCloseAction(LauncherCloseAction.Tray);
                 else if (result == ContentDialogResult.Secondary)
-                    LauncherTrayPreferences.SaveCloseAction(LauncherCloseAction.Exit);
+                    _saveCloseAction(LauncherCloseAction.Exit);
             }
 
             switch (result)

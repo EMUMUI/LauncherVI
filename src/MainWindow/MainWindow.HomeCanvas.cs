@@ -114,12 +114,12 @@ public sealed partial class MainWindow
         // Account restoration can finish before the widget settings are available.
         if (_account != null) RefreshNicknameRankBadges();
 
-        _frameSettings = LauncherWidgetSettingsStore.Load();
+        _frameSettings = _widgetPreferences.Read();
         RefreshSelectedFps();
         _ = _modules.Widgets.RunAsync("CacheFrameGpu", CacheFrameGpuAsync);
         var widgetDispatcher = DispatcherQueue;
         _portWatchClient = new PortWatchClient(
-            refreshInterval: () => TimeSpan.FromMinutes(Math.Clamp(LauncherWidgetSettingsStore.Load().RefreshMinutes, 2, 60)),
+            refreshInterval: _widgetPreferences.Interval,
             onUpdated: () => widgetDispatcher.TryEnqueue(() =>
             {
                 if (_closed) return;
@@ -141,7 +141,7 @@ public sealed partial class MainWindow
 
         PreferencesPane.WidgetsSettingsChanged.Subscribe(_modules.Widgets, "widgets.SettingsChanged", args =>
         {
-            _frameSettings = LauncherWidgetSettingsStore.Load();
+            _frameSettings = _widgetPreferences.Read();
             HideFramePreview();
             if (OnLaunchPage) RenderBuildChoices(force: true);
             else RefreshSelectedFps();
@@ -152,7 +152,7 @@ public sealed partial class MainWindow
         {
             if (_widgetsSurface is not null)
                 _widgetsSurface.ResetLayout();
-            else if (LauncherWidgetSettingsStore.ResetPositions(out _))
+            else if (_widgetPreferences.ResetLayout())
                 SyncOverlayGeometry();
         });
 

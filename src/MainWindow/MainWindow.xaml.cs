@@ -63,6 +63,11 @@ public sealed partial class MainWindow : Window
     private readonly Func<string> _dataDirectory;
     private readonly Func<string> _reportHistoryPath;
     private readonly WelcomeThemeSource _welcomeSource;
+    private readonly Action _syncDisplayVersion;
+    private readonly WidgetPreferences _widgetPreferences;
+    private readonly Func<LauncherDashboardCardOptions> _readCards;
+    private readonly Func<LauncherCloseAction> _readCloseAction;
+    private readonly Action<LauncherCloseAction> _saveCloseAction;
     private readonly WindowSettings _settingsSession;
     private readonly GameDirectoryAccess _gamePaths;
     private readonly RepositoryAccess _repositories;
@@ -84,7 +89,10 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds?> _loadBounds;
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
-    internal MainWindow(WindowSettings settings, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
+    internal MainWindow(WindowSettings settings,
+        Func<ModuleLifetime, WidgetPreferences> widgetPreferences, Func<LauncherDashboardCardOptions> readCards,
+        Func<LauncherCloseAction> readCloseAction, Action<LauncherCloseAction> saveCloseAction,
+        Func<bool> showAiButton, Action syncDisplayVersion, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
         Func<string> reportHistoryPath, WelcomeThemeSource welcomeSource, SkinEditorSession layouts, Updates.NoticeHistory history,
         Func<LauncherWindowBounds?> loadBounds, Func<LauncherWindowBounds, bool> saveBounds, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
         Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
@@ -100,6 +108,11 @@ public sealed partial class MainWindow : Window
         _reportHistoryPath = reportHistoryPath;
         _welcomeSource = welcomeSource;
         _estimate = new(_modules.Account);
+        _syncDisplayVersion = syncDisplayVersion;
+        _widgetPreferences = widgetPreferences(_modules.Widgets);
+        _readCards = readCards;
+        _readCloseAction = readCloseAction;
+        _saveCloseAction = saveCloseAction;
         _settingsSession = settings;
         _skinLayoutStore = layouts;
         _noticeHistory = history;
@@ -243,7 +256,7 @@ public sealed partial class MainWindow : Window
             AiChatDrawer.OpenAiSettingsRequested += (_, _) =>
                 OpenSettingsCategory(PreferencesPane.SelectAiIntegrationCategory, AiTitleButton, initialCategory: "aiIntegration");
             AiChatDrawer.OpenAccountSettingsRequested += (_, _) => OpenAccountSettings(AiTitleButton);
-            ApplyAiQuickButtonVisibility(Ai.LauncherAiSettingsStore.Load().ShowHomeQuickButton);
+            _modules.AI.TryRun("ai.quickButton", () => ApplyAiQuickButtonVisibility(showAiButton()));
             var uiQueue = DispatcherQueue;
             void OnAiSettingsChanged(object? sender, Ai.LauncherAiSettings settings)
             {
@@ -973,7 +986,7 @@ public sealed partial class MainWindow : Window
             _modules.Update.Start("InitializeUpdateSupport", () => InitializeUpdateSupport());
             _modules.Update.Start("InitializeLauncherNotices", InitializeLauncherNotices);
             _modules.Update.Start("StartPendingUpdatePromotionWatchdog", StartPendingUpdatePromotionWatchdog);
-            _modules.Update.Start("LauncherUninstallRegistry.SyncDisplayVersion", () => LauncherUninstallRegistry.SyncDisplayVersion());
+            _modules.Update.Start("LauncherUninstallRegistry.SyncDisplayVersion", _syncDisplayVersion);
             _modules.Repository.Start("InitializePortUpdates", () => InitializePortUpdates());
             _modules.Core.Start("InitializeHomeCanvas", () => InitializeHomeCanvas());
             _modules.Repository.Start("StartIconPrefetch", () => StartIconPrefetch());

@@ -125,7 +125,7 @@ public sealed partial class MainWindow
         _dashboardCardsInitialized = true;
         ScaledContent.Loaded -= DashboardCards_Loaded;
         PreferencesPane.AppearanceChanged.Subscribe(_modules.Widgets, "dashboard.palette", _ => ApplyDashboardCardsPaletteFromRoot());
-        UpdateDashboardCards(LauncherDashboardCardsPreferences.Load());
+        _modules.Widgets.TryRun("cards.settings", () => UpdateDashboardCards(_readCards()));
     }
 
     private void DashboardCardsViewport_SizeChanged(object sender, SizeChangedEventArgs args) =>
