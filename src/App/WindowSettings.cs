@@ -9,6 +9,32 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<bool> Sa
 {
     internal GameSettingsSession Game { get; } = new();
 
+    internal Func<bool> CaptureExtraReset(LauncherSettings owner, string repo)
+    {
+        (string?, string?, string?) Choice(LauncherSettings settings)
+        {
+            var profile = settings.LaunchProfileFor(repo);
+            return (profile.GetValueOrDefault(RepositoryExtras.RememberKey),
+                profile.GetValueOrDefault(RepositoryExtras.ChosenKey),
+                profile.GetValueOrDefault(RepositoryExtras.UnchosenKey));
+        }
+        var expected = Choice(owner);
+        void Clear(LauncherSettings settings)
+        {
+            if (!settings.Ui.LaunchProfiles.TryGetValue(repo, out var profile)) return;
+            profile.Remove(RepositoryExtras.RememberKey);
+            profile.Remove(RepositoryExtras.ChosenKey);
+            profile.Remove(RepositoryExtras.UnchosenKey);
+            if (profile.Count == 0) settings.Ui.LaunchProfiles.Remove(repo);
+        }
+        return () => expected.Item1 == "1" && TryCommit(draft =>
+        {
+            if (!ReferenceEquals(owner, Current) || Choice(owner) != expected || Choice(draft) != expected) return false;
+            Clear(draft);
+            return true;
+        }, (live, _) => Clear(live));
+    }
+
     internal bool SkipModVersion(string id, string version) =>
         Edit(settings => settings.Updates.SkippedModVersions[id] = version);
 

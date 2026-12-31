@@ -362,29 +362,20 @@ public sealed partial class ModsPane : UserControl
             row.Children.Add(name);
 
             var restore = CreateActionButton(T("modsExtrasRestore", "恢复询问"), "ModsExtrasRestore_" + repo);
-            restore.Click += (_, _) => RestoreExtraPrompt(repo);
+            var reset = _access.CaptureExtraReset(settings, repo);
+            int page = _configLifetime;
+            restore.Click += (_, _) =>
+            {
+                if (page != _configLifetime || !IsLoaded) return;
+                if (reset()) SoundRequested?.Invoke(this, "click");
+                else StatusText.Text = T("updatePreferenceSaveFailed", "无法保存设置，请重试。");
+                RenderResults();
+            };
             Grid.SetColumn(restore, 1);
             row.Children.Add(restore);
 
             ExtrasHost.Children.Add(row);
         }
-    }
-
-    private void RestoreExtraPrompt(string repo)
-    {
-        var settings = _access.Current;
-        if (repo.Length == 0)
-            return;
-
-        var kept = settings.LaunchProfileFor(repo)
-            .Where(entry => !string.Equals(entry.Key, RepositoryExtras.RememberKey, StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(entry.Key, RepositoryExtras.ChosenKey, StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(entry.Key, RepositoryExtras.UnchosenKey, StringComparison.OrdinalIgnoreCase))
-            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
-        settings.SaveLaunchProfile(repo, kept);
-        _access.Save();
-        SoundRequested?.Invoke(this, "click");
-        RenderResults();
     }
 
     private string T(string key, string fallback)

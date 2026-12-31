@@ -186,6 +186,28 @@ Check(windowSettings.SkipModVersion("rollback-test", "2") &&
 Check(windowSettings.Profiles.SetProfileValue(repo, "sample", "yes") && live.Notifications.Volume == 77 &&
     Store.Load(false).Notifications.Volume == 80, "commit does not flush an unrelated pending UI edit");
 
+{
+    const string resetRepo = "extras/reset";
+    Check(Changes.EditExtras(resetRepo, values =>
+    {
+        values[RepositoryExtras.RememberKey] = "1";
+        values[RepositoryExtras.ChosenKey] = "keep";
+        values[RepositoryExtras.UnchosenKey] = "omit";
+        values["quality"] = "medium";
+    }), "seed remembered extras");
+    var reset = windowSettings.CaptureExtraReset(live, resetRepo);
+    var profile = live.Ui.LaunchProfiles[resetRepo];
+    profile[RepositoryExtras.ChosenKey] = "new";
+    Check(!reset(), "reject stale extra selection");
+    profile[RepositoryExtras.ChosenKey] = "keep";
+    profile["quality"] = "high";
+    LauncherPaths.Denied = true;
+    Check(!reset() && profile.Count == 4, "failed extra reset keeps all keys");
+    LauncherPaths.Denied = false;
+    Check(reset() && !reset() && profile.Count == 1 && profile["quality"] == "high" &&
+        Store.Load(false).LaunchProfileFor(resetRepo)["quality"] == "medium", "extra reset commits only remembered choices once");
+}
+
 foreach (bool reverse in new[] { false, true })
 {
     var slotA = new LauncherSettings();
