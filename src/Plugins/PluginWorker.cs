@@ -217,11 +217,32 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     return snapshot.Released is null ? snapshot : throw new InvalidDataException();
                 }
                 bool native = false;
+                // Keep at most eight dispatcher callbacks and one latest ordinary snapshot.
+                // Native updates carry interaction feedback and must stay in order.
+                const int maxPending = 8;
+                var pending = new Queue<Task>(maxPending);
+                Task? capacity = null;
+                Action? latest = null;
                 async Task<Request?> NextAsync()
                 {
                     using var wait = CancellationTokenSource.CreateLinkedTokenSource(_token);
                     if (native) wait.CancelAfter(TimeSpan.FromSeconds(2));
                     var next = _queue.Reader.WaitToReadAsync(wait.Token).AsTask();
+                    while (pending.Count == maxPending)
+                    {
+                        capacity ??= pending.Peek().WaitAsync(CallbackBudget.HostLimit, _token);
+                        if (!native && !capacity.IsCompleted && await Task.WhenAny(capacity, exit, next) == next)
+                            break;
+                        if (await Task.WhenAny(capacity, exit) == exit) throw new EndOfStreamException();
+                        await capacity;
+                        capacity = null;
+                        _ = pending.Dequeue();
+                        if (latest != null)
+                        {
+                            pending.Enqueue(Publish(latest));
+                            latest = null;
+                        }
+                    }
                     if (await Task.WhenAny(next, exit) == exit) throw new EndOfStreamException();
                     try { return await next && _queue.Reader.TryRead(out var item) ? item : null; }
                     catch (OperationCanceledException) when (wait.IsCancellationRequested && !_token.IsCancellationRequested)
@@ -230,9 +251,6 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     }
                 }
 
-                // Bound queued snapshots per worker. Only its pipe loop waits, never the dispatcher.
-                const int maxPending = 8;
-                var pending = new Queue<Task>(maxPending);
                 var request = _first;
                 while (true)
                 {
@@ -260,7 +278,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                             request.Contribution?.TrySetResult(reply.Contribution);
                             bool clicked = request.Op == "surface.click";
-                            pending.Enqueue(Publish(() =>
+                            void ApplySnapshot()
                             {
                                 if (reply.Surface is { } surface)
                                 {
@@ -291,14 +309,11 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 foreach (var c in reply.Commands)
                                     _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
-                            }));
-                            if (pending.Count == maxPending)
-                            {
-                                var oldest = pending.Dequeue();
-                                if (!oldest.IsCompleted && await Task.WhenAny(oldest, exit)
-                                    .WaitAsync(CallbackBudget.HostLimit, _token) == exit)
-                                    throw new EndOfStreamException();
                             }
+                            if (pending.Count == maxPending)
+                                latest = ApplySnapshot;
+                            else
+                                pending.Enqueue(Publish(ApplySnapshot));
                         }
                     }
                     do

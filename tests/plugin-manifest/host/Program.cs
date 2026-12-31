@@ -656,7 +656,8 @@ var burst = Enumerable.Range(0, 20).Select(_ => ((ILaunchHandoffObserver)idleWor
 Check(SpinWait.SpinUntil(() => held.Count >= 8, 2000), "worker reaches UI publication limit");
 Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
     .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "peer responds with blocked UI consumer");
-Check(held.Count == 8 && !burst[^1].IsCompleted, "worker never posts beyond eight undelivered snapshots");
+Check(Task.WhenAll(burst).GetAwaiter().GetResult().All(ok => ok), "twenty handoffs before UI resumes");
+Check(held.Count == 8, "worker never posts beyond eight undelivered snapshots");
 Check(SpinWait.SpinUntil(() => { held.Drain(); return burst.All(t => t.IsCompletedSuccessfully && t.Result); }, 2500),
     "worker resumes all pending handoffs after UI drains");
 Hang("probe.idle");
@@ -696,7 +697,16 @@ Check(SpinWait.SpinUntil(() => held.Count == 16, 3000), "both consumers reach ei
 Thread.Sleep(5500);
 Check(held.Count == 16 && pair.All(w => !((CancellationToken)w.GetType().GetField("_token", Members)!.GetValue(w)!).IsCancellationRequested),
     "shared UI stall does not expire healthy plugin callbacks");
-held.Drain();
+var pausedAcks = pair.Cast<ILaunchHandoffObserver>().Select(w => w.PrepareForGameLaunchAsync(default));
+Check(Task.WhenAll(pausedAcks).GetAwaiter().GetResult().All(ok => ok) && held.Count == 16,
+    "both workers acknowledge while the shared dispatcher remains suspended");
+Check(SpinWait.SpinUntil(() =>
+{
+    held.Drain();
+    return new[] { "probe.idle", "probe.uiwait" }.All(id =>
+        ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!.GetValue(Find(id))!)
+            .Single(c => c.Id == "ping").Description == "12");
+}, 2500), "both views converge on the final command state");
 foreach (var instance in pair)
 {
     var ack = ((ILaunchHandoffObserver)instance).PrepareForGameLaunchAsync(default);
@@ -1188,11 +1198,15 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     public IEnumerable<PluginCommand> GetCommands()
     {
         yield return new() { Id = "hang", Execute = () => { File.WriteAllText(_file + ".blocked", Environment.ProcessId.ToString()); Thread.Sleep(12000); } };
-        yield return new() { Id = "ping", Execute = () =>
+        var ping = new PluginCommand { Id = "ping" };
+        int calls = 0;
+        ping.Execute = () =>
         {
+            ping.Description = (++calls).ToString();
             if (_waitBus != null && File.Exists(_file + ".rpc")) _waitBus.Publish("uiwait", "ok");
             File.WriteAllText(_file + ".reply", "ok");
-        } };
+        };
+        yield return ping;
         if (_bridge is { } bridge)
         {
             yield return new() { Id = "headers", Execute = () =>
