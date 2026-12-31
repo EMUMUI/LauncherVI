@@ -17,18 +17,12 @@ public sealed partial class MainWindow
 
     private ManagedExtraPlan? SelectedAiExtra()
     {
-        if (_closed || !DispatcherQueue.HasThreadAccess || ShaderCacheInUse() ||
-            SelectedRepository is not { Length: > 0 } repo || repo == CustomRepositoryId ||
-            ActiveRepositoryCatalog?.ContentHash is not { Length: 64 } ||
-            !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RepositoryDownloader.CatalogUrlVariable)))
-            return null;
+        if (_closed || !DispatcherQueue.HasThreadAccess || ShaderCacheInUse()) return null;
         var settings = _settingsSession.Current;
-        if (settings.Ui.SelectedRepo != repo || RepositoryPickerPanel.SelectedRepo != repo ||
-            settings.FindInstalled(repo) is not { } installed ||
-            installed.Repo != repo || installed.Version != RepositoryPickerPanel.SelectedVersion ||
-            VersionFor(repo, installed.Version) is not { Retired: false } version)
-            return null;
-        return ManagedExtraInstaller.Plan(installed, version, BuildContractContext(installed, version), "mingw-runtime");
+        return ManagedExtraRequest.Select(SelectedRepository, CustomRepositoryId, settings.Ui.SelectedRepo,
+            RepositoryPickerPanel.SelectedRepo, RepositoryPickerPanel.SelectedVersion,
+            ActiveRepositoryCatalog?.ContentHash, Environment.GetEnvironmentVariable(RepositoryDownloader.CatalogUrlVariable),
+            repo => settings.FindInstalled(repo), VersionFor, BuildContractContext);
     }
 
     private async Task<string> ConfirmAiExtraInstallAsync(string repo, string build, string extraId,
