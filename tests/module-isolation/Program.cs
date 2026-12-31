@@ -295,6 +295,24 @@ using (var next = new SignInAttempt(default, network.Token))
 }
 
 var exitFailures = new List<string>();
+using (var estimates = new ModuleManager(_ => { }))
+{
+    var state = new EstimateSession<string>(estimates.Account);
+    var delayed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var old = state.SubmitAsync(_ => delayed.Task, () => { });
+    Check(state.Busy && !await state.SubmitAsync(_ => delayed.Task, () => { }), "estimate rejects reentry");
+    state.Clear();
+    Check(await state.SubmitAsync(_ => Task.FromResult<string?>("fresh"), () => { }), "estimate retry after cancellation");
+    delayed.SetResult("late");
+    Check(!await old && state.Result == "fresh", "estimate rejects late response");
+    Check(await state.SubmitAsync(_ => throw new System.Net.Http.HttpRequestException(), () => { }) &&
+        state.Status == "EstimateFailed" && !state.Busy, "estimate failure releases request");
+    Check(await state.SubmitAsync(_ => Task.FromResult<string?>(null), () => { }) &&
+        state.Status == "EstimateEmpty", "estimate distinguishes empty result");
+    estimates.RequestStop();
+    Check(!await state.SubmitAsync(_ => delayed.Task, () => { }), "estimate rejects work on shutdown");
+}
+
 using (var exitHost = new ModuleManager(fault => exitFailures.Add(fault.Operation)))
 {
     var exits = exitHost.GameLaunch;

@@ -99,6 +99,7 @@ public sealed partial class MainWindow : Window
         _dataDirectory = dataDirectory;
         _reportHistoryPath = reportHistoryPath;
         _welcomeSource = welcomeSource;
+        _estimate = new(_modules.Account);
         _settingsSession = settings;
         _skinLayoutStore = layouts;
         _noticeHistory = history;

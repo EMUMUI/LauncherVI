@@ -16,6 +16,8 @@ internal sealed class DashboardRefresh
         owner.OnClose("dashboard.stop", Cancel);
     }
 
+    internal bool Pending => _current != null;
+
     internal void Cancel()
     {
         if (_current is not { } previous) return;
@@ -54,4 +56,40 @@ internal sealed class DashboardRefresh
                 }
             }
         });
+}
+
+internal sealed class EstimateSession<T>(ModuleLifetime owner) where T : class
+{
+    private readonly DashboardRefresh _refresh = new(owner);
+    internal T? Result { get; private set; }
+    internal string Status { get; private set; } = "";
+    internal bool Busy => _refresh.Pending && !owner.Token.IsCancellationRequested;
+
+    internal void Clear(bool missing = false)
+    {
+        _refresh.Cancel();
+        Result = null;
+        Status = missing ? "EstimateMissing" : "";
+    }
+
+    private sealed record Response(T? Value);
+
+    internal async Task<bool> SubmitAsync(Func<CancellationToken, Task<T?>> load, Action changed)
+    {
+        if (Busy || owner.Token.IsCancellationRequested) return false;
+        Result = null;
+        Status = "EstimateBusy";
+        bool accepted = false;
+        await _refresh.RunAsync(async token =>
+        {
+            changed();
+            return new Response(await load(token));
+        }, response =>
+        {
+            Result = response?.Value;
+            Status = response is null ? "EstimateFailed" : Result is null ? "EstimateEmpty" : "";
+            accepted = true;
+        });
+        return accepted;
+    }
 }

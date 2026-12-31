@@ -1,4 +1,3 @@
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -12,10 +11,9 @@ public sealed partial class MainWindow
 {
     // The database rebuilds its visual tree on refresh, language changes and layout breakpoints.
     private ScoutFpsQuery? _estimateQuery;
-    private ScoutFpsEstimate? _estimateResult;
-    private CancellationTokenSource? _estimateRequest;
+    private readonly EstimateSession<ScoutFpsEstimate> _estimate;
+    private ScoutFpsEstimate? _estimateResult => _estimate.Result;
     private bool _estimateExpanded;
-    private string _estimateStatus = "";
 
     private void RenderScoutEstimate(ScoutSnapshot data)
     {
@@ -160,8 +158,8 @@ public sealed partial class MainWindow
 
         void ShowResult()
         {
-            run.IsEnabled = _estimateRequest is null;
-            status.Text = _estimateStatus.Length == 0 ? "" : Db(_estimateStatus);
+            run.IsEnabled = !_estimate.Busy;
+            status.Text = _estimate.Status.Length == 0 ? "" : Db(_estimate.Status);
             status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             output.Children.Clear();
             output.Visibility = _estimateResult is null ? Visibility.Collapsed : Visibility.Visible;
@@ -173,7 +171,7 @@ public sealed partial class MainWindow
         bool Ready()
         {
             if (!string.IsNullOrWhiteSpace(query.Gpu) && query.Repo.Length > 0) return true;
-            _estimateStatus = "EstimateMissing";
+            _estimate.Clear(missing: true);
             ShowResult();
             if (query.Repo.Length > 0) gpu.Focus(FocusState.Programmatic);
             return false;
@@ -182,29 +180,12 @@ public sealed partial class MainWindow
         async Task SubmitAsync()
         {
             if (gpu.Text != query.Gpu) Edit(query with { Gpu = gpu.Text });
-            if (_estimateRequest is not null || !Ready()) return;
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(_modules.Token);
-            _estimateRequest = request;
-            _estimateResult = null;
-            _estimateStatus = "EstimateBusy";
-            ShowResult();
-            ScoutFpsEstimate? estimate = null;
-            string message;
-            try
-            {
-                estimate = await ScoutFpsEstimate.LoadAsync(query, request.Token);
-                message = estimate is null ? "EstimateEmpty" : "";
-            }
-            catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
-            catch (HttpRequestException) { message = "EstimateFailed"; }
-            if (_closed || _estimateRequest != request) return;
-            _estimateRequest = null;
-            _estimateStatus = message;
-            _estimateResult = estimate;
+            if (_estimate.Busy || !Ready()) return;
+            if (!await _estimate.SubmitAsync(token => ScoutFpsEstimate.LoadAsync(query, token), ShowResult) || _closed) return;
             if (_scoutSection != ScoutSection.Estimate || DatabaseHost.Visibility != Visibility.Visible) return;
             if (!DatabaseBody.Children.Contains(output)) { RenderDatabase(); return; }
             ShowResult();
-            if (estimate is null) return;
+            if (_estimateResult is null) return;
             // The result was collapsed when the request began. Measure its new
             // height before scrolling, including any wrapped recommendation.
             DatabaseScroll.UpdateLayout();
@@ -230,20 +211,14 @@ public sealed partial class MainWindow
             }
             share.Content = label;
             AutomationProperties.SetName(share, label);
-            await Task.Delay(1800);
+            await Task.Delay(1800, _modules.Account.Token);
             if (_closed || !share.IsLoaded) return;
             share.Content = Db("ShareEstimate");
             AutomationProperties.SetName(share, Db("ShareEstimate"));
         }
     }
 
-    private void ClearScoutEstimate()
-    {
-        _estimateRequest?.Cancel();
-        _estimateRequest = null;
-        _estimateResult = null;
-        _estimateStatus = "";
-    }
+    private void ClearScoutEstimate() => _estimate.Clear();
 
     private string EstimateOption(string value) => value switch
     {
