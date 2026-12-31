@@ -1851,11 +1851,7 @@ internal sealed class LauncherPluginHost
 
     // ---- launch observers -------------------------------------------------------
 
-    internal void NotifyProcess(GameProcessEvent change)
-    {
-        foreach (var plugin in _plugins.ToArray())
-            if (plugin.Enabled) plugin.LaunchNotifications?.Notify(change);
-    }
+    internal void NotifyProcess(GameProcessEvent change) => PublishLaunch(n => n.Notify(change));
 
     internal void NotifyLaunching(LaunchSessionInfo session) => PublishLegacy(n => n.Launching(session));
     internal void NotifyStarted(LaunchSessionInfo session) => PublishLegacy(n => n.Started(session));
@@ -1863,9 +1859,25 @@ internal sealed class LauncherPluginHost
 
     private void PublishLegacy(Action<PluginLaunchNotifications> notify)
     {
-        foreach (var plugin in _plugins.ToArray())
-            if (plugin.Enabled && plugin.LaunchNotifications is { } notifications) notify(notifications);
-        NotifyModBridgeChanged();
+        PublishLaunch(notify);
+        if (!Closed) NotifyModBridgeChanged();
+    }
+
+    private void PublishLaunch(Action<PluginLaunchNotifications> notify)
+    {
+        if (Closed) return;
+        // Queue workers before a synchronous compatibility callback can block or reload plugins.
+        var subscriptions = _plugins
+            .Where(p => p.Enabled && p.LaunchNotifications != null)
+            .OrderByDescending(p => p.Worker != null)
+            .Select(p => (Plugin: p, Observer: p.LaunchNotifications!))
+            .ToArray();
+        foreach (var (plugin, observer) in subscriptions)
+        {
+            if (Closed) return;
+            if (plugin.Enabled && ReferenceEquals(plugin.LaunchNotifications, observer))
+                PluginCallbacks.Run(() => notify(observer), ReportCallbackFailure);
+        }
     }
 
     /// <summary>Runs a plugin callback so a faulty plugin cannot break the caller.</summary>

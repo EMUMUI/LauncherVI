@@ -1018,6 +1018,9 @@ try
         $"mixed isolated provider {Describe(slow)} declarations={declarations}");
     GrantMod(quick, true);
     GrantMod(slow, true);
+    Check(Observer(legacy, "Legacy") != null && Observer(Find(slow), "Legacy") != null, "mixed launch subscriptions");
+    Call(host, "NotifyLaunching", new LaunchSessionInfo { RepositoryId = "fixture/mixed-launch" });
+    Check(File.ReadAllText(Marker(quick + ".peer")) == "ready", "worker receives launch before legacy callback returns");
     var mixedPlan = Plan();
     int thread = Environment.CurrentManagedThreadId;
     ((Task<List<string>>)Call(host, "ApplyModsAsync", mixedPlan, "mixed", "Repo", "1", CancellationToken.None))
@@ -1081,7 +1084,15 @@ public class PluginFixture : ILauncherPlugin, ICommandProvider, ILaunchObserver
     protected IPluginHost? _bridge;
     private System.Net.Http.HttpClient? _authorized;
     private IPluginBus? _waitBus;
-    public void OnGameLaunching(LaunchSessionInfo session) => File.WriteAllText(_file + ".launch", "ok");
+    public void OnGameLaunching(LaunchSessionInfo session)
+    {
+        File.WriteAllText(_file + ".launch", "ok");
+        if (session.RepositoryId != "fixture/mixed-launch") return;
+        var marker = Path.Combine(Path.GetDirectoryName(_file)!, "mixed.launch");
+        if (Path.GetFileName(_file) == "probe.mod.slow") File.WriteAllText(marker, "ok");
+        if (Path.GetFileName(_file) == "probe.mod.quick")
+            File.WriteAllText(_file + ".peer", SpinWait.SpinUntil(() => File.Exists(marker), 2000) ? "ready" : "late");
+    }
     public void OnGameStarted(LaunchSessionInfo session) { }
     public void OnGameExited(GameExitInfo session) { }
     public void Initialize(IPluginHost host)
