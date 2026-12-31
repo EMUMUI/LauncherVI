@@ -210,11 +210,9 @@ public sealed partial class WorkshopPane
                         transfer.ActiveUpdate = update;
                         transfer.Stage($"{titleText} · {update.Build.Repo}", index, selected.Length);
                         var picker = new ModRepoPickerResult(true, false, [update.Build], []);
-                        using (LauncherWorkshopStore.PushByteProgress((received, total) => taskHandle.ReportBytes(received, total)))
-                        {
-                            await ApplyModSelectionAsync(update.Item, picker, state, catalog, root, theme,
-                                update: update, approvedDependencies: approved[update], batchToken: modCts.Token);
-                        }
+                        await ApplyModSelectionAsync(update.Item, picker, state, catalog, root, theme,
+                            update: update, approvedDependencies: approved[update], batchToken: modCts.Token,
+                            bytes: taskHandle.ReportBytes);
                         pending.Remove(update);
                         if (state.RollbackUnavailable) withoutRollback.Add(update);
                         ReportUpdate(update, state.IsError ? ModUpdatePhase.Failed : ModUpdatePhase.Done, message: state.Message);

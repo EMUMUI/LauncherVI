@@ -123,8 +123,8 @@ internal static class WorkshopBatch
                     status(label);
                     var progress = handle == rootTask ? onStep?.Invoke(label, itemIndex) : null;
                     handle.ReportStatus(source);
-                    using var byteScope = LauncherWorkshopStore.PushByteProgress((r, t) => handle.ReportBytes(r, t));
-                    var result = await LauncherWorkshopStore.SyncModUnderOperationAsync(step, [target], [], progress, stepToken,
+                    var meter = new LauncherWorkshopStore.TransferProgress(progress, handle.ReportBytes);
+                    var result = await LauncherWorkshopStore.SyncModUnderOperationAsync(step, [target], [], meter, stepToken,
                         language: language, dependencyCatalog: catalog);
                     if (!result.Ok) return result.Summary;
                     if (result.InstalledCount > 0)
@@ -427,12 +427,12 @@ public sealed partial class WorkshopPane
                                 using var pluginTask = _updateTracker.Track("plugin", compTitle,
                                     T("workshopCompanionHeading", "配套启动器插件"), isUpdate: false);
                                 using var scope = pluginTask.BindDownload();
-                                using var bytes = LauncherWorkshopStore.PushByteProgress(pluginTask.ReportBytes);
+                                var meter = new LauncherWorkshopStore.TransferProgress(stepProgress, pluginTask.ReportBytes);
                                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, pluginTask.Token);
                                 WorkshopOperationResult compRes;
                                 try
                                 {
-                                    compRes = await InstallOrUpdatePluginWithHostAsync(companion, stepProgress, linked.Token)
+                                    compRes = await InstallOrUpdatePluginWithHostAsync(companion, meter, linked.Token)
                                         .ConfigureAwait(true);
                                     pluginTask.Complete(compRes.Ok, compRes.Message);
                                 }

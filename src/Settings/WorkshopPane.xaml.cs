@@ -1981,7 +1981,8 @@ public sealed partial class WorkshopPane : UserControl
     private async Task ApplyModSelectionAsync(WorkshopItem item, ModRepoPickerResult picker, RowState state,
         IReadOnlyList<WorkshopItem> catalog, XamlRoot root, LauncherDialogTheme dialogTheme,
         WorkshopModConflict? manageOnly = null, WorkshopModUpdate? update = null,
-        IReadOnlyList<WorkshopItem>? approvedDependencies = null, CancellationToken? batchToken = null)
+        IReadOnlyList<WorkshopItem>? approvedDependencies = null, CancellationToken? batchToken = null,
+        Action<long, long>? bytes = null)
     {
         string key = ItemKey(item.Kind, item.Id);
         using var cacheBatch = DownloadPackageCache.BeginBatch();
@@ -2102,9 +2103,7 @@ public sealed partial class WorkshopPane : UserControl
         using var ownCoordCts = ownCoordTask is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(batchToken ?? ownTransfer?.Token ?? _lifetime, ownCoordTask.Token);
-        using var byteProgressScope = ownCoordTask is null
-            ? null
-            : LauncherWorkshopStore.PushByteProgress((r, t) => ownCoordTask.ReportBytes(r, t));
+        if (ownCoordTask is not null) bytes = ownCoordTask.ReportBytes;
         state.Activity = ownTransfer ?? state.Activity;
         state.Activity?.Stage(item.LocalizedTitle(_language));
         var cancellation = ownCoordCts?.Token ?? batchToken ?? ownTransfer?.Token ?? _lifetime;
@@ -2125,7 +2124,7 @@ public sealed partial class WorkshopPane : UserControl
                 }
                 cancellation.ThrowIfCancellationRequested();
             }
-            var extProgress = new InlineProgress<double>(p => ReportRowProgress(state, p));
+            var extProgress = new LauncherWorkshopStore.TransferProgress(new InlineProgress<double>(p => ReportRowProgress(state, p)), bytes);
 
             // Re-read the ledger after all dialogs, before any dependency, removal or download.
             var blocked = await Task.Run(() =>
@@ -2540,7 +2539,6 @@ public sealed partial class WorkshopPane : UserControl
             KindLabel(item.Kind), isUpdate: isUpdate);
         using var downloadScope = task.BindDownload();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(transfer.Token, task.Token);
-        using var bytes = LauncherWorkshopStore.PushByteProgress(task.ReportBytes);
         bool cancelled = false;
         state.Activity = transfer;
         state.Busy = true;
@@ -2601,7 +2599,7 @@ public sealed partial class WorkshopPane : UserControl
             }
 
             reportProgress?.Invoke(0);
-            var extProgress = new InlineProgress<double>(p => ReportRowProgress(state, p, OnProgress));
+            var extProgress = new LauncherWorkshopStore.TransferProgress(new InlineProgress<double>(p => ReportRowProgress(state, p, OnProgress)), task.ReportBytes);
             WorkshopOperationResult result;
             if (string.Equals(item.Kind, "plugin", StringComparison.OrdinalIgnoreCase))
             {

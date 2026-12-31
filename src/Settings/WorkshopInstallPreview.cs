@@ -150,12 +150,11 @@ internal sealed class WorkshopInstallPreview
             _loc("workshopInstallPreview", "安装预览"), isUpdate: false);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Token, request.Token);
         using var scope = task.BindDownload();
-        using var bytes = LauncherWorkshopStore.PushByteProgress(task.ReportBytes);
         bool Current() => ReferenceEquals(_check?.Source, request) && View.IsLoaded && _current();
         try
         {
             task.ReportStatus(checking);
-            var plans = await Task.Run(() => LauncherWorkshopStore.PreviewModFilesAsync(item, builds, _language, linked.Token),
+            var plans = await Task.Run(() => LauncherWorkshopStore.PreviewModFilesAsync(item, builds, _language, linked.Token, bytes: task.ReportBytes),
                 linked.Token);
             linked.Token.ThrowIfCancellationRequested();
             if (!Current()) { task.Cancelled(cancelled); return; }
