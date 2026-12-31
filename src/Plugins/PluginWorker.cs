@@ -48,6 +48,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         }
     }
 
+#if DEBUG
+    internal int ChildProcessId { get; private set; }
+#endif
     internal void Start() => _ = Task.Run(RunAsync, _token);
 
     public bool TryExecuteCommand(string commandId, string? argument) =>
@@ -160,6 +163,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             };
             if (_token.IsCancellationRequested) return;
             using var child = Process.Start(start) ?? throw new IOException();
+#if DEBUG
+            ChildProcessId = child.Id;
+#endif
             var writer = new Sender(child.StandardInput.BaseStream, _networkSession);
             // Keep network cancellation out of the plugin callback queue, including during a blocked HTTP call.
             var changes = Channel.CreateBounded<bool>(1);

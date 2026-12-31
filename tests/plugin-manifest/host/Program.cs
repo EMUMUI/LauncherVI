@@ -227,14 +227,31 @@ Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally")
 Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
 if (radioDll != null)
 {
-    var radio = Find(Radio);
-    var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
-    Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
-    Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
-    var handoff = (ILaunchHandoffObserver)Observer(radio, "Handoff")!;
-    handoff.OnGameLaunching(new());
-    Check(handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult(), "Better Radio launch handoff");
-    handoff.OnGameExited(new());
+    void CheckRadio()
+    {
+        var radio = Find(Radio);
+        var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
+        Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
+        Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
+        var handoff = (ILaunchHandoffObserver)Observer(radio, "Handoff")!;
+        handoff.OnGameLaunching(new());
+        Check(handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult(), "Better Radio launch handoff");
+        handoff.OnGameExited(new());
+    }
+    CheckRadio();
+    var oldRadio = Worker(Radio);
+    var peer = Worker(Main);
+#if DEBUG
+    int RadioPid(object worker) => (int)worker.GetType().GetProperty("ChildProcessId", Members)!.GetValue(worker)!;
+    using var oldChild = System.Diagnostics.Process.GetProcessById(RadioPid(oldRadio));
+#endif
+    Check((bool)Call(host, "Reload", Radio), "Better Radio reload accepted");
+    CheckRadio();
+    Check(!ReferenceEquals(oldRadio, Worker(Radio)) && ReferenceEquals(peer, Worker(Main)) &&
+        PluginFlag(host, Main, "Enabled"), "Better Radio replaced independently");
+#if DEBUG
+    Check(oldChild.WaitForExit(4000) && !Gone(RadioPid(Worker(Radio))), "Better Radio old process reclaimed and replacement live");
+#endif
 }
 Check(Ready(Main) && PluginFixture.Starts == 0, "DLL starts in a separate process");
 Check(Ready("probe.crash.entered") && Ready("probe.hang.entered"), "fault fixtures reached Initialize");
