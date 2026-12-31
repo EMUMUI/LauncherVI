@@ -13,6 +13,41 @@ internal static class RenewalChecks
 
         using var stop = new CancellationTokenSource();
         var profile = new LauncherAccount("user", "test", "", []) { Uid = 10 };
+        foreach (string phase in new[] { "parallel", "rejected", "relogin", "close", "before" })
+        {
+            using var window = new CancellationTokenSource();
+            var login = new Snapshot(10, "initial", null);
+            var live = login;
+            var transport = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls = 0, published = 0;
+            var account = new AccountRenewal(() => profile, () => live, () => false,
+                (_, _, _) => { calls++; return transport.Task; }, (_, _, _) => published++,
+                window.Token, TimeProvider.System, () => default);
+            LauncherVI.Ai.AiProtocolClient.RequestSession Request() => new(login, account.ForRequestAsync,
+                expected => expected.SameLogin(live) ? live.Token : null, window.Token);
+            var quota = Request();
+            if (phase == "before") live = new Snapshot(10, "other", null);
+            var response = quota.RetryAsync(401).AsTask();
+            var chat = phase == "parallel" ? Request().RetryAsync(401).AsTask() : null;
+            if (phase == "close") window.Cancel();
+            if (phase == "relogin") live = new Snapshot(10, "other", null);
+            if (phase == "parallel") live = new Snapshot(10, "renewed", null, login.Login);
+            transport.SetResult(phase == "rejected" ? LauncherRenewalOutcome.Rejected : LauncherRenewalOutcome.Renewed);
+            if (chat != null)
+                Check(await response == "renewed" && await chat == "renewed" && calls == 1 && published == 1 &&
+                    await quota.RetryAsync(401) == null, "AI parallel requests share one renewal and retry once");
+            else if (phase == "rejected")
+                Check(await response == null && await quota.RetryAsync(401) == null && calls == 1 && published == 0,
+                    "AI rejection cannot expire a login");
+            else
+            {
+                try { await response; Check(false, "AI stale response"); }
+                catch (OperationCanceledException)
+                {
+                    Check(calls == (phase == "before" ? 0 : 1) && published == 0, "AI cancellation " + phase);
+                }
+            }
+        }
         var session = new Snapshot(10, "local-placeholder", null);
         var delayed = new TaskCompletionSource<LauncherRenewalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         int requests = 0, updates = 0;

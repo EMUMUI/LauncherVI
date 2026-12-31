@@ -13,6 +13,7 @@
     <Compile Include="../../src/Shared/LauncherCloudSaveClient.cs" />
     <Compile Include="../../src/Connection/OnlineOperation.cs" />
     <Compile Include="../../src/Account/AccountRenewal.cs" />
+    <Compile Include="../../src/Ai/AiRequestSession.cs" />
     <Compile Include="../../src/Account/SignInAttempt.cs;../../src/Account/SignInFlow.cs;../../src/Account/SignInFailure.cs;SignInFlowChecks.cs" />
     <Compile Include="../../src/Account/PersonalCenter.cs" />
     <Compile Include="../../src/Account/AccountPreferences.cs" />
