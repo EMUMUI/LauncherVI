@@ -19,14 +19,14 @@ public sealed partial class MainWindow
         var telemetry = _settingsSession.Current.Telemetry;
         PreferencesPane.SetStarScoutConsent(string.Equals(telemetry.ConsentState, "accepted", StringComparison.OrdinalIgnoreCase));
         PreferencesPane.StarScoutConsentChanged += StarScoutConsentChanged;
-        PreferencesPane.StarScoutAdviceRequested += (_, _) =>
+        PreferencesPane.StarScoutAdviceRequested += (_, _) => _ = _modules.Account.RunAsync("scout.advice", async () =>
         {
-            bool accepted = _settingsSession.Current.Telemetry.ConsentState == "accepted";
-            string? repo = accepted && SelectedRepository is { Length: > 0 } selected && selected != CustomRepositoryId
+            string? selected = SelectedRepository;
+            string? repo = selected is { Length: > 0 } && selected != CustomRepositoryId
                 ? ActiveRepositoryCatalog?.Find(selected)?.Repo : null;
-            string? gpu = accepted ? LauncherBenchmarkCollector.GetHardwareSpec().Gpu : null;
-            SettingsPane.OpenExternalUrl(LauncherTelemetryClient.BuildScoutAdviceUrl(accepted, repo, gpu));
-        };
+            if (await _scout.AdviceAsync(repo) is { } url && selected == SelectedRepository)
+                SettingsPane.OpenExternalUrl(url);
+        });
     }
 
     private async Task InitializeTelemetryConsentAsync()

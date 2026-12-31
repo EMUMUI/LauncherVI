@@ -17,7 +17,8 @@ public sealed partial class MainWindow
         var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var writes = new ScoutSettingsWrites(() => ScoutChoiceSave.Saved,
             (accept, _, _) => { commits++; return accept ? ScoutChoiceSave.Failed : ScoutChoiceSave.Saved; },
-            (_, _) => throw new InvalidOperationException());
+            (_, _) => throw new InvalidOperationException(), (_, _, _, _) => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException());
         var session = new ScoutConsentSession(modules.Account, writes, _identity, () => telemetry, () => 0,
             () => false, _ => throw new InvalidOperationException("Display probe"), () => { }, () => { },
             (_, _, _) => { prompts++; return waiting.Task; });
@@ -27,6 +28,66 @@ public sealed partial class MainWindow
         await grant;
         if (commits != 2 || prompts != 1 || session.Epoch != 2)
             throw new InvalidOperationException("Stale consent retry");
+    }
+
+    private async Task ReplayScoutSyncAsync()
+    {
+        foreach (string scenario in new[] { "withdraw", "relogin", "close", "success" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            var login = new LauncherSessionState.Snapshot(11, "fixture", null);
+            var user = new LauncherAccount("fixture", "", "", []) { Uid = 11 };
+            var identity = new WindowAccount(() => login, s => s.Token, (_, _, _) => false,
+                (_, _, _) => throw new InvalidOperationException(), TimeSpan.Zero);
+            if (!identity.Bind(user, login)) throw new InvalidOperationException("Scout fixture login");
+            var choice = new TelemetrySettings { ConsentState = "accepted", StarScoutSyncUid = 11, StarScoutChoicePending = true };
+            var response = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int uploads = 0, receipts = 0, requests = 0;
+            using var permit = new ManualResetEventSlim(scenario != "withdraw");
+            var ui = DispatcherQueue;
+            CancellationToken grant = default;
+            var writes = new ScoutSettingsWrites(() => ScoutChoiceSave.Saved,
+                (_, _, _) => { choice = choice with { ConsentState = "declined" }; return ScoutChoiceSave.Saved; },
+                (t, edit) => { receipts++; edit(t); return true; },
+                (accept, _, _, ct) =>
+                {
+                    requests++;
+                    if (!accept) return Task.FromResult(true);
+                    grant = ct;
+                    return response.Task;
+                },
+                () => ui.HasThreadAccess || !permit.Wait(TimeSpan.FromSeconds(3))
+                    ? throw new InvalidOperationException("Hardware probe") : new HardwareTelemetryPayload(),
+                (_, _) => { uploads++; return Task.FromResult(true); });
+            var session = new ScoutConsentSession(modules.Account, writes, identity, () => choice, () => 11, () => false,
+                _ => { }, () => { }, () => { }, (_, _, _) => Task.FromResult(false));
+            var advice = scenario == "withdraw" ? session.AdviceAsync("fixture/repo") : null;
+            var active = session.SyncAsync();
+            var queued = scenario == "success" ? Task.CompletedTask : session.SyncAsync();
+            Task withdrawal = Task.CompletedTask;
+            if (scenario == "withdraw") withdrawal = session.ChooseAsync(false, false);
+            if (scenario == "relogin")
+            {
+                login = new(11, "replacement", null);
+                identity.Bind(user, login);
+            }
+            if (scenario == "close")
+            {
+                modules.Dispose();
+                await modules.Cancellation.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            permit.Set();
+            response.SetResult(true);
+            await Task.WhenAll(active, withdrawal);
+            if (advice != null && await advice != null) throw new InvalidOperationException("Stale advice");
+            try { await queued; }
+            catch (OperationCanceledException) when (scenario == "close") { }
+            if (requests != (scenario == "withdraw" ? 2 : 1) ||
+                receipts != (scenario == "success" ? 2 : scenario == "withdraw" ? 1 : 0) ||
+                uploads != (scenario == "success" ? 1 : 0) ||
+                (scenario is "withdraw" or "close") && !grant.IsCancellationRequested)
+                throw new InvalidOperationException($"Scout sync {scenario} {requests}/{receipts}/{uploads}");
+        }
     }
 
     private async Task ReplayMemoryAsync(CancellationToken token)
@@ -367,6 +428,7 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("Invalid report conversion");
             }
             await ReplayConsentAsync();
+            await ReplayScoutSyncAsync();
             await ReplayMemoryAsync(token);
             await ReplayExtrasAsync(token);
             await ReplayTransferAsync(token);

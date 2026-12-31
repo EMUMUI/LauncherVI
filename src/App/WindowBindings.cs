@@ -29,7 +29,10 @@ internal sealed record LaunchSettingsWrites(
 internal sealed record ScoutSettingsWrites(
     Func<ScoutChoiceSave> RetryScoutWithdrawal,
     Func<bool, bool, long, ScoutChoiceSave> CommitScoutChoice,
-    Func<TelemetrySettings, Action<TelemetrySettings>, bool> EditScoutSync);
+    Func<TelemetrySettings, Action<TelemetrySettings>, bool> EditScoutSync,
+    Func<bool, string, bool, CancellationToken, Task<bool>> UpdateConsent,
+    Func<HardwareTelemetryPayload> Hardware,
+    Func<HardwareTelemetryPayload, CancellationToken, Task<bool>> ReportHardware);
 
 internal sealed record UpdateSettingsWrites(Func<string, bool> SetMode, Func<bool, string, bool> SetSource,
     Func<string, bool> SkipVersion);

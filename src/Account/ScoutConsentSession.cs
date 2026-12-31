@@ -68,17 +68,31 @@ internal sealed class ScoutConsentSession(ModuleLifetime lifetime, ScoutSettings
         catch (OperationCanceledException) when (Closed) { }
     }
 
+    internal async Task<string?> AdviceAsync(string? repo)
+    {
+        if (Closed) return null;
+        var choice = read();
+        var owner = identity.LoginIdentity;
+        int epoch = Epoch;
+        bool accepted = choice.ConsentState == "accepted";
+        string? gpu = accepted ? (await Task.Run(writes.Hardware, lifetime.Token)).Gpu : null;
+        if (Closed || epoch != Epoch || !ReferenceEquals(owner, identity.LoginIdentity) ||
+            !ReferenceEquals(choice, read()) || accepted != (choice.ConsentState == "accepted")) return null;
+        return LauncherTelemetryClient.BuildScoutAdviceUrl(accepted, repo, gpu);
+    }
+
     internal async Task SyncAsync()
     {
         // Serialize login, startup and toggle requests. Re-read the latest desired state
         // after waiting. An obsolete grant response must never overwrite a newer refusal.
+        if (Closed) return;
+        int epoch = Epoch;
+        long uid = accountId();
+        var owner = identity.LoginIdentity;
         await _scoutSync.WaitAsync(lifetime.Token).ConfigureAwait(true);
         try
         {
-            if (Closed) return;
-            int epoch = Epoch;
-            long uid = accountId();
-            var owner = identity.LoginIdentity;
+            if (Closed || epoch != Epoch || uid != accountId() || !ReferenceEquals(owner, identity.LoginIdentity)) return;
             var login = identity.Active;
             if (uid != 0 && login?.Uid != uid) return;
             if (!_scoutReceipt.Retry(read(), uid))
@@ -90,9 +104,10 @@ internal sealed class ScoutConsentSession(ModuleLifetime lifetime, ScoutSettings
             bool accepted = telemetry.ConsentState == "accepted";
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             if (accepted) _activeScoutGrant = request;
-            bool StillCurrent() => !Closed && epoch == Epoch
+            bool StillCurrent() => !Closed && !request.IsCancellationRequested && epoch == Epoch
+                && accepted == (telemetry.ConsentState == "accepted")
                 && ReferenceEquals(owner, identity.LoginIdentity) && ReferenceEquals(login?.Login, identity.Active?.Login)
-                && uid == (accountId()) && ReferenceEquals(telemetry, read());
+                && uid == accountId() && ReferenceEquals(telemetry, read());
             string? token = login == null ? null : identity.TokenFor(login);
             var action = ScoutConsentPlan.Resolve(accepted, telemetry.StarScoutChoicePending,
                 telemetry.StarScoutSynced, telemetry.StarScoutSyncUid, uid);
@@ -110,8 +125,8 @@ internal sealed class ScoutConsentSession(ModuleLifetime lifetime, ScoutSettings
                 // Existing installations only reconcile existing grants. Only a new explicit
                 // choice may grant access, so an older device cannot restore a revoked badge.
                 if (!StillCurrent()) return;
-                bool synced = await LauncherTelemetryClient.UpdateStarScoutConsentAsync(
-                    accepted, token, syncOnly: action == ScoutAccountAction.Reconcile, request.Token).ConfigureAwait(true);
+                bool synced = await writes.UpdateConsent(
+                    accepted, token, action == ScoutAccountAction.Reconcile, request.Token).ConfigureAwait(true);
                 if (!StillCurrent()) return;
                 if (synced)
                 {
@@ -131,9 +146,9 @@ internal sealed class ScoutConsentSession(ModuleLifetime lifetime, ScoutSettings
             }
 
             if (!accepted || telemetry.StarScoutHardwareV2Sent || !StillCurrent() || telemetry.ConsentState != "accepted") return;
-            var spec = LauncherBenchmarkCollector.GetHardwareSpec() with { ConsentVersion = telemetry.ConsentVersion };
+            var spec = (await Task.Run(writes.Hardware, request.Token)) with { ConsentVersion = telemetry.ConsentVersion };
             if (!StillCurrent()) return;
-            bool sent = await LauncherTelemetryClient.ReportHardwareAsync(spec, request.Token).ConfigureAwait(true);
+            bool sent = await writes.ReportHardware(spec, request.Token).ConfigureAwait(true);
             if (sent && StillCurrent())
             {
                 if (!_scoutReceipt.Record(telemetry, uid, t => t.StarScoutHardwareV2Sent = true))
