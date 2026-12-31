@@ -47,6 +47,7 @@ internal sealed class LauncherTrayIcon : IDisposable
     private readonly Action _onHide;
     private readonly Action _onExit;
     private readonly Action _onMenu;
+    private readonly Action _onLost;
     private readonly string _tip;
     private readonly uint _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     private readonly WndProcDelegate _wndProc;   // 必须字段持有，否则 GC 后回调地址失效
@@ -60,13 +61,14 @@ internal sealed class LauncherTrayIcon : IDisposable
     private bool _disposed;
     private long _lastMenuAt;
 
-    internal LauncherTrayIcon(string iconPath, string tip, Action onShow, Action onHide, Action onExit, Action onMenu)
+    internal LauncherTrayIcon(string iconPath, string tip, Action onShow, Action onHide, Action onExit, Action onMenu, Action onLost)
     {
         _tip = string.IsNullOrWhiteSpace(tip) ? "Launcher VI" : tip;
         _onShow = onShow;
         _onHide = onHide;
         _onExit = onExit;
         _onMenu = onMenu;
+        _onLost = onLost;
         _wndProc = WindowProc;
 
         _classAtom = RegisterHostClass();
@@ -117,8 +119,7 @@ internal sealed class LauncherTrayIcon : IDisposable
         data.hIcon = _themeIcon != 0 ? _themeIcon : _icon;
         if (!Shell_NotifyIcon(NIM_MODIFY, ref data))
         {
-            _added = false;
-            EnsureAttached();
+            Reattach();
         }
     }
 
@@ -164,6 +165,13 @@ internal sealed class LauncherTrayIcon : IDisposable
         if (_iconOwned && _icon != 0)
             DestroyIcon(_icon);
         _icon = 0;
+    }
+
+    private void Reattach()
+    {
+        _added = false;
+        EnsureAttached();
+        if (!_added && !_disposed) _onLost();
     }
 
     private void AddIcon()
@@ -214,8 +222,7 @@ internal sealed class LauncherTrayIcon : IDisposable
     {
         if (_taskbarCreated != 0 && message == _taskbarCreated && !_disposed && _hwnd != 0)
         {
-            _added = false;
-            EnsureAttached();
+            Reattach();
             return 0;
         }
         switch ((int)message)

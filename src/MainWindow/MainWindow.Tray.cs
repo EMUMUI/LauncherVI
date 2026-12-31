@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         string icon = Path.Combine(AppContext.BaseDirectory, "assets", "launcher-vi.ico");
         try
         {
-            _tray = new LauncherTrayIcon(icon, "Launcher VI", ShowFromTray, HideToTray, ExitFromTray, ShowTrayMenu);
+            _tray = new LauncherTrayIcon(icon, "Launcher VI", ShowFromTray, HideToTray, ExitFromTray, ShowTrayMenu, TrayAttachmentLost);
             if (_windowIcon is { } custom) _tray.SetThemeIcon(custom.Large);
         }
         catch (Exception error)
@@ -224,6 +224,23 @@ public sealed partial class MainWindow
         _trayMenu = null;
         _tray = null;
         _trayLifetime.Close(_modules.Core, StopTrayMemoryTimer, menu, icon);
+    }
+
+    private void TrayAttachmentLost()
+    {
+        if (!_hiddenInTray || _closed || _exitRequested) return;
+        var epoch = _trayLifetime.RestoreEpoch;
+        DispatcherQueue.TryEnqueue(() => _modules.Core.TryRun("tray.recover", () =>
+        {
+            if (_closed || _exitRequested || !_hiddenInTray || _tray?.IsAttached == true ||
+                epoch != _trayLifetime.RestoreEpoch) return;
+            // Keep a pending exit intact. Only a user restore should cancel it.
+            var hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+            if (hwnd != 0) ShowWindow(hwnd, SwShowMinNoActive);
+            if (!AppWindow.IsVisible) AppWindow.Show(activateWindow: false);
+            _hiddenInTray = false;
+            ApplyThemeSurfaceState("托盘不可用，恢复任务栏入口");
+        }));
     }
 
     internal void HideToTray()

@@ -54,6 +54,23 @@ public sealed partial class MainWindow
         if (IsWindowMinimized() || !AppWindow.IsVisible) throw new InvalidOperationException("Late minimize after restore");
         ExitFromTray();
         await CheckDeferredAsync();
+        if (_tray?.IsAttached != true)
+        {
+            _hiddenInTray = true;
+            AppWindow.Hide();
+            TrayAttachmentLost();
+            await Task.Delay(350, token);
+            if (!AppWindow.IsVisible || _hiddenInTray || !IsWindowMinimized() || !_deferredExit.Pending)
+                throw new InvalidOperationException("Lost tray did not preserve deferred exit on taskbar");
+            _hiddenInTray = true;
+            AppWindow.Hide();
+            TrayAttachmentLost();
+            ShowFromTray();
+            await Task.Delay(350, token);
+            if (!AppWindow.IsVisible || IsWindowMinimized() || _deferredExit.Pending)
+                throw new InvalidOperationException("Stale tray loss overrode restore");
+            LauncherLog.Write("modules", "tray loss fallback verified");
+        }
         ShowFromTray();
         await Task.Delay(300, token);
         await EndAsync(first);

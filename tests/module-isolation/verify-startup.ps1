@@ -113,6 +113,9 @@ foreach ($module in $modules) {
             $checks = [regex]::Matches($events, 'defer attached=(True|False) pending=True')
             if ($checks.Count -ne 3) { throw "Missing deferred exit observations. See $log" }
             $attached = $attached -and $events -notmatch 'defer attached=False'
+            if ($checks[0].Groups[1].Value -eq 'False' -and $events -notmatch 'tray loss fallback verified') {
+                throw "Missing tray loss fallback. See $log"
+            }
             if ($RequireTray -and !$attached) { throw "Tray attachment required for 4X. See $log" }
             Write-Output "PASS deferred exit, restore and final child shutdown (tray attached=$attached)"
             continue
