@@ -9,6 +9,23 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
 {
     internal string FailureStage { get; set; } = "launch-preflight";
 
+    internal async Task PresentAsync(ModuleLifetime launch, bool expand, Action refreshSave,
+        Action expandButton, Action updateStop, Func<Task> loading, Func<Task> paint, CancellationToken token)
+    {
+        EnsureCurrent(token);
+        refreshSave();
+        EnsureCurrent(token);
+        // Measure before the stop action takes part of the button width.
+        if (expand) launch.TryRun("launch.expand", expandButton);
+        EnsureCurrent(token);
+        launch.TryRun("launch.stop-button", updateStop);
+        EnsureCurrent(token);
+        await loading();
+        EnsureCurrent(token);
+        if (expand) await launch.RunAsync("launch.paint", paint);
+        EnsureCurrent(token);
+    }
+
     internal void EnsureCurrent(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

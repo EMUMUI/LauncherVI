@@ -273,8 +273,13 @@ public sealed partial class MainWindow
         _launchLoadingScreenOpen = true;
         UpdateFocusTargets();
         SetLaunchButtonState(starting: true, installAction);
-        if (!await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, _reduceMotion,
-                _appearance.LoadingStatusBarScalePercent))
+        bool attached = false;
+        await _modules.Theme.RunAsync("launch.media", async () =>
+        {
+            attached = await ThemePlayback.ShowGameLaunchAsync(theme, _text.Get, _reduceMotion,
+                _appearance.LoadingStatusBarScalePercent);
+        });
+        if (!attached)
         {
             // Esc during the fade-in also returns false. Let the dismissal finish
             // without starting a second, inline loading session.

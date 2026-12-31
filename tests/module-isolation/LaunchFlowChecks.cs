@@ -3,6 +3,35 @@ using LauncherVI.Engine;
 
 internal static class LaunchFlowChecks
 {
+    private static async Task CheckPresentationAsync(Action<bool, string> check)
+    {
+        using var host = new ModuleManager(_ => { });
+        bool active = true;
+        var stages = new LaunchStages(false, false, false, "", () => active);
+        int paints = 0;
+        Task Present(Func<Task> loading, CancellationToken token) => stages.PresentAsync(host.GameLaunch, true,
+            () => host.Save.TryRun("launch.card", () => throw new IOException()),
+            () => throw new IOException(), () => throw new IOException(),
+            () => host.Theme.RunAsync("launch.loading", loading),
+            () => { paints++; return Task.CompletedTask; }, token);
+        await Present(() => throw new IOException(), default);
+        check(paints == 1 && host.GameLaunch.Health.Failures == 2 && host.Save.Health.Failures == 1 &&
+            host.Theme.Health.Failures == 1, "launch continues after independent display failures");
+        using var stop = new CancellationTokenSource();
+        foreach (bool cancel in new[] { false, true })
+        {
+            active = true;
+            var gate = new TaskCompletionSource();
+            var pending = Present(() => gate.Task, stop.Token);
+            if (cancel) stop.Cancel();
+            else active = false;
+            gate.SetResult();
+            try { await pending; }
+            catch (OperationCanceledException) { }
+            check(pending.IsCanceled && paints == 1, cancel ? "cancel during launch display" : "selection changed during launch display");
+        }
+    }
+
     private static async Task CheckAttemptAsync(Action<bool, string> check)
     {
         foreach (string path in new[] { "ok", "cancel", "force", "obsolete", "late", "close", "dialog", "error" })
@@ -286,6 +315,7 @@ internal static class LaunchFlowChecks
                 _ => LaunchPage.None
             }), $"launch navigation {path}");
         }
+        await CheckPresentationAsync(check);
         await CheckAttemptAsync(check);
         await CheckCustomAsync(check);
         await CheckCancellationAsync(check);

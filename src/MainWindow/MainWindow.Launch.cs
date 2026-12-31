@@ -411,12 +411,11 @@ public sealed partial class MainWindow
             var memory = new LaunchMemory(job, _text, CleanMemoryBeforeGameAsync, detail =>
                 _modules.GameLaunch.TryRun("launch.memory.notice", () => ShowLauncherNotice("memory.low", _text.Get("memoryLowNoticeTitle"), detail)),
                 LauncherMemoryCleanup.ReadMemoryHeadroom);
-            RefreshContinueSaveCard();
-            // Measure before the stop action takes part of the button's width.
-            if (fromButton && installAction is null) ExpandLaunchButton();
-            UpdateForceStopButton();
-            await BeginGameLaunchLoadingAsync(installAction);
-            if (fromButton && installAction is null) await AwaitLaunchPaintAsync();
+            await stages.PresentAsync(_modules.GameLaunch, fromButton && installAction is null,
+                () => _modules.Save.TryRun("launch.card", RefreshContinueSaveCard),
+                ExpandLaunchButton, UpdateForceStopButton,
+                () => _modules.Theme.RunAsync("launch.loading", () => BeginGameLaunchLoadingAsync(installAction)),
+                AwaitLaunchPaintAsync, token);
             Task<bool> CheckPreflight(LaunchPreflightFailure? problem) => flow.CheckPreflightAsync(problem,
                 (stage, detail, operation) => ReportLaunchJobFailure(job, stage, detail, operation: operation),
                 hint => SetLaunchHintSticky(_text.Get(hint)),
