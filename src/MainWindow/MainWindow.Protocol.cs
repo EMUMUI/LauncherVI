@@ -112,9 +112,9 @@ public sealed partial class MainWindow
             await _protocol.DispatchAsync(request, generation, RequiredUpdateBlocking,
                 new(() => OpenAccountSettings(), () => HandleRepoProtocolAsync(request, generation),
                     OpenWorkshopProtocolTarget, HandleOpenPageProtocolAsync, () => CaptureAiLauncherContext()?.Page,
-                    () => HandleDownloadRepoProtocolAsync(request),
+                    OpenRepositoryPickerForAsync,
                     () => (RepositoryPicker.IsOpen, RepositoryPickerPanel.AiViewingRepository),
-                    () => HandleDeleteRepoProtocolAsync(request, generation), ReloadSettingsFromDisk),
+                    HandleDeleteRepoProtocolAsync, ReloadSettingsFromDisk),
                 outcome => RecordUiAction(request, generation, outcome));
         }
         catch (OperationCanceledException)
@@ -147,8 +147,10 @@ public sealed partial class MainWindow
             closeText: "取消",
             secondaryText: "仓库管理");
         var choice = await ShowProtocolDialogAsync(dialog, generation);
+        var token = _protocol.TokenFor(generation);
+        if (_closed || token.IsCancellationRequested) return;
         if (choice == ContentDialogResult.Primary)
-            await OpenRepositoryPickerForAsync(repoId, request.Version);
+            await OpenRepositoryPickerForAsync(repoId, request.Version, token);
         else if (choice == ContentDialogResult.Secondary)
             OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, initialCategory: "repositorySection");
     }
@@ -283,7 +285,7 @@ public sealed partial class MainWindow
         return false;
     }
 
-    private async Task HandleOpenPageProtocolAsync(string page)
+    private async Task HandleOpenPageProtocolAsync(string page, CancellationToken token)
     {
         if (_closed)
             return;
@@ -292,7 +294,7 @@ public sealed partial class MainWindow
         {
             case "home":
                 RepositoryPickerPanel.Dismiss();
-                if (PreferencesPane.IsOpen && !await PreferencesPane.DismissAsync())
+                if ((PreferencesPane.IsOpen && !await PreferencesPane.DismissAsync()) || _closed || token.IsCancellationRequested)
                     return;
                 if (ConsolePane.IsOpen)
                     ConsolePane.Dismiss();
@@ -302,11 +304,11 @@ public sealed partial class MainWindow
                     AiChatDrawer.Dismiss();
                 return;
             case "repository-picker":
-                await OpenRepositoryPickerForAsync(null);
+                await OpenRepositoryPickerForAsync(null, token: token);
                 return;
             case "diagnostics":
                 RepositoryPickerPanel.Dismiss();
-                if (PreferencesPane.IsOpen && !await PreferencesPane.DismissAsync())
+                if ((PreferencesPane.IsOpen && !await PreferencesPane.DismissAsync()) || _closed || token.IsCancellationRequested)
                     return;
                 OpenConsolePane();
                 return;
@@ -375,23 +377,12 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task HandleDownloadRepoProtocolAsync(LauncherProtocolRequest request)
+    private Task<string> HandleDeleteRepoProtocolAsync(string repoId, CancellationToken token)
     {
-        if (_closed)
-            return;
-        string repoId = request.Target ?? string.Empty;
-        await OpenRepositoryPickerForAsync(repoId, request.Version);
-    }
-
-    private async Task<string> HandleDeleteRepoProtocolAsync(LauncherProtocolRequest request, int generation)
-    {
-        if (_closed || generation != _protocol.Generation)
-            return "cancelled";
-        string repoId = request.Target ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(repoId))
-            return "invalid_repo_id";
+        if (_closed || token.IsCancellationRequested) return Task.FromResult("cancelled");
         OpenSettingsCategory(PreferencesPane.SelectRepositoryCategory, initialCategory: "repositorySection");
-        return await PreferencesPane.RequestRepositoryUninstallAsync(repoId, _protocol.TokenFor(generation));
+        return _closed || token.IsCancellationRequested ? Task.FromResult("cancelled")
+            : PreferencesPane.RequestRepositoryUninstallAsync(repoId, token);
     }
 
     private bool ReloadSettingsFromDisk()
@@ -417,11 +408,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task OpenRepositoryPickerForAsync(string? repoId, string? version = null)
+    private async Task OpenRepositoryPickerForAsync(string? repoId, string? version = null, CancellationToken token = default)
     {
         // PickerButton owns focus both on entry and after dismissal. Its Stage
         // can still be collapsed under Settings or Workshop opened from Database.
-        if (_closed || _launchLoadingScreenOpen || PreferencesPane.HasOpenTransientPopup) return;
+        if (_closed || token.IsCancellationRequested || _launchLoadingScreenOpen || PreferencesPane.HasOpenTransientPopup) return;
         if (_visiblePage != ShellPage.Home || PreferencesPane.IsOpen || Stage.Visibility != Visibility.Visible)
         {
             var origin = _visiblePage;
@@ -429,7 +420,7 @@ public sealed partial class MainWindow
             var navigation = NavigateToAsync(ShellPage.Home);
             int ticket = _navigationGeneration;
             await navigation;
-            if (ticket != _navigationGeneration || _visiblePage != ShellPage.Home || MainInteractionBlocked)
+            if (_closed || token.IsCancellationRequested || ticket != _navigationGeneration || _visiblePage != ShellPage.Home || MainInteractionBlocked)
                 return;
             if (origin != ShellPage.Home)
             {
@@ -438,7 +429,7 @@ public sealed partial class MainWindow
                 _pagePath.Add(origin);
             }
         }
-        if (_closed || _launchLoadingScreenOpen || Stage.Visibility != Visibility.Visible)
+        if (_closed || token.IsCancellationRequested || _launchLoadingScreenOpen || Stage.Visibility != Visibility.Visible)
             return;
 
         RepositoryPicker.FocusTargetButton.Focus(FocusState.Keyboard);

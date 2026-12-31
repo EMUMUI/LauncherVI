@@ -21,8 +21,8 @@ internal sealed class ProtocolRequests
             ? "picker_opened" : "unverified";
 
     internal sealed record Navigation(Action Account, Func<Task> Repo, Action<string, string> Workshop,
-        Func<string, Task> Page, Func<string?> CurrentPage, Func<Task> Download,
-        Func<(bool Open, string? Repo)> Picker, Func<Task<string>> Delete, Func<bool> Reload);
+        Func<string, CancellationToken, Task> Page, Func<string?> CurrentPage, Func<string, string?, CancellationToken, Task> Download,
+        Func<(bool Open, string? Repo)> Picker, Func<string, CancellationToken, Task<string>> Delete, Func<bool> Reload);
 
     internal static bool Tracks(LauncherProtocolActivation activation) => activation is
         LauncherProtocolActivation.OpenPage or LauncherProtocolActivation.DownloadRepo
@@ -51,17 +51,20 @@ internal sealed class ProtocolRequests
                 view.Workshop(request.Activation.ToString().ToLowerInvariant(), request.Target ?? "");
                 return;
             case LauncherProtocolActivation.OpenPage:
-                await view.Page(request.Target ?? "home");
+                await view.Page(request.Target ?? "home", token);
                 if (!Current()) return;
                 outcome = PageResult(request.Target, view.CurrentPage());
                 break;
             case LauncherProtocolActivation.DownloadRepo:
-                await view.Download();
+                if (string.IsNullOrWhiteSpace(request.Target)) { outcome = "invalid_repo_id"; break; }
+                await view.Download(request.Target, request.Version, token);
                 if (!Current()) return;
                 var picker = view.Picker();
                 outcome = PickerResult(request.Target, picker.Open, picker.Repo);
                 break;
-            case LauncherProtocolActivation.DeleteRepo: outcome = await view.Delete(); break;
+            case LauncherProtocolActivation.DeleteRepo:
+                outcome = string.IsNullOrWhiteSpace(request.Target) ? "invalid_repo_id" : await view.Delete(request.Target, token);
+                break;
             case LauncherProtocolActivation.ReloadSettings: outcome = view.Reload() ? "reloaded" : "failed"; break;
             default: return;
         }

@@ -19,21 +19,30 @@ if (Environment.GetEnvironmentVariable("VI_CHECK_ID") is null)
     var route = new ProtocolRequests();
     var history = new List<string>();
     var navigation = new ProtocolRequests.Navigation(() => throw new Exception(), () => throw new Exception(),
-        (kind, target) => history.Add(kind + target), _ => Task.CompletedTask, () => "settings/general",
-        () => Task.CompletedTask, () => (true, "test"), () => Task.FromResult("deleted"), () => true);
+        (kind, target) => history.Add(kind + target), (_, _) => Task.CompletedTask, () => "settings/general",
+        (id, version, token) => id == "test" && version == "v1" && !token.IsCancellationRequested ? Task.CompletedTask : throw new Exception(), () => (true, "test"), (_, _) => Task.FromResult("deleted"), () => true);
     Task Dispatch(LauncherProtocolRequest request, bool blocked = false) => route.RunAsync(default, _ => { },
         n => route.DispatchAsync(request, n, blocked, navigation, history.Add));
     await Dispatch(open);
     await Dispatch(reload, true);
     await Dispatch(new(LauncherProtocolActivation.Mod, "1"));
     var pause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    navigation = navigation with { Page = _ => pause.Task, CurrentPage = () => throw new Exception("stale read") };
+    CancellationToken pageToken = default;
+    navigation = navigation with { Page = (_, token) => { pageToken = token; return pause.Task; }, CurrentPage = () => throw new Exception("stale read") };
     var late = Dispatch(open);
     var replacement = Dispatch(reload);
     pause.SetResult();
     await Task.WhenAll(late, replacement).WaitAsync(TimeSpan.FromSeconds(3));
     if (!history.SequenceEqual(["page_opened", "failed", "mod1", "reloaded"]))
         throw new Exception("protocol outcome after supersession");
+    if (!pageToken.IsCancellationRequested) throw new Exception("view missed cancellation");
+    history.Clear();
+    await Dispatch(new(LauncherProtocolActivation.DownloadRepo, "test", "v1"));
+    await Dispatch(new(LauncherProtocolActivation.DownloadRepo, " "));
+    await Dispatch(new(LauncherProtocolActivation.DeleteRepo, null));
+    await Dispatch(new(LauncherProtocolActivation.DeleteRepo, "test"));
+    if (!history.SequenceEqual(["picker_opened", "invalid_repo_id", "invalid_repo_id", "deleted"]))
+        throw new Exception("repository protocol dispatch");
     Console.WriteLine("PASS protocol routing, required updates and stale responses");
     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var seen = new List<int>();
