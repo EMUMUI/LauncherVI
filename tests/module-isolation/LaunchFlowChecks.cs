@@ -17,6 +17,13 @@ internal static class LaunchFlowChecks
         await Present(() => throw new IOException(), default);
         check(paints == 1 && host.GameLaunch.Health.Failures == 2 && host.Save.Health.Failures == 1 &&
             host.Theme.Health.Failures == 1, "launch continues after independent display failures");
+        var sequence = new List<string>();
+        await stages.PresentAsync(host.GameLaunch, true, () => { }, () => sequence.Add("expand"),
+            () => sequence.Add("stop"), () => { sequence.Add("loading"); return Task.CompletedTask; },
+            () => { sequence.Add("paint"); return Task.CompletedTask; }, default,
+            () => { sequence.Add("stage"); throw new IOException(); });
+        check(sequence.SequenceEqual(["expand", "stop", "loading", "stage", "paint"]) &&
+            host.GameLaunch.Health.Failures == 3, "custom launch stage fault preserves paint order");
         using var stop = new CancellationTokenSource();
         foreach (bool cancel in new[] { false, true })
         {

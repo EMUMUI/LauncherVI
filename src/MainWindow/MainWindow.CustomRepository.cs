@@ -355,13 +355,9 @@ public sealed partial class MainWindow
             () => CanContinueGameExit(generation) && !RequiredUpdateBlocking);
         return launch.RunAsync(
             configure: ConfigureCustomRepositoryAsync,
-            showLoading: async () =>
-            {
-                if (fromButton) ExpandLaunchButton();
-                await BeginGameLaunchLoadingAsync();
-                StartStage(_text.Get("launchStarting"));
-                if (fromButton) await AwaitLaunchPaintAsync();
-            },
+            expand: fromButton, expandButton: ExpandLaunchButton,
+            showLoading: () => _modules.Theme.RunAsync("custom.loading", () => BeginGameLaunchLoadingAsync()),
+            started: () => StartStage(_text.Get("launchStarting")), paint: AwaitLaunchPaintAsync,
             dismiss: () => ReturnFromLaunchLoadingAsync(),
             chooseMode: ChooseLarpModeAsync,
             prepareHeap: (plan, gpu, token) => PrepareLarpShaderHeapAsync(plan.Exe, plan.Args, plan.Workdir, token),

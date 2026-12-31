@@ -10,7 +10,7 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
     internal string FailureStage { get; set; } = "launch-preflight";
 
     internal async Task PresentAsync(ModuleLifetime launch, bool expand, Action refreshSave,
-        Action expandButton, Action updateStop, Func<Task> loading, Func<Task> paint, CancellationToken token)
+        Action expandButton, Action updateStop, Func<Task> loading, Func<Task> paint, CancellationToken token, Action? started = null)
     {
         EnsureCurrent(token);
         refreshSave();
@@ -22,6 +22,11 @@ internal sealed class LaunchStages(bool oneClick, bool trial, bool deploy, strin
         EnsureCurrent(token);
         await loading();
         EnsureCurrent(token);
+        if (started != null)
+        {
+            launch.TryRun("launch.starting", started);
+            EnsureCurrent(token);
+        }
         if (expand) await launch.RunAsync("launch.paint", paint);
         EnsureCurrent(token);
     }

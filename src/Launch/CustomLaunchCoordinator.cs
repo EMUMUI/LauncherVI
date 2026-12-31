@@ -5,7 +5,8 @@ namespace LauncherVI;
 internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, ModuleLifetime lifetime,
     GamePreflight preflight, Func<LauncherSettings> read, Func<string> gameExe, Func<bool> current)
 {
-    internal async Task RunAsync(Func<Task> configure, Func<Task> showLoading, Func<Task> dismiss,
+    internal async Task RunAsync(Func<Task> configure, bool expand, Action expandButton, Func<Task> showLoading,
+        Action started, Func<Task> paint, Func<Task> dismiss,
         LarpSafeMode.Prompt chooseMode,
         Func<LaunchPlan, GpuAdapter?, CancellationToken, Task> prepareHeap, Func<CancellationToken, Task> clean,
         Func<LaunchPlan, CancellationToken, Task<LaunchSessions.Attempt>> begin, Func<Action<string>> progress,
@@ -48,7 +49,13 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
             var custom = new CustomLaunch(settings);
             string? resolved = null;
             bool Current() => current() && !preparation.ForceStopped && custom.Matches(read(), resolved);
-            await showLoading();
+            var stages = new LaunchStages(false, false, false, "", Current);
+            try
+            {
+                await stages.PresentAsync(lifetime, expand, () => { }, expandButton, updateStop,
+                    showLoading, paint, token, started);
+            }
+            catch (LaunchSupersededException) { return; }
             token.ThrowIfCancellationRequested();
             if (!Current()) return;
             if (custom.IsLarp || custom.AutoLmb)
@@ -107,7 +114,7 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
                 if (Current()) await error("launchExitTitle", detail);
                 return;
             }
-            updateStop();
+            lifetime.TryRun("launch.stop-button", updateStop);
             if (custom.AutoLmb || custom.IsLarp)
                 await GameWindowObserver.ObserveStartupWindowAsync(process, token);
             await dismiss();
