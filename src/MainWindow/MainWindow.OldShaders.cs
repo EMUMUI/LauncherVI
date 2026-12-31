@@ -15,10 +15,15 @@ public sealed partial class MainWindow
 
     private void SetOldShaderBusy(bool busy)
     {
-        _clearingShaders = busy;
+        _shaderMaintenance.SetClearing(busy);
+        ShowShaderBusy(busy);
+    }
+
+    private void ShowShaderBusy(bool busy)
+    {
         if (_closed) return;
-        PreferencesPane.SetShaderCleanupBusy(busy);
-        if (!busy) UpdateLaunchAvailability();
+        _modules.GameLaunch.TryRun("shaders.busy", () => PreferencesPane.SetShaderCleanupBusy(busy));
+        if (!busy) _modules.GameLaunch.TryRun("shaders.available", () => UpdateLaunchAvailability());
     }
 
     private async Task<bool> ConfirmOldShaderCleanupAsync(string repo, string version, OldShaderSnapshot snapshot,
