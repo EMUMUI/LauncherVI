@@ -103,6 +103,8 @@ foreach ($module in $modules) {
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'port-batch'
         $info.EnvironmentVariables.Remove('LAUNCHER_VI_FAIL_START')
     } elseif ($Overlay) {
+        # A real notification area would otherwise open the interactive exit dialog on CloseMainWindow.
+        '{"closeAction":"exit"}' | Set-Content -LiteralPath (Join-Path $data.FullName 'tray-preferences.json') -Encoding utf8
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE'] = 'overlay'
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE_DANMAKU'] = if ($WorkerDanmaku) { '1' } else { '0' }
         $info.EnvironmentVariables['LAUNCHER_VI_PROBE_REMOTE'] = if ($RemoteOverlay) { '1' } else { '0' }

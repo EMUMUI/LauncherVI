@@ -10,7 +10,8 @@ namespace LauncherVI;
 
 internal sealed partial class PluginWorker
 {
-    private sealed record Area(double Width, double Height, double Scale, double X, double Y, double W, double H, long Revision);
+    private sealed record WidgetLayout(Rect Slot, Rect Column);
+    private sealed record Area(double Width, double Height, double Scale, Rect Anchor, long Revision, WidgetLayout? Widget);
     private sealed record OverlayFrame(UiNode Body, bool Visible, bool Interactive, string? Sound,
         int Horizontal, int Vertical);
 
@@ -42,8 +43,9 @@ internal sealed partial class PluginWorker
 
     private void Resize(object? sender, OverlayGeometryChangedEventArgs args)
     {
-        var r = args.AnchorRect;
-        var area = new Area(args.Width, args.Height, args.RasterScale, r.X, r.Y, r.Width, r.Height, ++_revision);
+        var layout = _plugin.NativeWidget && sender is IWidgetOverlayLayout widget
+            ? new WidgetLayout(widget.WidgetBounds, widget.WidgetBoundsAt(1)) : null;
+        var area = new Area(args.Width, args.Height, args.RasterScale, args.AnchorRect, ++_revision, layout);
         if (Interlocked.Exchange(ref _pendingArea, area) == null) Notify(new("geometry"));
     }
 
@@ -101,7 +103,7 @@ internal sealed partial class PluginWorker
         }
     }
 
-    private sealed class RemoteOverlay(WorkerHost host) : IOverlayContext
+    private class RemoteOverlay(WorkerHost host) : IOverlayContext
     {
         private OverlayGeometryChangedEventArgs _area = new();
         internal bool Interactive;
@@ -135,14 +137,36 @@ internal sealed partial class PluginWorker
         public void SetOverlayVisible(bool visible) => Visible = visible;
         public void PlaySound(string actionId) => Sound = actionId;
 
-        internal void Resize(Area area)
+        internal virtual void Resize(Area area)
         {
             _area = new OverlayGeometryChangedEventArgs
             {
                 Width = area.Width, Height = area.Height, RasterScale = area.Scale,
-                AnchorRect = new Rect(area.X, area.Y, area.W, area.H)
+                AnchorRect = area.Anchor
             };
             GeometryChanged?.Invoke(this, _area);
+        }
+    }
+
+    // Only the bundled widget has a host-reserved slot. It is locked beside
+    // the profile and uses the right column when the account isn't on the left.
+    private sealed class RemoteDanmaku(WorkerHost host) : RemoteOverlay(host), IWidgetOverlayLayout
+    {
+        private WidgetLayout? _layout;
+        public bool LayoutLocked => true;
+        public Point? WidgetPosition => null;
+        public Rect WidgetBounds => _layout?.Slot ?? default;
+        public Rect WidgetBoundsAt(double xRatio) => xRatio == 1 ? _layout?.Column ?? default : WidgetBounds;
+        public event EventHandler? WidgetLayoutChanged;
+        public void SaveWidgetPosition(double xRatio, double yRatio) { }
+        public void ResetWidgetPosition() { }
+
+        internal override void Resize(Area area)
+        {
+            bool layoutOnly = _layout != area.Widget && Width == area.Width && Height == area.Height && AnchorRect == area.Anchor;
+            _layout = area.Widget;
+            base.Resize(area);
+            if (layoutOnly) WidgetLayoutChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -182,7 +206,7 @@ internal sealed partial class PluginWorker
             {
                 if (_context == null)
                 {
-                    _context = new RemoteOverlay(host);
+                    _context = host.IsDanmaku ? new RemoteDanmaku(host) : new RemoteOverlay(host);
                     _root = provider.CreateOverlay(_context);
                 }
                 if (_root == null) return null;
@@ -198,12 +222,23 @@ internal sealed partial class PluginWorker
                         if (_root is Panel { Background: null } stage)
                             stage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                         _renderWindow = new Window { Content = new Grid { Children = { _root } } };
-                        _renderWindow.AppWindow.Move(new Windows.Graphics.PointInt32(-30000, -30000));
-                        _renderWindow.AppWindow.Show(false);
+                        // XAML needs a shown window to render. Moving it off screen alone
+                        // still creates a second taskbar thumbnail and Alt+Tab entry.
+                        var renderHost = _renderWindow.AppWindow;
+                        try { renderHost.IsShownInSwitchers = false; }
+                        catch (NotImplementedException)
+                        {
+                            // Older Windows builds can return E_NOTIMPL. Use the same
+                            // non-activating tool-window style as the launcher's other passive overlays.
+                            LauncherCrashWindowInterop.MakeOverlay(WinRT.Interop.WindowNative.GetWindowHandle(_renderWindow));
+                        }
+                        renderHost.Move(new Windows.Graphics.PointInt32(-30000, -30000));
+                        renderHost.Show(false);
 #if MODULE_FAULT_TESTS
                         _root.SizeChanged += (_, e) =>
                         {
-                            if (e.NewSize.Width > 0 && e.NewSize.Height > 0 && _root.XamlRoot != null && HasInput(_root))
+                            if (e.NewSize.Width > 0 && e.NewSize.Height > 0 && _root.XamlRoot != null && HasInput(_root) &&
+                                !renderHost.IsShownInSwitchers)
                                 System.IO.File.WriteAllText(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"),
                                     Environment.ProcessId.ToString());
                         };

@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using LauncherVI.Engine;
 using LauncherVI.Plugins;
 using Microsoft.UI.Xaml.Media;
+using Rect = Windows.Foundation.Rect;
 
 namespace LauncherVI;
 
@@ -249,7 +250,7 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     private double _width;
     private double _height;
     private double _rasterScale = 1;
-    private Windows.Foundation.Rect _anchorRect;
+    private Rect _anchorRect;
 
     internal PluginOverlayContext(Func<string, Brush> brush, Func<string, string> text, string language,
         ILauncherInfo launcher, IPluginSettings settings, IPluginLog log, string dataDirectory,
@@ -290,7 +291,7 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
 
     public double Height => _height;
 
-    public Windows.Foundation.Rect AnchorRect => _anchorRect;
+    public Rect AnchorRect => _anchorRect;
 
     public IHostWindowState Window { get; }
 
@@ -300,12 +301,14 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     private Action? _resetWidgetPosition;
     public bool LayoutLocked { get; private set; } = true;
     public Windows.Foundation.Point? WidgetPosition { get; private set; }
-    public Windows.Foundation.Rect WidgetBounds { get; private set; }
+    public Rect WidgetBounds { get; private set; }
     public event EventHandler? WidgetLayoutChanged;
 
-    private Func<double, Windows.Foundation.Rect>? _boundsAt;
-    public Windows.Foundation.Rect WidgetBoundsAt(double xRatio) =>
-        _boundsAt is not null && double.IsFinite(xRatio) ? _boundsAt(Math.Clamp(xRatio, 0, 1)) : WidgetBounds;
+    private Func<Rect, double, Rect>? _boundsAt;
+    private Rect _rightColumn;
+    public Rect WidgetBoundsAt(double xRatio) =>
+        _boundsAt is null || !double.IsFinite(xRatio) ? WidgetBounds :
+        xRatio >= 1 ? _rightColumn : _boundsAt(_anchorRect, Math.Max(0, xRatio));
 
     internal void Detach()
     {
@@ -320,24 +323,11 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     }
 
     internal void ConfigureWidgetLayout(Action<double, double> save, Action reset,
-        Func<double, Windows.Foundation.Rect>? boundsAt = null)
+        Func<Rect, double, Rect>? boundsAt = null)
     {
         _boundsAt = boundsAt;
         _saveWidgetPosition = save;
         _resetWidgetPosition = reset;
-    }
-
-    internal void UpdateWidgetLayout(bool locked, Windows.Foundation.Point? position, Windows.Foundation.Rect bounds)
-    {
-        // Only the host can grant placement control to a particular overlay.
-        if (_saveWidgetPosition is null || _resetWidgetPosition is null)
-            return;
-        if (LayoutLocked == locked && Nullable.Equals(WidgetPosition, position) && WidgetBounds.Equals(bounds))
-            return;
-        LayoutLocked = locked;
-        WidgetPosition = position;
-        WidgetBounds = bounds;
-        WidgetLayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void SaveWidgetPosition(double xRatio, double yRatio)
@@ -356,26 +346,38 @@ internal sealed class PluginOverlayContext : IOverlayContext, IWidgetOverlayLayo
     /// 记录新的可用区域并通知插件。半像素以内的变化不通知：窗口拖动会连着来几十次
     /// SizeChanged，每次都让插件清屏重排的话，画面会一直抖。
     /// </summary>
-    internal void UpdateGeometry(double width, double height, double rasterScale, Windows.Foundation.Rect anchorRect = default)
+    internal void UpdateGeometry(double width, double height, double rasterScale, Rect anchorRect = default,
+        Rect widgetBounds = default)
     {
-        bool sizeChanged = Math.Abs(_width - width) >= 0.5 || Math.Abs(_height - height) >= 0.5;
-        bool anchorChanged = Math.Abs(_anchorRect.X - anchorRect.X) >= 0.5
-            || Math.Abs(_anchorRect.Y - anchorRect.Y) >= 0.5
-            || Math.Abs(_anchorRect.Width - anchorRect.Width) >= 0.5
-            || Math.Abs(_anchorRect.Height - anchorRect.Height) >= 0.5;
-        if (!sizeChanged && !anchorChanged && _rasterScale == rasterScale)
+        static bool Changed(Rect a, Rect b) =>
+            Math.Abs(a.X - b.X) >= .5 || Math.Abs(a.Y - b.Y) >= .5 ||
+            Math.Abs(a.Width - b.Width) >= .5 || Math.Abs(a.Height - b.Height) >= .5;
+
+        // The account and widget column can move independently of the viewport.
+        // Publish them with the anchor so the worker only sees complete layouts.
+        var column = _boundsAt?.Invoke(anchorRect, 1) ?? default;
+        bool widgetChanged = Changed(WidgetBounds, widgetBounds) || Changed(_rightColumn, column);
+        bool geometryChanged = Math.Abs(_width - width) >= .5 || Math.Abs(_height - height) >= .5 ||
+            Changed(_anchorRect, anchorRect) || _rasterScale != rasterScale;
+        if (!widgetChanged && !geometryChanged)
             return;
 
-        _width = width;
-        _height = height;
-        _rasterScale = rasterScale;
-        _anchorRect = anchorRect;
+        if (geometryChanged)
+        {
+            _width = width;
+            _height = height;
+            _rasterScale = rasterScale;
+            _anchorRect = anchorRect;
+        }
+        WidgetBounds = widgetBounds;
+        _rightColumn = column;
+        if (widgetChanged) WidgetLayoutChanged?.Invoke(this, EventArgs.Empty);
         GeometryChanged?.Invoke(this, new OverlayGeometryChangedEventArgs
         {
-            Width = width,
-            Height = height,
-            RasterScale = rasterScale,
-            AnchorRect = anchorRect,
+            Width = _width,
+            Height = _height,
+            RasterScale = _rasterScale,
+            AnchorRect = _anchorRect,
         });
     }
 

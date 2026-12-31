@@ -6090,3 +6090,7 @@ GameExitCoordinator 在成功重试后返回，后继观察器必须收到相同
 ### 28K · 草稿交接与工坊插件复验
 
 4d20c01d 隔离安装本机 Better Radio 2.4.1 副本，发布版启用两项插件并正常退出，宿主探针用实际 DLL 通过 278 项。范围及限制见[交接文档](module-isolation-handoff.md)。按本次安排先提交草稿 PR，维护者负责 3C 实机验收，暂不转正式评审。
+
+### 28L · 原生弹幕布局与任务栏预览
+
+以 `99452a6` 为基线，修复历史面板固定在左上角、收起按钮遮挡账号和离屏窗口产生第二个预览。`tests/module-isolation` 与 `verify-startup.ps1 -Overlay -WorkerDanmaku` 通过。回放确认历史面板位于输入栏上方，100%、125%、150% 缩放下按钮随账号分隔线移动，离屏窗口的 `IsShownInSwitchers` 为 `false`。未人工复核任务栏缩略图或旧版 Windows 的兼容路径。

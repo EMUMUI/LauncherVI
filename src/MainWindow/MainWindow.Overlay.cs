@@ -275,8 +275,7 @@ public sealed partial class MainWindow
             mount.Context = context;
             if (plugin.IsDanmakuWidget)
             {
-                context.ConfigureWidgetLayout(static (_, _) => { }, static () => { },
-                    x => ComputeDanmakuBounds(context.AnchorRect, x));
+                context.ConfigureWidgetLayout(static (_, _) => { }, static () => { }, ComputeDanmakuBounds);
             }
 
             // Guard 让插件回调失败计入该插件的失败次数（否则 Failures 永远是 0，
@@ -389,9 +388,8 @@ public sealed partial class MainWindow
 #if MODULE_FAULT_TESTS
             if (mount.ProbeGeometry) continue;
 #endif
-            mount.Context.UpdateGeometry(width, height, scale, anchorRect);
-            if (mount.Plugin.IsDanmakuWidget && !OnLaunchPage && HomeProfile.Visibility == Visibility.Visible)
-                mount.Context.UpdateWidgetLayout(true, null, accountSlot);
+            mount.Context.UpdateGeometry(width, height, scale, anchorRect,
+                mount.Plugin.IsDanmakuWidget ? accountSlot : default);
         }
     }
 

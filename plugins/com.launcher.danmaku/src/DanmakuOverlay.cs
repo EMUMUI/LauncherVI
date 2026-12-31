@@ -3676,6 +3676,7 @@ internal sealed class DanmakuOverlay : IDisposable
 
         _board.UpdateViewport(_width, _height, band, leftColumn);
         if (_historyOpen) SizeHistory();
+        LayoutInlinePanel();
 
         // 思考框 / 窗口尺寸一变就重算落点，而不是直接把正在输入的 @ 弹窗关掉。
         if (_mentionPopup is { IsOpen: true })
@@ -3767,6 +3768,7 @@ internal sealed class DanmakuOverlay : IDisposable
             flyout.Hide();
             return;
         }
+        panel.SizeChanged -= OnInlinePanelSizeChanged;
         _root.Children.Remove(panel);
         var content = panel.Child;
         panel.Child = null;
@@ -3788,20 +3790,43 @@ internal sealed class DanmakuOverlay : IDisposable
         var panel = new Border
         {
             Background = _historySurface, BorderBrush = _historyEdge,
-            BorderThickness = new Thickness(1), Padding = new Thickness(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(flyout == _historyFlyout ? DanmakuDockLayout.HistoryInset : 8),
             CornerRadius = _theme.ControlRadius(), Child = content,
-            MaxWidth = Math.Max(1, _width - 16), MaxHeight = Math.Max(1, _height - 16)
         };
         AutomationProperties.SetAutomationId(panel, "DanmakuPanel" + kind);
         Canvas.SetZIndex(panel, 10000);
-        Canvas.SetLeft(panel, 8);
-        Canvas.SetTop(panel, 8);
         _inlinePanel = panel;
         _inlineFlyout = flyout;
         _inlineClosed = closed;
         _root.Resources["LauncherVI.Danmaku.Dismiss"] = (Action)(() => HidePanel(_inlineFlyout));
+        panel.SizeChanged += OnInlinePanelSizeChanged;
         _root.Children.Add(panel);
+        LayoutInlinePanel();
         return true;
+    }
+
+    // The offscreen worker captures the canvas, so it cannot rely on native Flyout placement.
+    // Keep the same right edge and let late replies grow the panel upwards from the dock.
+    private void LayoutInlinePanel()
+    {
+        if (_inlinePanel is not { } panel) return;
+        panel.MaxWidth = Math.Max(1, _width - 2 * EdgePadding);
+        panel.MaxHeight = Math.Max(1, Canvas.GetTop(_feedAnchor) - DockGap - EdgePadding);
+        panel.Measure(new Size(panel.MaxWidth, panel.MaxHeight));
+        PositionInlinePanel(panel, panel.DesiredSize);
+    }
+
+    private void OnInlinePanelSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (_inlinePanel is { } panel && ReferenceEquals(sender, panel))
+            PositionInlinePanel(panel, args.NewSize);
+    }
+
+    private void PositionInlinePanel(Border panel, Size size)
+    {
+        Canvas.SetLeft(panel, Math.Max(EdgePadding, _layout.Editor.Right - size.Width));
+        Canvas.SetTop(panel, Math.Max(EdgePadding, Canvas.GetTop(_feedAnchor) - DockGap - size.Height));
     }
 
     private void OpenHistoryFlyout(Flyout flyout)

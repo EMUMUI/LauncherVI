@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OverlayMount = LauncherVI.MainWindow.OverlayMount;
+using Rect = Windows.Foundation.Rect;
 
 namespace LauncherVI;
 
@@ -175,7 +176,7 @@ internal sealed class OverlayReplay(
                 System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, "danmaku-layout"));
             for (int i = 0; i < 50 && !Ready(); i++)
                 await Task.Delay(100, token);
-            if (!Ready()) throw new InvalidOperationException("Danmaku worker layout or settings missing");
+            if (!Ready()) throw new InvalidOperationException("Missing danmaku settings or offscreen window layout");
             var panel = (Grid)((Border)next.Element).Child;
             var image = (Image)panel.Children[0];
             bool HasPixels()
@@ -322,6 +323,21 @@ internal sealed class OverlayReplay(
                         {
                             for (int i = 0; i < 30 && worker.ProbePanelOffset < 20; i++)
                                 await Task.Delay(100, token);
+                            var historyButton = (Button)panel.Children[4];
+                            var sendButton = (Button)panel.Children[3];
+                            var slot = next.Context.WidgetBounds;
+                            double toggleRight = toggle.Margin.Left + toggle.Width;
+                            double panelRight = shield.Margin.Left + shield.Width;
+                            double panelBottom = shield.Margin.Top + shield.Height;
+                            double sendRight = sendButton.Margin.Left + sendButton.Width;
+                            LauncherLog.Write("modules", $"Danmaku dock right={toggleRight:0.#} separator={slot.Right:0.#}, " +
+                                $"history right={panelRight:0.#} bottom={panelBottom:0.#}, send right={sendRight:0.#} top={historyButton.Margin.Top:0.#}");
+                            if (shield.Margin.Left < 7 || shield.Margin.Top < 7 ||
+                                Math.Abs(panelRight - sendRight) > 10 || panelBottom > historyButton.Margin.Top - 6 ||
+                                panelBottom < historyButton.Margin.Top - 24)
+                                throw new InvalidOperationException("History hit area detached from composer");
+                            if (slot.Width > 0 && (toggleRight > slot.Right || Math.Abs(toggle.Margin.Top + toggle.Height / 2 - slot.Bottom) > 1))
+                                throw new InvalidOperationException("Danmaku toggle overlaps account");
                             var staleQuote = worker.ProbeQuote(panel);
                             double bottom = worker.ProbePanelOffset;
                             worker.ProbePanelAction(shield.Tag, 120);
@@ -532,9 +548,21 @@ internal sealed class OverlayReplay(
             next.ProbeGeometry = true;
             try
             {
-                foreach (double scale in new[] { 1.0, 1.25 })
+                foreach (double scale in new[] { 1.0, 1.25, 1.5 })
                 {
-                    next.Context.UpdateGeometry(800, 480, scale);
+                    var anchor = new Rect(376, 392, 384, 88);
+                    // A longer account name moves the separator without resizing the window or anchor.
+                    foreach (double separator in new[] { 650.0, 540.0 })
+                    {
+                        var previous = toggle.Tag;
+                        next.Context.UpdateGeometry(800, 480, scale, anchor, new Rect(310, 345, separator - 310, 80));
+                        for (int i = 0; i < 40 && Equals(previous, toggle.Tag); i++)
+                            await Task.Delay(100, token);
+                        if (Equals(previous, toggle.Tag) || toggle.Visibility != Visibility.Visible ||
+                            Math.Abs(toggle.Margin.Left + toggle.Width - (separator - 5)) > 1 ||
+                            Math.Abs(toggle.Margin.Top + toggle.Height / 2 - 425) > 1)
+                            throw new InvalidOperationException("Danmaku hit area did not follow the account");
+                    }
                     bool Resized() => image.Source is Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap frame &&
                         frame.PixelWidth == 800 * scale && frame.PixelHeight == 480 * scale;
                     for (int i = 0; i < 40 && !Resized(); i++)
@@ -561,7 +589,7 @@ internal sealed class OverlayReplay(
                             }
                         // RenderTargetBitmap must preserve the transparent overlay area.
                         // Cropping to the dock/card bounds stretches them across the window.
-                        return minX >= width / 2 && minY >= height / 3;
+                        return minX >= width / 2 && minX < width && minY >= height / 3 && minY < height;
                     }
                     for (int i = 0; i < 40 && !KeepsViewportBounds(); i++)
                         await Task.Delay(100, token);
