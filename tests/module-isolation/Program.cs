@@ -94,17 +94,32 @@ foreach (string scenario in new[] { "normal", "timeout", "close", "cleanup", "re
     using var manager = new ModuleManager(f => events.Add(f.Operation));
     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     int handshakes = 0, preloads = 0, cleanups = 0, resumes = 0;
+    int reclaims = 0;
+    bool configured = false;
     var startup = new UpdateStartup(manager.Update, scenario != "normal", _ =>
     {
         handshakes++;
         if (scenario == "health") throw new IOException();
         return gate.Task;
-    }, (_, _) => Task.FromResult(scenario != "reject"));
+    }, (_, _) => Task.FromResult(scenario != "reject"), () => false, () => configured,
+        (current, token) =>
+        {
+            if (current() == "active" && token == manager.Update.Token) reclaims++;
+            return Task.CompletedTask;
+        });
+    Check(!startup.Configure(() => null) && reclaims == 0, "unconfigured feed skips cleanup");
+    configured = true;
+    Check(startup.Configure(() => "active") && startup.Configure(() => "active") && reclaims == 1,
+        "configured feed schedules one cleanup");
     startup.Begin();
     startup.Begin();
     if (scenario != "timeout" && scenario != "close") gate.TrySetResult();
     var ready = startup.ReadyAsync(() => preloads++, scenario == "timeout" ? 1 : 3000);
-    if (scenario == "close") manager.RequestStop();
+    if (scenario == "close")
+    {
+        manager.RequestStop();
+        Check(!startup.Configured && !startup.Configure(() => null), "closing disables feed");
+    }
     Check(await ready == (scenario != "close") && handshakes == (scenario == "normal" ? 0 : 1) &&
         preloads == (scenario is "normal" or "close" ? 0 : 1), "startup handshake " + scenario);
     gate.TrySetResult();
@@ -757,7 +772,7 @@ foreach (var path in Directory.EnumerateFiles(Path.Combine(src, "MainWindow"), "
     Reject(path, @"\b(CustomGameRun\.StartAsync|CustomLaunch\.HandoffAsync|ResolveNestedGameDirectoryAsync)\s*\(");
     Reject(path, @"_settingsSession\s*\.\s*Save\b");
     Reject(path, @"\bTryClearRollbackState\s*\(");
-    Reject(path, @"\b(LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");
+    Reject(path, @"\b(UpdateTrustConfiguration|UpdateHealth|UpdateMaintenance|new\s+UpdateFeedClient|LauncherHttpAccess|LauncherPaths\.(DataDir|CacheDir)|KnownGoodRun\.Exists|LauncherWindowBoundsStore|SkinEditorStore|LauncherSettingsPaths|LauncherPaths\.WriteAllTextAtomic|new\s+NoticeHistory)\b");
     Reject(path, @"\b(File|Directory)\s*\.\s*\w+\s*\(|\b(Process\.(Start|Kill)|Task\.Run|TryCommit)\s*\(");
     if (Path.GetFileName(path) != "MainWindow.xaml.cs") Reject(path, @"^\s*Closed\s*\+=");
 }

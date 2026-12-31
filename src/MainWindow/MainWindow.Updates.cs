@@ -16,7 +16,6 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
-    private UpdateFeedClient? _updateFeed;
     private readonly UpdateSelection _updateSelection = new();
     private UpdateRelease? _availableUpdate => _updateSelection.Release;
     private VerifiedUpdatePackage? _verifiedUpdatePackage => _updateSelection.Package;
@@ -42,17 +41,11 @@ public sealed partial class MainWindow
 #endif
         try
         {
-            if (!UpdateTrustConfiguration.Compiled.IsConfigured)
+            if (!_updateStartup.Configure(() => _verifiedUpdatePackage?.FilePath))
             {
-                LauncherLog.Write("update", "内置更新信任材料为空（IsConfigured=false），更新页按「未配置」处理");
                 PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.NotConfigured));
                 return;
             }
-
-            UpdateTrustConfiguration trust = UpdateTrustConfiguration.Compiled;
-            _ = _modules.Update.RunAsync("update.cleanup", () => UpdateMaintenance.ReclaimAsync(() => _verifiedUpdatePackage?.FilePath, _modules.Token));
-            LauncherLog.Write("update", $"更新信任材料已载入：channel={trust.Channel} feeds={trust.FeedUris.Count} [{string.Join(", ", trust.FeedUris.Select(uri => uri.Host))}]");
-            _updateFeed = new UpdateFeedClient();
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.Idle, SourceConfigured: true));
             _settingsSession.Game.Changed += OnUpdateGameStateChanged;
             _ = _modules.Update.RunAsync("ScheduleStartupUpdateCheck", () => ScheduleStartupUpdateCheckAsync(TimeSpan.FromSeconds(8)));
@@ -141,7 +134,7 @@ public sealed partial class MainWindow
     {
         if (_availableUpdate is not { } release || _verifiedUpdatePackage is not { } package) return;
         UpdateExitState State() => new(_exitRequested, _closingForExplicitUpdate, _updateHandoffInProgress,
-            _backgroundDownload.Busy, Environment.HasShutdownStarted, App.HasUnhandledCrashOccurred,
+            _backgroundDownload.Busy, Environment.HasShutdownStarted, _updateStartup.Crashed,
             _updateOperation.Busy, GameOrLaunchActive);
         bool Current() => ReferenceEquals(release, _availableUpdate) && ReferenceEquals(package, _verifiedUpdatePackage)
             && EligibleForSilentUpdate(release);
@@ -471,14 +464,14 @@ public sealed partial class MainWindow
 
     private void UpdateInstallRequested(object? sender, EventArgs args)
     {
-        if (_closed || _updateOperation.Busy || _updateFeed is null || _availableUpdate is not { } release)
+        if (_closed || _updateOperation.Busy || !_updateStartup.Configured || _availableUpdate is not { } release)
             return;
         _ = _modules.Update.RunAsync("update.install", () => InstallReleaseAsync(release));
     }
 
     private async Task InstallReleaseAsync(UpdateRelease release)
     {
-        if (_closed || _exitRequested || _updateOperation.Busy || _updateFeed is null || _startupUpdate.Restoring)
+        if (_closed || _exitRequested || _updateOperation.Busy || !_updateStartup.Configured || _startupUpdate.Restoring)
             return;
         if (GameOrLaunchActive || _portOperation.IsBusy)
         {

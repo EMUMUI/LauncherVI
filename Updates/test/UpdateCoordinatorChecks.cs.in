@@ -11,7 +11,8 @@ namespace LauncherVI
     public sealed partial class MainWindow
     {
         private readonly ModuleManager _modules = new(_ => { });
-        private readonly object _updateFeed = new();
+        private sealed record Startup(bool Configured);
+        private readonly Startup _updateStartup = new(UpdateTrustConfiguration.Compiled.IsConfigured);
         private readonly Func<UpdateFeedClient> _create;
         private readonly UpdateOperation _updateOperation = new(), _backgroundDownload = new(), _preparingUpdate = new();
         private bool _closed, _exitRequested, _updateHandoffInProgress;

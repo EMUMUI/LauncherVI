@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window
     private readonly Func<LauncherWindowBounds?> _loadBounds;
     private readonly Func<LauncherWindowBounds, bool> _saveBounds;
 
-    internal MainWindow(WindowSettings settings, Func<string> dataDirectory,
+    internal MainWindow(WindowSettings settings, Func<ModuleLifetime, UpdateStartup> createStartup, Func<string> dataDirectory,
         Func<string> reportHistoryPath, WelcomeThemeSource welcomeSource, SkinEditorSession layouts, Updates.NoticeHistory history,
         Func<LauncherWindowBounds?> loadBounds, Func<LauncherWindowBounds, bool> saveBounds, ManagedSettings managed, LaunchRecovery recovery, CrashDumpMaintenance dumpMaintenance,
         Func<ModuleLifetime, Action, ModStatusQuery> createModStatus,
@@ -94,9 +94,7 @@ public sealed partial class MainWindow : Window
         PreferenceAccess preferences, PersonalCenter personalCenter, SignInFlow signIn, OnlineRecheck recheck, WindowNetwork network,
         Func<System.Net.Http.HttpClient> reportClient, WindowAccount identity)
     {
-        _updateStartup = new(_modules.Update, UpdateHealth.IsUpdateHealthProbeActive(),
-            token => UpdateHealth.ReportUpdateHealthIfRequestedAsync(token, App.RecoverWorkshop),
-            (probe, token) => UpdateMaintenance.PromoteAsync(probe, () => App.HasUnhandledCrashOccurred, token));
+        _updateStartup = createStartup(_modules.Update);
         _operationReports = new(_modules.Core, settings.Read, repositories.Read, reportClient);
         _dataDirectory = dataDirectory;
         _reportHistoryPath = reportHistoryPath;
@@ -478,12 +476,6 @@ public sealed partial class MainWindow : Window
         _modules.Update.OnClose("updates.background", CancelBackgroundDownload);
         _modules.Update.OnClose("updates.notes", _updateNotesRequest.Stop);
         _modules.Update.OnClose("updates", _updateOperation.Stop);
-        _modules.Update.OnClose("updates.feed", () =>
-        {
-            var feed = _updateFeed;
-            _updateFeed = null;
-            feed?.Dispose();
-        });
         _modules.Repository.OnClose("ports.cancel", _portUpdates.Dispose);
         _modules.Repository.OnClose("ports.timer", StopPortTimer);
         _modules.Repository.OnClose("port.updates", DisposePortUpdates);

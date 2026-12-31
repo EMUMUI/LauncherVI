@@ -30,7 +30,7 @@ public sealed partial class MainWindow
             _closed || _exitRequested || _backgroundDownload.Busy || _updateHandoffInProgress || _updateOperation.Busy,
             _requiredDialogId is not null, EffectiveUpdateMode() == UpdateSettings.ModeManual,
             network.IsCancellationRequested || _network.ManualOffline,
-            _updateFeed is not null && UpdateTrustConfiguration.Compiled.IsConfigured))
+            _updateStartup.Configured))
         {
             case UpdateDiscovery.Admission.Skip:
                 return;

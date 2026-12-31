@@ -1,8 +1,23 @@
 namespace LauncherVI;
 
 internal sealed class UpdateStartup(ModuleLifetime update, bool probing, Func<CancellationToken, Task> reportHealth,
-    Func<bool, CancellationToken, Task<bool>> promote)
+    Func<bool, CancellationToken, Task<bool>> promote, Func<bool> crashed, Func<bool> configure,
+    Func<Func<string?>, CancellationToken, Task> reclaim)
 {
+    private bool _configured;
+    internal bool Configured => _configured && !update.Token.IsCancellationRequested;
+    internal bool Crashed => crashed();
+
+    internal bool Configure(Func<string?> currentPackage)
+    {
+        if (update.Token.IsCancellationRequested) return false;
+        if (_configured) return true;
+        if (!configure() || update.Token.IsCancellationRequested) return false;
+        _configured = true;
+        _ = update.RunAsync("update.cleanup", () => reclaim(currentPackage, update.Token));
+        return Configured;
+    }
+
     internal bool Probing => probing;
     private Task? _handshake;
 

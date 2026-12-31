@@ -6,6 +6,18 @@ namespace LauncherVI;
 
 internal static class UpdateMaintenance
 {
+    internal static bool ConfigureFeed()
+    {
+        var trust = UpdateTrustConfiguration.Compiled;
+        if (!trust.IsConfigured)
+        {
+            LauncherLog.Write("update", "内置更新信任材料为空（IsConfigured=false），更新页按「未配置」处理");
+            return false;
+        }
+        LauncherLog.Write("update", $"更新信任材料已载入：channel={trust.Channel} feeds={trust.FeedUris.Count} [{string.Join(", ", trust.FeedUris.Select(uri => uri.Host))}]");
+        return true;
+    }
+
     internal static async Task<bool> PromoteAsync(bool healthProbe, Func<bool> crashed, CancellationToken token)
     {
         string? install = UpdateWatchdog.TryGetCurrentInstallDirectory();

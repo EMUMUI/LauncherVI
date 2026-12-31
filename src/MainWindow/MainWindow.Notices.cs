@@ -109,7 +109,7 @@ public sealed partial class MainWindow
 
     private Task CheckNoticePolicyAsync(bool refresh) =>
         _noticeSession.CheckAsync(refresh, ReadNoticesAsync,
-            () => new(NoticesOnline() && !RequiredUpdateBlocking && _updateFeed != null,
+            () => new(NoticesOnline() && !RequiredUpdateBlocking && _updateStartup.Configured,
                 _backgroundDownload.Busy, _startupUpdate.Restoring || _updateOperation.Automatic,
                 _updateOperation.Busy || _updateDialogOpen),
             () => CancelBackgroundDownload(), () => CheckForUpdatesAsync(interactive: false, verifyRequiredUpdate: true),
