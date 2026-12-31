@@ -5,6 +5,24 @@ namespace LauncherVI;
 internal sealed record GraphicsPreview(string Repo, string Version, string Directory, PortLaunchProfile Profile,
     Dictionary<string, string> Changes, List<string> Lines);
 
+internal enum GraphicsEligibility { NoAdvice, DifferentGpu, Ready }
+
+internal readonly record struct GraphicsTarget(string Repo, string Version, string Directory)
+{
+    internal bool Matches(string requested, string? selected, string version, string savedRepo, string savedVersion)
+    {
+        static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        return !Same(requested, LauncherLocalRepository.Id) && !string.IsNullOrWhiteSpace(selected)
+            && Same(requested, selected) && Same(savedRepo, selected) && Same(Repo, selected)
+            && !string.IsNullOrWhiteSpace(Directory) && !string.IsNullOrWhiteSpace(Version)
+            && Same(Version, version) && (savedVersion.Length == 0 || Same(Version, savedVersion));
+    }
+
+    internal static GraphicsEligibility Eligibility(int? advised, int requested, string gpu, string local) =>
+        advised != requested ? GraphicsEligibility.NoAdvice :
+        ScoutRecommendations.SameGpu(gpu, local) ? GraphicsEligibility.Ready : GraphicsEligibility.DifferentGpu;
+}
+
 internal sealed class GraphicsReview
 {
     private int _active;
