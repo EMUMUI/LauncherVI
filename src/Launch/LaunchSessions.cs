@@ -13,6 +13,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal GameSettingsSession Game { get; init; } = new();
     private readonly List<Attempt> _live = [];
     private Attempt? _visible;
+    private long _beginVersion;
     private Guid _lastGame;
     internal LaunchSessionInfo? Plugin => _visible?.Info;
     internal Attempt? Active => _live.LastOrDefault();
@@ -77,11 +78,18 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
 
     internal Attempt Begin(LaunchSessionInfo info, bool recovery = false)
     {
+        var version = ++_beginVersion;
         ClosePlugin();
         var attempt = new Attempt(this, info, recovery);
+        // Closing the previous session may synchronously start a newer one.
+        if (version != _beginVersion) return attempt;
         _visible = attempt;
         processChanged(attempt.Observation);
-        launching(info);
+        if (attempt.IsVisible)
+        {
+            attempt.Announced = true;
+            launching(info);
+        }
         return attempt;
     }
 
@@ -96,6 +104,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
     internal sealed class Attempt(LaunchSessions owner, LaunchSessionInfo info, bool recovery)
     {
         private long? _start;
+        internal bool Announced { get; set; }
         internal bool Reported { get; private set; }
         internal bool HasStartedGame => _start.HasValue;
         internal Task LocalMetrics { get; set; } = Task.CompletedTask;
@@ -213,6 +222,7 @@ internal sealed class LaunchSessions(TimeProvider clock, Action<LaunchSessionInf
             if (!IsVisible) return;
             owner._visible = null;
             if (_start is null) EndProcessObservation(null);
+            if (!Announced) return;
             owner.NotifyExited(new GameExitInfo
             {
                 RepositoryId = info.RepositoryId,

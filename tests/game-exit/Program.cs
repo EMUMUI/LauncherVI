@@ -48,6 +48,37 @@ void Check(bool condition, string reason)
         Complete();
         Check(calls.Count == (failure == "close" ? 3 : 7), "repeat release after " + failure);
     }
+    foreach (var point in new[] { "closing", "opening", "cancel" })
+    {
+        List<string> notices = [];
+        List<string> stages = [];
+        LaunchSessions? reentrant = null;
+        reentrant = new LaunchSessions(TimeProvider.System,
+            info => notices.Add("begin " + info.RepositoryId), _ => { }, info =>
+            {
+                notices.Add("end " + info.RepositoryId);
+                if (point == "closing" && info.RepositoryId == "old")
+                    reentrant!.Begin(new() { RepositoryId = "new" });
+            }, change =>
+            {
+                stages.Add($"{change.RepositoryId} {change.Stage}");
+                if (change is { RepositoryId: "outer", Stage: LauncherVI.Plugins.GameProcessStage.Launching })
+                {
+                    if (point == "opening") reentrant!.Begin(new() { RepositoryId = "new" });
+                    if (point == "cancel") reentrant!.ClosePlugin();
+                }
+            });
+        reentrant.Begin(new() { RepositoryId = "old" });
+        var stale = reentrant.Begin(new() { RepositoryId = "outer" });
+        Check(!stale.IsVisible && reentrant.Plugin?.RepositoryId == (point == "cancel" ? null : "new"),
+            "latest session owns synchronous reentry " + point);
+        reentrant.ClosePlugin();
+        reentrant.ClosePlugin();
+        Check(notices.SequenceEqual(point == "cancel" ? ["begin old", "end old"] :
+            new[] { "begin old", "end old", "begin new", "end new" }), "paired legacy notifications " + point);
+        Check(stages.Count == (point == "opening" ? 6 : 4) && stages.Distinct().Count() == stages.Count &&
+            stages.Count(x => x.EndsWith("Aborted")) == stages.Count / 2, "paired process stages " + point);
+    }
     var launches = new LaunchSessions(TimeProvider.System, _ => { }, _ => { }, _ => { }, _ => { });
     using var child = new Process();
     var first = launches.Begin(new() { RepositoryId = "original", Executable = "game.exe" });
