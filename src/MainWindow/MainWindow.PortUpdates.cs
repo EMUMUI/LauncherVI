@@ -31,10 +31,27 @@ public sealed partial class MainWindow
         PreferencesPane.PortUpdateCheckRequested += PortUpdateCheckRequested;
         PreferencesPane.PortUpdateApplyAllRequested += PortUpdateApplyAllRequested;
         PreferencesPane.PortUpdateApplyRequested += PortUpdateApplyOne;
-        PreferencesPane.PortAutoCheckChanged += PortAutoCheckChanged;
-        PreferencesPane.PortAutoApplyChanged += PortAutoApplyChanged;
-        PreferencesPane.PortIntervalChanged += PortIntervalChanged;
-        PreferencesPane.PortMaxConcurrencyChanged += PortMaxConcurrencyChanged;
+        var ports = new PortPreferences(_settingsSession, _modules.Repository.Token,
+            () =>
+            {
+                _modules.Repository.TryRun("ports.restore", RefreshPortUpdatePanel);
+                _modules.Update.TryRun("ports.rejected", () => UpdatePreferenceSaved(false));
+            }, ArmPortUpdateTimer, _updateCoordinator.NotifyConcurrencyChanged);
+        void Check(bool value) => _modules.Repository.TryRun("ports.auto-check", () => ports.AutoCheck(value));
+        void Apply(bool value) => _modules.Repository.TryRun("ports.auto-apply", () => ports.AutoApply(value));
+        void Interval(int value) => _modules.Repository.TryRun("ports.interval", () => ports.Interval(value));
+        void Concurrency(int value) => _modules.Repository.TryRun("ports.concurrency", () => ports.Concurrency(value));
+        _modules.Repository.OnClose("ports.preferences", () =>
+        {
+            PreferencesPane.PortAutoCheckChanged -= Check;
+            PreferencesPane.PortAutoApplyChanged -= Apply;
+            PreferencesPane.PortIntervalChanged -= Interval;
+            PreferencesPane.PortMaxConcurrencyChanged -= Concurrency;
+        });
+        PreferencesPane.PortAutoCheckChanged += Check;
+        PreferencesPane.PortAutoApplyChanged += Apply;
+        PreferencesPane.PortIntervalChanged += Interval;
+        PreferencesPane.PortMaxConcurrencyChanged += Concurrency;
         PreferencesPane.PortPreferencesReset += ResetPortUpdates;
         ResetPortUpdates();
 
@@ -62,10 +79,6 @@ public sealed partial class MainWindow
         PreferencesPane.PortUpdateCheckRequested -= PortUpdateCheckRequested;
         PreferencesPane.PortUpdateApplyAllRequested -= PortUpdateApplyAllRequested;
         PreferencesPane.PortUpdateApplyRequested -= PortUpdateApplyOne;
-        PreferencesPane.PortAutoCheckChanged -= PortAutoCheckChanged;
-        PreferencesPane.PortAutoApplyChanged -= PortAutoApplyChanged;
-        PreferencesPane.PortIntervalChanged -= PortIntervalChanged;
-        PreferencesPane.PortMaxConcurrencyChanged -= PortMaxConcurrencyChanged;
         PreferencesPane.PortPreferencesReset -= ResetPortUpdates;
         if (_portUpdateTimer is not null)
         {
@@ -296,45 +309,6 @@ public sealed partial class MainWindow
         job.Log(message, warnings ? "warn" : "info");
         if (!_closed && (!silent || warnings))
             ShowLauncherNotice("ports.mods-" + repo.Replace('.', '-'), _text.Get("modsTransferDone") + " · " + repo, message);
-    }
-
-    private void PortAutoCheckChanged(bool enabled)
-    {
-        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.AutoCheck = enabled)))
-        {
-            RefreshPortUpdatePanel();
-            return;
-        }
-        ArmPortUpdateTimer();
-    }
-
-    private void PortAutoApplyChanged(bool enabled)
-    {
-        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.AutoApply = enabled)))
-        {
-            RefreshPortUpdatePanel();
-            return;
-        }
-    }
-
-    private void PortIntervalChanged(int minutes)
-    {
-        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.IntervalMinutes = Math.Max(5, minutes))))
-        {
-            RefreshPortUpdatePanel();
-            return;
-        }
-        ArmPortUpdateTimer();
-    }
-
-    private void PortMaxConcurrencyChanged(int count)
-    {
-        if (!UpdatePreferenceSaved(_settingsSession.Edit(target => target.Updates.MaxConcurrency = UpdateSettings.NormalizeMaxConcurrency(count))))
-        {
-            RefreshPortUpdatePanel();
-            return;
-        }
-        _updateCoordinator.NotifyConcurrencyChanged();
     }
 
     private void LogPortUpdate(string message) => Engine.LauncherLog.Write("updates", message);

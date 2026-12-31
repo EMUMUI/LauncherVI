@@ -22,5 +22,6 @@
     <Compile Include="../../src/Launch/ManualPrecompile.cs" />
     <Compile Include="../../src/Launch/GameSettingsSession.cs" />
     <Compile Include="../../src/App/WindowSettings.cs" />
+    <Compile Include="../../src/Updates/PortPreferences.cs" />
   </ItemGroup>
 </Project>

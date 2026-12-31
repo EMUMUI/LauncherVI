@@ -161,6 +161,37 @@ await PreflightChecks.RunAsync(Check);
 live.Notifications.Volume = 77;
 var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
     Store.Reload, Store.TryCommit, Changes.PersistSaveSelection, () => Store.Load(false).DiskRevision);
+{
+    var owner = new LauncherSettings();
+    var disk = new LauncherSettings();
+    int changes = 0, timers = 0, workers = 0, failures = 0;
+    bool denied = false;
+    var access = windowSettings with { Read = () => owner, TryCommit = (edit, publish) =>
+    {
+        changes++;
+        if (denied || !edit(disk)) return false;
+        publish(owner, disk);
+        return true;
+    }};
+    using var lifetime = new CancellationTokenSource();
+    var prefs = new LauncherVI.PortPreferences(access, lifetime.Token, () => failures++, () => timers++, () => workers++);
+    owner.Notifications.Volume = 17;
+    prefs.Interval(1);
+    prefs.AutoCheck(false);
+    prefs.AutoApply(true);
+    prefs.Concurrency(99);
+    Check(timers == 2 && workers == 1 && owner.Updates is { IntervalMinutes: 5, AutoCheck: false, AutoApply: true, MaxConcurrency: 8 }
+        && disk.Notifications.Volume != 17, "port settings publish only committed fields");
+    disk.Updates.IntervalMinutes = 42;
+    prefs.Interval(30);
+    denied = true;
+    prefs.Concurrency(3);
+    Check(failures == 2 && timers == 2 && workers == 1 && disk.Updates.IntervalMinutes == 42 &&
+        owner.Updates.MaxConcurrency == 8, "stale and denied port changes preserve state and scheduling");
+    lifetime.Cancel();
+    prefs.AutoApply(false);
+    Check(changes == 6 && owner.Updates.AutoApply, "closed port preferences reject new work");
+}
 live.WelcomeSeen.Add("directory");
 bool SetVolume(LauncherVI.WindowSettings access, NotificationSettings owner, int previous, int value) =>
     access.EditNotice(owner, n => n.Volume, (n, v) => n.Volume = v, previous, value);
