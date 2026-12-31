@@ -8,6 +8,23 @@ void Check(bool ok, string message)
     count++;
 }
 
+Check(await KnownGoodRun.ProbeAsync(() => true, default), "available comparison");
+Check(!await KnownGoodRun.ProbeAsync(() => false, default), "missing comparison");
+Check(!await KnownGoodRun.ProbeAsync(() => throw new UnauthorizedAccessException(), default), "denied comparison");
+using (var stop = new CancellationTokenSource())
+{
+    stop.Cancel();
+    int calls = 0;
+    Check(!await KnownGoodRun.ProbeAsync(() => ++calls > 0, stop.Token) && calls == 0, "closed before probe");
+}
+var releaseProbe = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+try
+{
+    Check(!await KnownGoodRun.ProbeAsync(() => releaseProbe.Task.GetAwaiter().GetResult(), default)
+        .WaitAsync(TimeSpan.FromSeconds(3)), "blocked comparison does not suppress crash dialog");
+}
+finally { releaseProbe.TrySetResult(true); }
+
 const int deviceLost = unchecked((int)0x887A0005);
 Check(LaunchExitPolicy.IsStartupFailure(deviceLost, 90, true, false, null), "slow failure before first window");
 Check(LaunchExitPolicy.IsStartupFailure(1, 2, false, false, null), "Series S startup grace boundary");

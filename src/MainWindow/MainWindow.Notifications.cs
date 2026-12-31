@@ -279,8 +279,11 @@ public sealed partial class MainWindow
             defaultButton: ContentDialogButton.Close);
 
         bool reviewRecovery = false;
-        if (runRepo is { Length: > 0 } && runRepo != CustomRepositoryId &&
-            KnownGoodRun.Exists(LauncherPaths.DataDir, runRepo))
+        var lifetime = _modules.GameLaunch.Token;
+        bool canCompare = await _recovery.CanCompareAsync(runRepo, lifetime);
+        if (lifetime.IsCancellationRequested || !Current() || _errorDialogOpen || Root.XamlRoot != xamlRoot)
+            return;
+        if (canCompare)
         {
             var compare = new Button
             {

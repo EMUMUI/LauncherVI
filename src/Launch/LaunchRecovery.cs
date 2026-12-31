@@ -4,6 +4,11 @@ namespace LauncherVI;
 
 internal sealed class LaunchRecovery(Func<ModTargetBuild, KnownGoodRun.Mod[]?> readMods)
 {
+    internal Task<bool> CanCompareAsync(string? repo, CancellationToken token) =>
+        string.IsNullOrEmpty(repo) || repo == LauncherLocalRepository.Id
+            ? Task.FromResult(false)
+            : KnownGoodRun.ProbeAsync(() => KnownGoodRun.Exists(LauncherPaths.DataDir, repo), token);
+
     internal async Task<RecoveryReview?> ReviewAsync(LauncherSettings settings, InstalledPort installed,
         Func<InstalledPort, PortLaunchProfile?> resolve, Func<bool> current, CancellationToken token)
     {
