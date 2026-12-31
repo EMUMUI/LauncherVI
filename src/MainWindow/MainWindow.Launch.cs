@@ -527,16 +527,12 @@ public sealed partial class MainWindow
         var navigation = new LaunchNavigation(destination, repo, saved);
         if (!await _preparation.RestoreAsync(generation, _modules.GameLaunch, _modules.Repository, _modules.Update,
             ResumeDeferredContentCheck, () => { if (_startupUpdate.ResumePending) ResumeSilentUpdate(); },
-            () => !_closed && !_exitRequested, StopStage, () =>
+            () => CanContinueGameExit(generation), StopStage, () =>
             {
                 if (job == null) _modules.GameLaunch.TryRun("launch.stop-expansion", StopLaunchExpansion);
                 return ReturnFromLaunchLoadingAsync();
-            })) return;
-        _modules.GameLaunch.TryRun("launch.availability", UpdateLaunchAvailability);
-        _modules.GameLaunch.TryRun("launch.stop-button", UpdateForceStopButton);
-        if (job == null || !CanContinueGameExit(generation)) return;
-        _modules.GameLaunch.TryRun("launch.destination", () => OpenPreflightDestination(job));
-        if (!CanContinueGameExit(generation)) return;
+            }, UpdateLaunchAvailability, UpdateForceStopButton,
+            job == null ? null : () => OpenPreflightDestination(job))) return;
         var page = navigation.Resolve(() => CanContinueGameExit(generation) && guard?.Current() == true,
             ReadSelection, id => _settingsSession.SelectRepository(owner, saved.Repo, saved.Version, id, saved.Version),
             () => _identity.SignedIn);

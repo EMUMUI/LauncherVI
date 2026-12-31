@@ -257,10 +257,10 @@ internal static class LaunchFlowChecks
             check(ready == (kind == "ok") && calls.SequenceEqual(expected), $"preflight routing {kind}");
         }
         await CheckStagesAsync(check);
-        foreach (string path in new[] { "settings", "current", "repo", "version", "closed", "fail", "reenter", "ai", "guest" })
+        foreach (string path in new[] { "settings", "current", "repo", "version", "closed", "fail", "reenter", "ai", "guest", "ai-change" })
         {
             var saved = new LaunchSelection(path == "current" ? "port" : "old", "1");
-            var navigation = new LaunchNavigation(path is "ai" or "guest" ? LaunchStep.AskAi : LaunchStep.OpenFullSettings,
+            var navigation = new LaunchNavigation(path is "ai" or "guest" or "ai-change" ? LaunchStep.AskAi : LaunchStep.OpenFullSettings,
                 "port", saved);
             if (path == "repo") saved = new("other", "1");
             if (path == "version") saved = new("old", "2");
@@ -273,7 +273,11 @@ internal static class LaunchFlowChecks
                 saved = saved with { Repo = id };
                 if (path == "reenter") active = false;
                 return true;
-            }, () => path != "guest");
+            }, () =>
+            {
+                if (path == "ai-change") saved = new("new", "2");
+                return path != "guest";
+            });
             check(writes == (path is "settings" or "fail" or "reenter" ? 1 : 0) && page == (path switch
             {
                 "settings" or "current" => LaunchPage.Settings,
@@ -287,6 +291,28 @@ internal static class LaunchFlowChecks
         await CheckCancellationAsync(check);
         await CheckProfilesAsync(check);
         await CheckPlansAsync(check);
+        foreach (var interruption in new[] { "content", "update", "stop", "restore", "availability", "button", "custom" })
+        {
+            using var modules = new ModuleManager(_ => { });
+            var session = new LaunchPreparation();
+            int generation = session.NewAttempt();
+            List<string> steps = [];
+            bool visible = true;
+            void Step(string name)
+            {
+                steps.Add(name);
+                if (name != interruption) return;
+                if (name == "content") visible = false;
+                else session.NewAttempt();
+            }
+            bool publish = await session.RestoreAsync(generation, modules.GameLaunch, modules.Repository, modules.Update,
+                () => Step("content"), () => Step("update"), () => visible, () => Step("stop"),
+                () => { Step("restore"); return Task.CompletedTask; }, () => Step("availability"), () => Step("button"),
+                interruption == "custom" ? null : () => Step("destination"));
+            string[] ordered = ["content", "update", "stop", "restore", "availability", "button"];
+            check(!publish && steps.SequenceEqual(ordered.Take(interruption == "custom" ? ordered.Length :
+                Array.IndexOf(ordered, interruption) + 1)), "stop stale launch restoration " + interruption);
+        }
         foreach (var broken in new[] { "content", "update", "restart", "close" })
         {
             List<string> errors = [];
@@ -307,7 +333,7 @@ internal static class LaunchFlowChecks
                     Run("restore");
                     if (broken == "restart") session.NewAttempt();
                     if (broken == "close") visible = false;
-                });
+                }, () => { }, () => { }, () => { });
             check(steps.SequenceEqual(["content", "update", "stop", "restore"]) &&
                 (broken is "restart" or "close" ? !publish && errors.Count == 0 :
                     publish && errors.SequenceEqual(["launch.resume-" + broken])), $"launch restoration {broken}");

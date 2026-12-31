@@ -51,17 +51,23 @@ internal sealed class LaunchPreparation
 
     internal async Task<bool> RestoreAsync(int generation, ModuleLifetime launch, ModuleLifetime repository,
         ModuleLifetime update, Action resumeContent, Action resumeUpdate, Func<bool> visible,
-        Action stopStage, Func<Task> restore)
+        Action stopStage, Func<Task> restore, Action availability, Action stopButton, Action? destination)
     {
         bool Current() => Generation == generation && !launch.Token.IsCancellationRequested && visible();
-        if (Generation != generation) return false;
+        if (!Current()) return false;
         repository.TryRun("launch.resume-content", resumeContent);
-        if (Generation != generation) return false;
+        if (!Current()) return false;
         update.TryRun("launch.resume-update", resumeUpdate);
         if (!Current()) return false;
         launch.TryRun("launch.stop-stage", stopStage);
         if (!Current()) return false;
         await launch.RunAsync("launch.restore", restore);
+        if (!Current()) return false;
+        launch.TryRun("launch.availability", availability);
+        if (!Current()) return false;
+        launch.TryRun("launch.stop-button", stopButton);
+        if (destination == null || !Current()) return false;
+        launch.TryRun("launch.destination", destination);
         return Current();
     }
 
@@ -89,7 +95,7 @@ internal sealed class LaunchNavigation(LaunchStep step, string repo, LaunchSelec
     {
         if (step is not (LaunchStep.OpenFullSettings or LaunchStep.AskAi) || !current() || read() != saved)
             return LaunchPage.None;
-        if (step == LaunchStep.AskAi) return signedIn() && current() ? LaunchPage.Ai : LaunchPage.None;
+        if (step == LaunchStep.AskAi) return signedIn() && current() && read() == saved ? LaunchPage.Ai : LaunchPage.None;
         if (string.Equals(saved.Repo, repo, StringComparison.OrdinalIgnoreCase)) return LaunchPage.Settings;
         if (!select(repo)) return current() && read() == saved ? LaunchPage.SaveFailed : LaunchPage.None;
         return current() && read() == (saved with { Repo = repo }) ? LaunchPage.Settings : LaunchPage.None;
