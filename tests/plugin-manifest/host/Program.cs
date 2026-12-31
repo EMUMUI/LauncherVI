@@ -1630,7 +1630,16 @@ public sealed class TargetFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
         {
             var data = Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!;
             var theme = _host.Services.Get<IThemeService>();
-            bool ok = argument == "install"
+            if (argument == "exit")
+                _ = Task.Run(async () =>
+                {
+                    for (int i = 0; i < 300; i++)
+                    {
+                        if (File.Exists(Path.Combine(data, "exit-during-extraction"))) Environment.Exit(73);
+                        await Task.Delay(20);
+                    }
+                });
+            bool ok = argument is "install" or "revoke" or "global" or "exit"
                 ? theme.InstallThemePackAsync(Path.Combine(data, "worker.vitheme")).GetAwaiter().GetResult()?.Id == "worker-theme"
                 : theme.UninstallThemePack("worker-theme");
             File.WriteAllText(Path.Combine(data, $"theme-{argument}-{ok}"), Environment.ProcessId.ToString());

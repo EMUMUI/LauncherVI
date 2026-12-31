@@ -128,6 +128,10 @@ internal sealed class PluginThemeService : IThemeService
     private readonly string _identity;
     private readonly LoadedPlugin _session;
 
+    private CancellationTokenSource _writes = new();
+
+    internal void RevokeWrites() => Interlocked.Exchange(ref _writes, new CancellationTokenSource()).Cancel();
+
     internal PluginThemeService(PluginManifest manifest, LauncherPluginHost owner,
         IPluginHostBridge bridge, IPluginSettings settings, string identity, LoadedPlugin session)
     {
@@ -170,6 +174,8 @@ internal sealed class PluginThemeService : IThemeService
 
     internal async Task<ThemePackInfo?> InstallThemePackAsync(string archivePath, CancellationToken token)
     {
+        using var write = CancellationTokenSource.CreateLinkedTokenSource(token, Volatile.Read(ref _writes).Token);
+        token = write.Token;
         if (!_owner.CanThemeOverride(_manifest, _identity, _session, out string reason))
         {
             _owner.LogFor(_manifest.Id).Warn($"安装主题包被拒绝：{reason}");
@@ -200,8 +206,11 @@ internal sealed class PluginThemeService : IThemeService
     public bool UninstallThemePack(string themePackId) =>
         CanUninstall() && ReportRemoval(themePackId, _bridge.UninstallThemePack(themePackId));
 
-    internal async Task<bool> UninstallThemePackAsync(string id, CancellationToken token) =>
-        CanUninstall() && ReportRemoval(id, await _bridge.UninstallThemePackAsync(id, token));
+    internal async Task<bool> UninstallThemePackAsync(string id, CancellationToken token)
+    {
+        using var write = CancellationTokenSource.CreateLinkedTokenSource(token, Volatile.Read(ref _writes).Token);
+        return CanUninstall() && ReportRemoval(id, await _bridge.UninstallThemePackAsync(id, write.Token));
+    }
 
     private bool CanUninstall()
     {

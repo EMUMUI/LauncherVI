@@ -1023,7 +1023,10 @@ internal sealed class LauncherThemePackStore
             throw Validation($"Directory attributes do not match archive path '{entry.FullName}'.", archivePath);
     }
 
-    private static async Task ExtractArchiveAsync(
+#if MODULE_FAULT_TESTS
+    internal Func<CancellationToken, Task>? AfterFirstWrite { get; set; }
+#endif
+    private async Task ExtractArchiveAsync(
         IReadOnlyList<ValidatedArchiveEntry> entries,
         string stagingPath,
         CancellationToken cancellationToken)
@@ -1060,6 +1063,10 @@ internal sealed class LauncherThemePackStore
                 if (fileBytes > item.Entry.Length || fileBytes > maxFileBytes || extractedBytes > MaxExpandedBytes)
                     throw Validation("The archive expanded beyond its declared size limits.", item.RelativePath);
                 await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+#if MODULE_FAULT_TESTS
+                if (extractedBytes == read && AfterFirstWrite is { } pause)
+                    await pause(cancellationToken).ConfigureAwait(false);
+#endif
             }
 
             if (fileBytes != item.Entry.Length)

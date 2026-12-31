@@ -9,7 +9,7 @@ using OverlayMount = LauncherVI.MainWindow.OverlayMount;
 namespace LauncherVI;
 
 internal sealed class OverlayReplay(
-    CancellationToken token, LauncherPluginHost plugins, Func<bool> installedTheme, IReadOnlyList<OverlayMount> mounts, Action<OverlayMount> remount,
+    CancellationToken token, LauncherPluginHost plugins, LauncherThemePackStore store, Func<bool> installedTheme, IReadOnlyList<OverlayMount> mounts, Action<OverlayMount> remount,
     Action<OverlayMount> syncStyle, Func<bool> panelsOpen, Action<bool> setPanelsOpen, Action syncGeometry,
     Func<string, IPluginSettings> settingsFor, Func<bool> restartDanmaku, Func<bool> restartOverlay,
     Func<object?> content, Func<FrameworkElement> surface, Func<FrameworkElement?> widgets,
@@ -608,9 +608,52 @@ internal sealed class OverlayReplay(
                     throw new InvalidOperationException("Unexpected theme directory after " + step);
                 await WaitAsync(() => installedTheme() == installed);
             }
+            async Task InterruptAsync(string step)
+            {
+                const string target = "probe.target";
+                plugins.SetPluginCapabilityWithResult(target, PluginCapabilities.ThemeOverride, true);
+                var worker = plugins.Plugins.Single(p => p.Manifest.Id == target).Worker!;
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                store.AfterFirstWrite = async ct =>
+                {
+                    started.SetResult();
+                    try { await Task.Delay(8000, ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        canceled.SetResult();
+                        throw;
+                    }
+                };
+                try
+                {
+                    plugins.ExecuteCommand(target, "theme-test", step);
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    if (step == "exit")
+                        System.IO.File.WriteAllText(System.IO.Path.Combine(LauncherPaths.DataDir, "exit-during-extraction"), "go");
+                    else if (step == "global") plugins.SetAllowThemeOverrides(false);
+                    else plugins.SetPluginCapabilityWithResult(target, PluginCapabilities.ThemeOverride, false);
+                    await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    string root = System.IO.Path.Combine(LauncherPaths.DataDir, "theme-store");
+                    await WaitAsync(() => !System.IO.Directory.EnumerateDirectories(root, ".staging-*").Any());
+                    if (step == "exit") await WaitAsync(() => worker.Lifetime.IsCancellationRequested);
+                    else await WaitAsync(() => System.IO.File.Exists(System.IO.Path.Combine(LauncherPaths.DataDir, $"theme-{step}-False")));
+                    if (installedTheme() || System.IO.Directory.Exists(System.IO.Path.Combine(root, "worker-theme")))
+                        throw new InvalidOperationException("Interrupted theme published");
+                    LauncherLog.Write("modules", "theme extraction canceled and cleaned " + step);
+                }
+                finally
+                {
+                    store.AfterFirstWrite = null;
+                    if (step == "global") plugins.SetAllowThemeOverrides(true);
+                }
+            }
+            await InterruptAsync("revoke");
+            await InterruptAsync("global");
             await ThemeAsync("install", true, true);
             await ThemeAsync("denied", false, true);
             await ThemeAsync("remove", true, false);
+            await InterruptAsync("exit");
             LauncherLog.Write("modules", "worker theme install, revoke and removal passed");
             var disabled = new Microsoft.UI.Xaml.Controls.Button { IsEnabled = false };
             using (var shell = new SurfaceShellBinding(new Grid(), new Grid(), disabled))

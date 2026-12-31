@@ -360,7 +360,11 @@ internal sealed class LauncherPluginHost
     {
         if (Closed) return;
         SetPreference(AllowThemeOverridesKey, value);
-        if (!value) ClearAllBrushOverrides();
+        if (!value)
+        {
+            foreach (var plugin in _plugins) plugin.Theme?.RevokeWrites();
+            ClearAllBrushOverrides();
+        }
     }
 
     internal void SetAllowStorage(bool value) => SetPreference(AllowStorageKey, value);
@@ -1352,7 +1356,10 @@ internal sealed class LauncherPluginHost
         PluginCapabilityWriteResult result = _capabilityPolicy.SetGrantWithResult(
             plugin.Manifest.Id, capability, granted, plugin.Identity);
         if (!granted && PluginCapabilityPolicyState.Canonical(capability) == PluginCapabilities.ThemeOverride)
+        {
+            plugin.Theme?.RevokeWrites();
             ClearBrushOverrides(plugin.Manifest.Id, SettingsFor(plugin.Manifest.Id));
+        }
         return result;
     }
 
@@ -1987,6 +1994,7 @@ internal sealed class LoadedPlugin
     {
         if (_stopped) return;
         _stopped = true;
+        if (Theme is { } theme) PluginCallbacks.Run(theme.RevokeWrites, Report);
         PluginCallbacks.Run(Notifications.Dispose, Report);
         if (Worker is { } worker) PluginCallbacks.Run(worker.Dispose, Report);
         Worker = null;
