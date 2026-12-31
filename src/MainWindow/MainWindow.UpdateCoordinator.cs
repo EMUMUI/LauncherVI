@@ -56,17 +56,26 @@ public sealed partial class MainWindow
         }
 
         await UpdateCheck.RunAsync(query, interactive, LauncherBuildInfo.Version, _updateOperation,
-            _lastUpdateSnapshot.Activity, Read, CreateUpdateOperationClient, PublishUpdateState, Bind,
+            _lastUpdateSnapshot.Activity, Read, CreateUpdateOperationClient,
+            snapshot => _modules.Update.TryRun("update.publish", () => PublishUpdateState(snapshot)), Bind,
             error =>
             {
                 LauncherLog.Write("update", $"检查更新失败：{error.GetType().Name}");
                 if (!_closed && interactive)
                     ShowLauncherNotice("launcher.check", _text.Get("updates"), _text.Get("updateFailed"));
-            }, ResumeSilentUpdate,
+            }, () => _modules.Update.TryRun("update.resume", ResumeSilentUpdate),
             release => _ = _modules.Update.RunAsync("update.notes", () => CompleteUpdateNotesAsync(release, _modules.Update.Token)),
             _modules.Update.Token, cancellation, network);
 
         void Bind(UpdateCheck.Result result)
+        {
+            _updateSelection.Accept(result, ClearStagedUpdate, _updateNotesRequest);
+            _availableUpdateNotes = null;
+            _availableUpdateNotesFailed = false;
+            _modules.Update.TryRun("update.source", () => DisplaySource(result));
+        }
+
+        void DisplaySource(UpdateCheck.Result result)
         {
             var (release, decision, _, _) = result;
             if (query.AutoProbe)
@@ -80,12 +89,6 @@ public sealed partial class MainWindow
                 : result.ActiveFeed is { } verifiedFeed
                     ? UpdateFeedClient.FormatSourceLabel(verifiedFeed)
                     : result.Probes.FirstOrDefault(r => r.Reachable)?.SourceLabel;
-            if (decision.ClearPackage)
-                ClearStagedUpdate();
-            _updateNotesRequest.Stop();
-            _updateSelection.Bind(release, decision.Blocked);
-            _availableUpdateNotes = null;
-            _availableUpdateNotesFailed = false;
             if (release is null)
             {
                 LauncherLog.Write("update", $"检查更新：签名清单验签通过，本机 {LauncherBuildInfo.Version} 已是最新");

@@ -368,6 +368,20 @@ namespace LauncherVI
                 Reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifest) }
             }, publicKey, "stable", feeds));
             var settings = window._settingsSession.Current.Updates;
+            {
+                MainWindow faulty = new(() => new UpdateFeedClient(new FakeHandler
+                {
+                    Reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifest) }
+                }, publicKey, "stable", feeds));
+                using var owner = faulty._modules;
+                faulty._onAvailable = () => throw new InvalidOperationException("view failure");
+                await faulty.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+                Check(owner.Update.Health.Failures == 1 && faulty._downloads == 1 &&
+                    faulty._updateNotesRequest.Busy && !faulty._updateOperation.Busy,
+                    "view failure interrupted update follow-up");
+                faulty._onAvailable = null;
+                faulty._notes.SetResult(new("current notes", false));
+            }
             bool originalProbe = settings.AutoProbeSource;
             window._onAvailable = () => settings.AutoProbeSource = !originalProbe;
             await window.CheckForUpdatesAsync(false).WaitAsync(TimeSpan.FromSeconds(5));

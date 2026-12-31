@@ -97,6 +97,13 @@ internal sealed class UpdateSelection
 
     internal void WithdrawConfirmation() => ConfirmedVersion = null;
 
+    internal void Accept(UpdateCheck.Result result, Action clearStaged, UpdateNotesRequest notes)
+    {
+        if (result.Decision.ClearPackage) clearStaged();
+        notes.Stop();
+        Bind(result.Release, result.Decision.Blocked);
+    }
+
     internal void Bind(UpdateRelease? release, bool blocked)
     {
         if (_package is { } package && (release == null || !package.Matches(release)))
