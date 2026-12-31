@@ -30,6 +30,9 @@ internal sealed class LauncherInfoWindowClient(Func<NotificationSettings> readNo
     private long _nextTone;
     private bool _disposed;
     private bool _pumping, _pumpAgain;
+#if MODULE_FAULT_TESTS
+    internal int? VisibleHostPid => _active is { Visible: true, Host: { HasExited: false } host } ? host.Id : null;
+#endif
 #if NOTICE_DISMISS_TESTS
     internal required Func<Process> HostFactory { private get; init; }
     internal int ConnectTimeoutMs { private get; init; } = 8000;

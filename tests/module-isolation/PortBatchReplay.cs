@@ -9,6 +9,44 @@ namespace LauncherVI;
 
 public sealed partial class MainWindow
 {
+    private async Task ReplayInfoHostAsync(CancellationToken token)
+    {
+        const string repo = "fixture/info-host";
+        var options = new NotificationSettings { Enabled = false, AvoidFullscreen = false, Volume = 0 };
+        using var client = new LauncherInfoWindowClient(() => options);
+        client.Attach(DispatcherQueue, _text, NoticeStyle, () => 0);
+        int queued = 0, visible = 0;
+        void Send(string version)
+        {
+            var result = new UpdateCheckResult { Updates = [new() { Repo = repo, LatestVersion = version }] };
+            PortUpdateNotice.Refresh(_settingsSession, result, false, client.ClearPendingSnapshot,
+                (id, summary, receipt) =>
+                {
+                    queued++;
+                    client.Enqueue(id, _text.Get("portUpdateList"), summary.FormatSummary(_text.Get), () =>
+                    {
+                        visible++;
+                        receipt();
+                    });
+                }, token);
+        }
+        string? Seen() => _settingsSession.Current.Updates.NotifiedRepoVersions.GetValueOrDefault(repo);
+        Send("disabled");
+        if (client.ClearPendingSnapshot("ports.available") || Seen() != null)
+            throw new InvalidOperationException("Disabled notice accepted");
+        options.Enabled = true;
+        Send("old");
+        Send("new");
+        if (Seen() != null) throw new InvalidOperationException("Premature receipt");
+        for (int i = 0; i < 400 && visible == 0; i++) await Task.Delay(30, token);
+        if (client.VisibleHostPid is not int pid || pid == Environment.ProcessId || visible != 1 ||
+            Seen() != "new" || LauncherSettingsStore.Load(false).Updates.NotifiedRepoVersions.GetValueOrDefault(repo) != "new")
+            throw new InvalidOperationException($"Missing InfoHost receipt count={visible} seen={Seen()}");
+        Send("new");
+        if (queued != 3) throw new InvalidOperationException("Duplicate InfoHost notification");
+        LauncherLog.Write("modules", $"InfoHost receipt verified pid={pid}");
+    }
+
     private void ReplayUpdateNotice()
     {
         const string repo = "fixture/notice";
@@ -340,6 +378,7 @@ public sealed partial class MainWindow
         if (!File.Exists(LauncherPaths.SettingsFile) && !_settingsSession.TryCommit(_ => true, (_, _) => { }))
             throw new InvalidOperationException("Missing initial settings");
         ReplayUpdateNotice();
+        await ReplayInfoHostAsync(token);
         const string repo = "fixture/rdna4";
         const string control = "ApplyUpscalerFix";
         var crash = ShowGameCrashDialogAsync("fixture", 1, "fixture", decoys: false,

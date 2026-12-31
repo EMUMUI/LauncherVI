@@ -142,7 +142,10 @@ foreach ($module in $modules) {
         $errors = @(Select-String -LiteralPath $log -Pattern '\[modules\].*failed|\[crash:' -ErrorAction SilentlyContinue)
         if ($PortBatch) {
             if (!$closed -or $proc.ExitCode -ne 0 -or $errors.Count) { throw "Port batch failed. See $log" }
-            Write-Output 'PASS port batch queue, offline cancellation and lease recovery'
+            if (!(Select-String -LiteralPath $log -Pattern 'InfoHost receipt verified pid=[0-9]+')) {
+                throw "Missing independent InfoHost receipt. See $log"
+            }
+            Write-Output 'PASS port batch queue, offline cancellation, lease recovery and InfoHost receipt'
             continue
         }
         if ($Overlay) {
