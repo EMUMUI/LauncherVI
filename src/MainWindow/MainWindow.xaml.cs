@@ -1657,7 +1657,6 @@ public sealed partial class MainWindow : Window
     private void LaunchButton_Click(object sender, RoutedEventArgs args) =>
         _ = _modules.GameLaunch.RunAsync("LaunchButton_Click", LaunchButtonAsync);
 
-    private bool _localLaunchChecking;
 
     private async Task LaunchButtonAsync()
     {
@@ -1668,18 +1667,9 @@ public sealed partial class MainWindow : Window
         bool choose;
         if (SelectedRepository == CustomRepositoryId)
         {
-            if (_localLaunchChecking) return;
-            _localLaunchChecking = true;
-            try
-            {
-                var local = LaunchAvailability.Local.Capture(_settingsSession.Current);
-                var token = _modules.GameLaunch.Token;
-                choose = (await local.ProbeAsync(token)).ChooseDirectory;
-                if (_closed || _exitRequested || token.IsCancellationRequested || _launchInFlight || _admission.Waiting ||
-                    PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen || SelectedRepository != CustomRepositoryId ||
-                    local != LaunchAvailability.Local.Capture(_settingsSession.Current)) return;
-            }
-            finally { _localLaunchChecking = false; }
+            if (await _localChecks.CheckAsync(true, CaptureLocalPort, _modules.GameLaunch.Token) is not { } state ||
+                _admission.Waiting || PreferencesPane.IsOpen || RequiredUpdateBlocking || SkinEditorOpen) return;
+            choose = state.ChooseDirectory;
         }
         else choose = LaunchButtonNeedsGameDirectory();
         if (choose)

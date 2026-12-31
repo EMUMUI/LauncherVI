@@ -797,6 +797,18 @@ public sealed partial class MainWindow
         {
             settings.Ui.CustomRepositoryExecutable = System.IO.Path.Combine(probeDirectory.FullName, "larp.exe");
             var local = LaunchAvailability.Local.Capture(settings);
+            var checks = new LaunchAvailability.LocalChecks();
+            checks.Refresh(LauncherLocalRepository.Id);
+            var pendingCheck = new TaskCompletionSource<(bool, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var click = checks.CheckAsync(true, () => local, default, (_, _) => pendingCheck.Task);
+            if (await checks.CheckAsync(true, () => local, default) != null)
+                throw new InvalidOperationException("Repeated click accepted");
+            checks.Refresh("different");
+            checks.Refresh(LauncherLocalRepository.Id);
+            pendingCheck.SetResult((true, false));
+            if (await click != null || await checks.CheckAsync(true, () => local, default) is null ||
+                await checks.CheckAsync(true, () => local, new CancellationToken(true)) != null)
+                throw new InvalidOperationException("Stale local click or failed retry");
             if ((await local.ProbeAsync(default)).Exists) throw new InvalidOperationException("Missing local port");
             File.WriteAllText(local.Path, "");
             File.WriteAllText(System.IO.Path.Combine(probeDirectory.FullName, "shader_tune_table.json"), "{}");

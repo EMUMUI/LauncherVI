@@ -1168,13 +1168,17 @@ public sealed partial class MainWindow
     private RepositoryVersion? BlockedLaunchVersion(string? repo, string requested) =>
         LaunchAvailability.BlockedVersion(_settingsSession.Current, ActiveRepositoryCatalog, repo, requested);
 
-    private int _availabilityRevision;
+    private readonly LaunchAvailability.LocalChecks _localChecks = new();
+
+    private LaunchAvailability.Local? CaptureLocalPort() =>
+        _closed || _exitRequested || _launchInFlight || SelectedRepository != CustomRepositoryId
+            ? null : LaunchAvailability.Local.Capture(_settingsSession.Current);
 
     private void UpdateLaunchAvailability()
     {
-        int revision = ++_availabilityRevision;
         if (LaunchLabel is null || RepositoryPickerPanel is null)
             return;
+        _localChecks.Refresh(SelectedRepository);
         RefreshContinueSaveCard();
         // 启动流程进行中时按钮文案由加载态接管（「启动游戏中」），
         // 这里再刷一次会把「编译着色器」之类的中间态写回去，看起来像流程断了。
@@ -1193,13 +1197,10 @@ public sealed partial class MainWindow
         // 仅在当前动作需要游戏目录时把按钮切为「选择游戏目录」；无需游戏路径的端口或已配置独立仓库目录时的部署动作不被全局劫持。
         if (SelectedRepository == CustomRepositoryId)
         {
-            var snapshot = LaunchAvailability.Local.Capture(_settingsSession.Current);
             _ = _modules.GameLaunch.RunAsync("launch.local.caption", async () =>
             {
-                var token = _modules.GameLaunch.Token;
-                var (exists, choose) = await snapshot.ProbeAsync(token);
-                if (_closed || token.IsCancellationRequested || _launchInFlight || revision != _availabilityRevision ||
-                    SelectedRepository != CustomRepositoryId || snapshot != LaunchAvailability.Local.Capture(_settingsSession.Current)) return;
+                if (await _localChecks.CheckAsync(false, CaptureLocalPort, _modules.GameLaunch.Token) is not { } state) return;
+                var (exists, choose) = state;
                 LaunchButton.IsEnabled = true;
                 LaunchLabel.Text = _text.Get(choose ? "launchChooseGameDir" : exists ? "launch" : "customRepositoryChoose");
                 bool active = _settingsSession.Game.IsRunning && _settingsSession.Game.Repo == CustomRepositoryId;

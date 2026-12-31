@@ -22,6 +22,38 @@ internal static class LaunchAvailability
         }
     }
 
+    internal sealed class LocalChecks
+    {
+        private int _revision;
+        private bool _checking;
+        private string? _selection;
+        private int _selectionRevision;
+
+        internal void Refresh(string? selection)
+        {
+            ++_revision;
+            if (_selection == selection) return;
+            _selection = selection;
+            ++_selectionRevision;
+        }
+
+        internal async Task<(bool Exists, bool ChooseDirectory)?> CheckAsync(bool click, Func<Local?> capture,
+            CancellationToken token, Func<Local, CancellationToken, Task<(bool, bool)>>? probe = null)
+        {
+            if (token.IsCancellationRequested || (click && _checking) || capture() is not { } local) return null;
+            int revision = click ? _selectionRevision : _revision;
+            if (click) _checking = true;
+            try
+            {
+                var result = await (probe == null ? local.ProbeAsync(token) : probe(local, token));
+                if (token.IsCancellationRequested || revision != (click ? _selectionRevision : _revision) ||
+                    capture() != local) return null;
+                return result;
+            }
+            finally { if (click) _checking = false; }
+        }
+    }
+
     internal static bool NeedsDirectory(LauncherSettings settings, string? repo, string wanted,
         Func<string, string, bool?> needsGamePath)
     {
