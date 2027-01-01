@@ -1,5 +1,10 @@
 ﻿[CmdletBinding()]
-param([Parameter(Mandatory)][string]$PublishDir,[Parameter(Mandatory)][string]$OriginalHost,[Parameter(Mandatory)][string]$WorkDir)
+param(
+    [Parameter(Mandatory)][string]$PublishDir,
+    [Parameter(Mandatory, ParameterSetName = 'Publish')][string]$OriginalHost,
+    [Parameter(Mandatory, ParameterSetName = 'Publish')][string]$WorkDir,
+    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$VerifyOnly
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $destination = (Resolve-Path -LiteralPath $PublishDir).Path
@@ -17,6 +22,10 @@ foreach ($line in [IO.File]::ReadAllLines($manifest)) {
     if ((Get-FileHash -LiteralPath (Join-Path $destination $name) -Algorithm SHA256).Hash -ne $sha) { throw "Published runtime differs from the pinned Microsoft archive: $name" }
 }
 foreach ($file in 'coreclr.dll','clrjit.dll','hostfxr.dll','hostpolicy.dll','System.Private.CoreLib.dll') { if (-not $seen.ContainsKey($file)) { throw "Pinned runtime list is incomplete: $file" } }
+if ($PSCmdlet.ParameterSetName -eq 'Verify') {
+    Write-Host "PASS: $($seen.Count) runtime files match the .NET $($pin.version) repair catalog."
+    return
+}
 New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 $work = (Resolve-Path -LiteralPath $WorkDir).Path
 $newHost = Join-Path $work ('LauncherVI.native-' + [guid]::NewGuid().ToString('N') + '.exe')

@@ -228,7 +228,11 @@ bool Ready(string id) => SpinWait.SpinUntil(() => File.Exists(Marker(id)), 8000)
 Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
 Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
 var canvas = Find("probe.canvas");
-Check(SpinWait.SpinUntil(() => canvas.GetType().GetProperty("OverlayProvider", Members)!.GetValue(canvas) != null, 15000),
+// Render failures also publish a provider, but only with an invisible fallback frame.
+Check(SpinWait.SpinUntil(() =>
+    canvas.GetType().GetProperty("OverlayProvider", Members)!.GetValue(canvas) is { } provider &&
+    provider.GetType().GetField("_frame", Members)!.GetValue(provider) is { } frame &&
+    Flag(frame, "Live") && Flag(frame, "Visible"), 15000),
     "Canvas overlay published without terminating isolated worker");
 Check(PluginFlag(host, "probe.canvas", "Enabled"), "Canvas worker still enabled");
 if (radioDll != null)

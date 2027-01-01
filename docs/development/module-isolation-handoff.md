@@ -1,10 +1,10 @@
 # Launcher VI 2.0 模块化交接
 
-**当前分支为 `feat/p4-workers`，尚未通过全部验收。** [PR #281](https://github.com/YunxiRamito/LauncherVI/pull/281) 已在 `3905b7b` 合并。本轮已集成 2.0.0.2 的 `425349ce`。按 [Core 与十二个业务模块](module-architecture.md) 查找状态归属，按[计划表](module-isolation-plan.md#接手计划)查阅历次审计。
+[PR #300](https://github.com/YunxiRamito/LauncherVI/pull/300) 以 2.0.0.2 的 `425349ce` 为集成基线，承接 [#281](https://github.com/YunxiRamito/LauncherVI/pull/281)。按 [Core 与十二个业务模块](module-architecture.md) 查找状态归属。当前结论见[集成复验](module-isolation-plan.md#集成复验)，历次结果按候选版本分别保留。
 
 ## 开发总结与接手顺序
 
-草稿交接，计划按原口径通过 108/109 项。P5 的 3C 留给维护者实机验收。请先核对下面的测试范围与未验项，再决定是否转正式评审。
+按原口径已覆盖 108/109 项。代码集成以隔离数据、受控进程、运行时一致性和远程 CI 为依据。P5 的 3C 保留为正式发版前的实机检查。合并代码不代表可以推送更新包。
 
 |阶段|交付内容与复查入口|验收|
 |---|---|---|
@@ -22,13 +22,14 @@
 
 ### 3C 实机验收记录
 
-维护者使用独立游戏副本和可丢弃的测试存档，先保留可恢复备份。每项记录 PR 提交号、启动器版本、游戏及端口版本、插件版本、预期、实测和脱敏日志。以下项目保持未勾选。
+维护者使用独立游戏副本和可丢弃的测试存档，先保留可恢复备份。每项记录 PR 提交号、启动器版本、游戏及端口版本、插件版本、预期、实测和脱敏日志。以下仅在真实环境复验后勾选。
 
 - [ ] 启动并进入游戏。检查窗口交接、托盘恢复，确认正常插件在同伴失败时仍可用。
 - [ ] 建立可区分的 A、B 两份进度。分别选择并进入游戏，核对读档内容。保存 A 后确认 B 未被覆盖。
 - [ ] 正常退出，检查进程回收、窗口恢复、存档备份及再次启动。将备份还原到测试副本并核对进度。
 - [ ] 分别验证主动停止、异常退出和重试失败。确认无重复启动、窗口可操作、存档可恢复、旧会话不影响新会话。
-- [ ] 在候选安装包复验升级及回滚，记录远程 CI 和未覆盖场景。异常时保留草稿，附复现步骤，勿上传真实存档、账号信息或原始个人路径。
+- [ ] 在正式签名的候选安装包复验升级及回滚。异常时暂停发布，附复现步骤，勿上传真实存档、账号信息或原始个人路径。
+- [ ] 双屏使用不同缩放比例，往返移动窗口并检查插件卡片、浮层和点击区域。检查实际系统输入法与手动选档。
 
 ### 历史验证依据
 
@@ -55,13 +56,11 @@
 在干净的 Windows 工作副本中执行。先按[开发验证说明](verification.md)准备桌面构建环境，给 `GTAVI_TMP` 分配本轮独占的测试目录。托管工作区由运行器提供。旧着色器用例会应用实际的隐私路径规则，请使用普通目录名，避免包含 `session` 等敏感关键字。
 
 ```powershell
-$candidate = git rev-parse --verify '5391a73^{commit}'
+$candidate = git rev-parse --verify 'HEAD^{commit}'
 if ($LASTEXITCODE) { throw '请先取得包含候选提交的工作副本' }
-git worktree add --detach ../LauncherVI-check-5391a73 $candidate
-if ($LASTEXITCODE) { throw '无法建立独立验收目录' }
-Set-Location ../LauncherVI-check-5391a73
-git log --oneline 099021f..HEAD
-git diff --check 099021f...HEAD
+Write-Host "本轮候选 $candidate"
+git log --oneline 425349ce..HEAD
+git diff --check 425349ce...HEAD
 dotnet build LauncherVI.csproj -c Debug -r win-x64 -p:LauncherSkipNativeBootstrap=true -warnaserror
 dotnet run --project tests/module-isolation
 dotnet run --project tests/launch-actions -- $env:GTAVI_TMP
@@ -76,7 +75,7 @@ dotnet run --project tests/appearance-accent
 dotnet run --project tests/connection-smoke -- --settings-commit
 dotnet run --project tests/plugin-manifest -- --startup-policy
 dotnet run --project tests/plugin-manifest -- --launch-contract
-dotnet run --project tests/plugin-manifest/host
+# 原生插件按 verification.md 的独立宿主步骤执行，测试目录应为空
 dotnet run --project Updates/test/UpdateChecks.csproj -- $env:GTAVI_TMP --coordinator-only
 dotnet run --project tests/settings-commit
 dotnet run --project tests/launch-recovery

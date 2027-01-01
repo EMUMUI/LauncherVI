@@ -1,8 +1,7 @@
 <Project>
-  <!-- Development uses the installed runtime. Packaged hosts share the repair catalog pin. -->
+  <!-- Keep the app, InfoHost and update helper compatible with existing 2.0 installations. -->
   <PropertyGroup>
     <LauncherRuntimePin>8.0.31</LauncherRuntimePin>
-    <LauncherRuntimePin Condition="'$(LauncherSelfContained)' == 'true' Or '$(SelfContained)' == 'true'">8.0.34</LauncherRuntimePin>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="$(LauncherRuntimePin)" />

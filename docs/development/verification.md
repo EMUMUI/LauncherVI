@@ -119,6 +119,30 @@ PR 里写明测试基线、执行命令、观察结果、跳过原因和剩余�
 
 基线也失败时记录同一最小复现方式及差异。失败影响数据安全或关键授权时，先处理风险再合并。回退说明应区分撤销代码、恢复配置和恢复磁盘文件，避免把撤回提交当作数据恢复。
 
+### 独立插件宿主与运行时
+
+CI 保留框架依赖 Debug 严格构建，并为插件宿主另建自包含 Debug 目录。这样即使测试机没有注册 Windows App Runtime，也会真正运行原生浮层和 Better Radio 工作进程。用空的临时目录复现，依次执行以下命令，勿并发发布同一检出。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$workerBin = Join-Path $env:GTAVI_TMP 'launcher'
+$radioOutput = Join-Path $env:GTAVI_TMP 'radio'
+$previewTrust = (Resolve-Path 'Updates/trust.preview.json').Path
+dotnet publish LauncherVI.csproj -c Debug -r win-x64 --self-contained true -o $workerBin `
+    -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:LauncherSelfContained=true `
+    -p:LauncherSkipNativeBootstrap=true -p:PublishSingleFile=false "-p:UpdateTrustConfigurationFile=$previewTrust"
+dotnet build plugins/com.betterradio.quick/src/BetterRadio.Quick.csproj -c Debug "-p:OutputPath=$radioOutput/"
+$env:VI_RADIO_TEST_DLL = Join-Path $radioOutput 'BetterRadio.Quick.dll'
+try {
+    dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin"
+} finally {
+    Remove-Item Env:VI_RADIO_TEST_DLL
+}
+```
+
+运行 `./bootstrap/Publish-Host.ps1 -PublishDir $workerBin -VerifyOnly` 可只读比对运行时版本与各文件摘要。2.0.0.2 的热更新基线为 .NET 8.0.31。修复目录使用 `bootstrap/refresh-runtime-catalog.py` 从微软发布元数据、对应的 win-x64 ZIP 和干净的自包含目录生成。CI 的 Release 自包含检查也会逐项比对。
+
 ### 真实托盘与延迟退出
 
 在有 Explorer 通知区的 Windows 桌面会话中，使用独立的临时目录发布 Debug 测试版本。保持目录权限不变。以下命令需匹配的 .NET 运行时。

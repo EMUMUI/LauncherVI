@@ -162,10 +162,17 @@ jobs:
           dotnet run --project tests/storage/StorageChecks.csproj -c Debug
           dotnet run --project tests/plugin-manifest/PluginManifestChecks.csproj -c Debug
           $env:GTAVI_TMP = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "vi-plugin-host-$([Guid]::NewGuid().ToString('N'))")).FullName
+          # The runner may not have the Windows App Runtime registered. Exercise the
+          # actual WinUI workers from a clean, self-contained Debug layout.
+          $workerBin = Join-Path $env:GTAVI_TMP 'launcher'
+          $previewTrust = (Resolve-Path 'Updates/trust.preview.json').Path
+          dotnet publish LauncherVI.csproj -c Debug -r win-x64 --self-contained true -o $workerBin `
+            -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:LauncherSelfContained=true `
+            -p:LauncherSkipNativeBootstrap=true -p:PublishSingleFile=false "-p:UpdateTrustConfigurationFile=$previewTrust"
           $radioOutput = Join-Path $env:GTAVI_TMP "radio"
           dotnet build plugins/com.betterradio.quick/src/BetterRadio.Quick.csproj -c Debug "-p:OutputPath=$radioOutput/"
           $env:VI_RADIO_TEST_DLL = Join-Path $radioOutput "BetterRadio.Quick.dll"
-          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug
+          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin"
           Remove-Item Env:VI_RADIO_TEST_DLL
           Remove-Item Env:GTAVI_TMP
           dotnet run --project tests/themepack-store/ThemePackStoreChecks.csproj -c Debug
