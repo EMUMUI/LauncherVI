@@ -163,6 +163,18 @@ live.Notifications.Volume = 77;
 var windowSettings = new LauncherVI.WindowSettings(() => Store.Current,
     Store.Reload, Store.TryCommit, Changes.PersistSaveSelection, () => Store.Load(false).DiskRevision);
 {
+    var owner = new LauncherSettings { GameDir = "original" };
+    var access = windowSettings with { Read = () => owner };
+    var picked = access.CaptureDirectoryEdit("folder A");
+    owner.Notifications.Volume = 35;
+    Check(picked("folder A") && !picked("folder B"), "folder picker follows only its original input");
+    owner.GameDir = "newer";
+    Check(!picked("folder A"), "late folder pick rejected after game directory changed");
+    var probing = access.CaptureDirectoryEdit("folder A");
+    owner = new LauncherSettings { GameDir = "newer" };
+    Check(!probing("folder A"), "late folder probe rejected after reload even with the same directory");
+}
+{
     var owner = new LauncherSettings();
     var disk = new LauncherSettings();
     owner.Notifications.Volume = 22;

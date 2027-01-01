@@ -2721,12 +2721,17 @@ public sealed partial class WorkshopPane : UserControl
                 var confirmed = _unsupportedThemes.GetValueOrDefault(item.Id);
                 var confirmedPack = _installedThemes.GetValueOrDefault(item.Id);
                 if (confirmed == null && confirmedPack == null) return;
+                var lifetime = _lifetime;
                 if (!await ConfirmThemeRemovalAsync(item.Id, confirmed?.DisplayName ?? item.LocalizedTitle(_language)) ||
+                    lifetime.IsCancellationRequested || lifetime != _lifetime ||
                     !ReferenceEquals(confirmed, _unsupportedThemes.GetValueOrDefault(item.Id)) ||
                     !ReferenceEquals(confirmedPack, _installedThemes.GetValueOrDefault(item.Id))) return;
                 if (!_themeReadFailed && _themeStore is not null)
                 {
-                    bool removed = await Task.Run(() => _themeStore.Uninstall(item.Id, confirmed, confirmedPack));
+                    bool removed;
+                    try { removed = await _themeStore.UninstallAsync(item.Id, confirmed, confirmedPack, lifetime); }
+                    catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+                    if (lifetime.IsCancellationRequested || lifetime != _lifetime) return;
                     if (removed)
                     {
                         _installedThemeIds.Remove(item.Id);

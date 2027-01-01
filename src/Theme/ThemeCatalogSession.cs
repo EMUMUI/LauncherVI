@@ -57,7 +57,7 @@ internal sealed class ThemeCatalogSession
         var snapshot = Current;
         if (!snapshot.Available || Store is not { } store)
             return Task.FromResult((ThemeRemoval.Status.Stale, 0));
-        return ThemeRemoval.RunAsync(ids, snapshot.Packs, snapshot.Incompatible, store.Uninstall,
+        return ThemeRemoval.RunAsync(ids, snapshot.Packs, snapshot.Incompatible, store.UninstallAsync,
             () => open() && ReferenceEquals(Current, snapshot), busy, forget, failed, token);
     }
 

@@ -16,19 +16,16 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
         Func<LaunchSessions.Attempt, LaunchPlan, LauncherLarpLaunch.Output?, GpuAdapter?, CloudBackupSession?, Task> watch,
         Action<LaunchSessions.Attempt?> ensureWatcher, Func<Task> restore, string repo, IDisposable operation, PrepareCloudSave prepareCloud)
     {
-        if (!current() || preparation.Active) return;
-        var settings = read();
-        string path = settings.Ui.CustomRepositoryExecutable;
-        bool exists = await Task.Run(() => LauncherLocalRepository.IsExecutable(path), lifetime.Token).WaitAsync(lifetime.Token);
-        if (!current() || preparation.Active || !ReferenceEquals(settings, read()) ||
-            path != settings.Ui.CustomRepositoryExecutable || lifetime.Token.IsCancellationRequested) return;
-        if (!exists)
+        var custom = await CustomLaunch.CaptureAsync(read,
+            () => current() && !preparation.Active && !preparation.ForceStopped, lifetime.Token);
+        if (custom is null) return;
+        if (!custom.Exists)
         {
             await configure();
             return;
         }
         var flow = new CustomLaunchFlow(preparation, lifetime, report);
-        if (LauncherExe.IsXboxTitle(path))
+        if (LauncherExe.IsXboxTitle(custom.Executable))
         {
             flow.Fail("launch-executable");
             await error("launchFailedTitle", text("launchXboxTitleAsPort"));
@@ -46,7 +43,6 @@ internal sealed class CustomLaunchCoordinator(LaunchPreparation preparation, Mod
 
         async Task StartAsync(CancellationToken token)
         {
-            var custom = new CustomLaunch(settings);
             string? resolved = null;
             bool Current() => current() && !preparation.ForceStopped && custom.Matches(read(), resolved);
             var stages = new LaunchStages(false, false, false, "", Current);

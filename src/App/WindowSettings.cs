@@ -9,6 +9,14 @@ internal sealed record WindowSettings(Func<LauncherSettings> Read, Func<Launcher
 {
     internal GameSettingsSession Game { get; } = new();
 
+    // A folder picker or an on-disk probe can outlive the settings document it started from.
+    internal Func<string, bool> CaptureDirectoryEdit(string input)
+    {
+        var owner = Current;
+        string directory = owner.GameDir;
+        return text => ReferenceEquals(owner, Current) && owner.GameDir == directory && text == input;
+    }
+
     internal Func<bool> CaptureExtraReset(LauncherSettings owner, string repo)
     {
         (string?, string?, string?) Choice(LauncherSettings settings)

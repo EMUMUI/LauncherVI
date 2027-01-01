@@ -563,11 +563,11 @@ internal static partial class Program
                 LauncherThemePackIncompatibility[] blocked = [new("first", "First", "9"), new("second", "Second", "9")];
                 int attempts = 0, forgotten = 0, failures = 0;
                 var selection = new[] { "first", "second" };
-                var partial = await ThemeRemoval.RunAsync(selection, [], blocked, (id, item, pack) =>
+                var partial = await ThemeRemoval.RunAsync(selection, [], blocked, (id, item, pack, _) =>
                 {
                     attempts++;
                     if (id == "first") throw new IOException();
-                    return item == blocked[1] && pack == null;
+                    return Task.FromResult(item == blocked[1] && pack == null);
                 }, () => true, _ => false, _ => forgotten++, _ => failures++, default);
                 Assert(partial.Removed == 1 && attempts == 2 && forgotten == 1 && failures == 1, "partial uninstall");
                 foreach (bool shutdown in new[] { false, true })
@@ -575,11 +575,11 @@ internal static partial class Program
                     using var stop = new CancellationTokenSource();
                     attempts = forgotten = 0;
                     bool current = true;
-                    var stale = await ThemeRemoval.RunAsync(selection, [], blocked, (_, _, _) =>
+                    var stale = await ThemeRemoval.RunAsync(selection, [], blocked, (_, _, _, _) =>
                     {
                         attempts++;
                         if (shutdown) stop.Cancel(); else current = false;
-                        return true;
+                        return Task.FromResult(true);
                     }, () => current, _ => false, _ => forgotten++, _ => failures++, stop.Token);
                     Assert(stale.State == ThemeRemoval.Status.Stale && attempts == 1 && forgotten == 0,
                         "stop or replacement suppresses stale completion");
@@ -610,6 +610,23 @@ internal static partial class Program
             using var cancelRemoval = new CancellationTokenSource();
             var gate = typeof(LauncherThemePackStore).GetProperty("SyncRoot",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(store)!;
+            using (var stop = new CancellationTokenSource())
+            {
+                Task<bool>? worker = null;
+                Task<(ThemeRemoval.Status State, int Removed)> batch;
+                lock (gate)
+                {
+                    batch = ThemeRemoval.RunAsync([replacement.Id], [replacement], [], (id, blocked, pack, token) =>
+                        worker = store.UninstallAsync(id, blocked, pack, token), () => true, _ => false,
+                        _ => throw new Exception("canceled theme forgotten"), error => throw error, stop.Token);
+                    Assert(SpinWait.SpinUntil(() => worker?.Status == TaskStatus.Running, TimeSpan.FromSeconds(5)),
+                        "batch uninstall reaches busy theme store");
+                    stop.Cancel();
+                }
+                Assert(await batch.WaitAsync(TimeSpan.FromSeconds(5)) == (ThemeRemoval.Status.Stale, 0) &&
+                    Directory.Exists(replacement.RootPath), "canceled batch keeps the theme after waiting for the store lock");
+                Console.WriteLine("PASS batch uninstall canceled under store contention");
+            }
             Task<bool> pendingRemoval;
             lock (gate)
             {

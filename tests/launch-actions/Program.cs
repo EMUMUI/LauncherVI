@@ -355,6 +355,10 @@ async Task CheckCleanupAsync()
 
 async Task CheckCustomAsync()
 {
+    static async Task<CustomLaunch> CaptureAsync(LauncherSettings settings) =>
+        await CustomLaunch.CaptureAsync(() => settings, () => true, default)
+            ?? throw new InvalidOperationException("Unchanged custom launch was discarded");
+
     string game = Path.Combine(root, "游戏 目录");
     string gameExe = Put(Path.Combine(game, LauncherScan.GameExeName));
     string bin = Path.Combine(root, "自定义 仓库", "bin");
@@ -364,7 +368,8 @@ async Task CheckCustomAsync()
     ui.CustomRepositoryExecutable = exe;
     ui.CustomRepositoryArguments = ["run", "{gameExe}", "--label", "中文 路径", "{installDir}", "{gameDir}", "bad\r\narg"];
     ui.CustomRepositoryEnvironment["用户变量"] = "有 空格";
-    var manual = new CustomLaunch(settings).Prepare(game, gameExe);
+    await CheckCustomProbeAsync(exe);
+    var manual = (await CaptureAsync(settings)).Prepare(game, gameExe);
     Check(manual.Plan.Workdir == bin && manual.Plan.Exe == exe && !manual.MissingGame && manual.MenuSettings is null &&
           manual.Plan.Args.SequenceEqual(["run", gameExe, "--label", "中文 路径", bin, game]) &&
           manual.Plan.Env["用户变量"] == "有 空格", "Expand placeholders into separate Unicode arguments and environment values");
@@ -373,11 +378,11 @@ async Task CheckCustomAsync()
         "Preparing a local plan does not mutate the original settings");
     ui.CustomRepositoryArguments = ["--fps=60"];
     ui.CustomRepositoryPassLaunchParams = true;
-    Check(new CustomLaunch(settings).Prepare(game, gameExe).MenuSettings is null,
+    Check((await CaptureAsync(settings)).Prepare(game, gameExe).MenuSettings is null,
         "Do not apply pass-through without the game settings override");
     settings.Params.OverrideGameSettings = true;
     settings.Params.ExtraArgs = ["--game", "{gamePath}"];
-    var captured = new CustomLaunch(settings);
+    var captured = await CaptureAsync(settings);
     foreach (var change in new Action<LauncherSettings>[]
     {
         s => s.Ui.SelectedRepo = "another",
@@ -399,7 +404,7 @@ async Task CheckCustomAsync()
         draft.Ui.CustomRepositoryArguments = ["--fps=60"];
         draft.Ui.CustomRepositoryEnvironment["用户变量"] = "有 空格";
         draft.Ui.CustomRepositoryPassLaunchParams = true;
-        var customTarget = new CustomLaunch(draft);
+        var customTarget = await CaptureAsync(draft);
         bool entered = false;
         bool start = await CustomLaunch.HandoffAsync(false, () => customTarget.Matches(draft), () => { },
             () => Task.CompletedTask, () => Task.CompletedTask, async () =>
@@ -429,18 +434,18 @@ async Task CheckCustomAsync()
 
     ui.CustomRepositoryPassLaunchParams = false;
     Put(Path.Combine(bin, "shader_tune_table.json"));
-    var explicitArgs = new CustomLaunch(settings);
+    var explicitArgs = await CaptureAsync(settings);
     Check(!explicitArgs.AutoLmb && explicitArgs.Prepare(game, gameExe).Plan.Args.SequenceEqual(["--fps=30"]),
         "Manual arguments bypass standalone auto-detection");
     ui.CustomRepositoryArguments = [];
-    var standalone = new CustomLaunch(settings);
+    var standalone = await CaptureAsync(settings);
     Check(standalone.AutoLmb && !standalone.IsLarp &&
           standalone.Prepare(game, gameExe).Plan.Args.SequenceEqual(["run", gameExe, "--execute"]),
         "A standalone package receives the selected game path as one argument");
     Check(standalone.Prepare(game, "").MissingGame && standalone.Prepare(game, gameExe + ".missing").MissingGame,
         "Standalone launch requires an existing game");
     Directory.CreateDirectory(Path.Combine(bin, "shader-replace"));
-    var full = new CustomLaunch(settings);
+    var full = await CaptureAsync(settings);
     var package = full.Prepare(game, gameExe);
     Check(full.IsLarp && !full.AutoLmb && package.Plan.Args.SequenceEqual(["run", gameExe, "--execute"]) &&
           package.Plan.Env["LARP_GAME_DIR"] == game && !package.MissingGame, "Detect a full Larp package");
@@ -518,6 +523,49 @@ async Task CheckCustomAsync()
     catch (OperationCanceledException) when (cancel.IsCancellationRequested)
     {
         Check(!current.HasExited, "Cancelling the grace period leaves process ownership with the session");
+    }
+}
+
+async Task CheckCustomProbeAsync(string exe)
+{
+    LauncherSettings Local() => new()
+    {
+        Ui = { SelectedRepo = LauncherLocalRepository.Id, CustomRepositoryExecutable = exe,
+            CustomRepositoryArguments = ["--original"] }
+    };
+    foreach (string change in new[] { "repo", "missing-repo", "version", "arguments", "owner", "picker", "cancel", "missing", "ready" })
+    {
+        var settings = Local();
+        bool selected = true;
+        using var cancellation = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = CustomLaunch.CaptureAsync(() => settings, () => selected, cancellation.Token, path =>
+        {
+            entered.SetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Custom probe was not released");
+            return path == exe && change is not ("missing" or "missing-repo");
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        switch (change)
+        {
+            case "repo" or "missing-repo": settings.Ui.SelectedRepo = repo; break;
+            case "version": settings.Ui.SelectedVersion = "new"; break;
+            case "arguments": settings.Ui.CustomRepositoryArguments[0] = "--changed"; break;
+            case "owner": settings = Local(); break;
+            case "picker": selected = false; break;
+            case "cancel": cancellation.Cancel(); break;
+        }
+        release.Set();
+        CustomLaunch? result;
+        try { result = await pending; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { result = null; }
+        Check(change switch
+        {
+            "ready" => result is { Exists: true } && result.Executable == exe,
+            "missing" => result is { Exists: false },
+            _ => result is null
+        }, $"Custom executable probe must discard stale launch and configuration requests ({change})");
     }
 }
 

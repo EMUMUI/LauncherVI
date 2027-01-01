@@ -350,9 +350,11 @@ public sealed partial class MainWindow
     private Task LaunchCustomRepositoryAsync(bool fromButton, IDisposable operation, int generation)
     {
         var dispatcher = DispatcherQueue;
+        string version = RepositoryPickerPanel.SelectedVersion;
         var launch = new CustomLaunchCoordinator(_preparation, _modules.GameLaunch, _gamePreflight,
             () => _settingsSession.Current, _gamePaths.GameExePath,
-            () => CanContinueGameExit(generation) && !RequiredUpdateBlocking);
+            () => CanContinueGameExit(generation) && !RequiredUpdateBlocking &&
+                SelectedRepository == CustomRepositoryId && RepositoryPickerPanel.SelectedVersion == version);
         return launch.RunAsync(
             configure: ConfigureCustomRepositoryAsync,
             expand: fromButton, expandButton: ExpandLaunchButton,

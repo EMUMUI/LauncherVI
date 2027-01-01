@@ -9,7 +9,7 @@ internal static class ThemeRemoval
     internal static async Task<(Status State, int Removed)> RunAsync(
         IReadOnlyList<string> ids, IReadOnlyList<LauncherThemePack> installed,
         IReadOnlyList<LauncherThemePackIncompatibility> incompatible,
-        Func<string, LauncherThemePackIncompatibility?, LauncherThemePack?, bool> uninstall,
+        Func<string, LauncherThemePackIncompatibility?, LauncherThemePack?, CancellationToken, Task<bool>> uninstall,
         Func<bool> current, Func<string, bool> busy, Action<string> forget,
         Action<Exception> failed, CancellationToken token)
     {
@@ -31,7 +31,7 @@ internal static class ThemeRemoval
             }
             try
             {
-                if (!await Task.Run(() => uninstall(id, blocked, pack), token)) continue;
+                if (!await uninstall(id, blocked, pack, token)) continue;
                 if (token.IsCancellationRequested || !current()) return (Status.Stale, removed);
                 removed++;
                 forget(id);

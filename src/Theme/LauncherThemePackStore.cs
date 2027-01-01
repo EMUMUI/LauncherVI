@@ -376,7 +376,11 @@ internal sealed class LauncherThemePackStore
         => UninstallCore(id, confirmedIncompatible, confirmed, default);
 
     internal Task<bool> UninstallAsync(LauncherThemePack confirmed, CancellationToken token) =>
-        Task.Run(() => UninstallCore(confirmed.Id, null, confirmed, token), token);
+        UninstallAsync(confirmed.Id, null, confirmed, token);
+
+    internal Task<bool> UninstallAsync(string id, LauncherThemePackIncompatibility? confirmedIncompatible,
+        LauncherThemePack? confirmed, CancellationToken token) =>
+        Task.Run(() => UninstallCore(id, confirmedIncompatible, confirmed, token), token);
 
     private bool UninstallCore(string id, LauncherThemePackIncompatibility? confirmedIncompatible,
         LauncherThemePack? confirmed, CancellationToken token)

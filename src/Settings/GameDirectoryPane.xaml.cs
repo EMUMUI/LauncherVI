@@ -430,11 +430,9 @@ public sealed partial class GameDirectoryPane : UserControl
     private async Task<string?> PickCurrentFolderAsync(TextBox box)
     {
         int generation = ++_pickerGeneration;
-        var owner = _access.Current;
-        string gameDir = owner.GameDir, text = box.Text;
+        var current = _access.CaptureDirectoryEdit(box.Text);
         string? picked = await PickFolderAsync();
-        return IsLoaded && generation == _pickerGeneration && ReferenceEquals(owner, _access.Current)
-            && gameDir == owner.GameDir && text == box.Text ? picked : null;
+        return IsLoaded && generation == _pickerGeneration && current(box.Text) ? picked : null;
     }
 
     private bool CommitDirectoryEdit(Action<LauncherSettings> edit, Action<LauncherSettings> restore)
@@ -912,7 +910,7 @@ public sealed partial class GameDirectoryPane : UserControl
 
     private async void Browse_Click(object sender, RoutedEventArgs args)
     {
-        string? picked = await PickFolderAsync();
+        string? picked = await PickCurrentFolderAsync(GameDirBox);
         if (picked is null)
             return;
         GameDirBox.Text = picked;
@@ -964,7 +962,7 @@ public sealed partial class GameDirectoryPane : UserControl
     /// </summary>
     private async Task ApplyGameDirAsync(string value)
     {
-        if (_loading)
+        if (_loading || !IsLoaded)
             return;
         int generation = ++_gameDirGeneration;
         string cleaned = (value ?? string.Empty).Trim();
@@ -983,6 +981,8 @@ public sealed partial class GameDirectoryPane : UserControl
         }
 
         SetScanStatus(_loc("gameDirChecking"));
+        var matches = _access.CaptureDirectoryEdit(GameDirBox.Text);
+        bool Current() => IsLoaded && generation == _gameDirGeneration && matches(GameDirBox.Text);
         GameDirectoryProbe probe;
         try
         {
@@ -990,11 +990,11 @@ public sealed partial class GameDirectoryPane : UserControl
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            if (generation == _gameDirGeneration)
+            if (Current())
                 SetScanStatus(error.Message, StatusTone.Warning);
             return;
         }
-        if (generation != _gameDirGeneration)
+        if (!Current())
             return;
 
         string exe = LauncherGameAssets.ScarlettExecutable;

@@ -24,16 +24,17 @@ internal sealed class CustomLaunch
     private readonly string _gameDir;
     private readonly string _gameExe;
     internal bool ConsoleEnabled { get; }
-    private readonly string _path;
+    internal string Executable { get; }
     private readonly string[] _arguments;
     private readonly Dictionary<string, string> _environment;
     private readonly LaunchParamsSettings? _parameters;
-    internal bool IsLarp { get; }
-    internal bool AutoLmb { get; }
+    internal bool Exists { get; private set; }
+    internal bool IsLarp { get; private set; }
+    internal bool AutoLmb { get; private set; }
 
-    // Capture the executable, options and environment together before yielding to
-    // directory discovery. Only the resolved game location is supplied afterwards.
-    internal CustomLaunch(LauncherSettings settings)
+    // Snapshot on the UI thread before even the first file probe. A picker edit
+    // can change the live settings in place while a slow drive is responding.
+    private CustomLaunch(LauncherSettings settings)
     {
         var ui = settings.Ui;
         _repository = ui.SelectedRepo;
@@ -41,20 +42,36 @@ internal sealed class CustomLaunch
         _gameDir = settings.GameDir;
         _gameExe = settings.GameExe;
         ConsoleEnabled = ui.LogMode;
-        _path = ui.CustomRepositoryExecutable;
+        Executable = ui.CustomRepositoryExecutable;
         _arguments = LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments);
         _environment = LauncherLocalRepository.NormalizeEnvironment(ui.CustomRepositoryEnvironment);
         if (ui.CustomRepositoryPassLaunchParams && settings.Params.OverrideGameSettings)
             _parameters = settings.Params.Clone();
-        IsLarp = LauncherLarpLaunch.IsPackage(_path);
-        AutoLmb = _arguments.Length == 0 && LauncherLocalRepository.IsStandaloneLmb(_path);
+    }
+
+    internal static async Task<CustomLaunch?> CaptureAsync(Func<LauncherSettings> read, Func<bool> current,
+        CancellationToken token, Func<string, bool>? isExecutable = null)
+    {
+        if (token.IsCancellationRequested || !current()) return null;
+        var owner = read();
+        var launch = new CustomLaunch(owner);
+        (launch.Exists, launch.IsLarp, launch.AutoLmb) = await Task.Run(() =>
+        {
+            string path = launch.Executable;
+            bool exists = (isExecutable ?? LauncherLocalRepository.IsExecutable)(path);
+            token.ThrowIfCancellationRequested();
+            return (exists, exists && LauncherLarpLaunch.IsPackage(path),
+                exists && launch._arguments.Length == 0 && LauncherLocalRepository.IsStandaloneLmb(path));
+        }, token).WaitAsync(token);
+        return !token.IsCancellationRequested && current() && ReferenceEquals(owner, read()) && launch.Matches(owner)
+            ? launch : null;
     }
 
     internal bool Matches(LauncherSettings settings, string? resolvedDirectory = null)
     {
         var ui = settings.Ui;
         if (ui.SelectedRepo != _repository || ui.SelectedVersion != _version || ui.LogMode != ConsoleEnabled ||
-            ui.CustomRepositoryExecutable != _path || settings.GameDir != (resolvedDirectory ?? _gameDir) ||
+            ui.CustomRepositoryExecutable != Executable || settings.GameDir != (resolvedDirectory ?? _gameDir) ||
             settings.GameExe != (resolvedDirectory is null ? _gameExe : LauncherScan.GameExeName) ||
             !_arguments.SequenceEqual(LauncherLocalRepository.NormalizeArguments(ui.CustomRepositoryArguments)))
             return false;
@@ -79,11 +96,11 @@ internal sealed class CustomLaunch
     {
         var passThrough = _parameters is null ? null : LauncherLaunch.BuildLocalPassThrough(_parameters);
         var (effectiveArgs, effectiveEnv) = LauncherLocalRepository.BuildEffectiveLaunch(
-            _path, _arguments, gameDir, gameExe, _environment, passThrough);
+            Executable, _arguments, gameDir, gameExe, _environment, passThrough);
         var localPlan = new LaunchPlan
         {
-            Exe = _path,
-            Workdir = Path.GetDirectoryName(_path)!,
+            Exe = Executable,
+            Workdir = Path.GetDirectoryName(Executable)!,
             Args = [.. effectiveArgs],
             Env = effectiveEnv,
         };
