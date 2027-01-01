@@ -136,6 +136,7 @@ dotnet build plugins/com.betterradio.quick/src/BetterRadio.Quick.csproj -c Debug
 $env:VI_RADIO_TEST_DLL = Join-Path $radioOutput 'BetterRadio.Quick.dll'
 try {
     dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin" -- --repository-radio
+    dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug --no-build "-p:LauncherBin=$workerBin" -- --repository-radio --cold-start
 } finally {
     Remove-Item Env:VI_RADIO_TEST_DLL
 }
@@ -143,7 +144,11 @@ try {
 
 仓库中的 Better Radio 2.1 只提供 `Render`。上面的参数要求它交付快照，并在独立测试卡片上验证原生视图与回退同时存在。另测支持原生卡片的版本时，用该版本的 DLL 设置 `VI_RADIO_TEST_DLL`，去掉 `-- --repository-radio`，保留原生视图和回退的两项要求。
 
+第一条命令分批装入故障插件，单独验证热替换、交接取消、订阅清理和故障回收。第二条命令在新目录一次扫描 19 个插件，检查 11 个正常 DLL 的首帧、Canvas、音乐卡片和故障同伴。两次均使用实际工作进程。故障注入会产生预期的错误日志，检查命令退出码及最后的通过计数。
+
 运行 `./bootstrap/Publish-Host.ps1 -PublishDir $workerBin -VerifyOnly` 可只读比对运行时版本与各文件摘要。2.0.0.2 的热更新基线为 .NET 8.0.31。修复目录使用 `bootstrap/refresh-runtime-catalog.py` 从微软发布元数据、对应的 win-x64 ZIP 和干净的自包含目录生成。CI 的 Release 自包含检查也会逐项比对。
+
+核对历史基线时，用该版本发布包内的 `LauncherVI.Updates.dll` 调用 `UpdateRuntimeIdentity.Capture`，传入保留语言资源子目录的完整安装副本，再与签名更新清单的 `runtime` 比较。单拷 WinUI DLL 会漏掉 `.mui` 版本资源。v2.0.0.2 标签下的源码修复清单曾写 8.0.34，该文件未随正式包分发。实发版本及已签名的更新清单对应 8.0.31。增量更新不会替换运行时，切换补丁版本须另行安排完整安装包迁移。
 
 ### 真实托盘与延迟退出
 
