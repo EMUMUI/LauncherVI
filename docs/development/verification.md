@@ -135,11 +135,13 @@ dotnet publish LauncherVI.csproj -c Debug -r win-x64 --self-contained true -o $w
 dotnet build plugins/com.betterradio.quick/src/BetterRadio.Quick.csproj -c Debug "-p:OutputPath=$radioOutput/"
 $env:VI_RADIO_TEST_DLL = Join-Path $radioOutput 'BetterRadio.Quick.dll'
 try {
-    dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin"
+    dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin" -- --repository-radio
 } finally {
     Remove-Item Env:VI_RADIO_TEST_DLL
 }
 ```
+
+仓库中的 Better Radio 2.1 只提供 `Render`。上面的参数要求它交付快照，并在独立测试卡片上验证原生视图与回退同时存在。另测支持原生卡片的版本时，用该版本的 DLL 设置 `VI_RADIO_TEST_DLL`，去掉 `-- --repository-radio`，保留原生视图和回退的两项要求。
 
 运行 `./bootstrap/Publish-Host.ps1 -PublishDir $workerBin -VerifyOnly` 可只读比对运行时版本与各文件摘要。2.0.0.2 的热更新基线为 .NET 8.0.31。修复目录使用 `bootstrap/refresh-runtime-catalog.py` 从微软发布元数据、对应的 win-x64 ZIP 和干净的自包含目录生成。CI 的 Release 自包含检查也会逐项比对。
 

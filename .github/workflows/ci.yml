@@ -172,7 +172,7 @@ jobs:
           $radioOutput = Join-Path $env:GTAVI_TMP "radio"
           dotnet build plugins/com.betterradio.quick/src/BetterRadio.Quick.csproj -c Debug "-p:OutputPath=$radioOutput/"
           $env:VI_RADIO_TEST_DLL = Join-Path $radioOutput "BetterRadio.Quick.dll"
-          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin"
+          dotnet run --project tests/plugin-manifest/host/PluginHostChecks.csproj -c Debug "-p:LauncherBin=$workerBin" -- --repository-radio
           Remove-Item Env:VI_RADIO_TEST_DLL
           Remove-Item Env:GTAVI_TMP
           dotnet run --project tests/themepack-store/ThemePackStoreChecks.csproj -c Debug

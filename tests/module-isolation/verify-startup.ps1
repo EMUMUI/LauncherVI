@@ -129,6 +129,9 @@ foreach ($module in $modules) {
             if ($checks.Count -ne 3) { throw "Missing deferred exit observations. See $log" }
             $hidden = [regex]::Matches($events, 'defer attached=True pending=True visible=False')
             $attached = $attached -and $hidden.Count -eq 3
+            if ($attached -and $events -notmatch 'tray balloon captured') {
+                throw "Missing silent tray notification. See $log"
+            }
             $level = [regex]::Match($events, '完整性级别 [A-Za-z]+').Value
             $registration = [regex]::Match($events, 'attached=(True|False) error=[0-9]+').Value
             Write-Output "Tray probe ($level, $registration, hidden=$($hidden.Count)/3)"

@@ -123,12 +123,21 @@ internal sealed class LauncherTrayIcon : IDisposable
         }
     }
 
-    /// <summary>托盘气泡提示。只在第一次收到“关闭/最小化到托盘”时用。</summary>
+    /// <summary>首次收起到托盘或等待游戏结束时显示气泡。</summary>
     internal void Notify(string title, string message)
     {
         if (_disposed || !_added)
             return;
 
+#if MODULE_FAULT_TESTS
+        // Keep the real tray registration and exit flow, without notifying the
+        // person using the desktop each time the automated replay defers exit.
+        if (Environment.GetEnvironmentVariable("LAUNCHER_VI_PROBE") == "tray-exit")
+        {
+            Engine.LauncherLog.Write("modules", "tray balloon captured");
+            return;
+        }
+#endif
         var data = NewData();
         data.uFlags = NIF_INFO;
         data.szInfoTitle = Truncate(title, 63);

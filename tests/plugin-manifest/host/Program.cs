@@ -204,6 +204,9 @@ Install("probe.mod.quick", true);
 Install("probe.mod.slow", true);
 const string Radio = "com.betterradio.quick";
 var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
+bool repositoryRadio = args is ["--repository-radio"];
+if (repositoryRadio && string.IsNullOrWhiteSpace(radioDll))
+    throw new InvalidOperationException("The repository radio check requires VI_RADIO_TEST_DLL.");
 if (radioDll != null)
 {
     string radio = Directory.CreateDirectory(Path.Combine(plugins, Radio)).FullName;
@@ -242,7 +245,13 @@ if (radioDll != null)
         var radio = Find(Radio);
         var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
         Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
-        Check(cards[0].CreateView != null && cards[0].Render != null, "isolated native view and fallback both available");
+        // The in-tree 2.1 widget supplies Render only. Its snapshot must not acquire
+        // a native factory. Keep the stronger native contract for external builds.
+        if (repositoryRadio)
+            Check(cards[0] is { Id: "radio", HideHeader: true, CreateView: null, Render: null },
+                "repository Better Radio publishes only its rendered snapshot");
+        else
+            Check(cards[0].CreateView != null && cards[0].Render != null, "Better Radio native view and fallback both available");
         Check(cards[0].BuiltInSurfaceOnly && PluginFlag(host, Radio, "Enabled"), "Better Radio surface constraints");
         var handoff = (ILaunchHandoffObserver)Observer(radio, "Handoff")!;
         handoff.OnGameLaunching(new());
@@ -300,6 +309,8 @@ var nativePlugin = Find("probe.native");
 var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
     [{ Text: "1" }, { Value: 25 }, { Text: "click" }, { Disabled: true }] && nativeCards[0].CreateView is null, 5000), "native view snapshot");
+Check(nativeCards is [_, { Id: "hybrid", HideHeader: true, CreateView: not null, Render: not null, Body.Text: "fallback" }],
+    "isolated native view and fallback both available");
 var staleButton = nativeCards[0].Body!.Children[2];
 Call(Worker("probe.native"), "SettingsChanged");
 Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children.FirstOrDefault()?.Text == "2", 5000),
@@ -1500,15 +1511,24 @@ public sealed class NativeFixture : ILauncherPlugin, IWidgetProvider, ICommandPr
     }
     public IEnumerable<PluginCommand> GetCommands() =>
         [new() { Id = "legacy", Execute = () => File.AppendAllText(_path + ".commands", "legacy,") }];
-    public IEnumerable<WidgetDescriptor> GetWidgets() =>
-        [new() { Id = "native", Title = "Native", CreateView = () =>
+    public IEnumerable<WidgetDescriptor> GetWidgets()
+    {
+        yield return new() { Id = "native", Title = "Native", CreateView = () =>
         {
             _owner = Environment.CurrentManagedThreadId;
             var badges = _host.Services.Get<IRankBadgeService>();
             if (_host.Badges.Create("ai") == null || badges.Create("sponsor", "mint", 9.7) == null ||
                 badges.Create("unknown-rank") != null) throw new InvalidOperationException("badge service");
             return new NativeCard(_path);
-        } }];
+        } };
+        if (_host.Manifest.Id != "probe.native") yield break;
+        yield return new()
+        {
+            Id = "hybrid", Title = "Hybrid", HideHeader = true,
+            CreateView = () => new NativeCard(_path + ".hybrid"),
+            Render = _ => new UiNode { Text = "fallback" }
+        };
+    }
 
     private sealed class NativeCard : IWidgetView
     {
