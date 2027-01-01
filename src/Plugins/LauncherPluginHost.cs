@@ -2001,9 +2001,8 @@ internal sealed class LoadedPlugin
         LaunchNotifications = null;
         CommandProviderV10 = null;
         Theme = null;
-        CodeWidgets.Clear();
+        SetWorkerContent([], []);
         DeclarativeWidgets.Clear();
-        Commands.Clear();
 
         if (Context is { IsCollectible: true } context)
         {
@@ -2011,7 +2010,13 @@ internal sealed class LoadedPlugin
             Context = null;
         }
     }
-    internal List<WidgetDescriptor> CodeWidgets { get; } = [];
+    // A new frame replaces the command and card lists together. Consumers can
+    // finish reading the previous frame while a worker publishes its next one.
+    private sealed record WorkerContent(WidgetDescriptor[] Cards, PluginCommand[] Commands);
+    private volatile WorkerContent _content = new([], []);
+    internal void SetWorkerContent(WidgetDescriptor[] cards, PluginCommand[] commands) =>
+        _content = new(cards, commands);
+    internal IReadOnlyList<WidgetDescriptor> CodeWidgets => _content.Cards;
     internal List<DeclarativeWidget> DeclarativeWidgets { get; } = [];
-    internal List<PluginCommand> Commands { get; } = [];
+    internal IReadOnlyList<PluginCommand> Commands => _content.Commands;
 }

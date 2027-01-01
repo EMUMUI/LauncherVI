@@ -219,6 +219,10 @@ Call(forced, "Shutdown");
 Environment.SetEnvironmentVariable("LAUNCHER_VI_DECLARATIVE_ONLY", null);
 var host = Start();
 object Find(string id) => Call(host, "FindPlugin", id);
+IReadOnlyList<WidgetDescriptor> Cards(object plugin) =>
+    (IReadOnlyList<WidgetDescriptor>)plugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(plugin)!;
+IReadOnlyList<PluginCommand> Commands(object plugin) =>
+    (IReadOnlyList<PluginCommand>)plugin.GetType().GetProperty("Commands", Members)!.GetValue(plugin)!;
 object? Observer(object plugin, string field)
 {
     var notifications = plugin.GetType().GetProperty("LaunchNotifications", Members)!.GetValue(plugin);
@@ -241,7 +245,16 @@ if (coldStart)
     }).ToArray();
     Task.WhenAll(snapshots.Select(item => item.Ready)).WaitAsync(TimeSpan.FromSeconds(45)).GetAwaiter().GetResult();
     foreach (var item in snapshots)
+    {
+        var plugin = Find(item.Id);
+        if (!item.Ready.Result || !PluginFlag(host, item.Id, "Enabled"))
+        {
+            var error = plugin.GetType().GetProperty("Error", Members)!;
+            SpinWait.SpinUntil(() => !string.IsNullOrWhiteSpace(error.GetValue(plugin)?.ToString()), 500);
+            Console.WriteLine($"Cold worker {item.Id}: {error.GetValue(plugin)}, view={File.Exists(Marker(item.Id + ".view"))}");
+        }
         Check(item.Ready.Result && PluginFlag(host, item.Id, "Enabled"), "cold first snapshot " + item.Id);
+    }
 }
 var canvas = Find("probe.canvas");
 // Render failures also publish a provider, but only with an invisible fallback frame.
@@ -256,8 +269,8 @@ if (radioDll != null)
     void CheckRadio()
     {
         var radio = Find(Radio);
-        var cards = (List<WidgetDescriptor>)radio.GetType().GetProperty("CodeWidgets", Members)!.GetValue(radio)!;
-        Check(SpinWait.SpinUntil(() => cards.Count == 1 && cards[0].Body != null, 10000), "Better Radio isolated render");
+        IReadOnlyList<WidgetDescriptor> cards = [];
+        Check(SpinWait.SpinUntil(() => (cards = Cards(radio)) is [{ Body: not null }], 10000), "Better Radio isolated render");
         // The in-tree 2.1 widget supplies Render only. Its snapshot must not acquire
         // a native factory. Keep the stronger native contract for external builds.
         if (repositoryRadio)
@@ -319,8 +332,7 @@ foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
 Install("probe.native.timer", true);
 Call(host, "ScanForNew", false);
 var timed = Find("probe.native.timer");
-var timedCards = (List<WidgetDescriptor>)timed.GetType().GetProperty("CodeWidgets", Members)!.GetValue(timed)!;
-Check(SpinWait.SpinUntil(() => timedCards.Count == 1, 4000), "timer fixture delivered its first frame");
+Check(SpinWait.SpinUntil(() => Cards(timed).Count == 1, 4000), "timer fixture delivered its first frame");
 Check(Ready("probe.native.timer.blocked"), "native dispatcher blocked after first frame");
 foreach (var id in peers) Install(id, true);
 Call(host, "ScanForNew", false);
@@ -328,34 +340,35 @@ Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.native.timer", "Enabled"
     Gone(int.Parse(File.ReadAllText(Marker("probe.native.timer.view")))), 10000),
     "idle dispatcher hang reclaimed without a command");
 var dynamicPlugin = Find("probe.native.dynamic");
-var dynamicCards = (List<WidgetDescriptor>)dynamicPlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(dynamicPlugin)!;
-Check(SpinWait.SpinUntil(() => dynamicCards.FirstOrDefault()?.Body?.Children is
+Check(SpinWait.SpinUntil(() => Cards(dynamicPlugin).FirstOrDefault()?.Body?.Children is
     [{ Text: "updated:1" }, { Value: 75 }, _, _], 5000), "async native changes arrive without re-entering Update");
 Check((bool)Call(host, "SetEnabled", "probe.native.dynamic", false) && Ready("probe.native.dynamic.disposed"),
     "dynamic widget released normally");
 var nativePlugin = Find("probe.native");
-var nativeCards = (List<WidgetDescriptor>)nativePlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(nativePlugin)!;
-Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children is
+IReadOnlyList<WidgetDescriptor> nativeCards = [];
+Check(SpinWait.SpinUntil(() => (nativeCards = Cards(nativePlugin)).FirstOrDefault()?.Body?.Children is
     [{ Text: "1" }, { Value: 25 }, { Text: "click" }, { Disabled: true }] && nativeCards[0].CreateView is null, 5000), "native view snapshot");
 Check(nativeCards is [_, { Id: "hybrid", HideHeader: true, CreateView: not null, Render: not null, Body.Text: "fallback" }],
     "isolated native view and fallback both available");
 var staleButton = nativeCards[0].Body!.Children[2];
 Call(Worker("probe.native"), "SettingsChanged");
-Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children.FirstOrDefault()?.Text == "2", 5000),
+Check(SpinWait.SpinUntil(() => Cards(nativePlugin).FirstOrDefault()?.Body?.Children.FirstOrDefault()?.Text == "2", 5000),
     "worker updates existing native view");
+Check(nativeCards is [{ Body.Children: [{ Text: "1" }, _, _, _] }, _] &&
+    !ReferenceEquals(nativeCards, Cards(nativePlugin)), "an updated view preserves the complete previous snapshot");
 void Press(UiNode node) => hostType.GetMethod("ExecuteCommand", Members,
     [typeof(string), typeof(string), typeof(string)])!.Invoke(host, ["probe.native", node.Command, node.Argument]);
 Press(staleButton);
-Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "3", 5000)
+Check(SpinWait.SpinUntil(() => Cards(nativePlugin).FirstOrDefault()?.Body?.Children[0].Text == "3", 5000)
     && !File.Exists(Marker("probe.native.click")), "previous view command expires");
-Press(nativeCards[0].Body!.Children[3]);
-Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "4", 5000)
+Press(Cards(nativePlugin)[0].Body!.Children[3]);
+Check(SpinWait.SpinUntil(() => Cards(nativePlugin).FirstOrDefault()?.Body?.Children[0].Text == "4", 5000)
     && !File.Exists(Marker("probe.native.click")), "disabled view command ignored");
-Press(nativeCards[0].Body!.Children[2]);
+Press(Cards(nativePlugin)[0].Body!.Children[2]);
 Check(Ready("probe.native.click") && File.ReadAllText(Marker("probe.native.click")) == "x",
     "native button click runs once on widget dispatcher");
 Press(new UiNode { Command = "launcher.native.click", Argument = "own" });
-Check(SpinWait.SpinUntil(() => nativeCards.FirstOrDefault()?.Body?.Children[0].Text == "6", 5000),
+Check(SpinWait.SpinUntil(() => Cards(nativePlugin).FirstOrDefault()?.Body?.Children[0].Text == "6", 5000),
     "plugin command with native routing name completes");
 Check(((ILaunchHandoffObserver)Worker("probe.native")).PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(),
     "native handoff yields on background thread");
@@ -376,13 +389,15 @@ Check(File.ReadAllText(Marker("probe.native.commands")) == "action/参数,legacy
     "native commands preserve arguments and legacy fallback, ignore stale and disposed contexts");
 Check(Ready("probe.command"), "second healthy worker started");
 bool CommandsReady(string id) =>
-    SpinWait.SpinUntil(() => ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!
-        .GetValue(Find(id))!).Any(c => c.Id == "ping"), 5000);
+    SpinWait.SpinUntil(() => Commands(Find(id)).Any(c => c.Id == "ping"), 5000);
 void Hang(string id)
 {
     var plugin = Find(id);
-    var commands = (List<PluginCommand>)plugin.GetType().GetProperty("Commands", Members)!.GetValue(plugin)!;
-    Check(SpinWait.SpinUntil(() => commands.Any(c => c.Id == "hang") && commands.Any(c => c.Id == "ping"), 5000), id + " commands ready");
+    Check(SpinWait.SpinUntil(() =>
+    {
+        var commands = Commands(plugin);
+        return commands.Any(c => c.Id == "hang") && commands.Any(c => c.Id == "ping");
+    }, 5000), id + " commands ready");
     Send(id, "hang");
     Check(Ready(id + ".blocked") && !Gone(int.Parse(File.ReadAllText(Marker(id)))), id + " entered hung callback");
 }
@@ -393,8 +408,8 @@ Check(Ready(Main + ".launch"), "plain observer still receives launch events");
 var processPlugin = Find("probe.process");
 Check(SpinWait.SpinUntil(() => Observer(processPlugin, "Handoff") != null, 5000)
     && Observer(processPlugin, "Legacy") == null, "process observer replaces legacy callbacks only");
-var fallbackCards = (List<WidgetDescriptor>)processPlugin.GetType().GetProperty("CodeWidgets", Members)!.GetValue(processPlugin)!;
-Check(SpinWait.SpinUntil(() => fallbackCards.Count == 2, 5000)
+IReadOnlyList<WidgetDescriptor> fallbackCards = [];
+Check(SpinWait.SpinUntil(() => (fallbackCards = Cards(processPlugin)).Count == 2, 5000)
     && fallbackCards[0].Body?.Text == File.ReadAllText(Marker("probe.process"))
     && fallbackCards[0].BuiltInSurfaceOnly && fallbackCards[1].Body?.Text == "fallback"
     && fallbackCards.All(card => card.CreateView == null), "worker uses Render and Body without native view factories");
@@ -405,7 +420,7 @@ void SwitchContext(bool active, string language, string expected)
     Call(windowState, "SetActive", active);
     Call(windowState, "SetMinimized", !active);
     Call(events, "RaiseLanguageChanged", language);
-    Check(SpinWait.SpinUntil(() => fallbackCards.FirstOrDefault()?.Body?.Text == expected, 5000),
+    Check(SpinWait.SpinUntil(() => Cards(processPlugin).FirstOrDefault()?.Body?.Text == expected, 5000),
         $"unsubscribed widget follows window state and {language}");
 }
 SwitchContext(false, "en", "background");
@@ -723,8 +738,7 @@ void CheckLaunchLifetime()
 CheckLaunchLifetime();
 var idle = Find("probe.idle");
 var oldWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", idle, true);
-var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
-Check(SpinWait.SpinUntil(() => idleCommands.Count == 2, 5000), "idle worker ready");
+Check(SpinWait.SpinUntil(() => Commands(idle).Count == 2, 5000), "idle worker ready");
 void RequestIdleExit(string mode)
 {
     string path = Marker("probe.idle.exit");
@@ -759,8 +773,7 @@ try
 }
 finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
 var fresh = Find("probe.idle");
-var restored = (List<PluginCommand>)fresh.GetType().GetProperty("Commands", Members)!.GetValue(fresh)!;
-Check(SpinWait.SpinUntil(() => { held.Drain(); return restored.Count == 2; }, 5000), "new worker publishes commands");
+Check(SpinWait.SpinUntil(() => { held.Drain(); return Commands(fresh).Count == 2; }, 5000), "new worker publishes commands");
 oldWidget("hang", null);
 var newWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", fresh, false);
 newWidget("ping", null);
@@ -816,7 +829,7 @@ Check(SpinWait.SpinUntil(() =>
 {
     held.Drain();
     return new[] { "probe.idle", "probe.uiwait" }.All(id =>
-        ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!.GetValue(Find(id))!).Count == 2);
+        Commands(Find(id)).Count == 2);
 }, 5000), "shared workers started");
 held.Drain();
 foreach (var instance in pair)
@@ -833,8 +846,7 @@ Check(SpinWait.SpinUntil(() =>
 {
     held.Drain();
     return new[] { "probe.idle", "probe.uiwait" }.All(id =>
-        ((List<PluginCommand>)Find(id).GetType().GetProperty("Commands", Members)!.GetValue(Find(id))!)
-            .Single(c => c.Id == "ping").Description == "12");
+        Commands(Find(id)).Single(c => c.Id == "ping").Description == "12");
 }, 2500), "both views converge on the final command state");
 foreach (var instance in pair)
 {
@@ -864,8 +876,7 @@ foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == 
     }
     finally { SynchronizationContext.SetSynchronizationContext(previousUi); }
     var loaded = Find("probe.idle");
-    var backlogCommands = (List<PluginCommand>)loaded.GetType().GetProperty("Commands", Members)!.GetValue(loaded)!;
-    Check(SpinWait.SpinUntil(() => { held.Drain(); return backlogCommands.Count == 2; }, 5000), "backlog fixture ready");
+    Check(SpinWait.SpinUntil(() => { held.Drain(); return Commands(loaded).Count == 2; }, 5000), "backlog fixture ready");
     var instance = Worker("probe.idle");
     var stopped = (CancellationToken)instance.GetType().GetField("_token", Members)!.GetValue(instance)!;
     using var process = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(Marker("probe.idle"))));
@@ -876,7 +887,7 @@ foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == 
     Check(SpinWait.SpinUntil(() => stopped.IsCancellationRequested, crash ? 3500 : 190000) &&
         process.WaitForExit(3000), "saturated worker reclaimed without UI dispatch");
     Check(SpinWait.SpinUntil(() => { held.Drain(); return Worker("probe.idle") is null; }, 3000) &&
-        !PluginFlag(host, "probe.idle", "Enabled") && backlogCommands.Count == 0, "queued snapshots cannot restore dead worker");
+        !PluginFlag(host, "probe.idle", "Enabled") && Commands(loaded).Count == 0, "queued snapshots cannot restore dead worker");
     Check(loaded.GetType().GetProperty("Error", Members)!.GetValue(loaded)?.ToString()?.Contains(
         crash ? "EndOfStreamException" : "TimeoutException") == true, "backlog termination cause");
     Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)

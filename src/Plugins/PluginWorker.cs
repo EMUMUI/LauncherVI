@@ -369,17 +369,16 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 if (reply.Observer || reply.ProcessObserver)
                                     _plugin.LaunchNotifications ??= new(this, (_, e) => LauncherLog.Write("plugins", e.Message),
                                         reply.Handoff, reply.ProcessObserver ? new ProcessObserver(this) : null);
-                                _plugin.CodeWidgets.Clear();
-                                foreach (var c in reply.Cards)
-                                    _plugin.CodeWidgets.Add(new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                var cards = Array.ConvertAll(reply.Cards, c =>
+                                    new WidgetDescriptor { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         PreferredWidth = c.Width, PreferredHeight = c.Height, BuiltInSurfaceOnly = c.Private,
                                         Titles = c.Titles, HideHeader = c.HideHeader, Body = c.Body,
                                         Render = c.HasView ? _ => c.Body ?? new UiNode() : null,
                                         CreateView = c.HasView ? ViewFactory(c) : null });
-                                _plugin.Commands.Clear();
-                                foreach (var c in reply.Commands)
-                                    _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
+                                var commands = Array.ConvertAll(reply.Commands, c =>
+                                    new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
+                                _plugin.SetWorkerContent(cards, commands);
                                 if (starting) _initialSnapshot.TrySetResult(true);
                             }
                             if (pending.Count == maxPending)
@@ -574,6 +573,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             native = new NativeViews(Execute);
             return native.Run(() =>
             {
+                // Application.Start may still be installing XAML resources when
+                // this background loop starts. Verify the queue can dispatch.
+                native.Invoke(static () => true);
                 Signal(BootPhase.DispatcherReady);
                 if (first.Compatibility) native.Invoke(Initialize);
                 return Exchange();
