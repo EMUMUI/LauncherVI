@@ -232,13 +232,13 @@ internal sealed partial class PluginWorker
         }
     }
 
-    private async Task ReceiveAsync(Stream input, Sender writer, ChannelWriter<Reply> replies)
+    private void Receive(Stream input, Sender writer, ChannelWriter<Reply> replies)
     {
         try
         {
             while (!_token.IsCancellationRequested)
             {
-                var message = await Read<Message>(input);
+                var message = Read<Message>(input, _token);
                 if (message.Reply is { } reply)
                 {
                     if (!replies.TryWrite(reply)) throw new InvalidDataException();

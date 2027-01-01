@@ -53,6 +53,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
 #if DEBUG
     internal int ChildProcessId { get; private set; }
+    internal Task? ReaderCompletion { get; private set; }
 #endif
     internal void Start(SemaphoreSlim boots) => _ = Task.Run(() => RunAsync(boots), _token);
 
@@ -200,11 +201,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
                 catch (Exception error) { _queue.Writer.TryComplete(error); }
             }
+            var input = child.StandardOutput.BaseStream;
+            var readHandle = (input as FileStream)?.SafeFileHandle;
+            Task? reader = null;
             LauncherOnlineStatus.Changed += NetworkChanged;
             try
             {
                 _ = ForwardNetworkAsync();
-                var input = child.StandardOutput.BaseStream;
                 // A cold native worker can send two dispatcher markers followed by its first frame.
                 var replies = Channel.CreateBounded<Reply>(3);
                 // A launched application can inherit stdout and keep the pipe open after
@@ -215,7 +218,10 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 }
                 child.Exited += WorkerExited;
                 child.EnableRaisingEvents = true;
-                var exit = ReceiveAsync(input, writer, replies.Writer);
+                var exit = reader = StartPipeReader(() => Receive(input, writer, replies.Writer));
+#if DEBUG
+                ReaderCompletion = exit;
+#endif
                 // Pay for process creation and CLR startup before starting the DLL's callback clock.
                 var bootLimit = TimeSpan.FromSeconds(12);
                 var bootStart = Stopwatch.GetTimestamp();
@@ -390,11 +396,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     } while (request.Ack?.Task.IsCompleted == true || request.Contribution?.Task.IsCompleted == true);
                 }
             }
+            // The exit event can cancel an outstanding wait before pipe EOF is
+            // delivered. Both paths mean the child disconnected unexpectedly.
+            catch (Exception error) when (error is OperationCanceledException or ChannelClosedException or IOException &&
+                child.HasExited)
+            {
+                throw new EndOfStreamException("Plugin worker exited.", error);
+            }
             finally
             {
                 LauncherOnlineStatus.Changed -= NetworkChanged;
                 changes.Writer.TryComplete();
                 Revoke();
+                await StopPipeReaderAsync(readHandle, reader);
                 if (!child.HasExited)
                 {
                     try { await writer.Send(new(Request: new("stop"))).WaitAsync(TimeSpan.FromMilliseconds(150)); }
@@ -447,14 +461,23 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         await pipe.FlushAsync().ConfigureAwait(false);
     }
 
-    private static async Task<T> Read<T>(Stream pipe)
+    // Redirected standard streams are synchronous pipes on Windows. ReadAsync can
+    // occupy one pool thread per idle DLL and starve unrelated launches and timers.
+    // Keep one blocking reader per pipe and leave callback execution on its owner.
+    private static Task StartPipeReader(Action receive) => Task.Factory.StartNew(receive,
+        CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+
+    private static T Read<T>(Stream pipe, CancellationToken token = default)
     {
-        byte[] prefix = new byte[4];
-        await pipe.ReadExactlyAsync(prefix);
+        token.ThrowIfCancellationRequested();
+        Span<byte> prefix = stackalloc byte[4];
+        pipe.ReadExactly(prefix);
         int count = BitConverter.ToInt32(prefix);
         if (count is <= 0 or > Limit) throw new InvalidDataException();
+        token.ThrowIfCancellationRequested();
         byte[] bytes = new byte[count];
-        await pipe.ReadExactlyAsync(bytes);
+        pipe.ReadExactly(bytes);
+        token.ThrowIfCancellationRequested();
         return JsonSerializer.Deserialize<T>(bytes, WireOptions) ?? throw new InvalidDataException();
     }
 
@@ -468,13 +491,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var inbox = Channel.CreateBounded<Request>(1);
             var results = new ConcurrentDictionary<int, TaskCompletionSource<Result>>();
             var lifetime = new ChildLifetime();
-            _ = Task.Run(async () =>
+            _ = StartPipeReader(() =>
             {
                 try
                 {
                     while (true)
                     {
-                        var message = await Read<Message>(input);
+                        var message = Read<Message>(input);
                         if (message.Offline is bool offline)
                         {
                             LauncherOnlineStatus.SetManualOffline(offline);
@@ -485,7 +508,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (results.TryGetValue(message.Id, out var pending)) pending.TrySetResult(message.Result);
                         }
                         else if (message.Request is { } request && lifetime.Receive(request))
-                            await inbox.Writer.WriteAsync(request);
+                            inbox.Writer.WriteAsync(request).AsTask().GetAwaiter().GetResult();
                     }
                 }
                 catch (Exception) { Environment.Exit(1); }

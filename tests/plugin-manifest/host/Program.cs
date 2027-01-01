@@ -736,11 +736,17 @@ if (Environment.GetEnvironmentVariable("VI_DELAY_IDLE_EXIT") == "1")
     var delay = File.GetLastWriteTimeUtc(Marker("probe.idle.entered")).AddSeconds(31) - DateTime.UtcNow;
     if (delay > TimeSpan.Zero) Thread.Sleep(delay);
 }
+#if DEBUG
+var idleReader = (Task)Worker("probe.idle").GetType().GetProperty("ReaderCompletion", Members)!.GetValue(Worker("probe.idle"))!;
+#endif
 RequestIdleExit("inherit");
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.idle", "Enabled")
     && Worker("probe.idle") is null && idle.GetType().GetProperty("CommandProviderV10", Members)!.GetValue(idle) is null,
     5000), "idle crash detaches worker and command provider");
 Check(Ready("pipe-child"), "independent output holder ready");
+#if DEBUG
+Check(idleReader.Wait(3000), "worker releases its pipe reader even while an independent program holds stdout");
+#endif
 File.WriteAllText(Marker("pipe-child.ping"), "ping");
 Check(Ready("pipe-child.reply"), "idle worker exit leaves independent program alive");
 Check(!(bool)Call(host, "Reload", "probe.idle"), "inactive worker rejects live reload");

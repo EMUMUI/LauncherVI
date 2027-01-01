@@ -1,5 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using LauncherVI.Plugins;
+using Microsoft.Win32.SafeHandles;
 
 namespace LauncherVI;
 
@@ -9,6 +11,24 @@ internal sealed partial class PluginWorker
     // after the dispatcher has applied the first snapshot, or are retired on revocation.
     private readonly TaskCompletionSource<bool> _initialSnapshot = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task<bool> InitialSnapshot => _initialSnapshot.Task;
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern bool CancelIoEx(SafeFileHandle file, nint overlapped);
+
+    // Other processes may still own stdout. Interrupt only this launcher's read
+    // handle. A cancellation just before ReadFile starts can miss it, so retry
+    // briefly after revocation and never wait on the UI thread or the other app.
+    private static async Task StopPipeReaderAsync(SafeFileHandle? handle, Task? reader)
+    {
+        if (reader == null || handle == null) return;
+        for (int attempt = 0; attempt < 10 && !reader.IsCompleted; attempt++)
+        {
+            if (handle.IsClosed || handle.IsInvalid) break;
+            try { CancelIoEx(handle, 0); }
+            catch (ObjectDisposedException) { break; }
+            await Task.WhenAny(reader, Task.Delay(10)).ConfigureAwait(false);
+        }
+    }
 
     // The pipe reader stays independent of the view thread and the executing plugin.
     // There is at most one exchange in flight, including its cancellation and reply.
