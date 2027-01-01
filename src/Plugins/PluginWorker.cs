@@ -102,7 +102,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     {
         cancellation.ThrowIfCancellationRequested();
         var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_queue.Writer.TryWrite(new("release", Ack: ack))) return false;
+        if (!_queue.Writer.TryWrite(new("release", Guid.NewGuid().ToString("N"), Ack: ack))) return false;
         using var stopped = _token.Register(() => ack.TrySetResult(false));
         using var cancelled = cancellation.Register(() => ack.TrySetCanceled(cancellation));
         try { return await ack.Task.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
@@ -125,6 +125,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
     private void Revoke()
     {
         _queue.Writer.TryComplete();
+        _initialSnapshot.TrySetResult(false);
         _ = CancelAsync();
     }
 
@@ -226,7 +227,15 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     // A release has one acknowledgement followed by the usual view snapshot.
                     if (request.Ack is { } ack)
                     {
-                        var result = await replies.Reader.ReadAsync(_token);
+                        var received = replies.Reader.ReadAsync(_token).AsTask();
+                        // Cancellation must reach the running callback without waiting behind it.
+                        // Drain its reply even when its caller has already moved on.
+                        if (await Task.WhenAny(received, ack.Task) == ack.Task && !received.IsCompleted)
+                        {
+                            _token.ThrowIfCancellationRequested();
+                            await writer.Send(new(Request: new("release.cancel", request.Id)));
+                        }
+                        var result = await received;
                         ack.TrySetResult(result.Released ?? throw new InvalidDataException());
                     }
                     var snapshot = await replies.Reader.ReadAsync(_token);
@@ -315,6 +324,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                             if (reply.Cards.Length > 64 || reply.Commands.Length > 128) throw new InvalidDataException();
                             request.Contribution?.TrySetResult(reply.Contribution);
                             bool clicked = request.Op == "surface.click";
+                            bool starting = request.Op == "start";
                             void ApplySnapshot()
                             {
                                 if (reply.Surface is { } surface)
@@ -348,6 +358,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                                 foreach (var c in reply.Commands)
                                     _plugin.Commands.Add(new PluginCommand { Id = c.Id, Title = c.Title, Glyph = c.Glyph,
                                         Description = c.Description, Execute = () => TryExecuteCommand(c.Id, null) });
+                                if (starting) _initialSnapshot.TrySetResult(true);
                             }
                             if (pending.Count == maxPending)
                                 latest = ApplySnapshot;
@@ -440,6 +451,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             var network = new WorkerNetworkSession();
             var inbox = Channel.CreateBounded<Request>(1);
             var results = new ConcurrentDictionary<int, TaskCompletionSource<Result>>();
+            var lifetime = new ChildLifetime();
             _ = Task.Run(async () =>
             {
                 try
@@ -456,7 +468,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         {
                             if (results.TryGetValue(message.Id, out var pending)) pending.TrySetResult(message.Result);
                         }
-                        else await inbox.Writer.WriteAsync(message.Request!);
+                        else if (message.Request is { } request && lifetime.Receive(request))
+                            await inbox.Writer.WriteAsync(request);
                     }
                 }
                 catch (Exception) { Environment.Exit(1); }
@@ -473,7 +486,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             if (first.Op != "start" || first.Manifest is not { } manifest || first.Folder is not { } folder) return 3;
             if (!LauncherPaths.TryResolveFileInside(folder, manifest.EntryAssembly, out var path)) return 3;
             ILauncherPlugin instance = null!;
-            var host = new WorkerHost(first, writer, results, network);
+            var host = new WorkerHost(first, writer, results, network, lifetime.Stopping);
             ModContribution? contribution = null;
             ModDefinition[]? mods = null;
             WidgetDescriptor[] widgets = [];
@@ -525,11 +538,23 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
 
             int Exchange()
             {
+                try { ProcessRequests(); }
+                catch (OperationCanceledException) when (lifetime.Stopping.IsCancellationRequested) { }
+                finally
+                {
+                    try { native?.Release(); }
+                    finally { OnViewThread(() => { instance.Shutdown(); return true; }); }
+                }
+                return 0;
+            }
+
+            void ProcessRequests()
+            {
                 var overlay = instance as IOverlaySurfaceProvider;
                 var surface = instance as ISurfaceProvider;
                 Area? area = null;
                 SurfaceInput? inputFrame = null;
-                while (true)
+                while (!lifetime.Stopping.IsCancellationRequested)
                 {
                     var reply = OnViewThread(Snapshot);
                     Reply Snapshot()
@@ -622,8 +647,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     });
                     if (request.Op == "release")
                     {
-                        bool released = instance is not ILaunchHandoffObserver handoff ||
-                            handoff.PrepareForGameLaunchAsync(CancellationToken.None).GetAwaiter().GetResult();
+                        bool released = lifetime.Release(instance as ILaunchHandoffObserver);
                         writer.Send(new(Reply: new Reply([], [], false, false, false, released,
                             null, null, null, native != null))).GetAwaiter().GetResult();
                     }
@@ -634,15 +658,13 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         contribution = provider.Contribute(contextForMod);
                     }
                 }
-                native?.Release();
-                OnViewThread(() => { instance.Shutdown(); return true; });
-                return 0;
             }
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results, WorkerNetworkSession network) : IPluginHost, IPluginHostV8, IPluginLog
+    private sealed partial class WorkerHost(Request first, Sender writer, ConcurrentDictionary<int, TaskCompletionSource<Result>> results,
+        WorkerNetworkSession network, CancellationToken stopping) : IPluginHost, IPluginHostV8, IPluginLog
     {
         public PluginManifest Manifest => first.Manifest!;
         public string Language { get; private set; } = first.Id;

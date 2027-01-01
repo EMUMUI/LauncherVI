@@ -77,7 +77,7 @@ void Install(string id, bool code)
         if (id == "probe.process") manifest.Capabilities.Add(PluginCapabilities.StorageWrite);
         if (id.StartsWith("probe.mod."))
         {
-            manifest.EntryType = nameof(ModFixture);
+            manifest.EntryType = id == "probe.mod.readiness" ? nameof(LaunchFixture) : nameof(ModFixture);
             manifest.Capabilities.Add(PluginCapabilities.ModsLaunch);
             manifest.Mods.Add(new ModDefinition { Id = id });
         }
@@ -192,13 +192,6 @@ Install("probe.canvas", true);
 Install("probe.hang", true);
 Install("probe.crash", true);
 Install("probe.command", true);
-Install("probe.idle", true);
-Install("probe.uiwait", true);
-Install("probe.native", true);
-Install("probe.native.hang", true);
-Install("probe.native.timer", true);
-Install("probe.native.dynamic", true);
-Install("probe.native.crash", true);
 Install("probe.process", true);
 Install("probe.mod.quick", true);
 Install("probe.mod.slow", true);
@@ -284,6 +277,11 @@ File.WriteAllText(Marker("independent.ping"), "ping");
 Check(Ready("independent.reply"), "independent program survives worker timeout");
 Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
     "independent probe exits by itself");
+// Exercise concurrent failures with healthy peers in each batch. Do not spend a
+// hot reload's observation window queued behind unrelated WinUI cold starts.
+foreach (var id in new[] { "probe.native", "probe.native.hang", "probe.native.dynamic", "probe.native.crash" })
+    Install(id, true);
+Call(host, "ScanForNew", false);
 void Send(string id, string command) =>
     hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
 foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
@@ -292,10 +290,16 @@ foreach (var id in new[] { "probe.native.crash", "probe.native.hang" })
     Check(SpinWait.SpinUntil(() => !PluginFlag(host, id, "Enabled") &&
         Gone(int.Parse(File.ReadAllText(Marker(id + ".view")))), 8000), id + " isolated and reclaimed");
 }
+// Observe this first frame before its own intentionally blocked dispatcher is reclaimed.
+Install("probe.native.timer", true);
+Call(host, "ScanForNew", false);
 var timed = Find("probe.native.timer");
 var timedCards = (List<WidgetDescriptor>)timed.GetType().GetProperty("CodeWidgets", Members)!.GetValue(timed)!;
 Check(SpinWait.SpinUntil(() => timedCards.Count == 1, 4000), "timer fixture delivered its first frame");
 Check(Ready("probe.native.timer.blocked"), "native dispatcher blocked after first frame");
+Install("probe.idle", true);
+Install("probe.uiwait", true);
+Call(host, "ScanForNew", false);
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.native.timer", "Enabled") &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.native.timer.view")))), 10000),
     "idle dispatcher hang reclaimed without a command");
@@ -584,6 +588,18 @@ queuedMod.GetAwaiter().GetResult();
 Check(ArgsFor(queuedPlan).Count == 0 && File.ReadAllLines(Marker(quick + ".mod")).Length == 2,
     "regrant cannot revive queued requests");
 {
+    var original = Find(quick);
+    int version = (int)original.GetType().GetProperty("ModVersion", Members)!.GetValue(original)!;
+    void WriteStep(string target) => Call(host, "ApplyQueuedModFile", original, version, data,
+        new ModFileAction { Kind = ModFileActionKind.EnsureDirectory, RelativeTarget = target });
+    WriteStep("mod-active");
+    Check(Directory.Exists(Marker("mod-active")), "active mod session can write");
+    Check((bool)Call(host, "Reload", quick) && SpinWait.SpinUntil(() =>
+        ((IReadOnlyList<ModDefinition>)Call(host, "ModsFor", quick)).Count == 2, 5000), "mod session reloaded");
+    WriteStep("mod-retired");
+    Check(!Directory.Exists(Marker("mod-retired")), "reload discards queued file step from previous mod session");
+}
+{
     File.Delete(Marker(quick + ".resume"));
     File.Delete(Marker(quick + ".waiting"));
     var head = Apply(Plan());
@@ -620,6 +636,67 @@ var retryPlan = Plan();
 Apply(retryPlan).GetAwaiter().GetResult();
 Check(((Dictionary<string,string>)planType.GetProperty("Env", Members)!.GetValue(retryPlan)!)["VI_PROBE"] == "repo",
     "late reply cannot reach retry");
+void CheckLaunchLifetime()
+{
+    const string id = "probe.mod.readiness";
+    Install(id, true);
+    string hold = Marker(id + ".hold");
+    File.WriteAllText(hold, "hold");
+    Call(host, "ScanForNew", false);
+    GrantMod(id, true);
+    Check(Ready(id + ".initializing"), "launch fixture entered Initialize");
+    using var cancel = new CancellationTokenSource();
+    var interrupted = (Task)Call(host, "ApplyModsAsync", Plan(), "cancel-start", "Repo", "1", cancel.Token);
+    Check(!interrupted.IsCompleted, "launch awaits an in-flight first snapshot");
+    cancel.Cancel();
+    try { interrupted.GetAwaiter().GetResult(); throw new Exception("startup wait ignored cancellation"); }
+    catch (OperationCanceledException) { }
+    var plan = Plan();
+    var first = Apply(plan);
+    Check(!first.IsCompleted, "cancelling one launch leaves worker readiness available to a retry");
+    File.Delete(hold);
+    first.GetAwaiter().GetResult();
+    Check(ArgsFor(plan).Contains("--first-frame"), "first launch includes the pending provider");
+    var plugin = Find(id);
+    var observer = (ILaunchHandoffObserver)Observer(plugin, "Handoff")!;
+    var notifications = plugin.GetType().GetProperty("LaunchNotifications", Members)!.GetValue(plugin)!;
+    var info = new LaunchSessionInfo { RepositoryId = id };
+    Call(notifications, "Launching", info);
+    Check(observer.PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(), "first launch handoff");
+    Call(notifications, "Started", info);
+    Call(notifications, "Exited", new GameExitInfo { RepositoryId = id });
+    Check(observer.PrepareForGameLaunchAsync(default).GetAwaiter().GetResult() &&
+        File.ReadAllLines(Marker(id + ".events")).SequenceEqual(["launch", "handoff", "start", "exit", "handoff"]),
+        "initial observer receives an ordered launch and exit");
+
+    foreach (string mode in new[] { "cancel", "deadline" })
+    {
+        using var stop = new CancellationTokenSource();
+        File.WriteAllText(Marker(id + ".wait"), mode);
+        var releasing = observer.PrepareForGameLaunchAsync(stop.Token);
+        Check(Ready(id + "." + mode + ".entered"), "entered handoff before " + mode);
+        if (mode == "cancel")
+        {
+            stop.Cancel();
+            try { releasing.GetAwaiter().GetResult(); throw new Exception("handoff ignored cancellation"); }
+            catch (OperationCanceledException) { }
+        }
+        else Check(!releasing.GetAwaiter().GetResult(), "unconfirmed handoff respects deadline");
+        Check(Ready(id + "." + mode + ".cancelled"), "running callback received " + mode);
+        File.Delete(Marker(id + ".wait"));
+        Check(observer.PrepareForGameLaunchAsync(default).GetAwaiter().GetResult(),
+            "cancelled acknowledgement cannot reach the next handoff");
+    }
+
+    Check((bool)Call(host, "PreparePluginReplace", id) && Ready(id + ".shutdown"),
+        "replacement runs cleanup after bus unsubscription");
+    File.Delete(Marker(id + ".shutdown"));
+    Call(host, "CompletePluginReplace", id, true);
+    Check(SpinWait.SpinUntil(() => Observer(Find(id), "Handoff") != null, 8000), "replacement observer ready");
+    Check((bool)Call(host, "SetEnabled", id, false) && Ready(id + ".shutdown"),
+        "disable runs cleanup after bus unsubscription");
+}
+CheckLaunchLifetime();
 var idle = Find("probe.idle");
 var oldWidget = (Action<string, string?>)Call(host, "BindWidgetCommand", idle, true);
 var idleCommands = (List<PluginCommand>)idle.GetType().GetProperty("Commands", Members)!.GetValue(idle)!;
@@ -1390,6 +1467,43 @@ public sealed class ProcessFixture : PluginFixture, IGameProcessObserver, ILaunc
     {
         _holdRender = File.Exists(Gate);
         return Task.FromResult(!File.Exists(Gate + ".deny"));
+    }
+}
+
+public sealed class LaunchFixture : ILauncherPlugin, ILaunchHandoffObserver, IModProvider
+{
+    private string _file = "";
+    private IDisposable? _subscription;
+    public void Initialize(IPluginHost host)
+    {
+        _file = Path.Combine(Environment.GetEnvironmentVariable("LAUNCHER_VI_DATA")!, host.Manifest.Id);
+        _subscription = host.Bus.Subscribe("lifetime", (_, _) => { });
+        File.WriteAllText(_file + ".initializing", "ok");
+        if (!SpinWait.SpinUntil(() => !File.Exists(_file + ".hold"), 4000))
+            throw new TimeoutException("first snapshot not released");
+    }
+    public IEnumerable<ModDefinition> GetMods() => [new() { Id = Path.GetFileName(_file) }];
+    public ModContribution? Contribute(ModLaunchContext context) => new() { Arguments = { "--first-frame" } };
+    private void Record(string stage) => File.AppendAllText(_file + ".events", stage + Environment.NewLine);
+    public void OnGameLaunching(LaunchSessionInfo info) => Record("launch");
+    public void OnGameStarted(LaunchSessionInfo info) => Record("start");
+    public void OnGameExited(GameExitInfo info) => Record("exit");
+    public async Task<bool> PrepareForGameLaunchAsync(CancellationToken token)
+    {
+        Record("handoff");
+        if (!File.Exists(_file + ".wait")) return true;
+        string marker = _file + "." + File.ReadAllText(_file + ".wait");
+        File.WriteAllText(marker + ".entered", "ok");
+        try { await Task.Delay(Timeout.Infinite, token); }
+        finally { if (token.IsCancellationRequested) File.WriteAllText(marker + ".cancelled", "ok"); }
+        return false;
+    }
+    public void Shutdown()
+    {
+        _subscription?.Dispose();
+        // The test consumes this signal before starting the replacement worker.
+        File.WriteAllText(_file + ".shutdown.tmp", "done");
+        File.Move(_file + ".shutdown.tmp", _file + ".shutdown", overwrite: true);
     }
 }
 

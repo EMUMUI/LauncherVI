@@ -30,6 +30,15 @@ internal static class LaunchSessionChecks
         var clock = new Clock();
         var plugin = new Observer();
         var legacy = new PluginLaunchNotifications(plugin, (_, error) => throw error);
+        legacy.Started(new() { RepositoryId = "previous" });
+        legacy.Exited(new() { RepositoryId = "previous" });
+        check(plugin.Events.Count == 0, "late legacy registration ignores an unannounced attempt");
+        legacy.Launching(new() { RepositoryId = "announced" });
+        legacy.Exited(new() { RepositoryId = "announced" });
+        legacy.Exited(new() { RepositoryId = "announced" });
+        check(plugin.Events.SequenceEqual(["prepare announced", "exit announced"]),
+            "the next legacy attempt closes exactly once");
+        plugin.Events.Clear();
         var callbacks = legacy.Legacy ?? throw new InvalidOperationException();
         var sessions = new LaunchSessions(clock, callbacks.OnGameLaunching, callbacks.OnGameStarted,
             callbacks.OnGameExited, legacy.Notify);

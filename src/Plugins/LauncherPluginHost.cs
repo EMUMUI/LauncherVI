@@ -17,8 +17,10 @@ namespace LauncherVI;
 internal sealed class LauncherPluginHost
 {
     private readonly List<LoadedPlugin> _plugins = [];
-    // Bound simultaneous CLR boots per launcher, never plugin callbacks.
-    private readonly SemaphoreSlim _workerBoots = new(4, 4);
+    // Reserve CPU for workers already initializing their UI. Their callback clocks
+    // are running while the next batch of CLRs starts, especially on small hosts.
+    private static readonly int BootLimit = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
+    private readonly SemaphoreSlim _workerBoots = new(BootLimit, BootLimit);
     private readonly Dictionary<string, IPluginSettings> _settings = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _disabled = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _replacing = new(StringComparer.OrdinalIgnoreCase);
@@ -1697,13 +1699,31 @@ internal sealed class LauncherPluginHost
         string repositoryName, string repositoryVersion, CancellationToken token)
     {
         var notes = new List<string>();
-        if (!AllowMods)
+        token.ThrowIfCancellationRequested();
+        // This is also the preparation barrier for observers that contribute no Mods.
+        // Pin the original sessions and grants before yielding to a reload or revocation.
+        var launchPlugins = _plugins.Where(p => p.Enabled)
+            .Select(p => (Plugin: p, Version: p.ModVersion, Ready: p.Worker?.InitialSnapshot)).ToArray();
+        var starting = launchPlugins.Where(p => p.Ready is { IsCompleted: false }).ToArray();
+        if (starting.Length != 0)
+        {
+            try
+            {
+                await Task.WhenAll(starting.Select(p => p.Ready!)).WaitAsync(TimeSpan.FromSeconds(3), token);
+            }
+            catch (TimeoutException)
+            {
+                foreach (var waiting in starting.Where(p => !p.Ready!.IsCompleted))
+                    notes.Add($"{waiting.Plugin.Manifest.Id}：插件尚未就绪，游戏将继续启动。");
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        if (Closed || !AllowMods)
             return notes;
 
         var contributions = new List<LauncherModMerge.Contribution>();
         var plugins = new Dictionary<string, (LoadedPlugin Plugin, int Version)>(StringComparer.OrdinalIgnoreCase);
 
-        token.ThrowIfCancellationRequested();
         async Task<(ModContribution? Payload, string? Error)> CollectAsync(LoadedPlugin plugin)
         {
             try
@@ -1726,7 +1746,9 @@ internal sealed class LauncherPluginHost
             catch (Exception error) { return (null, error.Message); }
         }
 
-        var candidates = _plugins.Where(p => p.Enabled && (p.ModProvider != null || p.WorkerMods != null)
+        var candidates = launchPlugins.Where(item => item.Plugin.ModVersion == item.Version &&
+                (item.Ready == null || item.Ready.IsCompletedSuccessfully && item.Ready.Result))
+            .Select(item => item.Plugin).Where(p => p.Enabled && (p.ModProvider != null || p.WorkerMods != null)
             && CanLoadMods(p.Manifest, p.Identity, p, out _)).ToArray();
         var versions = candidates.Select(p => p.ModVersion).ToArray();
         // Queue isolated work before any synchronous legacy callback. Store tasks by their
@@ -1762,15 +1784,14 @@ internal sealed class LauncherPluginHost
         {
             var (plugin, version) = plugins[id];
             return !Closed && plugin.Enabled && version == plugin.ModVersion &&
+                plugin.Worker?.Lifetime.IsCancellationRequested != true &&
                 CanLoadMods(plugin.Manifest, plugin.Identity, plugin, out _);
         }
         LauncherModMerge.Result merged = await LauncherModMerge.ApplyAsync(plan, contributions, Current,
             (id, action) =>
             {
                 var (plugin, version) = plugins[id];
-                if (Closed || plugin.ModVersion != version) return "";
-                string folder = plugin.Folder;
-                return ApplyModFileAction(plan.Workdir, action, folder, Path.Combine(folder, "data"));
+                return ApplyQueuedModFile(plugin, version, plan.Workdir, action);
             },
             (id, error) =>
             {
@@ -1796,6 +1817,17 @@ internal sealed class LauncherPluginHost
         }
 
         return notes;
+    }
+
+    // A reload can retire the session after the dispatcher approved this step but
+    // before the worker starts it. Check the original instance, even for the same identity.
+    private string ApplyQueuedModFile(LoadedPlugin plugin, int version, string directory, ModFileAction action)
+    {
+        if (Closed || !plugin.Enabled || plugin.ModVersion != version ||
+            plugin.Worker?.Lifetime.IsCancellationRequested == true ||
+            !_capabilitySessions.IsActive(plugin, plugin.Identity)) return string.Empty;
+        string folder = plugin.Folder;
+        return ApplyModFileAction(directory, action, folder, Path.Combine(folder, "data"));
     }
 
     /// <summary>

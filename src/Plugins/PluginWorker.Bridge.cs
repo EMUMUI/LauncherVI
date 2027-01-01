@@ -280,15 +280,17 @@ internal sealed partial class PluginWorker
         IHostWindowState, ILauncherEvents, IPluginSettings, IThemeService, IPluginBus
     {
         private int _next;
+        private bool Stopping => stopping.IsCancellationRequested;
         private async Task<T> Send<T>(Call call)
         {
+            stopping.ThrowIfCancellationRequested();
             int id = Interlocked.Increment(ref _next);
             var pending = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!results.TryAdd(id, pending)) throw new InvalidDataException();
             try
             {
-                await writer.Send(new(id, Call: call)).ConfigureAwait(false);
-                var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3)).ConfigureAwait(false);
+                await writer.Send(new(id, Call: call)).WaitAsync(stopping).ConfigureAwait(false);
+                var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(3), stopping).ConfigureAwait(false);
                 if (!response.Ok) throw new IOException(call.Op);
                 return response.Value.Deserialize<T>(ServiceJson)!;
             }
@@ -414,8 +416,10 @@ internal sealed partial class PluginWorker
         {
             public void Dispose()
             {
-                if (host._handlers.TryRemove(id, out _))
-                    host.Sync<object?>(new("unsubscribe", id.ToString(CultureInfo.InvariantCulture)));
+                // Host revocation already releases every subscription before Shutdown.
+                if (!host._handlers.TryRemove(id, out _) || host.Stopping) return;
+                try { host.Sync<object?>(new("unsubscribe", id.ToString(CultureInfo.InvariantCulture))); }
+                catch (OperationCanceledException) when (host.Stopping) { }
             }
         }
         public ThemeSnapshot Current => Sync<ThemeSnapshot>(new("theme"));
