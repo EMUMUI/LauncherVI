@@ -72,7 +72,7 @@ internal sealed partial class PluginWorker
     {
         _token.ThrowIfCancellationRequested();
         Task<T> Dialog<T>(Func<Task<T>> show) =>
-            budget != null && budget == _budget ? budget.DialogAsync(show) : show();
+            budget != null && budget == _budget ? budget.HostWaitAsync(show) : show();
         switch (call.Op)
         {
             case "danmaku.frame":
@@ -221,7 +221,7 @@ internal sealed partial class PluginWorker
         Task<bool> Wait() => picker.Task.WaitAsync(TimeSpan.FromSeconds(170), _token);
         try
         {
-            if (budget != null && budget == _budget) await budget.DialogAsync(Wait);
+            if (budget != null && budget == _budget) await budget.HostWaitAsync(Wait);
             else await Wait();
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }

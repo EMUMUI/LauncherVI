@@ -48,10 +48,12 @@ internal sealed class CallbackBudget(TimeSpan execution, TimeSpan total)
         catch { Claim(); throw; }
     }
 
-    internal async Task<T> DialogAsync<T>(Func<Task<T>> show)
+    // Waiting on dispatcher initialization or user input is not plugin execution.
+    // Callers own the narrower deadline for the operation. The total limit still applies.
+    internal async Task<T> HostWaitAsync<T>(Func<Task<T>> wait)
     {
         Pause();
-        try { return await show(); }
+        try { return await wait(); }
         finally { Resume(); }
     }
 

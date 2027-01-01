@@ -21,9 +21,10 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
         ViewPlacement? Placement = null);
     private sealed record Card(string Id, string Title, string Glyph, double Width, double Height, bool Private, bool HideHeader, Dictionary<string, string> Titles, UiNode? Body, bool HasView = false);
     private sealed record Command(string Id, string Title, string Glyph, string Description);
+    private enum BootPhase { None, RuntimeReady, DispatcherStarting, DispatcherReady }
     private sealed record Reply(Card[] Cards, Command[] Commands, bool Observer, bool Handoff, bool ProcessObserver, bool? Released,
         ModDefinition[]? Mods, ModContribution? Contribution, OverlayFrame? Overlay, bool Native, SurfaceFrame? Surface = null,
-        ViewResult? View = null, bool Booted = false);
+        ViewResult? View = null, BootPhase Boot = BootPhase.None);
     private readonly Channel<Request> _queue = Channel.CreateBounded<Request>(32);
     private readonly CancellationTokenSource _stop = new();
     private readonly LoadedPlugin _plugin;
@@ -204,7 +205,8 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             {
                 _ = ForwardNetworkAsync();
                 var input = child.StandardOutput.BaseStream;
-                var replies = Channel.CreateBounded<Reply>(2);
+                // A cold native worker can send two dispatcher markers followed by its first frame.
+                var replies = Channel.CreateBounded<Reply>(3);
                 // A launched application can inherit stdout and keep the pipe open after
                 // the worker has died. Revoke all service waits on process exit as well.
                 void WorkerExited(object? sender, EventArgs args)
@@ -215,13 +217,15 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                 child.EnableRaisingEvents = true;
                 var exit = ReceiveAsync(input, writer, replies.Writer);
                 // Pay for process creation and CLR startup before starting the DLL's callback clock.
-                var ready = await replies.Reader.ReadAsync(_token).AsTask()
-                    .WaitAsync(TimeSpan.FromSeconds(12), _token);
-                if (!ready.Booted) throw new InvalidDataException("Missing worker startup acknowledgement");
+                var bootLimit = TimeSpan.FromSeconds(12);
+                var bootStart = Stopwatch.GetTimestamp();
+                var ready = await replies.Reader.ReadAsync(_token).AsTask().WaitAsync(bootLimit, _token);
+                if (ready.Boot != BootPhase.RuntimeReady) throw new InvalidDataException("Missing worker startup acknowledgement");
+                var dispatcherLimit = bootLimit - Stopwatch.GetElapsedTime(bootStart);
                 // Release before sending start. Even a hanging Initialize cannot occupy a boot slot.
                 booting = false;
                 boots.Release();
-                async Task<Reply> Exchange(Request request)
+                async Task<Reply> Exchange(Request request, CallbackBudget budget)
                 {
                     await writer.Send(new(Request: request));
                     // A release has one acknowledgement followed by the usual view snapshot.
@@ -239,7 +243,19 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                         ack.TrySetResult(result.Released ?? throw new InvalidDataException());
                     }
                     var snapshot = await replies.Reader.ReadAsync(_token);
-                    return snapshot.Released is null ? snapshot : throw new InvalidDataException();
+                    // Only a single dispatcher bootstrap is allowed, and only on the first exchange.
+                    // CLR and WinUI share the startup budget. Initialize, GetWidgets and rendering
+                    // stay on the same callback clock on both sides of this wait.
+                    if (request.Op == "start" && snapshot.Boot == BootPhase.DispatcherStarting)
+                    {
+                        if (dispatcherLimit <= TimeSpan.Zero) throw new TimeoutException();
+                        var started = await budget.HostWaitAsync(() =>
+                            replies.Reader.ReadAsync(_token).AsTask().WaitAsync(dispatcherLimit, _token));
+                        if (started.Boot != BootPhase.DispatcherReady) throw new InvalidDataException();
+                        snapshot = await replies.Reader.ReadAsync(_token);
+                    }
+                    return snapshot.Boot == BootPhase.None && snapshot.Released is null
+                        ? snapshot : throw new InvalidDataException();
                 }
                 bool native = false;
                 // Keep at most eight dispatcher callbacks and one latest ordinary snapshot.
@@ -295,7 +311,7 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     {
                         var budget = _budget = new CallbackBudget();
                         Reply reply;
-                        try { reply = await budget.WaitAsync(Exchange(request), _token); }
+                        try { reply = await budget.WaitAsync(Exchange(request, budget), _token); }
                         finally { _budget = null; }
                         if (request.Op == "start" && _plugin.NativeWidget)
                             LauncherLog.Write("plugins", $"Danmaku worker ready pid={child.Id}");
@@ -478,8 +494,9 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
             using var output = Console.OpenStandardOutput();
             Console.SetOut(TextWriter.Null);
             var writer = new Sender(output);
-            writer.Send(new(Reply: new Reply([], [], false, false, false, null, null, null, null, false,
-                Booted: true))).GetAwaiter().GetResult();
+            void Signal(BootPhase phase) => writer.Send(new(Reply: new Reply([], [], false, false, false,
+                null, null, null, null, false, Boot: phase))).GetAwaiter().GetResult();
+            Signal(BootPhase.RuntimeReady);
             var first = Next();
             // Closing during the bootstrap handshake can make stop the first request.
             if (first.Op == "stop") return 0;
@@ -524,15 +541,20 @@ internal sealed partial class PluginWorker : IDisposable, ICommandProviderV10, I
                     commands.FirstOrDefault(c => c.Id == id)?.Execute?.Invoke();
             }
 
-            if (first.Compatibility)
+            if (!first.Compatibility)
             {
-                native = new NativeViews(Execute);
-                return native.Run(() => { native.Invoke(Initialize); return Exchange(); });
+                Initialize();
+                if (!widgets.Any(w => NeedsNative(w) || HasWidgetView(w)) &&
+                    instance is not (IOverlaySurfaceProvider or ISurfaceProvider)) return Exchange();
             }
-            Initialize();
-            if (widgets.Any(w => NeedsNative(w) || HasWidgetView(w)) || instance is IOverlaySurfaceProvider or ISurfaceProvider)
-                native = new NativeViews(Execute);
-            return native is null ? Exchange() : native.Run(Exchange);
+            Signal(BootPhase.DispatcherStarting);
+            native = new NativeViews(Execute);
+            return native.Run(() =>
+            {
+                Signal(BootPhase.DispatcherReady);
+                if (first.Compatibility) native.Invoke(Initialize);
+                return Exchange();
+            });
 
             T OnViewThread<T>(Func<T> work) => native == null ? work() : native.Invoke(work);
 

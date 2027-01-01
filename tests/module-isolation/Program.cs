@@ -570,8 +570,8 @@ foreach (string failing in new[] { "network", "notices", "appearance", "render",
     var outer = new TaskCompletionSource<bool>();
     var inner = new TaskCompletionSource<bool>();
     var reply = new TaskCompletionSource<int>();
-    var firstDialog = budget.DialogAsync(() => outer.Task);
-    var secondDialog = budget.DialogAsync(() => inner.Task);
+    var firstDialog = budget.HostWaitAsync(() => outer.Task);
+    var secondDialog = budget.HostWaitAsync(() => inner.Task);
     var blocked = budget.WaitAsync(reply.Task, default);
     outer.SetResult(true);
     await firstDialog;
@@ -591,12 +591,22 @@ foreach (string failing in new[] { "network", "notices", "appearance", "render",
 
     var limited = new CallbackBudget(TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100));
     var closeDialog = new TaskCompletionSource<bool>();
-    var dialog = limited.DialogAsync(() => closeDialog.Task);
+    var dialog = limited.HostWaitAsync(() => closeDialog.Task);
     try { await limited.WaitAsync(reply.Task, default); Check(false, "dialog exceeded total deadline"); }
     catch (TimeoutException) { Check(true, "total deadline covers plugin dialog"); }
     closeDialog.SetResult(true);
     await dialog;
     reply.TrySetResult(0);
+
+    var cold = new CallbackBudget(TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(3));
+    var dispatcher = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var startup = cold.HostWaitAsync(() => dispatcher.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+    var frame = cold.WaitAsync(startup, default);
+    await Task.Delay(170);
+    dispatcher.SetResult(1);
+    Check(await frame == 1, "cold dispatcher initialization does not spend plugin execution time");
+    try { await cold.WaitAsync(new TaskCompletionSource<int>().Task, default); Check(false, "blocked native view accepted"); }
+    catch (TimeoutException) { Check(true, "native view callback is bounded after dispatcher startup"); }
 }
 
 foreach (bool failMod in new[] { true, false })

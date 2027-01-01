@@ -4,7 +4,7 @@ using System.Text.Json;
 using LauncherVI.Plugins;
 
 // Run with a fresh GTAVI_TMP after building the desktop host. All scan roots must
-// belong to the test. The only code plugin is a second copy of this probe.
+// belong to the test. Use probe copies and, when supplied, the isolated radio fixture.
 string scratch = Path.GetFullPath(Environment.GetEnvironmentVariable("GTAVI_TMP") ?? throw new InvalidOperationException());
 string output = AppContext.BaseDirectory;
 string data = Path.Combine(scratch, $"plugin-fixture-{Guid.NewGuid():N}");
@@ -197,9 +197,14 @@ Install("probe.mod.quick", true);
 Install("probe.mod.slow", true);
 const string Radio = "com.betterradio.quick";
 var radioDll = Environment.GetEnvironmentVariable("VI_RADIO_TEST_DLL");
-bool repositoryRadio = args is ["--repository-radio"];
+bool coldStart = args is ["--repository-radio", "--cold-start"];
+bool repositoryRadio = coldStart || args is ["--repository-radio"];
 if (repositoryRadio && string.IsNullOrWhiteSpace(radioDll))
     throw new InvalidOperationException("The repository radio check requires VI_RADIO_TEST_DLL.");
+string[] nativeBatch = ["probe.native", "probe.native.hang", "probe.native.dynamic", "probe.native.crash"];
+string[] peers = ["probe.idle", "probe.uiwait"];
+if (coldStart)
+    foreach (string id in nativeBatch.Concat(peers).Append("probe.native.timer")) Install(id, true);
 if (radioDll != null)
 {
     string radio = Directory.CreateDirectory(Path.Combine(plugins, Radio)).FullName;
@@ -223,6 +228,21 @@ string Marker(string id) => Path.Combine(data, id);
 bool Ready(string id) => SpinWait.SpinUntil(() => File.Exists(Marker(id)), 8000);
 Check(PluginFlag(host, Widget, "Enabled"), "declarative widget starts normally");
 Check(PluginFlag(host, Disabled, "UserDisabled"), "manual disable survives a missing list entry");
+if (coldStart)
+{
+    // Run the original 19-plugin cold scan separately from single-reload timings.
+    // Every healthy DLL must publish its first snapshot despite simultaneous failures.
+    string[] healthy = [Main, Radio, "probe.canvas", "probe.command", .. peers, "probe.native",
+        "probe.native.dynamic", "probe.process", "probe.mod.quick", "probe.mod.slow"];
+    var snapshots = healthy.Select(id =>
+    {
+        var instance = Worker(id) ?? throw new InvalidOperationException("Missing cold worker " + id);
+        return (Id: id, Ready: (Task<bool>)instance.GetType().GetProperty("InitialSnapshot", Members)!.GetValue(instance)!);
+    }).ToArray();
+    Task.WhenAll(snapshots.Select(item => item.Ready)).WaitAsync(TimeSpan.FromSeconds(45)).GetAwaiter().GetResult();
+    foreach (var item in snapshots)
+        Check(item.Ready.Result && PluginFlag(host, item.Id, "Enabled"), "cold first snapshot " + item.Id);
+}
 var canvas = Find("probe.canvas");
 // Render failures also publish a provider, but only with an invisible fallback frame.
 Check(SpinWait.SpinUntil(() =>
@@ -277,10 +297,15 @@ File.WriteAllText(Marker("independent.ping"), "ping");
 Check(Ready("independent.reply"), "independent program survives worker timeout");
 Check(SpinWait.SpinUntil(() => Gone(int.Parse(File.ReadAllText(Marker("independent")))), 4000),
     "independent probe exits by itself");
+if (coldStart)
+{
+    Call(host, "Shutdown");
+    Console.WriteLine($"{count} plugin cold-start checks passed");
+    return;
+}
 // Exercise concurrent failures with healthy peers in each batch. Do not spend a
 // hot reload's observation window queued behind unrelated WinUI cold starts.
-foreach (var id in new[] { "probe.native", "probe.native.hang", "probe.native.dynamic", "probe.native.crash" })
-    Install(id, true);
+foreach (var id in nativeBatch) Install(id, true);
 Call(host, "ScanForNew", false);
 void Send(string id, string command) =>
     hostType.GetMethod("ExecuteCommand", Members, [typeof(string), typeof(string)])!.Invoke(host, [id, command]);
@@ -297,8 +322,7 @@ var timed = Find("probe.native.timer");
 var timedCards = (List<WidgetDescriptor>)timed.GetType().GetProperty("CodeWidgets", Members)!.GetValue(timed)!;
 Check(SpinWait.SpinUntil(() => timedCards.Count == 1, 4000), "timer fixture delivered its first frame");
 Check(Ready("probe.native.timer.blocked"), "native dispatcher blocked after first frame");
-Install("probe.idle", true);
-Install("probe.uiwait", true);
+foreach (var id in peers) Install(id, true);
 Call(host, "ScanForNew", false);
 Check(SpinWait.SpinUntil(() => !PluginFlag(host, "probe.native.timer", "Enabled") &&
     Gone(int.Parse(File.ReadAllText(Marker("probe.native.timer.view")))), 10000),
