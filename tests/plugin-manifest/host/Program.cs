@@ -514,13 +514,24 @@ using (var external = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
     var paused = new HeldUi();
     var uiField = owner.GetType().GetField("_ui", Members)!;
     var original = uiField.GetValue(owner);
-    uiField.SetValue(owner, paused);
-    Send("probe.process", "account");
-    Respond(site, true);
-    Respond(external, false);
-    Check(Ready("probe.process.streamed"), "worker reads multi-frame account responses with UI suspended");
-    uiField.SetValue(owner, original);
-    paused.Drain();
+    try
+    {
+        uiField.SetValue(owner, paused);
+        Send("probe.process", "account");
+        Respond(site, true);
+        Respond(external, false);
+        Check(Ready("probe.process.streamed"), "worker reads multi-frame account responses with UI suspended");
+    }
+    finally
+    {
+        uiField.SetValue(owner, original);
+        // A publisher may already hold the old context but not yet have queued
+        // the account snapshot. It must still complete after this test resumes.
+        paused.Resume();
+    }
+    var posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    paused.Post(_ => posted.TrySetResult(), null);
+    Check(posted.Task.Wait(2000), "resumed account dispatcher delivers late snapshots");
     Login();
     Send("probe.process", "stale");
     Check(Ready("probe.process.stale") && !site.Pending(), "old account client rejected on same UID relogin");
@@ -890,8 +901,9 @@ foreach (bool crash in Environment.GetEnvironmentVariable("VI_LONG_UI_TEST") == 
         !PluginFlag(host, "probe.idle", "Enabled") && Commands(loaded).Count == 0, "queued snapshots cannot restore dead worker");
     Check(loaded.GetType().GetProperty("Error", Members)!.GetValue(loaded)?.ToString()?.Contains(
         crash ? "EndOfStreamException" : "TimeoutException") == true, "backlog termination cause");
-    Check(((ILaunchHandoffObserver)Worker("probe.process")).PrepareForGameLaunchAsync(default)
-        .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(), "peer survives saturated worker stop");
+    Check(Worker("probe.process") is ILaunchHandoffObserver peerWorker &&
+        peerWorker.PrepareForGameLaunchAsync(default).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(),
+        ("peer survives saturated worker stop " + processPlugin.GetType().GetProperty("Error", Members)!.GetValue(processPlugin)).Trim());
 }
 if (int.TryParse(Environment.GetEnvironmentVariable("VI_WORKER_CYCLES"), out int cycles) && cycles > 0)
 {
@@ -1601,13 +1613,20 @@ sealed class HeldUi : SynchronizationContext
 {
     private readonly global::System.Collections.Concurrent.ConcurrentQueue<Action> _pending = new();
     internal bool Repeat, Reject;
+    private volatile bool _resumed;
     public override void Post(SendOrPostCallback callback, object? state)
     {
         _pending.Enqueue(() => callback(state));
         if (Repeat) _pending.Enqueue(() => callback(state));
         if (Reject) throw new InvalidOperationException("closing dispatcher");
+        if (_resumed) Drain();
     }
     internal int Count => _pending.Count;
+    internal void Resume()
+    {
+        _resumed = true;
+        Drain();
+    }
     internal void Drain()
     {
         while (_pending.TryDequeue(out var work)) work();
